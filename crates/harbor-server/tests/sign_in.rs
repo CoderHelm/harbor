@@ -570,6 +570,7 @@ async fn serious_actions_need_a_fresh_sign_in(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn every_change_is_in_the_activity_list(pool: PgPool) {
     let (app, admin, _p, id) = ready(pool).await;
+    let before = admin.get("/v1/audit-log?limit=200").await.body["entries"].as_array().unwrap().len();
     let desk = role(&app, "Front desk").await;
     let club = role(&app, "Club manager").await;
     let id_of = |r: &Reply| r.body["id"].as_str().unwrap_or_default().to_string();
@@ -609,8 +610,11 @@ async fn every_change_is_in_the_activity_list(pool: PgPool) {
         expected.push(action);
     }
     let log = admin.get("/v1/audit-log?limit=200").await.body;
+    // The newest come first, so what the set up wrote is at the end.
+    let entries = log["entries"].as_array().unwrap();
+    let new = &entries[..entries.len() - before];
     for action in expected {
-        let lines: Vec<&Value> = log["entries"].as_array().unwrap().iter().filter(|e| e["action"] == action).collect();
+        let lines: Vec<&Value> = new.iter().filter(|e| e["action"] == action).collect();
         assert_eq!(lines.len(), 1, "{action}");
         assert_eq!(lines[0]["actor"]["kind"], "staff", "{action}");
         assert!(lines[0]["actor"]["name"].is_string(), "{action}");
