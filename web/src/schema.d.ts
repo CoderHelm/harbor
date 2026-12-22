@@ -7494,7 +7494,9 @@ export interface components {
             last_notice_at?: string | null;
             name?: string | null;
             provider: string;
-            settings: Record<string, never>;
+            settings: {
+                [key: string]: string;
+            };
             state: string;
             /** Format: int32 */
             version: number;
@@ -8262,7 +8264,9 @@ export interface components {
                 name?: string | null;
                 on: boolean;
                 provider: string;
-                settings: Record<string, never>;
+                settings: {
+                    [key: string]: string;
+                };
             };
         };
         Settle: {

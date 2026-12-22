@@ -17,8 +17,9 @@ export function Payments() {
   const state = params.get("state") ?? "", open = params.get("open") ?? undefined;
   const show = (id?: string) => setParams((p) => { if (id) p.set("open", id); else p.delete("open"); p.delete("refund"); return p; }, { replace: true, preventScrollReset: true });
   const q = useInfiniteQuery({
-    queryKey: ["billing", "payments", club, state, search.trim()], initialPageParam: undefined as string | undefined, getNextPageParam: (p) => p.next ?? undefined,
+    queryKey: ["billing", "payments", club, state, search.trim()], initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/payments", { params: { query: { club_id: club || undefined, state: state || undefined, search: search.trim() || undefined, after: pageParam, limit: 50 } } })),
+    getNextPageParam: (last) => last.next ?? undefined,
   });
   const rows = q.data?.pages.flatMap((p) => p.payments) ?? [];
   return (
