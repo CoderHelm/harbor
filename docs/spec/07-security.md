@@ -47,15 +47,25 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 
 **That nothing changed.** On AWS signed files lie in a bucket of their own, where the storage refuses to change one or delete it before its day. Each file is checked against its fingerprint whenever it is opened. The audit log holds both fingerprints, and is sealed every hour. Each seal covers the one before, with a copy in the same bucket. Harbor looks at old seals again every hour and tells you when a row was changed, added late or removed. `harbor check-audit` looks at all of them. The newest hour is not sealed yet.
 
-**How long.** Each kind of paper has its number of years, counted from the last of these: the day of the paper, the day it runs out, the end of the last membership, and the 18th birthday. The numbers Harbor starts with are not legal advice. When a person asks, what is past its time is deleted, they are told what stays and until when, and the rest goes by itself on its day. A hold for a claim stops all of it. The database and the storage each refuse to delete a paper early.
+**How long.** Each kind of paper has its number of years, counted from the last of these: the day of the paper, the day it runs out, the end of the last membership, and the 18th birthday. The numbers Harbor starts with are not legal advice.
 
-**Files staff add.** The type is read from the content, and only PDF, JPEG and PNG of up to 4 MB are taken. They are always saved and never opened inside Harbor. An identity paper or something about health can be marked private: it needs the right to read about health, and each look is in the audit log.
+**Deleting when a person asks.**
 
-**From the system before.** Papers signed there can be written down with their dates. They count, and are marked as signed there, without a text or a file. A club that has just moved in can choose a day until which a missing paper only reminds.
+- It takes the rights to change documents and settings, and a second member of staff who is signed in and agrees. A program can ask and cannot agree. Somebody who runs a club alone can do both.
+- What is past its time is deleted then. Staff see what stays and until when, and it goes by itself on its day.
+- Nothing goes while there is a hold for a claim, or while a bank asks about a payment of theirs or of whoever pays for them, since the signed paper may be the proof.
+- The database refuses to delete a paper early, and on AWS the storage does as well.
+- A line stays in the audit log: which kind of paper, its title and day, the fingerprint, when it went, who asked, who agreed and why. Nothing that was in it. The log is only added to, so its seals still fit.
+- A kind of paper can also be set to go by itself when its time is up. That is off when you begin.
+- Backups of the database are kept for 35 days on AWS, and a deleted paper is in them until then.
+
+**Files staff add.** The type is read from the content, and only PDF, JPEG and PNG of up to 4 MB are taken. Harbor decides what each file is, whatever its name or label says. It is sent to be saved, in a sandbox and with a name that fits its kind, so nothing in it runs at the address of Harbor. Photos are sent the same way, and a page can still show them as pictures. Taking a file off needs a reason. It is hidden at once and deleted after 30 days, and a hold or an open dispute keeps it longer. An identity paper or something about health can be marked private: it needs the right to read about health, and each look is in the audit log.
+
+**From the system before.** Papers signed there can be written down with their dates. They count, and each says for good in which system it was signed and who brought it in. The database refuses one that looks as though it was signed here: it has no text, no file, no signer known to Harbor and no agreement to sign on a screen. A club that has just moved in can choose a day until which a missing paper only reminds.
 
 **What is not done yet.**
 
-- Uploaded files are not checked for viruses.
+- Uploaded files are not checked for viruses, and staff see that beside each one. A club can add a check: listen for `attachment.added` with a webhook, read the file with `GET /v1/attachments/{id}/file`, and take it off with `POST /v1/attachments/{id}/remove` and a reason when something is found. Somebody can open the file before the answer is there. The key for it needs the rights to read and change documents, and cannot read files marked as private. On AWS, Amazon GuardDuty can look at each new file under `documents/attachments/` in the bucket. Harbor does not read what it finds.
 - Files come from the same address as the back office, as a download that no browser runs, and not from an address of their own.
 - The lock on the storage can be lifted by an administrator of the AWS account who sets out to. Harbor itself has no right to. It has not been run in a real account.
 - A code goes by email only. There is no check of an identity paper and no qualified signature.

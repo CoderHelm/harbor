@@ -261,9 +261,11 @@ test("a paper says who signed it, stops counting when somebody says so, and a ho
   await dialog.getByRole("button", { name: "Hold", exact: true }).click();
   await expect(page.getByText("Everything is held")).toBeVisible();
   await page.getByRole("button", { name: "Delete", exact: true }).click();
-  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByLabel("Who asked for it, and when").fill("Asked at the desk");
+  await dialog.getByRole("button", { name: "Ask for it" }).click();
   await expect(dialog.getByRole("heading", { name: "Nothing can go yet" })).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("Somebody else has to agree")).toBeVisible();
   await axe();
   await pictures("member-papers");
   const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Prepare" }).click().then(() => page.getByRole("link", { name: "Download", exact: true }).click({ timeout: 30_000 }))]);

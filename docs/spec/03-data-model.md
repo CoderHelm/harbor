@@ -151,7 +151,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
 | `club_rule`, `right_proof` | How a club lets people sign, and how staff know that somebody may sign for a child | built |
 | `withdrawal` | Why a signed paper no longer counts, and since when | built |
-| `keep_rule`, `hold`, `forget_request` | How long each kind is kept, what stops deleting for a claim, and who asked for theirs to be deleted | built |
+| `keep_rule`, `hold`, `forget_request` | How long each kind is kept, what stops deleting for a claim, and who asked for papers to be deleted and who agreed | built |
 
 ### Messages
 

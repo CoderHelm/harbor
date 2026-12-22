@@ -208,6 +208,7 @@ async fn files_are_kept_and_taken_off(pool: PgPool) {
     let key: String = p.one("SELECT object_key FROM documents.attachment").await;
     p.app.files.put(&key, b"%PDF-1.7 y".to_vec()).await.unwrap();
     assert_eq!(p.staff.get(&format!("/v1/attachments/{file}/file")).await.status, 409);
-    assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({})).await.status, 204);
+    assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({ "why": " " })).await.status, 422);
+    assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({ "why": "Added to the wrong person" })).await.status, 204);
     assert_eq!((papers().await, p.staff.get(&format!("/v1/attachments/{file}/file")).await.status.as_u16()), (json!([]), 404));
 }

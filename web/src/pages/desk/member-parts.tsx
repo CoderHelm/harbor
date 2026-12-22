@@ -5,7 +5,7 @@ import { useClub } from "../../club";
 import { date, dayOf, moment, size } from "../../format";
 import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { Say } from "../adult";
-import { Face, save, Sure, useChange } from "./common";
+import { Face, save, useChange } from "./common";
 import { kindWords, whyWords } from "./documents";
 import { EntryList, useEntries } from "./entries";
 import { Language } from "./message-text";
@@ -30,10 +30,10 @@ export function MemberPapers({ person: p }: { person: Person }) {
   const unknown = Boolean(send.wrong("adult"));
   const fetchFile = useChange(({ id, attached }: { id: string; name: string; attached?: boolean }) => ask(attached ? api.GET("/v1/attachments/{id}/file", { params: { path: { id } }, parseAs: "blob" }) : api.GET("/v1/documents/{id}/file", { params: { path: { id } }, parseAs: "blob" })), { done: (blob, asked) => save(blob as unknown as Blob, asked.name) });
   const attach = useChange(({ f, hidden }: { f: File; hidden: boolean }, key) => ask(api.POST("/v1/people/{id}/attachments", { params: { path: { id: p.id }, query: { name: f.name, private: hidden } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["papers"], done: () => { setAdding(undefined); toast("File added."); } });
-  const remove = useChange((id: string, key) => ask(api.POST("/v1/attachments/{id}/remove", { params: { path: { id } }, headers: key })), { fresh: ["papers"], done: () => { setTaking(undefined); toast("File taken off."); } });
+  const remove = useChange((form: FormData, key) => ask(api.POST("/v1/attachments/{id}/remove", { params: { path: { id: taking!.id } }, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: () => { setTaking(undefined); toast("File taken off."); } });
   if (papers.error) return <Failed error={papers.error} again={() => papers.refetch()} />;
   if (!papers.data) return <Loading />;
-  const { needed, links_by_hand, documents, attachments, signers, hold } = papers.data;
+  const { needed, links_by_hand, documents, attachments, signers, hold, forget } = papers.data;
   const error = (unknown ? null : send.error) ?? fetchFile.error;
   const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) { attach.clear(); setAdding(f); } e.target.value = ""; };
   return (
@@ -57,17 +57,18 @@ export function MemberPapers({ person: p }: { person: Person }) {
       <Section title="Files" aside={<TextButton onClick={() => file.current?.click()}>Add a file</TextButton>}>
         <input ref={file} type="file" hidden accept="application/pdf,image/jpeg,image/png" onChange={pick} aria-label="File to add" />
         {!attachments.length ? <p className="quiet">None. A PDF or a picture of up to 4 MB can be added.</p> : (
-          <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[a.private && "Private", size(a.size_bytes), a.added_by, date(dayOf(a.created_at))].filter(Boolean).join(", ")}</small></span><Button small onClick={() => setTaking(a)}>Take off</Button><Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
+          <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[a.private && "Private", size(a.size_bytes), a.added_by, date(dayOf(a.created_at)), "not checked for viruses"].filter(Boolean).join(", ")}</small></span><Button small onClick={() => { remove.clear(); setTaking(a); }}>Take off</Button><Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
         )}
       </Section>
       <Signers rows={signers} />
-      <Keeping person={p} hold={hold} />
+      <Keeping person={p} hold={hold} forget={forget} />
       {open && <Paper doc={open} busy={fetchFile.busy} onDownload={() => fetchFile.go({ id: open.id, name: `${open.title} ${p.first_name} ${p.last_name}.pdf` })} onHealth={() => { setHealth(open.id); setOpen(undefined); }} onClose={() => setOpen(undefined)} />}
       {adding && (
         <Dialog title={`Add ${adding.name}`} onClose={() => setAdding(undefined)}>
           <form onSubmit={(e) => { e.preventDefault(); attach.go({ f: adding, hidden: new FormData(e.currentTarget).has("private") }); }}>
             <Tick label="An identity paper, or about health" name="private" />
             <p className="hint">Only those who may read about health can open it then, and each time is written down.</p>
+            <p className="hint">Harbor does not check files for viruses. Add only what you know.</p>
             {attach.error && <Failed error={attach.error} />}
             <footer><Button onClick={() => setAdding(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={attach.busy}>Add file</Button></footer>
           </form>
@@ -82,7 +83,16 @@ export function MemberPapers({ person: p }: { person: Person }) {
       )}
       {unknown && <Say person={{ ...p, adult: false }} onClose={send.clear} />}
       {health && <Health id={health} onClose={() => setHealth(undefined)} />}
-      {taking && <Sure title={`Take off ${taking.name}?`} does="Take it off" busy={remove.busy} onDo={() => remove.go(taking.id)} onClose={() => setTaking(undefined)}><p>The history keeps who did it.</p>{remove.error && <Failed error={remove.error} />}</Sure>}
+      {taking && (
+        <Dialog title={`Take off ${taking.name}?`} onClose={() => setTaking(undefined)}>
+          <form onSubmit={(e) => { e.preventDefault(); remove.go(new FormData(e.currentTarget)); }} noValidate>
+            <p>Nobody can open it any more. The file itself is deleted after 30 days.</p>
+            <Field label="Why" name="why" hint="Such as Added to the wrong person" error={remove.wrong("why")} autoComplete="off" />
+            {remove.error && !remove.wrong("why") && <Failed error={remove.error} />}
+            <footer><Button onClick={() => setTaking(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={remove.busy}>Take it off</Button></footer>
+          </form>
+        </Dialog>
+      )}
     </>
   );
 }

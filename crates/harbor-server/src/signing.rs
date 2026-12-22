@@ -19,7 +19,7 @@ use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
 use crate::developer::door::Address;
 use crate::developer::limits::{self, Limit};
-use crate::documents::{Question, download, fill, home_club, locked_file, needed, print_of, values};
+use crate::documents::{FILES, Question, download, fill, home_club, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
 use crate::messages;
 use crate::messages::facts::{self, Facts, Happened, To, tame};
@@ -1054,7 +1054,7 @@ pub async fn copy(State(app): State<App>, link: SignLink, Path(id): Path<Uuid>) 
     }
     drop(db);
     let (title, bytes) = locked_file(&app, id).await?;
-    Ok(download(&format!("{title}.pdf"), "application/pdf", bytes))
+    download(&format!("{title}.pdf"), FILES, bytes)
 }
 
 #[cfg(test)]

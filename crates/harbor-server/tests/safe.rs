@@ -28,6 +28,26 @@ async fn ask(p: &Place, who: Uuid) -> Reply {
     p.post(&format!("/v1/people/{who}/sign-links"), json!({ "address": "https://harbor.example.com", "club_id": p.club })).await
 }
 
+/// Somebody signed in to the back office.
+async fn staff(p: &Place, name: &str) -> Client {
+    let (token, _) = harbor::auth::sign_in_link(&p.app.pool, &format!("{name}@example.com").to_lowercase(), name).await.unwrap();
+    let r = Client::new(&p.app).send("POST", "/v1/session", Some(json!({ "token": token }))).await;
+    let cookie = r.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    Client::new(&p.app).with("cookie", &cookie).with("x-harbor-request", "1")
+}
+
+/// Sends a file as a browser would, with what it says about itself.
+async fn sends(p: &Place, method: &str, path: &str, says: &str, bytes: &[u8]) -> (u16, Value) {
+    let mut r = axum::http::Request::builder().method(method).uri(path).header("content-type", says);
+    for (n, v) in &p.staff.headers {
+        r = r.header(n, v);
+    }
+    let reply = tower::ServiceExt::oneshot(harbor::app::router(p.app.clone()), r.body(axum::body::Body::from(bytes.to_vec())).unwrap()).await.unwrap();
+    let status = reply.status().as_u16();
+    let bytes = axum::body::to_bytes(reply.into_body(), 1_000_000).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
 async fn opened(p: &Place, who: Uuid) -> Client {
     let r = ask(p, who).await;
     assert_eq!(r.status, 201, "{}", r.body);
@@ -181,8 +201,11 @@ async fn papers_from_the_system_before_count_and_the_rest_are_asked_for(pool: Pg
     assert_eq!((desk(p.ada).await, papers(&p, p.ada).await["needed"][0]["why"].clone()), (json!("ok"), json!("never")));
 
     let row = |who: Uuid, day: &str| json!({ "person_id": who, "template_id": t, "signed_on": day, "signed_name": "Ada Moss" });
-    let all = json!({ "club_id": p.club, "papers": [row(p.ada, "2024-03-05"), row(Uuid::now_v7(), "2024-03-05"), row(p.ada, "2999-01-01"),
+    let all = json!({ "club_id": p.club, "signed_in": "Old Desk", "papers": [row(p.ada, "2024-03-05"), row(Uuid::now_v7(), "2024-03-05"), row(p.ada, "2999-01-01"),
         { "system": "before", "old_id": "M1", "template_id": t, "signed_on": "2024-03-05", "signed_name": "Ada Moss" }] });
+    let mut nowhere = all.clone();
+    nowhere["signed_in"] = json!(" ");
+    assert_eq!(p.post("/v1/documents/signed-before", nowhere).await.body["field"], "signed_in");
     let r = p.post("/v1/documents/signed-before", all.clone()).await;
     assert_eq!((r.status.as_u16(), &r.body["written"], r.body["problems"].as_array().unwrap().len()), (200, &json!(1), 3));
     let r = p.post("/v1/documents/signed-before", all).await;
@@ -194,6 +217,20 @@ async fn papers_from_the_system_before_count_and_the_rest_are_asked_for(pool: Pg
         (&json!([]), &json!("before"), &json!("test"), &Value::Null)
     );
     assert!(doc["created_at"].as_str().unwrap().starts_with("2024-03-05"));
+    assert_eq!(doc["signed_in"], "Old Desk", "it says where it was signed");
+    // Nothing can make it look as though it was signed here, not in the database either.
+    let copy = "INSERT INTO documents.document (id, person_id, template_id, kind, title, body, signed_name, signed_as, signed_through, signed_in, recorded_by, signer_person_id, electronic_at) SELECT gen_random_uuid(), person_id, template_id, kind, title, body, signed_name, signed_as, signed_through";
+    for (rest, fine) in [
+        ("signed_in, recorded_by, NULL::uuid, NULL::timestamptz", true),
+        ("NULL, recorded_by, NULL, NULL", false),
+        ("signed_in, NULL, NULL, NULL", false),
+        ("signed_in, recorded_by, person_id, NULL", false),
+        ("signed_in, recorded_by, NULL, now()", false),
+    ] {
+        let done = sqlx::query(sqlx::AssertSqlSafe(format!("{copy}, {rest} FROM documents.document LIMIT 1"))).execute(db).await;
+        assert_eq!(done.is_ok(), fine, "{rest}");
+    }
+    assert!(sqlx::query("UPDATE documents.document SET signed_through = 'desk', signed_in = NULL").execute(db).await.is_err());
     assert_eq!(p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await.status, 404, "there is no file to show");
     assert_eq!(papers(&p, p.leo).await["needed"][0]["why"], "never", "who is missing one is still asked");
 }
@@ -206,7 +243,7 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     assert_eq!(signs(&opened(&p, p.ada).await, "Ada Moss", json!({ "asthma": "An inhaler" })).await.status, 200);
     p.post(
         "/v1/documents/signed-before",
-        json!({ "papers": [{ "person_id": p.ada, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" }] }),
+        json!({ "signed_in": "Old Desk", "papers": [{ "person_id": p.ada, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" }] }),
     )
     .await;
     let key: String = p.one("SELECT object_key FROM documents.document WHERE object_key IS NOT NULL").await;
@@ -219,14 +256,21 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     let hold = format!("/v1/people/{}/hold", p.ada);
     p.made(&hold, json!({ "why": "A claim about a fall" })).await;
     let forget = format!("/v1/people/{}/papers/forget", p.ada);
-    let r = p.post(&forget, json!({})).await;
+    let (ben, eva) = (staff(&p, "Ben").await, staff(&p, "Eva").await);
+    let agree = format!("{forget}/agree");
+    assert_eq!(ben.send("POST", &forget, Some(json!({ "why": "" }))).await.status, 422);
+    let r = ben.send("POST", &forget, Some(json!({ "why": "Asked by email" }))).await;
     assert_eq!((r.status.as_u16(), &r.body["goes"], r.body["stays"].as_array().unwrap().len()), (202, &json!(0), 2));
+    // It takes a second person who is signed in.
+    assert_eq!((ben.send("POST", &agree, None).await.status.as_u16(), p.post(&agree, json!({})).await.status.as_u16()), (409, 409));
     p.app.run(Job::Keep, None).await.unwrap();
     assert_eq!(count().await, 2);
     assert!(sqlx::query("DELETE FROM documents.document").execute(db).await.is_err());
     assert_eq!(p.post(&format!("{hold}/end"), json!({})).await.status, 204);
-    let r = p.post(&forget, json!({})).await;
-    assert_eq!((&r.body["goes"], r.body["stays"][0]["until"].is_string()), (&json!(1), true));
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert_eq!(count().await, 2, "nobody else has agreed");
+    let r = eva.send("POST", &agree, None).await;
+    assert_eq!((&r.body["goes"], r.body["stays"][0]["until"].is_string(), &r.body["request"]["approved_by"]), (&json!(1), true, &json!("Eva")), "{}", r.body);
     p.app.run(Job::Keep, None).await.unwrap();
     assert_eq!(count().await, 1, "the old one went, and the new one stays its seven years");
     assert!(p.app.files.get(&key).await.unwrap().is_some());
@@ -242,7 +286,114 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     p.app.run(Job::Keep, None).await.unwrap();
     assert_eq!((count().await, p.app.files.get(&key).await.unwrap().is_none(), p.one::<i64>("SELECT count(*) FROM documents.answer").await), (0, true, 0));
     assert_eq!(p.one::<i64>("SELECT count(*) FROM documents.forget_request").await, 0);
-    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'document.cleared'").await, 2);
+    // A line stays for each: what it was, when it was made, who asked, who agreed and why. Nothing of what was in it.
+    let lines: Vec<(Value, Value)> =
+        sqlx::query_as("SELECT before, after FROM platform.audit_log WHERE action = 'document.cleared' ORDER BY id").fetch_all(db).await.unwrap();
+    assert_eq!(lines.len(), 2);
+    for (what, because) in &lines {
+        assert_eq!((&what["kind"], &what["title"], what["dated"].is_string()), (&json!("waiver"), &json!("Waiver"), true));
+        assert_eq!((&because["asked_by"], &because["agreed_by"], &because["why"]), (&json!("Ben"), &json!("Eva"), &json!("Asked by email")));
+    }
+    assert!(!p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await.contains("inhaler"));
+    // The log was only added to, so its seals still fit.
+    seal_all(&p).await;
+}
+
+/// Seals the whole log, as if its newest hour had passed, and looks at every seal.
+async fn seal_all(p: &Place) {
+    for sql in [
+        "ALTER TABLE platform.audit_log DISABLE TRIGGER USER",
+        "UPDATE platform.audit_log SET occurred_at = occurred_at - interval '2 hours'",
+        "ALTER TABLE platform.audit_log ENABLE TRIGGER USER",
+    ] {
+        sqlx::query(sql).execute(&p.app.pool).await.unwrap();
+    }
+    seal::run(&p.app).await.unwrap();
+    assert!(p.one::<i64>("SELECT count(*) FROM platform.audit_seal").await > 0 && seal::check_all(&p.app).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_open_dispute_keeps_the_papers_of_everybody_it_is_about(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    let membership = member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "ended").await;
+    sqlx::query("UPDATE memberships.membership SET ends_on = '2002-01-01' WHERE id = $1").bind(membership).execute(db).await.unwrap();
+    sqlx::query("UPDATE people.person SET birth_date = '1980-01-01' WHERE id = $1").bind(p.leo).execute(db).await.unwrap();
+    let t = waiver(&p, json!([])).await;
+    let old = |who: Uuid| json!({ "person_id": who, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" });
+    p.post("/v1/documents/signed-before", json!({ "signed_in": "Old Desk", "papers": [old(p.ada), old(p.leo)] })).await;
+    // The two columns a dispute is found by, where payments are not part of this database yet.
+    let there: bool = p.one("SELECT to_regclass('billing.dispute') IS NOT NULL").await;
+    if !there {
+        for sql in [
+            "CREATE TABLE billing.payment (id uuid PRIMARY KEY, account_id uuid)",
+            "CREATE TABLE billing.dispute (id uuid PRIMARY KEY, payment_id uuid, state text)",
+        ] {
+            sqlx::query(sql).execute(db).await.unwrap();
+        }
+    }
+    let payment = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.payment (id, account_id) SELECT $1, account_id FROM memberships.membership").bind(payment).execute(db).await.unwrap();
+    sqlx::query("INSERT INTO billing.dispute (id, payment_id, state) VALUES (gen_random_uuid(), $1, 'open')").bind(payment).execute(db).await.unwrap();
+    let (ben, eva) = (staff(&p, "Ben").await, staff(&p, "Eva").await);
+    for who in [p.ada, p.leo] {
+        let forget = format!("/v1/people/{who}/papers/forget");
+        assert_eq!(ben.send("POST", &forget, Some(json!({ "why": "Asked by email" }))).await.status, 202);
+        assert_eq!(eva.send("POST", &format!("{forget}/agree"), None).await.body["goes"], 0);
+    }
+    let count = async || p.one::<i64>("SELECT count(*) FROM documents.document").await;
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert!(sqlx::query("DELETE FROM documents.document").execute(db).await.is_err(), "the database refuses as well");
+    assert_eq!(count().await, 2);
+    sqlx::query("UPDATE billing.dispute SET state = 'won'").execute(db).await.unwrap();
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert_eq!(count().await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_only_member_of_staff_can_agree_alone_and_a_wish_can_be_taken_back(pool: PgPool) {
+    let p = place(pool).await;
+    let ben = staff(&p, "Ben").await;
+    let forget = format!("/v1/people/{}/papers/forget", p.ada);
+    let ask = || ben.send("POST", &forget, Some(json!({ "why": "Asked at the desk" })));
+    assert_eq!((ask().await.status.as_u16(), ask().await.status.as_u16()), (202, 409));
+    assert_eq!(papers(&p, p.ada).await["forget"]["asked_by"], "Ben");
+    assert_eq!(ben.send("POST", &format!("{forget}/stop"), None).await.status, 204);
+    assert_eq!(ben.send("POST", &format!("{forget}/agree"), None).await.status, 404);
+    ask().await;
+    assert_eq!(ben.send("POST", &format!("{forget}/agree"), None).await.status, 202);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
+    let p = place(pool).await;
+    let (add, photo) = (format!("/v1/people/{}/attachments?name=paper.pdf", p.ada), format!("/v1/people/{}/photo", p.ada));
+    // Called a PDF or a picture, and something else inside.
+    for bad in [
+        &b"<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"alert(1)\"/>"[..],
+        b"<!doctype html><script>alert(1)</script>",
+        b"<?xml version=\"1.0\"?><html/>",
+        b"\xef\xbb\xbf<html>",
+    ] {
+        assert_eq!((sends(&p, "POST", &add, "application/pdf", bad).await.0, sends(&p, "PUT", &photo, "image/png", bad).await.0), (422, 422));
+    }
+    // It begins as a PDF, is named and labelled as a page, and holds a script.
+    let both = b"%PDF-1.7 <script>alert(1)</script>";
+    let (status, made) = sends(&p, "POST", &format!("/v1/people/{}/attachments?name=evil.html", p.ada), "text/html", both).await;
+    assert_eq!(status, 201);
+    assert_eq!(sends(&p, "PUT", &photo, "image/svg+xml", &[&[0x89, b'P', b'N', b'G'][..], b"<svg onload=alert(1)>"].concat()).await.0, 204);
+    let safe = |r: Reply, kind: &str, name: &str| {
+        let head = |n: &str| r.headers[n].to_str().unwrap().to_string();
+        assert_eq!((r.status.as_u16(), head("content-type"), head("x-content-type-options")), (200, kind.to_string(), "nosniff".to_string()));
+        assert_eq!(head("content-disposition"), format!("attachment; filename=\"{name}\""));
+        assert_eq!(head("content-security-policy"), "sandbox; default-src 'none'");
+    };
+    safe(p.staff.get(&format!("/v1/attachments/{}/file", id(&made))).await, "application/pdf", "evil.html.pdf");
+    safe(p.staff.get(&photo).await, "image/png", "photo.png");
+    // Somebody who changes what is stored gets nothing out of it either.
+    let key: String = p.one("SELECT object_key FROM people.person_photo").await;
+    p.app.files.put(&key, b"<svg onload=alert(1)>".to_vec()).await.unwrap();
+    assert_eq!(p.staff.get(&photo).await.status, 404);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

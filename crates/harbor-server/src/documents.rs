@@ -603,6 +603,8 @@ pub struct DocumentRow {
     pub signed_through: Option<String>,
     /// Where the code went that they typed in, when the club asks for one.
     pub proven_by: Option<String>,
+    /// A paper from before: the name of the system it was signed in.
+    pub signed_in: Option<String>,
     /// Who wrote a paper from before down.
     pub recorded_by: Option<String>,
     /// Taken back or found wrong: it does not count from then on.
@@ -619,7 +621,7 @@ pub struct DocumentRow {
     pub has_health_answers: bool,
     pub created_at: DateTime<Utc>,
 }
-pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, d.signed_as, d.signed_through, d.proven_by, d.recorded_by->>'name' AS recorded_by, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
+pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
     EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) AS has_health_answers, d.created_at
   FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id
   LEFT JOIN documents.withdrawal w ON w.document_id = d.id";
@@ -648,6 +650,8 @@ pub struct Papers {
     pub signers: Vec<Signer>,
     /// What keeps their papers from being deleted, such as a claim.
     pub hold: Option<keeping::PaperHold>,
+    /// Somebody asked for their papers to be deleted.
+    pub forget: Option<keeping::ForgetRequest>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -694,8 +698,8 @@ pub async fn papers(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(caller.need("health.read").is_ok())
         .fetch_all(&mut *db)
         .await?;
-    let (signers, hold) = (keeping::signers(&mut db, id).await?, keeping::hold_of(&mut db, id).await?);
-    Ok(Json(Papers { needed, links_by_hand, documents, attachments, signers, hold }))
+    let (signers, hold, forget) = (keeping::signers(&mut db, id).await?, keeping::hold_of(&mut db, id).await?, keeping::forget_request(&mut db, id).await?);
+    Ok(Json(Papers { needed, links_by_hand, documents, attachments, signers, hold, forget }))
 }
 
 /// Reads a locked file, and refuses it when it is not what was signed.
@@ -717,16 +721,41 @@ async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Always saved and never opened in place, so nothing in a file runs next to Harbor.
-pub(crate) fn download(name: &str, kind: &str, bytes: Vec<u8>) -> Response {
+/// The kinds of file anybody may add, by their first bytes. A name or a label proves nothing.
+pub(crate) const FILES: &[&str] = &["application/pdf", "image/jpeg", "image/png"];
+pub(crate) const PICTURES: &[&str] = &["image/jpeg", "image/png", "image/webp"];
+
+pub(crate) fn kind_of(bytes: &[u8], allowed: &[&str]) -> Option<&'static str> {
+    let kind = match bytes {
+        [b'%', b'P', b'D', b'F', ..] => "application/pdf",
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        _ => return None,
+    };
+    allowed.contains(&kind).then_some(kind)
+}
+
+/// A file somebody added. The kind is read from its content again and never taken from whoever added it. It is saved
+/// and never opened in place, with a name that fits its kind, so nothing in it runs at Harbor's address. A picture in
+/// a page is still shown: a browser asks for it as a picture.
+pub(crate) fn download(name: &str, allowed: &[&str], bytes: Vec<u8>) -> Result<Response> {
+    let kind = kind_of(&bytes, allowed).ok_or_else(|| Error::not_found("file"))?;
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " .-_".contains(c) { c } else { '_' }).collect();
+    let ends: &[&str] = match kind {
+        "application/pdf" => &[".pdf"],
+        "image/png" => &[".png"],
+        "image/webp" => &[".webp"],
+        _ => &[".jpg", ".jpeg"],
+    };
+    let ending = if ends.iter().any(|e| plain.to_ascii_lowercase().ends_with(e)) { "" } else { ends[0] };
     let headers = [
         (header::CONTENT_TYPE, kind.to_string()),
-        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{plain}\"")),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{plain}{ending}\"")),
         (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'".into()),
-        (header::CACHE_CONTROL, "no-store".into()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".into()),
     ];
-    (headers, bytes).into_response()
+    Ok((headers, bytes).into_response())
 }
 
 /// The PDF of a signed or filed document.
@@ -735,7 +764,7 @@ pub(crate) fn download(name: &str, kind: &str, bytes: Vec<u8>) -> Response {
 pub async fn file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("documents.read")?;
     let (title, bytes) = locked_file(&app, id).await?;
-    Ok(download(&format!("{title}.pdf"), "application/pdf", bytes))
+    download(&format!("{title}.pdf"), FILES, bytes)
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -775,16 +804,6 @@ pub struct FileName {
     pub private: bool,
 }
 
-/// Only what a browser can show without running anything in it.
-fn safe_kind(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [b'%', b'P', b'D', b'F', ..] => Some("application/pdf"),
-        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        _ => None,
-    }
-}
-
 /// Keep a file on a person: a PDF, JPEG or PNG of up to 4 MB. The body is the file itself.
 #[utoipa::path(post, path = "/v1/people/{id}/attachments", operation_id = "addAttachment", tag = "Documents", params(("id" = Uuid, Path), FileName),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"), responses((status = 201, body = Attachment), (status = 422, body = Problem)))]
@@ -794,7 +813,7 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "The file needs a name."));
     }
-    let kind = safe_kind(&bytes).ok_or_else(|| Error::invalid("file", "Keep a PDF, a JPEG or a PNG here."))?;
+    let kind = kind_of(&bytes, FILES).ok_or_else(|| Error::invalid("file", "Keep a PDF, a JPEG or a PNG here."))?;
     if bytes.len() > 4_000_000 {
         return Err(Error::invalid("file", "This file is larger than 4 MB."));
     }
@@ -831,35 +850,44 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Problem)))]
 pub async fn attachment(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("documents.read")?;
-    let row: Option<(String, String, String, String, bool, Uuid)> =
-        sqlx::query_as("SELECT name, content_type, object_key, file_sha256, private, person_id FROM documents.attachment WHERE id = $1 AND removed_at IS NULL")
+    let row: Option<(String, String, String, bool, Uuid)> =
+        sqlx::query_as("SELECT name, object_key, file_sha256, private, person_id FROM documents.attachment WHERE id = $1 AND removed_at IS NULL")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
-    let (name, kind, key, print, private, person) = row.ok_or_else(|| Error::not_found("file"))?;
+    let (name, key, print, private, person) = row.ok_or_else(|| Error::not_found("file"))?;
     if private {
         caller.need("health.read")?;
         let mut db = app.pool.acquire().await?;
         audit(&mut db, &caller.actor(), "attachment.read", ("attachment", id), Some(person), None, None).await?;
     }
-    Ok(download(&name, &kind, same(&app, id, &key, &print).await?))
+    download(&name, FILES, same(&app, id, &key, &print).await?)
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct TakeOff {
+    pub why: String,
 }
 
 /// Take an attached file off a person. The audit log keeps who did it.
-#[utoipa::path(post, path = "/v1/attachments/{id}/remove", operation_id = "removeAttachment", tag = "Documents", params(("id" = Uuid, Path)),
+#[utoipa::path(post, path = "/v1/attachments/{id}/remove", operation_id = "removeAttachment", tag = "Documents", params(("id" = Uuid, Path)), request_body = TakeOff,
     responses((status = 204), (status = 404, body = Problem)))]
-pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeOff>) -> Result<Answer> {
     caller.need("documents.write")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/attachments/{id}/remove"));
+    let why = keeping::words("why", &body.why, "Say why it is taken off.")?;
+    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/attachments/{id}/remove"));
     let tx = &mut change.tx;
+    let actor = caller.actor();
     let had: Option<(Uuid, String)> =
-        sqlx::query_as("UPDATE documents.attachment SET removed_at = now() WHERE id = $1 AND removed_at IS NULL RETURNING person_id, name")
+        sqlx::query_as("UPDATE documents.attachment SET removed_at = now(), removed_by = $2, removed_why = $3 WHERE id = $1 AND removed_at IS NULL RETURNING person_id, content_type")
             .bind(id)
+            .bind(&actor)
+            .bind(&why)
             .fetch_optional(&mut **tx)
             .await?;
-    let (person, name) = had.ok_or_else(|| Error::not_found("file"))?;
-    let actor = caller.actor();
-    audit(tx, &actor, "attachment.removed", ("attachment", id), Some(person), Some(json!({ "name": name })), None).await?;
+    let (person, kind) = had.ok_or_else(|| Error::not_found("file"))?;
+    // Not its name, which may say what is in it and would stay here for good.
+    audit(tx, &actor, "attachment.removed", ("attachment", id), Some(person), None, Some(json!({ "kind": kind, "why": why }))).await?;
     event(tx, &actor, "attachment.removed", ("attachment", id), 2, json!({ "person_id": person })).await?;
     change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
 }
@@ -1101,6 +1129,16 @@ pub async fn event_types(State(app): State<App>, caller: Caller) -> Result<Json<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_is_known_by_what_it_holds() {
+        assert_eq!(super::kind_of(b"%PDF-1.7", super::FILES), Some("application/pdf"));
+        assert_eq!(super::kind_of(&[0xff, 0xd8, 0xff, 0xe0, 1], super::PICTURES), Some("image/jpeg"));
+        for bad in [&b"<svg onload=alert(1)>"[..], b"<!doctype html><script>alert(1)</script>", b"<?xml version=\"1.0\"?><svg/>", b" %PDF", b""] {
+            assert_eq!((super::kind_of(bad, super::FILES), super::kind_of(bad, super::PICTURES)), (None, None));
+        }
+        assert_eq!(super::kind_of(b"%PDF-1.7", super::PICTURES), None);
+    }
+
     use super::*;
 
     #[test]

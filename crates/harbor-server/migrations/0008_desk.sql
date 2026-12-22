@@ -482,7 +482,8 @@ CREATE TABLE documents.document (
   title               text NOT NULL,
   -- exactly what was read, with every name filled in
   body                text NOT NULL,
-  text_sha256         text NOT NULL,
+  -- empty for a paper signed in the system before
+  text_sha256         text,
   object_key          text UNIQUE,
   file_sha256         text,
   size_bytes          bigint,
@@ -503,12 +504,18 @@ CREATE TABLE documents.document (
   good_until          date,
   -- the event a letter came from
   event_id            uuid,
+  -- a paper from before: the name of the system it was signed in, and who wrote it down here
+  signed_in           text CHECK (signed_in <> ''),
   recorded_by         jsonb,
   created_at          timestamptz NOT NULL DEFAULT now(),
   CHECK ((signed_name IS NULL) = (signed_as IS NULL) AND (signed_name IS NULL) = (signed_through IS NULL)),
   CHECK (signed_through IS NOT DISTINCT FROM 'before' OR ((signed_name IS NULL) = (signer_person_id IS NULL) AND template_version_id IS NOT NULL
+    AND text_sha256 IS NOT NULL
     AND object_key IS NOT NULL AND file_sha256 IS NOT NULL AND size_bytes IS NOT NULL)),
-  CHECK (signed_through <> 'before' OR recorded_by IS NOT NULL),
+  -- a paper from before says where it was signed and who brought it in, and has nothing that only a signature made here has
+  CHECK ((signed_through IS NOT DISTINCT FROM 'before') = (signed_in IS NOT NULL) AND (signed_in IS NULL) = (recorded_by IS NULL)),
+  CHECK (signed_in IS NULL OR (body = '' AND num_nonnulls(template_version_id, text_sha256, object_key, file_sha256, size_bytes, signer_person_id, drawn, proven_by, electronic_at, electronic,
+    signed_from, witnessed_by, sign_link_id) = 0)),
   -- nobody signs here without having agreed to sign without paper
   CHECK (signed_through NOT IN ('email', 'by_hand', 'desk') OR electronic_at IS NOT NULL),
   CHECK (signed_through <> 'desk' OR witnessed_by IS NOT NULL)
@@ -572,16 +579,37 @@ CREATE TABLE documents.hold (
 );
 CREATE INDEX hold_open ON documents.hold (person_id) WHERE ended_at IS NULL;
 
--- Somebody asked for their papers to be deleted. What must be kept goes when its time is up.
+-- Somebody asked for their papers to be deleted. Nothing goes before a second member of staff agreed. What must be
+-- kept goes when its time is up.
 CREATE TABLE documents.forget_request (
   person_id     uuid PRIMARY KEY REFERENCES people.person (id),
+  why           text NOT NULL CHECK (why <> ''),
   asked_by      jsonb NOT NULL,
-  asked_at      timestamptz NOT NULL DEFAULT now()
+  asked_at      timestamptz NOT NULL DEFAULT now(),
+  approved_by   jsonb,
+  approved_at   timestamptz,
+  CHECK ((approved_by IS NULL) = (approved_at IS NULL))
 );
 
--- The first day a paper may be deleted. Empty while a membership goes on or somebody put a hold on it.
+-- Whether everything about a person has to stay: somebody put a hold on it, or a bank is still asking about a payment
+-- of theirs, or of whoever pays for them, and a signed paper may be the proof. Asked of the tables as they are now.
+CREATE FUNCTION documents.held(who uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+DECLARE disputed boolean := false;
+BEGIN
+  IF EXISTS (SELECT 1 FROM documents.hold WHERE person_id = who AND ended_at IS NULL) THEN
+    RETURN true;
+  END IF;
+  IF to_regclass('billing.dispute') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id JOIN billing.account a ON a.id = p.account_id WHERE d.state = ''open''
+      AND (a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership m JOIN memberships.membership_person mp ON mp.membership_id = m.id WHERE m.account_id = a.id AND mp.person_id = $1)
+        OR EXISTS (SELECT 1 FROM documents.document s WHERE s.person_id = $1 AND s.signer_person_id = a.person_id)))' INTO disputed USING who;
+  END IF;
+  RETURN disputed;
+END $$;
+
+-- The first day a paper may be deleted. Empty while a membership goes on or something holds it.
 CREATE FUNCTION documents.kept_until(who uuid, what text, day date) RETURNS date LANGUAGE sql STABLE AS $$
-  SELECT CASE WHEN EXISTS (SELECT 1 FROM documents.hold WHERE person_id = who AND ended_at IS NULL)
+  SELECT CASE WHEN documents.held(who)
       OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.person_id = who AND m.state <> 'ended' AND coalesce(mp.ends_on, m.ends_on) IS NULL)
     THEN NULL ELSE (greatest(day, (SELECT birth_date + interval '18 years' FROM people.person WHERE id = who),
       (SELECT max(coalesce(mp.ends_on, m.ends_on)) FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.person_id = who))
@@ -676,6 +704,8 @@ CREATE TABLE documents.attachment (
   -- an identity paper or something about health: read with a permission of its own, and each look is written down
   private       boolean NOT NULL DEFAULT false,
   removed_at    timestamptz,
+  removed_by    jsonb,
+  removed_why   text,
   -- the file itself is gone
   cleared_at    timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now()

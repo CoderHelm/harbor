@@ -884,22 +884,12 @@ pub async fn note_done(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
 }
 
-/// What the file really is, whatever it says it is.
-fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        _ => None,
-    }
-}
-
 /// Set a person's photo: a JPEG, PNG or WebP of up to 2 MB.
 #[utoipa::path(put, path = "/v1/people/{id}/photo", operation_id = "setPhoto", tag = "Front desk", params(("id" = Uuid, Path)),
     request_body(content = Vec<u8>, content_type = "image/jpeg"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
     caller.need("desk.use")?;
-    let kind = picture_kind(&bytes).ok_or_else(|| Error::invalid("photo", "Use a JPEG, PNG or WebP picture."))?;
+    let kind = documents::kind_of(&bytes, documents::PICTURES).ok_or_else(|| Error::invalid("photo", "Use a JPEG, PNG or WebP picture."))?;
     if bytes.len() > 2_000_000 {
         return Err(Error::invalid("photo", "This picture is larger than 2 MB."));
     }
@@ -940,9 +930,9 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     if caller.need("desk.use").is_err() {
         caller.need("people.read")?;
     }
-    let found: Option<(String, String, i32)> =
-        sqlx::query_as("SELECT object_key, content_type, version FROM people.person_photo WHERE person_id = $1").bind(id).fetch_optional(&app.pool).await?;
-    let (key, kind, version) = found.ok_or_else(|| Error::not_found("photo"))?;
+    let found: Option<(String, i32)> =
+        sqlx::query_as("SELECT object_key, version FROM people.person_photo WHERE person_id = $1").bind(id).fetch_optional(&app.pool).await?;
+    let (key, version) = found.ok_or_else(|| Error::not_found("photo"))?;
     let tag = change::etag(version)?;
     // The page asks with the version in the address, so a browser may keep it for the day.
     let keep = [(header::CACHE_CONTROL, "private, max-age=86400".to_string())];
@@ -950,5 +940,5 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         return Ok((StatusCode::NOT_MODIFIED, keep).into_response());
     }
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;
-    Ok((keep, [(header::CONTENT_TYPE, kind)], [(header::ETAG, tag)], bytes).into_response())
+    Ok((keep, [(header::ETAG, tag)], documents::download("photo", documents::PICTURES, bytes)?).into_response())
 }

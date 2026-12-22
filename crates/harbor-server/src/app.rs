@@ -380,6 +380,8 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(keeping::place_hold))
         .routes(routes!(keeping::end_hold))
         .routes(routes!(keeping::forget))
+        .routes(routes!(keeping::agree))
+        .routes(routes!(keeping::stop))
         .routes(routes!(keeping::export))
         .routes(routes!(seal::read))
         .routes(routes!(messages::adapters, messages::add_adapter))

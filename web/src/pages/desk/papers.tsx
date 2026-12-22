@@ -9,7 +9,7 @@ type Doc = Schemas["DocumentRow"];
 type Person = { id: string; first_name: string; last_name: string };
 
 export function cameBy(d: Doc) {
-  if (d.signed_through === "before") return "In the system before";
+  if (d.signed_through === "before") return `Signed in ${d.signed_in}, not in Harbor`;
   if (d.witnessed_by) return `At the desk with ${d.witnessed_by}`;
   if (d.signed_through === "email") return d.sent_to ? `Link sent to ${d.sent_to}` : "Link sent by email";
   return `Link passed on by hand${d.link_by ? ` by ${d.link_by}` : ""}`;
@@ -22,7 +22,7 @@ export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Do
   const rows: [string, React.ReactNode][] = [["Date", moment(d.created_at)]];
   if (d.signed_name) rows.push(["Signed by", d.signed_name], ["How", cameBy(d)], ["Good until", d.good_until ? date(d.good_until) : "No end"]);
   if (d.proven_by) rows.push(["Code sent to", d.proven_by]);
-  if (d.recorded_by) rows.push(["Written down by", d.recorded_by]);
+  if (d.recorded_by) rows.push(["Brought in by", d.recorded_by]);
   if (d.taken_back_at) rows.push(["Stopped counting", `${date(dayOf(d.taken_back_at))}. ${d.taken_back_why}`]);
   if (d.file_sha256) rows.push(["Fingerprint", <code key="print" className="print">{d.file_sha256}</code>]);
   if (taking) return (
@@ -38,7 +38,7 @@ export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Do
   return (
     <Dialog title={d.title} onClose={onClose}>
       <Facts rows={rows} />
-      {!d.file_sha256 && <p className="hint">There is no file. It was signed before this club used Harbor.</p>}
+      {!d.file_sha256 && <p className="hint">There is no file. It was signed in {d.signed_in} and only written down here.</p>}
       <footer>{d.signed_name && !d.taken_back_at && <Button onClick={() => setTaking(true)}>It no longer counts</Button>}{d.has_health_answers && <Button onClick={onHealth}>Health answers</Button>}{d.file_sha256 && <Button kind="main" busy={busy} onClick={onDownload}>Download</Button>}</footer>
     </Dialog>
   );
@@ -66,23 +66,26 @@ export function Signers({ rows }: { rows: Schemas["Signer"][] }) {
 }
 
 /** What a person can ask of a club about their own data, and what a claim asks of it. */
-export function Keeping({ person: p, hold }: { person: Person; hold?: Schemas["PaperHold"] | null }) {
-  const [open, setOpen] = useState<"hold" | "forget">();
+export function Keeping({ person: p, hold, forget: asked }: { person: Person; hold?: Schemas["PaperHold"] | null; forget?: Schemas["ForgetRequest"] | null }) {
+  const [open, setOpen] = useState<"hold" | "forget" | "agree">();
   const [told, setTold] = useState<Schemas["Forgetting"]>();
   const [zip, setZip] = useState<string>();
   const path = { params: { path: { id: p.id } } };
   const place = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/hold", { ...path, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: () => { setOpen(undefined); toast("Everything about them is kept."); } });
   const end = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/hold/end", { ...path, headers: key })), { fresh: ["papers"], done: () => toast("The hold is over.") });
-  const forget = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget", { ...path, headers: key })), { fresh: ["papers"], done: (f) => { setOpen(undefined); setTold(f); } });
+  const seen = (f: Schemas["Forgetting"]) => { setOpen(undefined); setTold(f); };
+  const forget = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/papers/forget", { ...path, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: seen });
+  const agree = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget/agree", { ...path, headers: key })), { fresh: ["papers"], done: seen });
+  const stop = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget/stop", { ...path, headers: key })), { fresh: ["papers"], done: () => toast("Nothing more is deleted.") });
   const write = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/export", { ...path, headers: key })), { done: (e) => setZip(e.id) });
-  const error = end.error ?? write.error;
+  const error = end.error ?? write.error ?? stop.error;
   return (
     <Section title="Their data">
       {error && <Failed error={error} />}
       <ul className="lines">
         <li><span><strong>Give them everything</strong><small>All Harbor holds about them, with their signed papers, as one zip</small></span>{zip ? <Ready id={zip} /> : <Button small busy={write.busy} onClick={() => write.go()}>Prepare</Button>}</li>
         <li><span><strong>{hold ? "Everything is held" : "Hold everything"}</strong><small>{hold ? `${hold.why}. ${[hold.placed_by, date(dayOf(hold.placed_at))].filter(Boolean).join(", ")}` : "For a claim or a legal case, so that nothing is deleted"}</small></span>{hold ? <Button small busy={end.busy} onClick={() => end.go()}>End the hold</Button> : <Button small onClick={() => { place.clear(); setOpen("hold"); }}>Hold</Button>}</li>
-        <li><span><strong>Delete their papers</strong><small>When they ask for it. What must be kept goes when its time is up</small></span><Button small onClick={() => { forget.clear(); setOpen("forget"); }}>Delete</Button></li>
+        <li><span><strong>{asked ? (asked.approved_at ? "Their papers are being deleted" : "Delete their papers?") : "Delete their papers"}</strong><small>{asked ? `${asked.why}. ${asked.asked_by} asked on ${date(dayOf(asked.asked_at))}. ${asked.approved_at ? `${asked.approved_by} agreed. What is left goes on its day` : "Somebody else has to agree"}` : "When they ask for it. A second member of staff has to agree"}</small></span>{asked ? <span className="pair"><Button small busy={stop.busy} onClick={() => stop.go()}>Stop</Button>{!asked.approved_at && <Button small onClick={() => { agree.clear(); setOpen("agree"); }}>Agree</Button>}</span> : <Button small onClick={() => { forget.clear(); setOpen("forget"); }}>Delete</Button>}</li>
       </ul>
       {open === "hold" && (
         <Dialog title={`Hold everything about ${p.first_name}`} onClose={() => setOpen(undefined)}>
@@ -93,10 +96,21 @@ export function Keeping({ person: p, hold }: { person: Person; hold?: Schemas["P
           </form>
         </Dialog>
       )}
-      {open === "forget" && <Sure title={`Delete the papers of ${p.first_name}?`} does="Delete" busy={forget.busy} onDo={() => forget.go()} onClose={() => setOpen(undefined)}><p>Signed papers and files past their time are deleted now and cannot be brought back. You see next what has to stay.</p>{forget.error && <Failed error={forget.error} />}</Sure>}
+      {open === "forget" && (
+        <Dialog title={`Delete the papers of ${p.first_name}?`} onClose={() => setOpen(undefined)}>
+          <form onSubmit={(e) => { e.preventDefault(); forget.go(new FormData(e.currentTarget)); }} noValidate>
+            <p>Nothing goes yet. A second member of staff has to agree first.</p>
+            <Field label="Who asked for it, and when" name="why" hint="Such as Asked by email on 4 May. This stays in the history" error={forget.wrong("why")} autoComplete="off" />
+            {forget.error && !forget.wrong("why") && <Failed error={forget.error} />}
+            <footer><Button onClick={() => setOpen(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={forget.busy}>Ask for it</Button></footer>
+          </form>
+        </Dialog>
+      )}
+      {open === "agree" && <Sure title={`Delete the papers of ${p.first_name}?`} does="Agree and delete" busy={agree.busy} onDo={() => agree.go()} onClose={() => setOpen(undefined)}><p>Signed papers and files past their time are deleted now and cannot be brought back. The history keeps that they were here, and not what was in them.</p>{agree.error && <Failed error={agree.error} />}</Sure>}
       {told && (
-        <Dialog title={told.goes ? `${told.goes} deleted` : "Nothing can go yet"} onClose={() => setTold(undefined)}>
-          {told.stays.length > 0 && <><p>These are kept longer, and go by themselves:</p><ul className="lines">{told.stays.map((s) => <li key={s.id}><span><strong>{s.title}</strong><small>{s.until ? `Kept until ${date(s.until)}` : "Kept while the membership goes on, or while they are held"}</small></span></li>)}</ul></>}
+        <Dialog title={!told.goes ? "Nothing can go yet" : told.request.approved_at ? `${told.goes} deleted` : `${told.goes} can go`} onClose={() => setTold(undefined)}>
+          {!told.request.approved_at && <p>Ask somebody else in the team to open this page and agree.</p>}
+          {told.stays.length > 0 && <><p>These are kept longer, and go by themselves:</p><ul className="lines">{told.stays.map((s) => <li key={s.id}><span><strong>{s.title}</strong><small>{s.until ? `Kept until ${date(s.until)}` : "Kept while the membership goes on, while they are held, or while a bank asks about a payment"}</small></span></li>)}</ul></>}
           <footer><Button kind="main" onClick={() => setTold(undefined)}>Done</Button></footer>
         </Dialog>
       )}
