@@ -842,6 +842,20 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_the_time_to_answer_is_no_taking() {
+        let state = |event: &str, status: &str| {
+            let item = json!({ "eventCode": event, "pspReference": "D1", "originalReference": "R1", "paymentMethod": "visa", "amount": { "value": 100, "currency": "USD" },
+                "success": "true", "additionalData": { "disputeStatus": status } });
+            let About::Dispute { state, .. } = about(&item) else { panic!("{event}") };
+            state
+        };
+        for status in ["Undefended", "Lost", "Accepted"] {
+            assert_eq!(state("DISPUTE_DEFENSE_PERIOD_ENDED", status), "ended");
+        }
+        assert_eq!(state("CHARGEBACK", "Undefended"), "open");
+    }
+
+    #[test]
     fn a_cancel_names_the_payment_it_stops() {
         let id = Uuid::now_v7();
         for event in ["CANCELLATION", "TECHNICAL_CANCEL"] {
