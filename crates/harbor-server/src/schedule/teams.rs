@@ -56,7 +56,7 @@ pub async fn of(db: &mut PgConnection, o: &Offering) -> Result<Vec<Team>> {
          SELECT t.id, t.name, t.captain_id, (SELECT first_name || ' ' || last_name FROM people.person WHERE id = t.captain_id) AS captain,
            coalesce((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'person_id', p.id, 'name', p.first_name || ' ' || p.last_name, 'state', m.state)
              ORDER BY array_position(ARRAY['playing', 'invited', 'declined', 'left'], m.state), p.last_name, p.first_name)
-             FROM bookings.team_member m JOIN people.person p ON p.id = m.person_id WHERE m.team_id = t.id), '[]') AS players,
+             FROM bookings.team_member m JOIN people.person p ON p.id = m.person_id WHERE m.team_id = t.id AND p.merged_into IS NULL), '[]') AS players,
            coalesce(s.played, 0) AS played, coalesce(s.won, 0) AS won, coalesce(s.drawn, 0) AS drawn, coalesce(s.lost, 0) AS lost, coalesce(s.scored, 0) AS scored,
            coalesce(s.conceded, 0) AS conceded, coalesce(s.won * $2 + s.drawn * $3, 0) AS points
          FROM bookings.team t LEFT JOIN stands s ON s.team_id = t.id WHERE t.offering_id = $1
