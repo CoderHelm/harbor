@@ -42,8 +42,13 @@ test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);
   for (const a of ["iam:PutRolePolicy", "iam:CreatePolicyVersion", "iam:DeleteRolePermissionsBoundary", "iam:SetDefaultPolicyVersion"]) assert.ok(actions.includes(a), a);
+  // CloudFormation deletes a stack through the role that updated it, so that role has to outlast the stack.
+  for (const id of ["DeployRole", "Boundary"]) {
+    assert.equal(t.Resources[id].DeletionPolicy, "Retain", id);
+    assert.equal(t.Resources[id].Properties.RoleName ?? t.Resources[id].Properties.ManagedPolicyName, undefined, id);
+  }
   const make = statements(t.Resources.DeployRole).find((s) => [s.Action].flat().includes("iam:CreateRole"));
-  assert.ok(text(make.Condition).includes("-boundary"));
+  assert.deepEqual(make.Condition, { StringEquals: { "iam:PermissionsBoundary": { Ref: "Boundary" } } });
 });
 
 test("functions that reach the database have no way out, and the others cannot reach it", () => {

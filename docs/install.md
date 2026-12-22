@@ -47,8 +47,12 @@ More staff are added in the Cognito console for now, in the user pool named afte
 
 Harbor looks for a release every hour and shows it under **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
 
+The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once by updating the stack in the CloudFormation console with a role of their own.
+
 ## Removing
 
-Delete the stack, in the console or with `uninstall`. A last snapshot of the database is **always** kept, and so are the files unless `KeepFilesOnDelete` is `false`. AWS charges a little for keeping them, so delete both by hand when you are sure. To come back, install with `RestoreFromSnapshot` set to the name of the snapshot.
+Delete the stack, in the console or with `uninstall`. A last snapshot of the database is **always** kept, and so are the files unless `KeepFilesOnDelete` is `false`. Deleting in the console also leaves the update role and its limit, in IAM under the path `/harbor-update/`: a role cannot delete itself. They cost nothing, and `uninstall` removes them.
+
+AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure. To come back, install with `RestoreFromSnapshot` set to the name of the snapshot.
 
 Take a copy first if you are moving on: **Move data**, then **Make a copy**, gives you everything as plain files.

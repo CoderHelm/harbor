@@ -25,6 +25,7 @@ function account({ stack, statuses = [], changes = [], answers = [] } = {}) {
       if (name === "describe-change-set") return { Status: "CREATE_COMPLETE", Changes: changes.map((ResourceChange) => ({ ResourceChange })) };
       if (name === "get-template-summary") return { Parameters: [{ ParameterKey: "AdminEmail" }] };
       if (name === "describe-stack-events") return { StackEvents: [{ LogicalResourceId: "Api", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "cancelled" }, { LogicalResourceId: "Migration", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "bad column" }] };
+      if (name === "describe-stack-resources") return { StackResources: [{ LogicalResourceId: "DeployRole", PhysicalResourceId: "the-role" }, { LogicalResourceId: "Boundary", PhysicalResourceId: "arn:the-limit" }] };
       if (name === "describe-alarms") return { MetricAlarms: [] };
       return {};
     },
@@ -92,6 +93,8 @@ test("deleting is typed out, also with --yes", async () => {
   const sure = account({ stack: running(), answers: ["harbor-prod"], statuses: ["CREATE_COMPLETE", "DELETE_COMPLETE"] });
   assert.equal(await main(["uninstall", "--yes"], sure.io), 0);
   assert.equal(sure.did("delete-stack").length, 1);
+  assert.deepEqual(sure.did("delete-role")[0].slice(2), ["--role-name", "the-role"]);
+  assert.deepEqual(sure.did("delete-policy")[0].slice(2), ["--policy-arn", "arn:the-limit"]);
 });
 
 test("options that make no sense are refused", () => {

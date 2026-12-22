@@ -196,11 +196,24 @@ async function uninstall(io, o) {
   io.say(`This deletes ${at.name} in ${at.region}, account ${at.account}. Nobody can use it any more.\nA last snapshot of the database is kept, and so are the files unless you set KeepFilesOnDelete to false.`);
   // Deleting is typed out by a person, also with --yes.
   if (await io.ask(`Type ${at.name} to delete it`) !== at.name) { io.say("Nothing was deleted."); return 1; }
+  const { StackResources: parts } = await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", stack.StackId], { region: at.region });
+  const id = (name) => parts.find((p) => p.LogicalResourceId === name)?.PhysicalResourceId;
+  const [role, boundary] = [id("DeployRole"), id("Boundary")];
   await io.aws(["cloudformation", "delete-stack", "--stack-name", stack.StackId], { region: at.region });
   io.say("Deleting. This usually takes 15 to 25 minutes.");
   // A deleted stack is found only by its full id.
   const after = await settle(io, stack.StackId, at.region);
   if (after.StackStatus !== "DELETE_COMPLETE") throw new Error(`Some of it could not be deleted. Run this again, or look at the stack in the AWS console.\n${await why(io, stack.StackId, at.region)}`);
+  // The stack was deleted through this role, so it could not go with it.
+  try {
+    if (role) {
+      await io.aws(["iam", "delete-role-policy", "--role-name", role, "--policy-name", "deploy"]);
+      await io.aws(["iam", "delete-role", "--role-name", role]);
+    }
+    if (boundary) await io.aws(["iam", "delete-policy", "--policy-arn", boundary]);
+  } catch (error) {
+    io.say(`  The update role ${role} and its limit ${boundary} are left over and harmless. Delete them in the IAM console. AWS said: ${error.message}`);
+  }
   io.say("Deleted. To start again from the kept database, install with RestoreFromSnapshot set to the snapshot's name.");
   return 0;
 }
