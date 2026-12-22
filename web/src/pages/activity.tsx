@@ -2,13 +2,14 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { ago, count, date, moment } from "../format";
+import { scheduleWords } from "./schedule/words";
 import { Button, Empty, Failed, Loading, Page } from "../ui";
 
 type AuditEntry = Schemas["AuditEntry"];
 const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };
 const show = (field: string, v: unknown) => (v == null ? "empty" : field === "birth_date" ? date(String(v)) : String(v));
 
-function sentence(e: AuditEntry) {
+function sentence(e: AuditEntry, own?: boolean) {
   const after = (e.after ?? {}) as Record<string, number | string>;
   switch (e.action) {
     case "person.created": return "added";
@@ -19,7 +20,7 @@ function sentence(e: AuditEntry) {
     case "import.finished": return `moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "took a copy of everything";
     case "update.asked": return `asked for the update to ${after.version}`;
-    default: return e.action;
+    default: return scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own) ?? e.action;
   }
 }
 
@@ -31,7 +32,7 @@ export function Entry({ entry: e, own }: { entry: AuditEntry; own?: boolean }) {
   return (
     <li>
       <p>
-        <strong>{who}</strong> {own && e.action === "person.created" ? "added this person" : own && e.action === "note.added" ? "wrote a note" : own && changed.length ? "made a change" : sentence(e)}
+        <strong>{who}</strong> {own && e.action === "person.created" ? "added this person" : own && e.action === "note.added" ? "wrote a note" : own && changed.length ? "made a change" : sentence(e, own)}
         {!own && e.person_id && <> <Link to={`/members/${e.person_id}`}>{name}</Link></>}
         {e.subject_type === "import" && <> <Link to={`/move/${e.subject_id}`}>See it</Link></>}
       </p>
