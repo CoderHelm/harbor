@@ -394,9 +394,13 @@ async fn nothing_is_switched_while_two_cards_are_the_usual_one(pool: PgPool) {
     assert_eq!(m.blockers().await, [("several_usual".into(), 1, 0)]);
     assert_eq!(m.take_over().await.status, StatusCode::CONFLICT);
     assert_eq!(m.chargeable().await, [""; 0]);
-    let card: Uuid = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source_key = 'T1b'").fetch_one(&m.pool).await.unwrap();
-    m.done("POST", &format!("/v1/billing/methods/{card}"), json!({ "action": "use" })).await;
-    assert_eq!(m.blockers().await, []);
+    let choose = async |key: &'static str| {
+        let card: Uuid = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source_key = $1").bind(key).fetch_one(&m.pool).await.unwrap();
+        m.done("POST", &format!("/v1/billing/methods/{card}"), json!({ "action": "use" })).await;
+        m.blockers().await
+    };
+    assert_eq!(choose("T1b").await, [("other_method".into(), 1, 0)], "the old system charged the other one");
+    assert_eq!(choose("T1").await, []);
     assert_eq!(m.take_over().await.status, StatusCode::OK);
 }
 
@@ -1107,7 +1111,7 @@ async fn nothing_else_is_taken_while_a_reader_owes_an_answer(pool: PgPool) {
     let page = common::Client::new(&m.app).send("POST", "/v1/method-links/open", Some(json!({ "secret": secret }))).await;
     assert_eq!((page.status, page.body["state"].as_str()), (StatusCode::OK, Some("on_its_way")));
     // A step of a debt, and the run.
-    sqlx::query("UPDATE billing.invoice SET due_on = due_on - 30").execute(&m.pool).await.unwrap();
+    common::age_bills(&m.pool, m.club, 30).await;
     m.first_run().await;
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 3").execute(&m.pool).await.unwrap();
     for _ in 0..2 {
@@ -1152,8 +1156,9 @@ async fn money_that_leaves_without_the_name_of_its_payment_is_owed_or_listed_at_
         assert_eq!(owes(&m, n).await, 0);
     }
     // A reversal that says only which dispute it is about, after the money left for good.
-    let (t, won) = (of(3), json!({ "additionalData": { "disputeStatus": "Won" } }));
-    assert_eq!(m.notice(&[item("CHARGEBACK", "DIS4", &t.psp, &t.reference, PRICE, true, json!({}))]).await, StatusCode::OK);
+    let ended = |how: &str| json!({ "additionalData": { "disputeStatus": how } });
+    let (t, won, lost) = (of(3), ended("Won"), ended("Lost"));
+    assert_eq!(m.notice(&[item("CHARGEBACK", "DIS4", &t.psp, &t.reference, PRICE, true, lost)]).await, StatusCode::OK);
     assert_eq!(owes(&m, 3).await, PRICE);
     for _ in 0..2 {
         assert_eq!(m.notice(&[item("CHARGEBACK_REVERSED", "DIS4", "", "something", PRICE, true, won.clone())]).await, StatusCode::OK);
@@ -1299,10 +1304,10 @@ async fn before_the_switch_harbor_says_what_the_notices_leave_out(pool: PgPool) 
     assert_eq!(told().await, json!({ "heard": 0, "no_payer": 0, "no_how": 0, "still": false }));
     let without = |psp: &str, more: Value| item("AUTHORISATION", psp, "", "old-system-9", PRICE, true, json!({ "additionalData": more }));
     let notices = [
-        without("OLD1", json!({})),
-        without("OLD2", json!({ "shopperReference": "SHOP1" })),
+        without("HEARD1", json!({})),
+        without("HEARD2", json!({ "shopperReference": "SHOP1" })),
         // A sale at the desk of somebody who is not known says nothing about dues.
-        without("OLD3", json!({ "shopperInteraction": "POS" })),
+        without("HEARD3", json!({ "shopperInteraction": "POS" })),
     ];
     for n in &notices {
         for _ in 0..2 {
@@ -1310,7 +1315,7 @@ async fn before_the_switch_harbor_says_what_the_notices_leave_out(pool: PgPool) 
         }
     }
     assert_eq!(told().await, json!({ "heard": 2, "no_payer": 1, "no_how": 1, "still": true }));
-    assert_eq!(m.notice(&[there(1, "OLD4", chrono::Utc::now())]).await, StatusCode::OK);
+    assert_eq!(m.notice(&[there(1, "HEARD4", chrono::Utc::now())]).await, StatusCode::OK);
     assert_eq!(told().await, json!({ "heard": 3, "no_payer": 1, "no_how": 1, "still": false }));
 }
 
@@ -1333,7 +1338,8 @@ async fn payments_do_not_move_while_the_old_system_could_charge_unseen(pool: PgP
     assert!(unseen(&m).await.unwrap().starts_with("No notice about a payment of the old system came from Adyen"));
     let no = m.take_over().await;
     assert_eq!((m.blockers().await, no.status, no.body["detail"].as_str()), (waits().to_vec(), StatusCode::CONFLICT, Some(refused)), "{}", no.body);
-    for (psp, more, says) in [("OLD1", json!({}), "does not say who paid"), ("OLD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid")]
+    for (psp, more, says) in
+        [("HEARD1", json!({}), "does not say who paid"), ("HEARD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid")]
     {
         assert_eq!(m.notice(&[old(psp, more)]).await, StatusCode::OK);
         assert!(unseen(&m).await.unwrap().contains(says));
@@ -1342,7 +1348,7 @@ async fn payments_do_not_move_while_the_old_system_could_charge_unseen(pool: PgP
     assert_eq!(m.chargeable().await, [""; 0]);
 
     // The settings at the provider are turned on.
-    assert_eq!(m.notice(&[there(1, "OLD3", chrono::Utc::now())]).await, StatusCode::OK);
+    assert_eq!(m.notice(&[there(1, "HEARD3", chrono::Utc::now())]).await, StatusCode::OK);
     assert_eq!((unseen(&m).await, m.blockers().await), (None, vec![]));
     assert_eq!(m.take_over().await.status, StatusCode::OK);
     assert_eq!(m.get("/v1/billing/unseen").await, json!([]));

@@ -20,6 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::db::not_long;
 use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
 use crate::moving_payments::ready::{payers_of, payments_ready};
@@ -197,6 +198,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "imports.run", id).await?;
     about.preparing()?;
@@ -535,6 +537,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
     let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "imports.run", id).await?;
     let now = turn(tx, id, at).await?;
@@ -668,6 +671,7 @@ pub async fn confirm(
     decides(&caller)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
+    not_long(tx).await?;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "billing.write", id).await?;
     let now = turn(tx, id, at).await?;

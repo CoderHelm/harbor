@@ -224,7 +224,11 @@ async fn look(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Res
         None if members.iter().any(|m| m.pays) => found.push(Found::new("no_last_run", None, None)),
         None => {}
         Some(run) => {
-            let open = run.compared.iter().filter(|c| c.reason.is_none());
+            // Who is charged with nothing yet is on the list for that, and not for another card as well.
+            let undecided: HashSet<Uuid> =
+                members.iter().filter(|m| matches!(m.problem(), Some("no_method" | "no_usual" | "several_usual" | "other_payer"))).map(|m| m.id).collect();
+            let said = |c: &Compared<Uuid>| c.kind == LastRunKind::OtherMethod && c.membership.is_some_and(|m| undecided.contains(&m));
+            let open = run.compared.iter().filter(|c| c.reason.is_none() && !said(c));
             found.extend(open.filter_map(|c| Some(Found::new(last_run::problem(c.kind)?, Some(c.payer), c.membership))));
         }
     }

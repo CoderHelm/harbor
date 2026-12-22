@@ -5,18 +5,40 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
+use std::cell::RefCell;
+use std::io::Write;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::time::Duration;
+
 use adyen_help::{ACCOUNT, Fake, Mover, files, item, moved};
 use axum::http::StatusCode;
 use billing_help::{World, paid, world};
-use common::{Client, app, with_person};
+use common::{Client, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
 use harbor::billing::{debts, pay_links, runs};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
+
+/// A test that hangs would hold up all that come after it, so it ends this file by its name.
+fn app(pool: PgPool) -> App {
+    thread_local!(static RUNS: RefCell<Option<Sender<()>>> = const { RefCell::new(None) });
+    let (runs, over) = channel::<()>();
+    let name = std::thread::current().name().unwrap_or("a test").to_string();
+    std::thread::spawn(move || {
+        if over.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
+            // Not with a macro for printing, which keeps the words for a test that ends.
+            let _ = writeln!(std::io::stderr(), "{name} has not ended after a minute");
+            std::process::exit(101);
+        }
+    });
+    RUNS.set(Some(runs));
+    common::app(pool)
+}
 
 /// A club whose one member owes a month, because the card had no money.
 async fn in_debt(pool: PgPool) -> World {
@@ -389,7 +411,9 @@ async fn a_debt_keeps_the_try_that_met_an_open_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn nobody_goes_back_to_the_old_system_with_a_page_open(pool: PgPool) {
+async fn nobody_goes_back_to_the_old_system_with_a_page_open(options: PgPoolOptions, db: PgConnectOptions) {
+    // As many connections as a function on AWS has.
+    let pool = options.max_connections(2).connect_with(db).await.unwrap();
     let m = moved(app(pool), files(1), 1).await;
     m.proved().await;
     let account = m.account(1).await;
@@ -424,7 +448,41 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(pool: PgPool) {
     sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = NULL").execute(&m.pool).await.unwrap();
     assert_eq!(open().await.status, StatusCode::CONFLICT, "the old system charges now");
     harbor::billing::daily(&m.app).await;
-    assert_eq!((m.fake.books.lock().unwrap().pages.len(), m.fake.taken().len()), (1, 0));
+    let pages = m.fake.books.lock().unwrap().pages.len();
+    assert_eq!((pages, m.fake.taken().len()), (1, 0));
+}
+
+/// Whoever is in the way holds a lock for longer than anybody waits.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_waits_too_long_is_told_and_nothing_changes(options: PgPoolOptions, db: PgConnectOptions) {
+    let pool = options.max_connections(2).connect_with(db).await.unwrap();
+    let m = moved(app(pool), files(1), 1).await;
+    m.proved().await;
+    let account = m.account(1).await;
+    let turn = m.turn(json!({ "what": "club" })).await;
+    assert_eq!(m.confirm(&turn).await.status, StatusCode::OK);
+    m.done("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": "Locker", "amount_minor": 5_000 }] })).await;
+    let made = m.done("POST", &format!("/v1/billing/accounts/{account}/pay-link"), json!({ "kind": "card" })).await;
+    let secret = made["url"].as_str().unwrap().split_once('#').unwrap().1.to_string();
+    let open = async || Client::new(&m.app).send("POST", "/v1/method-links/open", Some(json!({ "secret": secret }))).await;
+    let told = |r: common::Reply| {
+        assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+        assert_eq!(r.body["detail"], "Somebody is working on this right now. Nothing was changed. Try again in a moment.");
+    };
+
+    let mut other = m.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(account).execute(&mut *other).await.unwrap();
+    told(open().await);
+    other.rollback().await.unwrap();
+    assert_eq!(m.number("SELECT count(*) FROM billing.payment").await, 0);
+
+    // Something is being written, so who charges cannot change yet.
+    let mut other = m.pool.begin().await.unwrap();
+    sqlx::query("SELECT platform.steady()").execute(&mut *other).await.unwrap();
+    told(billing_help::send(&m.lead, "POST", &format!("{turn}/back"), json!({ "reason": "The desk is not ready" }), None).await);
+    other.rollback().await.unwrap();
+    assert_eq!(m.chargeable().await, ["P1 at C1"]);
+    assert_eq!(open().await.body["state"], "ready");
 }
 
 /// Somebody pays a part for a member of the first group, and has a page open to pay for a locker.

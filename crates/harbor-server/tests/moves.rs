@@ -762,7 +762,6 @@ async fn keeping_theirs_takes_out_what_was_added_in_harbor(pool: PgPool) {
     back(&app, &boss, &north, &switched).await;
     let path = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
 
-    pass(&boss, &north).await;
     let again = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
     assert_eq!(again.status, 409);
     assert!(again.body["detail"].as_str().unwrap().contains("still open"), "{}", again.body);
@@ -1570,13 +1569,8 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
         assert_eq!(run.status, 202, "{}", run.body);
         let run: Uuid = run.body["id"].as_str().unwrap().parse().unwrap();
         harbor::billing::runs::preview(&app, run).await.unwrap();
-        sqlx::query("UPDATE billing.run SET state = 'running', started_by = '{}', started_at = now() WHERE id = $1 AND state = 'ready'")
-            .bind(run)
-            .execute(&pool)
-            .await
-            .unwrap();
         for _ in 0..2 {
-            assert!(harbor::billing::runs::bill(&app, run, None).await.unwrap());
+            bill_all(&app, run).await;
         }
         let bills: Vec<(String, i64)> = sqlx::query_as(
             "SELECT coalesce(p.first_name || ' ' || p.last_name, co.name), i.total_minor FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
@@ -1597,6 +1591,22 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
     assert_eq!(billed, [("Fay Lund", 4_027, "paid"), ("Cy Moss", 2_640, "paid"), ("Tidewater Foods", 1_333, "open")]);
 }
 
+/// Bills everybody in a run, and says whether it was ready to begin. The first run of a club
+/// pauses after its small group, and then goes on.
+async fn bill_all(app: &App, run: Uuid) -> bool {
+    let begin = "UPDATE billing.run SET state = 'running', first_only = billing.first_run_due(club_id), approved_by = $2, started_by = $2, started_at = now() WHERE id = $1 AND state = 'ready'";
+    sqlx::query("UPDATE billing.run_item SET first = true WHERE run_id = $1 AND group_no = (SELECT min(group_no) FROM billing.run_item WHERE run_id = $1)")
+        .bind(run)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let begun = sqlx::query(begin).bind(run).bind(actor()).execute(&app.pool).await.unwrap().rows_affected();
+    assert!(harbor::billing::runs::bill(app, run, None).await.unwrap());
+    sqlx::query("UPDATE billing.run SET state = 'running' WHERE id = $1 AND state = 'paused'").bind(run).execute(&app.pool).await.unwrap();
+    assert!(harbor::billing::runs::bill(app, run, None).await.unwrap());
+    begun == 1
+}
+
 /// Works out and bills one month of a club, whichever month it is.
 async fn bill_month(app: &App, club: Uuid, month: chrono::NaiveDate) -> Uuid {
     let run = Uuid::now_v7();
@@ -1611,14 +1621,7 @@ async fn bill_month(app: &App, club: Uuid, month: chrono::NaiveDate) -> Uuid {
         .await
         .unwrap();
     harbor::billing::runs::preview(app, run).await.unwrap();
-    let begun = sqlx::query("UPDATE billing.run SET state = 'running', started_by = $2, started_at = now() WHERE id = $1 AND state = 'ready'")
-        .bind(run)
-        .bind(actor())
-        .execute(&app.pool)
-        .await
-        .unwrap();
-    assert_eq!(begun.rows_affected(), 1, "the preview was ready");
-    assert!(harbor::billing::runs::bill(app, run, None).await.unwrap());
+    assert!(bill_all(app, run).await, "the preview was ready");
     run
 }
 

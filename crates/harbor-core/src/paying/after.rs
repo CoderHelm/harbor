@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Why a payment did not work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cause {
     /// The provider or the club's account with it had a problem. The payer has nothing to do with it.
