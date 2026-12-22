@@ -94,7 +94,7 @@ function route(r) {
   const params = (where) => (op.parameters ?? []).filter((p) => p.in === where).map((p) => field(p.name, { ...p.schema, description: p.description }, p.required)).join("");
   const [type, content] = Object.entries(op.requestBody?.content ?? {})[0] ?? [], bodyFields = content ? fieldsOf(content.schema) : "";
   const answers = Object.entries(op.responses), good = answers.filter(([s]) => s < 400), bad = answers.filter(([s]) => s >= 400).map(([s]) => s);
-  const says = good.map(([status, a]) => { const [t, c] = Object.entries(a.content ?? {})[0] ?? []; return `<code>${status}</code> ${c?.schema && /json/.test(t) ? `with ${kind(c.schema)}` : t ? "with a file" : "with nothing in it"}`; }).join(", or ");
+  const says = good.map(([status, a]) => { const [t, c] = Object.entries(a.content ?? {})[0] ?? []; return `<code>${status}</code> ${c?.schema && /json/.test(t) ? `with ${kind(c.schema).replace(/^list of/, "a list of")}` : t ? "with a file" : "with nothing in it"}`; }).join(", or ");
   const about = [op.summary, op.description].filter(Boolean).join(" ");
   const answer = e && (e.answer === undefined ? "" : `<p class="tab-name">Answer, <code>${e.status}</code></p>${codeBlock(typeof e.answer === "string" ? e.answer : JSON.stringify(e.answer, null, 2), "json")}`);
   return `<section class="route"><div class="words"><h2 id="${id}">${esc(title)}<a class="here" href="#${id}" aria-label="Link to ${esc(title)}">#</a></h2>

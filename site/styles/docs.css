@@ -73,7 +73,7 @@ dialog.larger { width: 100vw; max-width: none; height: 100dvh; max-height: none;
 .route { padding-block: 44px; border-top: 1px solid var(--line); } .prose .route h2 { margin: 0; } .prose .address { margin-top: 8px; font-size: 15px; line-height: 24px; } .method { margin-right: 6px; font: 600 13px var(--code); color: var(--ink); } .address code { background: none !important; padding: 0 !important; color: var(--quiet); }
 .prose .route p { margin-top: 12px; } .prose .route :is(.asks, .io) { font-size: 15px; line-height: 24px; color: var(--quiet); } .prose .part { margin: 26px 0 8px; font-size: 15px; line-height: 22px; } .may { color: var(--quiet); font-size: 14px; }
 .fields { border-top: 1px solid var(--line); } .fields > div { padding-block: 10px; border-bottom: 1px solid var(--line); font-size: 15px; line-height: 23px; } .fields .kind { margin-left: 6px; color: var(--quiet); font-size: 14px; } .fields dd { margin-top: 2px; } .fields code { font-weight: 500; }
-.prose .sample :is(.code, .tabs) { margin-block: 0; } .sample .tab-name { margin: 20px 0 8px; } .sample .tabs[data-ready] + .tab-name { display: block; } .sample pre { font-size: 13px; } .sample .code:last-child pre { max-height: 460px; } .prose .sample .copy { top: -46px; right: 0; padding: 4px 12px; } .sample { margin-top: 24px; } .prose .route .tab-name { margin-top: 20px; } .prose .route section > .tab-name { margin-top: 0; }
+.prose .sample :is(.code, .tabs) { margin-block: 0; } .sample .tab-name { margin: 20px 0 8px; } .sample .tabs[data-ready] + .tab-name { display: block; } .sample pre { font-size: 13px; } .sample .code:last-child pre { max-height: 460px; } .prose .code[data-copy]:not(.sample *) pre { margin-right: 86px; padding-right: 8px; } .prose .sample .code pre { padding-right: 20px; } .prose .sample .copy { top: -46px; right: 0; padding: 4px 12px; } .sample { margin-top: 24px; } .prose .route .tab-name { margin-top: 20px; } .prose .route section > .tab-name { margin-top: 0; }
 @media (min-width: 1100px) {
   .reference .prose:has(.route) { max-width: none; } .reference:has(.route) .toc { display: none !important; } .reference.docs:has(.route) { grid-template-columns: 216px minmax(0, 1fr); }
   .route { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: start; } .sample { position: sticky; top: 150px; margin-top: 0; } .sample .code:last-child pre { max-height: max(240px, calc(100vh - 520px)); }
@@ -82,8 +82,8 @@ dialog.larger { width: 100vw; max-width: none; height: 100dvh; max-height: none;
 
 .toc { display: none; }
 .turn { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 72px; padding-top: 22px; border-top: 1px solid var(--line); }
-.turn a { font-size: 18px; font-weight: 600; text-decoration: none; } .turn a:hover { text-decoration: underline; } .turn a span { display: block; font-weight: 400; font-size: 14px; line-height: 20px; color: var(--quiet); } .turn .after { text-align: right; grid-column: 2; }
-.prose .about-page { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 36px; font-size: 15px; line-height: 24px; color: var(--quiet); } .about-page a { color: inherit; } .about-page a:hover { color: var(--ink); } .about-page span { margin-left: auto; }
+.turn a { font-size: 18px; font-weight: 600; text-decoration: none; } .turn a:hover { text-decoration: underline; } .turn a span { display: block; font-weight: 400; font-size: 14px; line-height: 20px; color: var(--quiet); } .turn .after { margin: 0; max-width: none; text-align: right; grid-column: 2; }
+.prose .about-page { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 36px; font-size: 15px; line-height: 24px; color: var(--quiet); } .about-page a { color: inherit; } .about-page a:hover { color: var(--ink); } .about-page span { flex-basis: 100%; }
 .lost .prose { min-height: 52vh; padding-top: 88px; } .lost h1 { font-size: 60px; line-height: 64px; }
 
 dialog.search { width: min(640px, calc(100vw - 32px)); max-height: 78vh; margin: 9vh auto auto; padding: 0; background: var(--page); color: var(--text); border: 1px solid var(--edge); border-radius: 10px; overflow: hidden auto; }
@@ -112,7 +112,7 @@ dialog.search::backdrop { background: rgb(0 0 0 / .6); }
   .menu li a, .menu .first { display: block; padding-block: 10px; font-size: 16px; color: var(--quiet); text-decoration: none; } .menu .first { min-height: 52px; padding-block: 15px; font-weight: 600; color: var(--ink); border-bottom: 1px solid var(--line); } .menu a[aria-current] { color: var(--ink); font-weight: 600; }
   .strip .find { width: auto; height: 40px; } .strip .find kbd { display: none; }
   .prose { max-width: 680px; margin-inline: auto; padding-top: 24px; } .prose h1 { font-size: 32px; line-height: 38px; } .prose h1 + p { font-size: 18px; line-height: 28px; } .prose h2 { margin-top: 44px; font-size: 23px; line-height: 30px; }
-  .front { padding-block: 40px 72px; } .front h1 { font-size: 36px; line-height: 42px; } .front header p { font-size: 18px; line-height: 28px; } .front h2 { margin-top: 56px; } .doors.two, .doors.three { grid-template-columns: minmax(0, 1fr); gap: 36px; } .find.large kbd { display: none; } .about-page span { margin-left: 0; flex-basis: 100%; }
+  .front { padding-block: 40px 72px; } .front h1 { font-size: 36px; line-height: 42px; } .front header p { font-size: 18px; line-height: 28px; } .front h2 { margin-top: 56px; } .doors.two, .doors.three { grid-template-columns: minmax(0, 1fr); gap: 36px; } .find.large kbd { display: none; }
 }
 @media (max-width: 640px) {
   /* A row becomes a short list: its first cell as the name, and each other cell under the name of its column. */
@@ -131,6 +131,6 @@ dialog.search::backdrop { background: rgb(0 0 0 / .6); }
   .prose h1 { font-size: 24pt; line-height: 1.15; } .prose h2 { font-size: 15pt; line-height: 1.25; margin-top: 22pt; } .prose h3 { font-size: 12pt; }
   :is(h1, h2, h3, h4) { break-after: avoid; } tr, figure, .note, .code, .prose > ol > li { break-inside: avoid; } thead { display: table-header-group; }
   .prose table { font-size: 10pt; line-height: 1.4; } .prose :is(th, td) { padding-block: 6pt; } .prose td { height: 24pt; } .prose td.blank { min-width: 60pt; width: 60pt; }
-  .code pre { white-space: pre-wrap; padding: 10pt; } a { color: inherit; } .prose a[href^="http"]:not(.shot)::after { content: " (" attr(href) ")"; font-size: 9pt; overflow-wrap: anywhere; } .about-page a { display: none; } .route { display: block; } .tabs section[hidden] { display: block !important; } .tabs[data-ready] .tab-name { display: block; }
+  .prose .code[data-copy] pre { white-space: pre-wrap; margin: 0; padding: 10pt; } a { color: inherit; } .prose a[href^="http"]:not(.shot)::after { content: " (" attr(href) ")"; font-size: 9pt; overflow-wrap: anywhere; } .about-page a { display: none; } .route { display: block; } .tabs section[hidden] { display: block !important; } .tabs[data-ready] .tab-name { display: block; }
   .on-dark.shot { display: none !important; } .on-light.shot { display: block !important; }
 }

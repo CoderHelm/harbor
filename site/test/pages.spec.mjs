@@ -18,7 +18,6 @@ for (const colorScheme of ["light", "dark"]) for (const [n, some] of parts.entri
     await page.setViewportSize({ width, height: 900 });
     await page.goto(path);
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wrong.push(`${path} scrolls sideways at ${width}`);
-    if (width === 1024) continue;
     const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]).analyze();
     for (const v of violations) wrong.push(`${path} at ${width}: ${v.id}, ${v.nodes.slice(0, 3).map((n) => `${n.target} ${n.any[0]?.message ?? ""}`).join(" | ")}`);
   }
@@ -73,7 +72,7 @@ test("a phone has the whole menu and the search on every page", async ({ page })
   await page.getByRole("navigation", { name: "All pages" }).getByRole("link", { name: "Back up and restore" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Backups/);
   await page.evaluate(() => scrollTo(0, 2000));
-  await page.getByRole("button", { name: "Search the docs" }).click();
+  await page.getByRole("button", { name: /^Search/ }).click();
   await expect(page.getByRole("combobox")).toBeFocused();
 });
 
@@ -115,7 +114,8 @@ test("on paper only the page is left", async ({ page }) => {
 test("a command can be copied", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/docs/try-it/");
-  await page.getByRole("button", { name: "Copy" }).first().click();
+  await page.getByRole("button", { name: "Copy", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("git clone https://github.com/CoderHelm/harbor && cd harbor\n./dev");
 });
 

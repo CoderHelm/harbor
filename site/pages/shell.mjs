@@ -84,8 +84,8 @@ export function docsHome() {
 <header><h1>Harbor docs</h1><p>Harbor runs a club: its members and families, their memberships, the bills and the schedule. It is new, and not ready to run a club yet.</p>
 <button class="find large" type="button" hidden><span>Search, such as “freeze” or “price increase”</span><kbd>K</kbd></button></header>
 <section><h2>Two ways to begin</h2><div class="doors two">
-<section class="door"><h3>Hosted by us</h3><p>We run Harbor for you and keep it up to date. This opens later. Until then the demo shows you all of it, with an invented club.</p><ul><li><a href="${at("start/look-around").path}">Look around the demo</a></li></ul></section>
-<section class="door"><h3>On your own</h3><p>Harbor in your own AWS account, or on your own computer to try it. It is free and open source, and your data stays with you.</p><ul><li><a href="${at("try-it").path}">Run it on your machine</a></li><li><a href="${at("install").path}">Install it on AWS</a></li></ul></section>
+<section class="door"><h3>Hosted by us</h3><p>We run Harbor for you, keep it up to date and look after the backups. This opens later. Until then, the demo shows you all of it with an invented club.</p><ul><li><a href="${at("start/look-around").path}">Look around the demo</a></li><li><a href="${at("start/your-account-or-ours").path}">Compare the two</a></li></ul></section>
+<section class="door"><h3>On your own</h3><p>You run Harbor in your own AWS account. It is the same program, free and open source. To try it first, run it on your own computer.</p><ul><li><a href="${at("install").path}">Host it yourself on AWS</a></li><li><a href="${at("try-it").path}">Run it on your machine</a></li></ul></section>
 </div></section>
 <section><h2>What brings you here</h2><div class="doors three">
 ${door("You run a club", "See what Harbor does, what a move takes and what it costs.", [["start/look-around", "Look around in ten minutes"], ["how-a-move-goes", "Plan a move from your current system"], ["moving-in", "Bring your data in"], ["costs", "What it costs to run"], ["taking-data-out", "Take everything out again"]])}

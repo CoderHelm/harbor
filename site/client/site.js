@@ -165,13 +165,15 @@ if (box) {
       return li;
     }));
     input.setAttribute("aria-expanded", String(hits.length > 0));
-    count.textContent = words.length ? (hits.length ? "" : `Nothing about “${input.value}”.`) : "Try “freeze”, “somebody owes” or “If-Match”.";
+    count.textContent = words.length ? (hits.length ? "" : `Nothing about “${input.value}”.`) : "Try “freeze”, “price increase” or “If-Match”.";
     pick(0);
   };
   finds.forEach((f) => f.addEventListener("click", open));
   input.addEventListener("input", () => pages && show());
   input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); pick(at + 1); }
+    // A search field takes the first Escape to empty itself. One press should close the box.
+    if (e.key === "Escape") { e.preventDefault(); box.close(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); pick(at + 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); pick(at - 1); }
     else if (e.key === "Enter") { e.preventDefault(); list.children[at]?.querySelector("a").click(); }
   });

@@ -28,15 +28,16 @@ export const AREAS = [
   ] },
   { name: "Move in", sections: [
     { name: "Moving to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
-      { slug: "moving-in", file: "docs/moving-in.md", name: "Bring your data in", about: "Send the files your old system exports, check every row, load them and see the proof." },
+      { slug: "moving-in", file: "docs/moving-in.md", name: "Bring your data in", about: "Send the files your current system exports, check every row, load them and see the proof." },
       { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "How a move goes", about: "Every step from the first test to the day you switch, and back if you must." },
+      { slug: "move-without-stopping", file: "docs/move-without-stopping.md", name: "Move without stopping your club", about: "Use Harbor while your current system still decides, and switch one club at a time." },
       { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Take your data out", about: "Everything Harbor holds, as plain files, whenever you ask." },
       { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
     ] },
   ] },
   { name: "Run Harbor", sections: [
     { name: "On your own AWS account", folder: "docs/running", pages: [
-      { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "One stack in your own account, from a browser or a terminal." },
+      { slug: "install", file: "docs/install.md", name: "Host it yourself on AWS", about: "One stack in your own account, from a browser or a terminal." },
       { slug: "costs", file: "docs/costs.md", name: "What it costs", about: "What AWS charges for, with the sums and where each price comes from." },
       { slug: "updating", file: "docs/updating.md", name: "Update", about: "One press, and it is taken back if requests start to fail." },
       { slug: "backups", file: "docs/backups.md", name: "Back up and restore", about: "What is kept, for how long, and how to go back." },

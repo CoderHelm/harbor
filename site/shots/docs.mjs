@@ -31,6 +31,9 @@ let family;
 for (const p of active.filter((x) => x.plan === "Family")) if (!family && (await held(p)) === 1 && (await get(`/v1/people/${p.id}/family`)).homes[0]?.primary_person_id === p.id) family = p;
 family ??= active.find((p) => p.plan === "Family");
 const single = active.find((p) => p.plan === "One Club");
+/** Somebody who has left and is on nobody else's membership either. */
+const gone = await (async () => { for (const p of await people("ended")) if (!(await get(`/v1/people/${p.id}/memberships`)).some((m) => ["active", "frozen", "pending"].includes(m.state ?? m.standing))) return p; })();
+if (!gone) throw new Error("everybody in the demo data is covered by a membership");
 /** A public class in the days ahead with people in it and places left. */
 const open = (await get(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(6)}`)).sessions.find((s) => s.state === "published" && s.taken > 3 && s.taken < s.capacity - 2 && s.staff.every((x) => !x.cover_id));
 
@@ -56,8 +59,8 @@ const SHOTS = {
   member: { at: `/members/${family.id}`, high: 820 },
   household: { at: `/members/${family.id}/household`, high: 860 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
-  sell: { at: `/members/join?person=${(await people("ended"))[0].id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 1000 },
-  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); }, show: box, tall: 1040 },
+  sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 1000 },
+  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); }, show: box, tall: 1300, high: 1240 },
   "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption({ index: 2 }); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); }, show: box },
   end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").fill("Moves to another town"); }, show: box },
   block: { at: `/members/${single.id}`, go: async (p) => { await more(p, "Block"); await box(p).getByLabel("Reason").fill("Used another member's card"); }, show: box },
