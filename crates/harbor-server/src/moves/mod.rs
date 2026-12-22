@@ -118,8 +118,6 @@ pub(crate) async fn no_load(db: &mut PgConnection, source: &str) -> Result<()> {
     busy.map_or(Ok(()), |name| Err(Error::conflict(format!("An import is loading now: {name}. Wait until it is done."))))
 }
 
-// ---------------------------------------------------------------- for imports
-
 /// Whether a load may begin, as far as moves are concerned.
 pub async fn before_load(db: &mut PgConnection, batch: Uuid, source: &str, last_for: Option<Uuid>) -> Result<()> {
     alone(db, true).await?;
@@ -187,8 +185,6 @@ async fn follow_club(db: &mut PgConnection, club: Uuid) -> Result<()> {
     sqlx::query("UPDATE platform.club SET state = 'planned' WHERE id = $1 AND state <> 'planned'").bind(club).execute(db).await?;
     Ok(())
 }
-
-// --------------------------------------------------------------------- routes
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct MoveChoice {
@@ -401,8 +397,6 @@ pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     change.finish(&app, answer).await
 }
 
-// ----------------------------------------------------------------- what to ask
-
 #[derive(Serialize, ToSchema)]
 pub struct AskNow {
     pub key: String,
@@ -518,8 +512,6 @@ pub async fn save_ask(
     change.finish(&app, answer).await
 }
 
-// -------------------------------------------------------------------- reasons
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewReason {
     /// `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
@@ -577,8 +569,6 @@ pub(crate) async fn reasons(db: &mut PgConnection, about: &MoveRow, what: &str) 
     .await?;
     Ok(rows.into_iter().map(|(k, r, a)| (k, (r, a["name"].as_str().unwrap_or("Harbor").into()))).collect())
 }
-
-// ----------------------------------------------------------------------- plan
 
 pub(crate) fn plain(v: impl ToString) -> String {
     let v = v.to_string();

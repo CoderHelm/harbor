@@ -371,8 +371,6 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
     Ok(out)
 }
 
-// --------------------------------------------------------------------- routes
-
 /// What was refused in the last complete import, grouped by reason.
 #[utoipa::path(get, path = "/v1/moves/{id}/refused", operation_id = "listRefused", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [Refused])))]
 pub async fn refused(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Refused>>> {

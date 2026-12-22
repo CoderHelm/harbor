@@ -59,8 +59,6 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
     }
 }
 
-// ---------------------------------------------------------------- for imports
-
 /// Whether an import may write a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stand {
@@ -336,8 +334,6 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
         }
     }
 }
-
-// --------------------------------------------------------------------- routes
 
 #[derive(Serialize, ToSchema)]
 pub struct RunBy {

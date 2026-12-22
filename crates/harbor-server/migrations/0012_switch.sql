@@ -1,7 +1,5 @@
 -- Who runs what while a club moves here from another system, and the move itself.
 
--- ---------------------------------------------------------------- who runs it
-
 -- No row means the club never followed another system: files may be loaded and staff may edit.
 CREATE TABLE platform.run_by (
   id           uuid PRIMARY KEY,
@@ -91,8 +89,6 @@ CREATE TABLE platform.person_here (
   PRIMARY KEY (turn_id, person_id)
 );
 CREATE UNIQUE INDEX person_here_live ON platform.person_here (person_id, club_id) WHERE ended_at IS NULL;
-
--- ------------------------------------------------------------ the steps of it
 
 CREATE TABLE platform.move_ask (
   move_id  uuid NOT NULL REFERENCES platform.move (id),
@@ -220,8 +216,6 @@ CREATE TABLE platform.move_day (
   PRIMARY KEY (move_id, day)
 );
 
--- ------------------------------------------------------------------ following
-
 -- Exports that arrive again and again.
 CREATE TABLE platform.feed (
   id              uuid PRIMARY KEY,
@@ -274,8 +268,6 @@ CREATE TABLE platform.incoming_change (
   UNIQUE (source, file, source_key, fingerprint)
 );
 CREATE INDEX incoming_change_open ON platform.incoming_change (club_id, first_at DESC) WHERE settled_at IS NULL;
-
--- ------------------------------------------------- what the database refuses
 
 CREATE FUNCTION platform.club_people(club uuid) RETURNS TABLE (person_id uuid) LANGUAGE sql STABLE AS $$
   SELECT id FROM people.person WHERE home_club_id = club
@@ -358,10 +350,23 @@ BEGIN
 END $$;
 
 CREATE FUNCTION platform.guard_membership() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE r record;
 BEGIN
+  IF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW; END IF;
   PERFORM platform.steady();
   PERFORM platform.guard(platform.runner(m.club_id, 'memberships', a.person_id), 'memberships')
-    FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = NEW.membership_id;
+    FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = r.membership_id;
+  RETURN r;
+END $$;
+
+-- Ways to pay are looked up and stored here before Harbor charges anybody with them, so staff may
+-- always work on them. Only an import has to stop once Harbor runs the club's payments.
+CREATE FUNCTION platform.guard_method() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM platform.steady();
+  IF coalesce(current_setting('harbor.follows', true), '') = 'on' THEN
+    PERFORM platform.guard(platform.runner(a.club_id, 'payments', a.person_id), 'payments') FROM billing.account a WHERE a.id = NEW.account_id;
+  END IF;
   RETURN NEW;
 END $$;
 
@@ -372,10 +377,7 @@ CREATE TRIGGER household_run_by BEFORE INSERT OR UPDATE ON people.household FOR 
 CREATE TRIGGER household_member_run_by BEFORE INSERT OR UPDATE ON people.household_member FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
 CREATE TRIGGER relationship_run_by BEFORE INSERT OR UPDATE ON people.relationship FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people', 'to_person_id');
 CREATE TRIGGER membership_run_by BEFORE INSERT OR UPDATE ON memberships.membership FOR EACH ROW EXECUTE FUNCTION platform.guard_account('memberships');
-CREATE TRIGGER membership_person_run_by BEFORE INSERT OR UPDATE ON memberships.membership_person FOR EACH ROW EXECUTE FUNCTION platform.guard_membership();
-CREATE TRIGGER membership_freeze_run_by BEFORE INSERT OR UPDATE ON memberships.membership_freeze FOR EACH ROW EXECUTE FUNCTION platform.guard_membership();
-CREATE TRIGGER membership_price_run_by BEFORE INSERT OR UPDATE ON memberships.membership_price_line FOR EACH ROW EXECUTE FUNCTION platform.guard_membership();
-CREATE TRIGGER payment_method_run_by BEFORE INSERT OR UPDATE ON billing.payment_method FOR EACH ROW EXECUTE FUNCTION platform.guard_account('payments');
+CREATE TRIGGER payment_method_run_by BEFORE INSERT OR UPDATE ON billing.payment_method FOR EACH ROW EXECUTE FUNCTION platform.guard_method();
 CREATE TRIGGER opening_balance_run_by BEFORE INSERT OR UPDATE ON billing.opening_balance FOR EACH ROW EXECUTE FUNCTION platform.guard_account('payments');
 
 -- Whatever bills a period or charges a stored way to pay goes through these two tables. A credit note, a
@@ -418,6 +420,12 @@ BEGIN
   FOREACH t IN ARRAY ARRAY['billing.invoice', 'billing.payment'] LOOP
     IF to_regclass(t) IS NOT NULL THEN
       EXECUTE format('CREATE OR REPLACE TRIGGER may_charge BEFORE INSERT ON %s FOR EACH ROW EXECUTE FUNCTION platform.guard_charge()', t);
+    END IF;
+  END LOOP;
+  -- What a member pays, who else pays, who is covered and when.
+  FOREACH t IN ARRAY ARRAY['membership_person', 'membership_freeze', 'membership_price_line', 'membership_change', 'membership_addon', 'membership_share', 'price_change'] LOOP
+    IF to_regclass('memberships.' || t) IS NOT NULL THEN
+      EXECUTE format('CREATE OR REPLACE TRIGGER run_by BEFORE INSERT OR UPDATE OR DELETE ON memberships.%I FOR EACH ROW EXECUTE FUNCTION platform.guard_membership()', t);
     END IF;
   END LOOP;
   FOREACH t IN ARRAY ARRAY['pattern', 'pattern_staff', 'pattern_gap', 'session', 'session_staff', 'booking'] LOOP

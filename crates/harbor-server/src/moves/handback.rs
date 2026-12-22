@@ -236,8 +236,6 @@ pub async fn hand_over(db: &mut PgConnection, source: &str, scope: &Scope, now: 
     Ok(())
 }
 
-// ------------------------------------------------------- after going back
-
 #[derive(Debug, Clone, FromRow)]
 struct Live {
     id: Uuid,
@@ -481,8 +479,6 @@ pub async fn pair(db: &mut PgConnection, source: &str, file: &str, key: &str, ta
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------- the files
 
 /// The changed rows in the import format, under the current system's own keys where it has them.
 pub async fn folder(db: &mut PgConnection, turn: Uuid, source: &str) -> Result<Folder> {

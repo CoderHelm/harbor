@@ -61,8 +61,6 @@ async fn turn(db: &mut PgConnection, move_id: Uuid, id: Uuid) -> Result<Turn> {
     found.ok_or_else(|| Error::not_found("switch"))
 }
 
-// -------------------------------------------------------------------- freeze
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct MoveFreeze {
     pub frozen: bool,
@@ -90,8 +88,6 @@ pub async fn freeze(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
 }
-
-// --------------------------------------------------------------- who comes along
 
 /// Which people to move before the rest of their club.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
@@ -151,8 +147,6 @@ pub async fn who(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, J
     let about = one(&mut db, &caller, "imports.run", id).await?;
     Ok(Json(coming(&mut db, about.club()?, &body).await?))
 }
-
-// ------------------------------------------------------------------- take over
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewTurn {
@@ -536,8 +530,6 @@ pub async fn back(
     Ok(answer)
 }
 
-// -------------------------------------------------------- off the other billing
-
 /// A payer to take out of the billing of the previous system.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct OffPayer {
@@ -649,8 +641,6 @@ pub async fn confirm(
     let answer = Answer::new(StatusCode::OK, 1, &turn(tx, id, at).await?)?;
     change.finish(&app, answer).await
 }
-
-// ------------------------------------------------------- days nobody has billed
 
 /// A bill that has fallen due and that neither system is known to have made.
 #[derive(Debug, Serialize, ToSchema)]
@@ -834,8 +824,6 @@ pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)):
         }),
     )
 }
-
-// -------------------------------------------------------- changes to type in
 
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct ChangeBack {
@@ -1024,8 +1012,6 @@ pub async fn settle(
     change.finish(&app, answer).await
 }
 
-// ------------------------------------------------------------------- classes
-
 #[derive(Serialize, ToSchema)]
 pub struct ClassPart {
     pub part: String,
@@ -1050,8 +1036,6 @@ pub async fn classes(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let parts = CLASS_PARTS.iter().map(|(part, before, after)| ClassPart { part: (*part).into(), before: (*before).into(), after: (*after).into() }).collect();
     Ok(Json(Classes { kinds, parts }))
 }
-
-// ------------------------------------------------------ what still comes in
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Incoming {

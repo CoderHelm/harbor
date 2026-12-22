@@ -15,8 +15,6 @@ use crate::billing::owed::{self, Owed, Since};
 use crate::billing::settings;
 use crate::error::Result;
 
-// -------------------------------------------------------------------- billing
-
 /// What Harbor would bill one payer for a month, and what may explain another amount.
 pub struct Expected {
     pub person: Uuid,
@@ -173,8 +171,6 @@ pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>)
     .await?)
 }
 
-// ------------------------------------------------------------------- payments
-
 /// Whether Harbor can collect from one payer after the switch.
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
 pub struct PayerReady {
@@ -206,8 +202,6 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
     .fetch_all(db)
     .await?)
 }
-
-// ------------------------------------------------------------------ timetable
 
 /// One type of class at a club, and what comes along when Harbor takes it over.
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]

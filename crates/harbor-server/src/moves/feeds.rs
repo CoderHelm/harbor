@@ -274,8 +274,6 @@ async fn take(app: &App, id: Uuid, name: &str, delivery: &Delivery, files: Vec<(
     Ok(true)
 }
 
-// --------------------------------------------------------------------- routes
-
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct FeedChoice {
     /// How often a delivery is expected. Harbor warns after twice this time without one.

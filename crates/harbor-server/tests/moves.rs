@@ -222,7 +222,8 @@ async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
             "UPDATE memberships.membership SET billed_through = '2030-01-31' WHERE club_id = (SELECT id FROM platform.club WHERE name = 'Tidewater North')",
         ),
         ("memberships", "UPDATE memberships.membership_person SET role = 'covered' WHERE person_id = (SELECT id FROM people.person WHERE first_name = 'Ben')"),
-        ("payments", "UPDATE billing.payment_method SET label = 'x' WHERE token_ref = 'tok_ada'"),
+        ("memberships", "UPDATE memberships.membership_price_line SET amount_minor = 1"),
+        ("memberships", "DELETE FROM memberships.membership_price_line"),
         ("payments", "UPDATE billing.opening_balance SET amount_minor = 1 WHERE amount_minor = 2000"),
     ];
     let try_all = async |follows: &str, code: &str| {
@@ -239,11 +240,19 @@ async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
             }
         }
     };
+    // Ways to pay are made ready here while the other system still charges them.
+    let label = async |follows: &str| {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SELECT set_config('harbor.follows', $1, true)").bind(follows).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE billing.payment_method SET label = 'x' WHERE token_ref = 'tok_ada'").execute(&mut *tx).await.is_ok()
+    };
     try_all("off", "HB012").await;
     try_all("on", "").await;
+    assert_eq!((label("off").await, label("on").await), (true, true));
     sqlx::query("UPDATE platform.run_by SET runner = 'here'").execute(&pool).await.unwrap();
     try_all("on", "HB013").await;
     try_all("off", "").await;
+    assert_eq!((label("off").await, label("on").await), (true, false));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
