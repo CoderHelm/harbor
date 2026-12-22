@@ -3,6 +3,7 @@
 pub mod after;
 pub mod choose;
 pub mod classes;
+pub mod demo;
 pub mod feeds;
 pub mod handback;
 pub mod joins;
@@ -30,6 +31,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, event, expected_version};
 use crate::db::{fixed, lock_key};
 use crate::error::{Error, Problem, Result};
+use crate::imports::zip_up;
 
 /// Begins a change, or answers with what the same request got before.
 macro_rules! begin {
@@ -274,9 +276,8 @@ fn sound(body: &MoveChoice) -> Result<()> {
 }
 
 /// Writes the choices of a move. The club is followed from the moment it is known.
-async fn write(db: &mut PgConnection, caller: &Caller, id: Uuid, body: &MoveChoice) -> Result<()> {
+async fn write(db: &mut PgConnection, id: Uuid, body: &MoveChoice) -> Result<()> {
     if let Some(club) = body.club_id {
-        caller.need_at("imports.run", club)?;
         let taken: Option<String> = sqlx::query_scalar("SELECT name FROM platform.move WHERE club_id = $1 AND id <> $2 AND state IN ('preparing', 'switched')")
             .bind(club)
             .bind(id)
@@ -311,6 +312,13 @@ async fn write(db: &mut PgConnection, caller: &Caller, id: Uuid, body: &MoveChoi
     Ok(())
 }
 
+async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveChoice) -> Result<()> {
+    write(db, id, body).await?;
+    sheet::seed(db, id, body.switch_on).await?;
+    audit(db, actor, "move.started", ("move", id), None, None, Some(json!(body))).await?;
+    event(db, actor, "move.started", ("move", id), 1, json!({ "club_id": body.club_id })).await
+}
+
 /// Start a club's move.
 #[utoipa::path(post, path = "/v1/moves", operation_id = "startMove", tag = "Moving data", request_body = MoveChoice, responses((status = 201, body = Move), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<MoveChoice>) -> Result<Answer> {
@@ -319,11 +327,11 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let mut change = begin!(app, caller, headers, body, "POST /v1/moves");
     let tx = &mut change.tx;
     alone(tx, false).await?;
+    if let Some(club) = body.club_id {
+        caller.need_at("imports.run", club)?;
+    }
     let id = Uuid::now_v7();
-    write(tx, &caller, id, &body).await?;
-    sheet::seed(tx, id, body.switch_on).await?;
-    audit(tx, &caller.actor(), "move.started", ("move", id), None, None, Some(json!(body))).await?;
-    event(tx, &caller.actor(), "move.started", ("move", id), 1, json!({ "club_id": body.club_id })).await?;
+    begin_move(tx, &caller.actor(), id, &body).await?;
     let about = one(tx, &caller, "imports.run", id).await?;
     let answer = Answer::new(StatusCode::CREATED, about.version, &whole(tx, about).await?)?;
     change.finish(&app, answer).await
@@ -345,7 +353,10 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if before.club_id.is_some() && body.club_id.is_some_and(|c| Some(c) != before.club_id) {
         return Err(Error::invalid("club_id", "This move belongs to another club. Drop it and start one for this club."));
     }
-    write(tx, &caller, id, &body).await?;
+    if let Some(club) = body.club_id {
+        caller.need_at("imports.run", club)?;
+    }
+    write(tx, id, &body).await?;
     sqlx::query("UPDATE platform.move_line SET day = day + ($2::date - $3::date), version = version + 1 WHERE move_id = $1 AND NOT rehearsal AND $2 <> $3")
         .bind(id)
         .bind(body.switch_on)
@@ -370,7 +381,7 @@ impl Why {
     }
 }
 
-/// Give up a move that has not switched. What was loaded stays, and Harbor runs the club from then on.
+/// Give up a move that has not switched. What was loaded stays as it is, and the current system goes on running the club.
 #[utoipa::path(post, path = "/v1/moves/{id}/drop", operation_id = "dropMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
 pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
@@ -598,4 +609,12 @@ pub async fn plan_file(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         vec![d.from.to_string(), d.to.to_string(), s.title.clone(), s.who.clone(), s.todo.clone(), s.proof.clone(), s.state.clone(), s.evidence.clone()]
     });
     csv_file("moving-plan.csv", &["from", "to", "step", "who", "what to do", "what proves it", "state", "now"], rows)
+}
+
+/// Invented exports of an old system, dated today, to try a whole move with.
+#[utoipa::path(get, path = "/v1/moves/example.zip", operation_id = "moveExample", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
+pub async fn example_file(caller: Caller) -> Result<Response> {
+    caller.need("imports.run")?;
+    let files = zip_up(&moving::example(Utc::now().date_naive()))?;
+    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"exports-to-try.zip\"")], files).into_response())
 }

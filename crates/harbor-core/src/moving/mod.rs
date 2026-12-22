@@ -5,12 +5,14 @@
 mod asks;
 mod dates;
 mod differences;
+mod example;
 mod sheet;
 mod together;
 
 pub use asks::{ASKS, Ask, CANNOT_MOVE, ask, letter};
 pub use dates::{Planned, Size, billing_days, plan};
 pub use differences::{Cause, Differs, Facts, causes};
+pub use example::example;
 pub use sheet::{Line, Measured, SHEET};
 pub use together::{Comes, Link, Split, Tie, together};
 

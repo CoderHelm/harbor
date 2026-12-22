@@ -58,6 +58,9 @@ enum Command {
         /// About how many people to invent.
         #[arg(long, default_value_t = 1200)]
         people: usize,
+        /// Add an invented club that is on its way here from another system.
+        #[arg(long)]
+        moving: bool,
         /// Put mistakes in the files, to see how they are reported.
         #[arg(long)]
         mistakes: bool,
@@ -105,6 +108,8 @@ enum Import {
     Format,
     /// Write blank files with the right headings.
     Template { folder: PathBuf },
+    /// Write invented exports of an old system, dated today, to try a whole move with.
+    Example { folder: PathBuf },
     /// List every problem. Needs no database.
     Check { folder: PathBuf },
     /// Say what a load would do. Writes nothing.
@@ -124,6 +129,21 @@ enum Import {
         /// Replace records that were changed in Harbor since they were loaded.
         #[arg(long)]
         overwrite: bool,
+    },
+    /// Hand over an export of a system Harbor follows. It is checked and loaded within a minute.
+    Deliver {
+        #[command(flatten)]
+        store: Store,
+        folder: PathBuf,
+        /// The short name of the system, as under Move data.
+        #[arg(long)]
+        source: String,
+        /// The folder holds only what changed since the delivery before.
+        #[arg(long)]
+        changes: bool,
+        /// When the export was made, such as 2030-01-15T14:00:00Z. Now when left out.
+        #[arg(long)]
+        taken_at: Option<chrono::DateTime<chrono::Utc>>,
     },
     /// Prove that Harbor holds what the folder says.
     Reconcile {
@@ -199,7 +219,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             db::migrate(&open(&store, Work::Caller).await?.pool).await?;
             println!("The database is up to date.");
         }
-        Command::Demo { store, write, people, mistakes } => {
+        Command::Demo { store, write, people, moving, mistakes } => {
             if let Some(path) = write {
                 write_folder(&path, &demo::tidewater(people, mistakes, chrono::Utc::now().date_naive()))?;
                 println!("Wrote the files to {}.", path.display());
@@ -210,6 +230,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
             show_done(demo::fill(&app, people, mistakes).await?)?;
             harbor::schedule::demo::seed(&app).await?;
             harbor::billing::demo::fill(&app).await?;
+            if moving {
+                harbor::moves::demo::fill(&app).await?;
+            }
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {
@@ -273,6 +296,10 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             write_folder(&folder, &imports::blank())?;
             println!("Wrote blank files to {}.", folder.display());
         }
+        Import::Example { folder } => {
+            write_folder(&folder, &harbor_core::moving::example(chrono::Local::now().date_naive()))?;
+            println!("Wrote the exports of an invented club to {}.", folder.display());
+        }
         Import::Check { folder } => {
             let checked = check::check(&imports::read_own(&folder)?, &Known::new())?;
             show_problems(&checked);
@@ -295,6 +322,12 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             db::migrate(&app.pool).await?;
             let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
             load(&app, &imports::read_folder(&folder)?, &name, overwrite).await?;
+        }
+        Import::Deliver { store, folder, source, changes, taken_at } => {
+            let app = open(&store, Work::Caller).await?;
+            let taken_at = taken_at.unwrap_or_else(chrono::Utc::now);
+            let name = harbor::moves::feeds::put(&app, &source, &imports::read_folder(&folder)?, !changes, taken_at).await?;
+            println!("Delivered as {name}. Move data shows what became of it.");
         }
         Import::Reconcile { store, folder } => {
             let app = open(&store, Work::Caller).await?;
@@ -362,7 +395,9 @@ fn write_folder(path: &std::path::Path, folder: &Folder) -> anyhow::Result<()> {
         bail!("{} is not empty. Choose a new folder.", path.display());
     }
     for (name, bytes) in folder {
-        std::fs::write(path.join(name), bytes)?;
+        let to = path.join(name);
+        std::fs::create_dir_all(to.parent().unwrap_or(path))?;
+        std::fs::write(to, bytes)?;
     }
     Ok(())
 }

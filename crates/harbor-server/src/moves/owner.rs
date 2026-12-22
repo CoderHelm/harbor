@@ -358,6 +358,8 @@ pub struct RunBy {
 #[into_params(parameter_in = Query)]
 pub struct RunByFind {
     pub club_id: Option<Uuid>,
+    /// Who runs this person, who may have moved before the club.
+    pub person_id: Option<Uuid>,
 }
 
 /// Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.
@@ -376,7 +378,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByF
         late: bool,
     }
     let lines: Vec<Line> = sqlx::query_as(
-        "SELECT r.club_id, r.area, r.runner, r.activity_id, r.since, r.charge_from, last.taken AS data_from,
+        "SELECT r.club_id, r.area, CASE WHEN $3::uuid IS NULL THEN r.runner ELSE coalesce(platform.runner(r.club_id, r.area, $3), r.runner) END AS runner, r.activity_id, r.since,
+           CASE WHEN $3::uuid IS NULL THEN r.charge_from WHEN platform.may_charge(r.club_id, $3) THEN r.since END AS charge_from, last.taken AS data_from,
            coalesce(f.stopped_at IS NULL AND last.taken < now() - make_interval(mins => f.every_minutes * 2), false) AS late
          FROM platform.run_by r
          LEFT JOIN platform.move m ON m.club_id = r.club_id AND m.state IN ('preparing', 'switched')
@@ -386,6 +389,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByF
     )
     .bind(q.club_id)
     .bind(clubs)
+    .bind(q.person_id)
     .fetch_all(&app.pool)
     .await?;
     let of = |l: Line| {

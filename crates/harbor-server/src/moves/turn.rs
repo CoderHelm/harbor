@@ -711,6 +711,20 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
     Ok(out)
 }
 
+/// How many bills fell due that nobody has answered for, at the whole club.
+pub(crate) async fn unanswered(db: &mut PgConnection, about: &MoveRow) -> Result<usize> {
+    let turns: Vec<Turn> =
+        sqlx::query_as(crate::db::fixed(format!("{TURN} WHERE t.move_id = $1 AND t.state = 'switched' AND NOT t.rehearsal AND t.what <> 'classes'")))
+            .bind(about.id)
+            .fetch_all(&mut *db)
+            .await?;
+    let mut open = 0;
+    for turn in &turns {
+        open += unbilled(db, about, turn).await?.iter().filter(|u| u.reason.is_none()).count();
+    }
+    Ok(open)
+}
+
 fn due_key(membership: Uuid, from: NaiveDate) -> String {
     format!("{membership} {from}")
 }
