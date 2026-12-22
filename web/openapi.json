@@ -16463,6 +16463,14 @@
               "$ref": "#/components/schemas/ActivityKind"
             }
           },
+          "busiest_club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The club with the most classes today. A schedule opens there for someone who has not chosen a club."
+          },
           "entitlements": {
             "type": "array",
             "items": {
