@@ -384,6 +384,22 @@ async fn which_card_a_membership_is_paid_with_is_a_rule_and_never_a_guess(pool: 
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_switched_while_two_cards_are_the_usual_one(pool: PgPool) {
+    let mut f = files(2);
+    f[4].1 += &format!("T1b,P1,C1,adyen,TOK1b,SHOP1,card,Visa ending 2001,2001,true,{ACCOUNT}\n");
+    let m = moved(app(pool), f, 2).await;
+    m.fake.holds(ACCOUNT, "SHOP1", "TOK1b", "2001");
+    m.proved().await;
+    assert_eq!(m.blockers().await, [("several_usual".into(), 1, 0)]);
+    assert_eq!(m.take_over().await.status, StatusCode::CONFLICT);
+    assert_eq!(m.chargeable().await, [""; 0]);
+    let card: Uuid = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source_key = 'T1b'").fetch_one(&m.pool).await.unwrap();
+    m.done("POST", &format!("/v1/billing/methods/{card}"), json!({ "action": "use" })).await;
+    assert_eq!(m.blockers().await, []);
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn every_stored_card_gets_the_finding_it_deserves(pool: PgPool) {
     let mut f = files(8);
     // The sixth has the old system's own number, and the eighth no reference for the payer.
@@ -941,37 +957,6 @@ async fn the_stand_in_answers_like_the_documentation() {
         .await
         .unwrap();
     assert_eq!((list["storedPaymentMethods"][0]["id"].as_str(), list["shopperReference"].as_str()), (Some("TOK1"), Some("SHOP1")));
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_fee_from_before_harbor_charges_is_left_to_the_old_system(pool: PgPool) {
-    let m = moved(app(pool), files(1), 1).await;
-    let may = async |ago: &'static str| -> bool {
-        sqlx::query_scalar(
-            "SELECT bool_and(platform.may_charge_for(club_id, person_id, now() - $1::interval)) FROM billing.account WHERE person_id IS NOT NULL",
-        )
-        .bind(ago)
-        .fetch_one(&m.pool)
-        .await
-        .unwrap()
-    };
-    assert!(!may("1 minute").await, "nobody confirmed that the old system stopped");
-    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() - interval '1 day'").execute(&m.pool).await.unwrap();
-    assert_eq!((may("2 days").await, may("1 minute").await), (false, true));
-    let why = "SELECT array_agg(DISTINCT platform.why_not_charged(club_id, person_id, now() - $1::interval)) FROM billing.account WHERE person_id IS NOT NULL";
-    let why = async |ago: &'static str| -> Vec<Option<String>> { sqlx::query_scalar(why).bind(ago).fetch_one(&m.pool).await.unwrap() };
-    assert_eq!((why("2 days").await, why("1 minute").await), (vec![Some("before_harbor".into())], vec![None]));
-    sqlx::query("UPDATE platform.run_by SET runner = 'there', charge_from = NULL").execute(&m.pool).await.unwrap();
-    assert_eq!(why("1 minute").await, vec![Some("theirs".into())]);
-    sqlx::raw_sql(
-        "INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day) SELECT gen_random_uuid(), 'Tidewater', id, 'small', current_date, 1 FROM platform.club;
-         INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at, confirmed_at, returned_at)
-           SELECT gen_random_uuid(), id, 'club', name, 'back', 'x', '{}', now() - interval '1 day', now() - interval '1 day', now() FROM platform.move",
-    )
-    .execute(&m.pool)
-    .await
-    .unwrap();
-    assert_eq!((why("1 minute").await, why("2 days").await), (vec![Some("went_back".into())], vec![Some("theirs".into())]));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

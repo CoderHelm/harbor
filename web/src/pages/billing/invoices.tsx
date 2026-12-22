@@ -20,8 +20,9 @@ export function Invoices() {
   const [search, setSearch] = useState("");
   const state = params.get("state") ?? "";
   const q = useInfiniteQuery({
-    queryKey: ["billing", "invoices", club, state, search.trim()], initialPageParam: undefined as string | undefined, getNextPageParam: (p) => p.next ?? undefined,
+    queryKey: ["billing", "invoices", club, state, search.trim()], initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/invoices", { params: { query: { club_id: club || undefined, state: state || undefined, search: search.trim() || undefined, after: pageParam, limit: 50 } } })),
+    getNextPageParam: (last) => last.next ?? undefined,
   });
   const first = q.data?.pages[0], rows = q.data?.pages.flatMap((p) => p.invoices) ?? [];
   const open = first?.open.filter((s) => s.amount_minor > 0) ?? [];

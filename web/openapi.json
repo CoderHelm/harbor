@@ -25950,7 +25950,13 @@
             "type": "string"
           },
           "settings": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "state": {
             "type": "string"
@@ -28647,7 +28653,13 @@
                     "type": "string"
                   },
                   "settings": {
-                    "type": "object"
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "type": "string"
+                    }
                   }
                 }
               }
