@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ask } from "../api";
 import { ago } from "../format";
-import { Button, Failed, Icon, Loading, Page, Panel } from "../ui";
+import { Button, Facts, Failed, Loading, Now, Page, Section } from "../ui";
 
 export function Updates() {
   const client = useQueryClient();
@@ -11,23 +11,25 @@ export function Updates() {
   });
   const start = useMutation({ mutationFn: (version: string) => ask(api.POST("/v1/updates", { body: { version } })), onSuccess: () => client.setQueryData(["updates"], { ...q.data, state: "updating", target: q.data?.latest?.version }) });
   const u = q.data;
-  const newer = u?.can_update && u.latest && u.latest.version !== u.running;
+  const newer = u?.can_update && u.latest && u.latest.version !== u.running ? u.latest : undefined;
   return (
-    <Page title="Updates" about={u && <>Harbor {u.running}{u.checked_at && `, last checked ${ago(u.checked_at)}`}</>}>
+    <Page title="Updates" about={u && (newer ? `Version ${newer.version} is ready.` : u.can_update ? "Harbor is up to date." : "This copy is updated by hand.")}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !u ? <Loading rows={4} /> : (
-        <div className="narrow stack">
+        <>
           {start.error && <Failed error={start.error} />}
-          {u.detail && u.state !== "updating" && <div className="notice warn" role="status"><Icon name="alert" /><div><p>{u.detail}</p></div></div>}
-          {!u.can_update ? <Panel title="This copy is updated by hand"><p>It is running outside AWS. Get a newer release and start it again. Your data stays where it is.</p></Panel>
-            : u.state === "updating" ? <Panel title={`Updating to ${u.target}`}><p className="working" role="status"><span className="spinner" aria-hidden="true" />Keep working. It takes about fifteen minutes, and it is taken back by itself if anything goes wrong.</p></Panel>
-            : newer ? (
-              <Panel title={`${u.latest!.version} is ready`}>
-                {u.latest!.notes && <pre className="release">{u.latest!.notes}</pre>}
-                <p className="sub">Harbor keeps running while it updates, and watches itself for ten minutes after. If requests start to fail, the update is taken back.</p>
-                <Button kind="main" busy={start.isPending} onClick={() => start.mutate(u.latest!.version)}>Update to {u.latest!.version}</Button>
-              </Panel>
-            ) : <p className="standing good"><Icon name="check" /><span><strong>Up to date.</strong> Harbor looks for a new release every hour.</span></p>}
-        </div>
+          {u.state === "updating" ? <Now title={`Updating to ${u.target}`}><p role="status">You can keep working. It takes about fifteen minutes, and is taken back if anything goes wrong.</p></Now>
+            : u.detail ? <Now problem title="The last update did not go through"><p role="status">{u.detail}</p></Now> : null}
+          <Section title="Version">
+            <Facts rows={[["Running", u.running], ["Last checked", u.checked_at && ago(u.checked_at)], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
+          </Section>
+          {newer && u.state !== "updating" && (
+            <Section title={`New in ${newer.version}`}>
+              {newer.notes && <p className="release">{newer.notes}</p>}
+              <p className="quiet">Harbor keeps running while it updates. If requests start to fail in the ten minutes after, the update is taken back.</p>
+              <p><Button kind="main" busy={start.isPending} onClick={() => start.mutate(newer.version)}>Update to {newer.version}</Button></p>
+            </Section>
+          )}
+        </>
       )}
     </Page>
   );

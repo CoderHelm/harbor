@@ -1,9 +1,9 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useState } from "react";
 import api, { ask, type Schemas } from "../api";
 import { count, local, many } from "../format";
 import { countries, currencies, zones } from "../places";
-import { Button, Failed, Icon, Loading, Panel } from "../ui";
+import { Aside, Button, Choose, Failed, Field, Finish, Loading, Section, TextButton } from "../ui";
 
 type Mapping = Schemas["Mapping"];
 type Recipe = Schemas["Recipe"];
@@ -49,35 +49,25 @@ function Matching({ id, mapping, onSaved }: { id: string; mapping: Mapping; onSa
   const change = (table: Table) => setRecipe({ ...recipe, tables: recipe.tables.map((t) => (t.name === table.name ? table : t)) });
   return (
     <>
-      <p className="headline matched">{mapping.remembered ? <>These look like files you have sent before, so <strong>your earlier answers are filled in</strong>.</> : <>Harbor worked out <strong>{count(matched)} of {many(columns, "column")}</strong>. Look them over and put right what is wrong.</>}</p>
-      <div className="grid match">
-        <div className="stack">
+      <p className="matched">{mapping.remembered ? <>These look like files you have sent before, so <strong>your earlier answers are filled in</strong>.</> : <>Harbor worked out <strong>{count(matched)} of {many(columns, "column")}</strong>. Look them over and put right what is wrong.</>}</p>
+      <div className="columns match">
+        <div>
           {ordered.map((name) => recipe.tables.find((t) => t.name === name)!).map((t) => <File key={t.name} table={t} mapping={mapping} needs={review.needs.filter((n) => n.table === t.name)} onChange={change} />)}
         </div>
-        <div className="stack beside">
+        <aside aria-label="Questions">
           <Questions recipe={recipe} review={review} mapping={mapping} onChange={setRecipe} />
           <Examples of={review.examples} />
-        </div>
+        </aside>
       </div>
       {save.error && <Failed error={save.error} />}
-      <div className="finish" role="status">
-        <p>{left.length ? <><strong>{many(left.length, "thing")} left to answer.</strong> {left[0]!.message}</> : <><strong>Ready to check.</strong> Every row is read next. Nothing is saved yet.</>}</p>
-        <Button kind="main" busy={save.isPending} disabled={left.length > 0 || !settled} onClick={() => save.mutate()}>Check every row</Button>
-      </div>
+      <Finish actions={<Button kind="main" busy={save.isPending} disabled={left.length > 0 || !settled} onClick={() => save.mutate()}>Check every row</Button>}>
+        {left.length ? <><strong>{many(left.length, "thing")} left to answer.</strong> {left[0]!.message}</> : <><strong>Ready to check.</strong> Every row is read next. Nothing is saved yet.</>}
+      </Finish>
     </>
   );
 }
 
-function Pick({ label, value, onChange, children, hide, hint }: { label: ReactNode; value: string; onChange: (value: string) => void; children: ReactNode; hide?: boolean; hint?: string }) {
-  const id = useId();
-  return (
-    <div className="field">
-      <label htmlFor={id} className={hide ? "hidden" : undefined}>{label}</label>
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>{children}</select>
-      {hint && <p className="hint">{hint}</p>}
-    </div>
-  );
-}
+const Pick = ({ hide, onChange, ...rest }: { label: ReactNode; value: string; onChange: (value: string) => void; children: ReactNode; hide?: boolean; hint?: string }) => <Choose quiet={hide} {...rest} onChange={(e) => onChange(e.target.value)} />;
 
 function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapping; needs: Need[]; onChange: (table: Table) => void }) {
   const sketch = mapping.tables.find((s) => s.name === table.name)!;
@@ -99,8 +89,7 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
     const seen = [...new Set(sketch.head.map((r) => r[n]!).filter(Boolean))].slice(0, 3);
     return (
       <li key={c.heading} className={columns[c.heading] ? "on" : ""}>
-        <div><strong>{c.heading}</strong><span className="sub samples">{seen.length ? seen.join(" · ") : "Empty in every row"}</span></div>
-        <Icon name="chevron" size={16} />
+        <div><strong>{c.heading}</strong><small>{seen.length ? seen.join(", ") : "Empty in every row"}</small></div>
         <Pick hide label={`${c.heading} is`} value={columns[c.heading] ?? ""} onChange={(v) => set(c.heading, v)}>
           <option value="">Not brought over</option>
           {kind.fields.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}
@@ -115,15 +104,15 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
   // Asked only when no date in the file settles it, such as 02/13.
   const unsure = dated.length > 0 && !dated.some((c) => c.dates);
   return (
-    <Panel className="file">
-      <header>
-        <div><h2><Icon name="file" />{table.name}</h2><p className="sub">{many(sketch.rows, "row")}. {kind.about}</p></div>
+    <Section title={table.name}>
+      <div className="holds">
+        <p className="quiet">{many(sketch.rows, "row")}. {kind.about}</p>
         <Pick hide label={`${table.name} holds`} value={table.subject} onChange={subject}>{mapping.kinds.map((k) => <option key={k.subject} value={k.subject}>{k.label}</option>)}</Pick>
-      </header>
+      </div>
       {table.subject !== "ignore" && (
         <>
           {missing.length > 0 && (
-            <div className="asks">
+            <div className="missing">
               {missing.map((n) => (
                 <Pick key={n.field} label={n.message} value="" onChange={(heading) => set(heading, n.field)}>
                   <option value="" disabled>Choose a column</option>
@@ -132,9 +121,9 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
               ))}
             </div>
           )}
-          {advice.map((n) => <p key={n.field} className="notice warn"><Icon name="info" /><span>{n.message}</span></p>)}
-          <ul className="columns" aria-label={`Columns of ${table.name}`}>{sketch.columns.filter((c) => first.has(c.heading)).map(row)}</ul>
-          {rest.length > 0 && <details open={first.size === 0}><summary>{many(rest.length, "column")} Harbor did not match</summary><ul className="columns">{rest.map(row)}</ul></details>}
+          {advice.map((n) => <p key={n.field}>{n.message}</p>)}
+          <ul className="columns-of" aria-label={`Columns of ${table.name}`}>{sketch.columns.filter((c) => first.has(c.heading)).map(row)}</ul>
+          {rest.length > 0 && <details open={first.size === 0}><summary>{many(rest.length, "column")} Harbor did not match</summary><ul className="columns-of">{rest.map(row)}</ul></details>}
           {unsure && (
             <div className="dates">
               <Pick label="Dates like 03/04/2030 mean" value={table.dates ?? "month_first"} onChange={(v) => onChange({ ...table, dates: v as Table["dates"] })} hint={needs.find((n) => n.field === "dates")?.message}>
@@ -145,7 +134,7 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
           )}
         </>
       )}
-    </Panel>
+    </Section>
   );
 }
 
@@ -161,7 +150,6 @@ function Questions({ recipe, review, mapping, onChange }: { recipe: Recipe; revi
   if (fresh.length) setWords([...words, ...fresh]);
   const set = (change: Partial<Defaults>) => onChange({ ...recipe, defaults: { ...d, ...change } });
   const [source, setSource] = useState(recipe.source);
-  const id = useId();
   const used = new Set(recipe.tables.flatMap((t) => Object.values(t.columns ?? {})));
   const label = (field: string) => mapping.kinds.flatMap((k) => k.fields).find((f) => f.name === field)?.label ?? field;
   const word = (field: string, value: string, ours: string) => {
@@ -169,14 +157,10 @@ function Questions({ recipe, review, mapping, onChange }: { recipe: Recipe; revi
     onChange({ ...recipe, values: { ...recipe.values, [field]: ours ? { ...others, [value.toLowerCase()]: ours } : others } });
   };
   return (
-    <Panel title="What the files do not say">
+    <Aside title="What the files do not say">
       <div className="asked">
-        <div className="field">
-          <label htmlFor={id}>What do you call the old system?</label>
-          <input id={id} value={source} autoComplete="off" onChange={(e) => { setSource(e.target.value); onChange({ ...recipe, source: sourceName(e.target.value).replace(/-$/, "") }); }} />
-          <p className="hint">Any short name. Use the same one each time, so Harbor knows what it has seen.</p>
-        </div>
-        {asked.includes("club") && <Club value={d.club ?? ""} onChange={(club) => set({ club })} />}
+        <Field label="What do you call the old system?" value={source} autoComplete="off" hint="Use the same name each time." onChange={(e) => { setSource(e.target.value); onChange({ ...recipe, source: sourceName(e.target.value).replace(/-$/, "") }); }} />
+        {asked.includes("club") && <Field label="Your club's name" value={d.club ?? ""} maxLength={200} onChange={(e) => set({ club: e.target.value })} />}
         {asked.includes("time_zone") && <Pick label="Your time zone" value={d.time_zone ?? ""} onChange={(time_zone) => set({ time_zone })}><option value="" disabled>Choose</option>{zones().map((z) => <option key={z} value={z}>{z.replaceAll("_", " ")}</option>)}</Pick>}
         <div className="two">
           {asked.includes("currency") && <Pick label="Currency" value={d.currency ?? ""} onChange={(currency) => set({ currency })}><option value="" disabled>Choose</option>{currencies().map(([c, name]) => <option key={c} value={c}>{name}</option>)}</Pick>}
@@ -192,22 +176,17 @@ function Questions({ recipe, review, mapping, onChange }: { recipe: Recipe; revi
           </Pick>
         ))}
       </div>
-    </Panel>
+    </Aside>
   );
-}
-
-function Club({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const id = useId();
-  return <div className="field"><label htmlFor={id}>Your club's name</label><input id={id} value={value} maxLength={200} onChange={(e) => onChange(e.target.value)} /></div>;
 }
 
 function Examples({ of }: { of: Schemas["Example"][] }) {
   const [at, setAt] = useState(0);
   const shown = of[Math.min(at, of.length - 1)];
-  const step = (by: number) => setAt((Math.min(at, of.length - 1) + by + of.length) % of.length);
   return (
-    <Panel title="How they will look in Harbor" className="example" aside={of.length > 1 && <span className="line"><button type="button" className="icon-button" aria-label="The one before" onClick={() => step(-1)}><Icon name="back" /></button><button type="button" className="icon-button" aria-label="The next one" onClick={() => step(1)}><Icon name="chevron" /></button></span>}>
-      {shown ? <div aria-live="polite"><h3>{shown.name || "No name"}</h3><dl className="pairs">{shown.details.map(({ label, value }, n) => <div key={n}><dt>{label}</dt><dd>{local(value)}</dd></div>)}</dl></div> : <p className="nothing">Say which file holds your people, and a few of them appear here.</p>}
-    </Panel>
+    <Aside title="How they will look in Harbor">
+      {shown ? <div aria-live="polite"><h3>{shown.name || "No name"}</h3><dl className="example">{shown.details.map(({ label, value }, n) => <div key={n}><dt>{label}</dt><dd>{local(value)}</dd></div>)}</dl></div> : <p className="quiet">Say which file holds your people, and a few of them appear here.</p>}
+      {of.length > 1 && <TextButton onClick={() => setAt((Math.min(at, of.length - 1) + 1) % of.length)}>Show another</TextButton>}
+    </Aside>
   );
 }
