@@ -114,6 +114,25 @@ impl Pools {
         Ok(own)
     }
 
+    /// Removes the pool of a team with everybody in it. Can be done again after it was cut off.
+    pub(crate) async fn close(&self, keep: &Keep, team: Uuid) -> Told<()> {
+        let own: Option<Own> = keep.get(OWN).await?.map(|o| serde_json::from_str(&o)).transpose().map_err(anyhow::Error::from)?;
+        let Some(domain) = keep.get(BEGUN).await? else { return Ok(()) };
+        let pool = match own {
+            Some(own) => Some(own.pool),
+            None => self.find(&format!("{}-team-{team}", self.install)).await?,
+        };
+        let Some(pool) = pool else { return Ok(()) };
+        let there = self.client.describe_user_pool_domain().domain(&domain).send().await.map_err(failed("page"))?;
+        if there.domain_description.and_then(|d| d.user_pool_id).is_some_and(|p| p == pool) {
+            self.client.delete_user_pool_domain().domain(&domain).user_pool_id(&pool).send().await.map_err(failed("page"))?;
+        }
+        match self.client.delete_user_pool().user_pool_id(&pool).send().await {
+            Err(e) if e.code() == Some("ResourceNotFoundException") => Ok(()),
+            other => other.map(|_| ()).map_err(failed("pool")),
+        }
+    }
+
     /// The pool made by somebody who was cut off before writing its id down.
     async fn find(&self, named: &str) -> Told<Option<String>> {
         let mut next = None;

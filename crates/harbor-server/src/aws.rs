@@ -89,7 +89,10 @@ fn teams(database: &Database, main: App, base: Base, connections: u32, most: usi
             Ok(Database::options_at(&config, &host, &var("HARBOR_DB_USER")?).await?.database(&database))
         })
     });
-    Ok(Teams::new(Parts { main, base, login, files_of, directory: None, connections, most, other_server: Some(other_server), jobs }))
+    let terms = std::env::var("HARBOR_TERMS").ok().filter(|t| !t.is_empty());
+    // Nobody can agree to terms that are not there, so without them sign up stays closed.
+    let sign_up = terms.is_some() && std::env::var("HARBOR_SIGN_UP").is_ok_and(|v| v == "on");
+    Ok(Teams::new(Parts { main, base, login, files_of, directory: None, connections, most, other_server: Some(other_server), jobs, sign_up, terms }))
 }
 
 /// The files of one team, with credentials that reach no others.

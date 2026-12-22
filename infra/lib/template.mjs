@@ -265,6 +265,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("api", {
       ...database("harbor_app"),
       HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
+      HARBOR_SIGN_UP: when("HoldsMany", ref("SignUp")), HARBOR_TERMS: when("HoldsMany", ref("Terms")),
       HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com`),
       HARBOR_SIGN_IN: when("HoldsMany", "{}", withAddress(`{"password":{"authorize_url":"${signInPage}/oauth2/authorize","client_id":"\${SignInClient}",`
         + `"sign_out_url":"${signInPage}/logout?client_id=\${SignInClient}&logout_uri=https%3A%2F%2F\${Address}%2Fsign-in",`
@@ -300,7 +301,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
     ],
     forOne: [allow(PEOPLE, att("People"))],
-    forMany: makesPools(),
+    forMany: [...makesPools(), allow("ssm:GetParametersByPath", `${secrets}/teams/*`)],
   });
   fn("Keeper", "keeper", {
     ...rust("keeper", database("harbor_owner")), ...makesDatabases, Timeout: 900, MemorySize: 1024, networked: true, DependsOn: "Migration",

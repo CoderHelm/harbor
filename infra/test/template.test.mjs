@@ -73,6 +73,14 @@ test("a server with many teams has no accounts of its own, never sleeps and is n
   assert.match(JSON.stringify(Assertions), /"DatabaseMin"},"0"/);
 });
 
+test("sign up is off, and needs the terms people agree to", () => {
+  assert.equal(t.Parameters.SignUp.Default, "off");
+  const { Assertions, RuleCondition } = t.Rules.SignUpNeeds;
+  assert.deepEqual(RuleCondition, { "Fn::Equals": [{ Ref: "SignUp" }, "on"] });
+  assert.equal(Assertions.length, 2);
+  assert.deepEqual(only("HoldsMany", "SendsFromItsName", "MakesDatabases", "IsDemo").filter((n) => n.startsWith("SignUp")), []);
+});
+
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
   const kinds = /\/(imports|exports|photos|events|directory\/[a-z]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {

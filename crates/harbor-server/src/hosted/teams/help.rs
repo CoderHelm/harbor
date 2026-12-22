@@ -87,7 +87,7 @@ pub async fn let_in(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let now = standing(&mut c.tx).await?;
     audit(&mut c.tx, &caller.actor(), "help.allowed", ("team", team), None, None, Some(json!({ "until": now.until }))).await?;
     event(&mut c.tx, &caller.actor(), "help.allowed", ("team", team), 1, json!({ "until": now.until })).await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(now)? };
+    let answer = Answer::unversioned(StatusCode::OK, &now)?;
     c.finish(&app, answer).await
 }
 
@@ -105,7 +105,7 @@ pub async fn end(State(app): State<App>, caller: Caller, headers: HeaderMap) -> 
         audit(&mut c.tx, &caller.actor(), "help.ended", ("team", team), None, None, None).await?;
         event(&mut c.tx, &caller.actor(), "help.ended", ("team", team), 1, json!({})).await?;
     }
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(standing(&mut c.tx).await?)? };
+    let answer = Answer::unversioned(StatusCode::OK, &standing(&mut c.tx).await?)?;
     c.finish(&app, answer).await
 }
 

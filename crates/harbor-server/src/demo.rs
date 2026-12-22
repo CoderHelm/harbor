@@ -88,15 +88,28 @@ const NOTES: &[&str] = &[
 
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
+    let import = clubs(app, people, mistakes, true).await?;
+    demo_staff::coach(&app.pool).await?;
+    Ok(import)
+}
+
+/// Whether Tidewater's clubs are in this database.
+pub async fn was_filled(pool: &PgPool) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.import_record WHERE source = $1 AND file = 'clubs')").bind(SOURCE).fetch_one(pool).await?)
+}
+
+/// Its clubs and members, and its staff where they are wanted.
+pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
     let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
-    demo_staff::load(&app.pool).await?;
+    if staff {
+        demo_staff::load(&app.pool).await?;
+    }
     if !mistakes {
         demo_memberships::more(app).await?;
     }
     billing::demo::fill(app).await?;
     schedule::demo::seed(app).await?;
-    demo_staff::coach(&app.pool).await?;
     Ok(import)
 }
 

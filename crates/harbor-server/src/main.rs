@@ -51,6 +51,9 @@ enum Command {
         /// Hold many teams, each with a database of its own, below this address: teams.localhost:4600.
         #[arg(long, value_name = "ADDRESS", conflicts_with = "demo")]
         teams: Option<String>,
+        /// Let anybody make a team, who agrees to the terms at this address.
+        #[arg(long, value_name = "TERMS", requires = "teams")]
+        sign_up: Option<String>,
     },
     /// Look after a server that holds many teams. Never shows what is in one.
     Teams {
@@ -127,6 +130,8 @@ enum OfTeams {
     Open { team: String, by: String },
     /// A link into a team that lets support in now.
     Help { team: String, by: String },
+    /// Let somebody make a team while sign up is closed.
+    Invite { email: String, by: String },
     /// The copies of a team, and the restores there were.
     Copies { team: String },
     /// Put one team back as it was. The others are not touched.
@@ -205,14 +210,14 @@ fn main() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, demo, teams } => {
+        Command::Serve { store, listen, demo, teams, sign_up } => {
             let app = open(&store, Work::Here).await?;
             db::migrate(&app.pool).await?;
             if demo {
                 return serve_demo(app, &listen).await;
             }
             if let Some(base) = teams {
-                return serve_teams(app, &store, &base, &listen).await;
+                return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
             // A load cut off by a stop carries on where it was.
             let left: Vec<(uuid::Uuid, String)> =
@@ -258,10 +263,11 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 OfTeams::Close { team, by } => Ask::Close { team, by },
                 OfTeams::Open { team, by } => Ask::Open { team, by },
                 OfTeams::Help { team, by } => Ask::Help { team, by },
+                OfTeams::Invite { email, by } => Ask::Invite { email, by },
                 OfTeams::Copies { team } => Ask::Copies { team },
                 OfTeams::Restore { team, by, from } => Ask::Restore { team, by, from },
             };
-            let told = teams_of(open(&store, Work::Caller).await?, &store, &base)?.operate(ask).await?;
+            let told = teams_of(open(&store, Work::Caller).await?, &store, &base, None)?.operate(ask).await?;
             println!("{}", serde_json::to_string_pretty(&told)?);
         }
         Command::Migrate { store } => {
@@ -333,7 +339,7 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn teams_of(app: App, store: &Store, base: &str) -> anyhow::Result<Arc<Teams>> {
+fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
     // What the passwords of the teams' database users are worked out from. Only this server can read it.
     let (folder, kept) = (store.files.join("secrets"), store.files.join("secrets/team-logins"));
     if !kept.exists() {
@@ -347,25 +353,42 @@ fn teams_of(app: App, store: &Store, base: &str) -> anyhow::Result<Arc<Teams>> {
     let login = Login::Secret(std::fs::read_to_string(&kept)?);
     let directory = app.directory.clone();
     let files_of = teams::one_store(app.files.clone());
-    Ok(Teams::new(Parts { main: app, base: Base::new(base)?, login, files_of, directory, connections: 4, most: 20, other_server: None, jobs: true }))
+    Ok(Teams::new(Parts {
+        main: app,
+        base: Base::new(base)?,
+        login,
+        files_of,
+        directory,
+        connections: 4,
+        most: 20,
+        other_server: None,
+        jobs: true,
+        sign_up: terms.is_some(),
+        terms,
+    }))
 }
 
-async fn serve_teams(app: App, store: &Store, base: &str, listen: &str) -> anyhow::Result<()> {
-    let teams = teams_of(app, store, base)?;
+async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>, listen: &str) -> anyhow::Result<()> {
+    let teams = teams_of(app, store, base, terms)?;
     teams.update_all(&db::MIGRATIONS, None, true).await?;
     teams.keep().await?;
     let keeper = teams.clone();
     tokio::spawn(async move {
-        for minute in 0u64.. {
+        let mut tidied: Option<std::time::Instant> = None;
+        loop {
             let done = async {
                 keeper.keep().await?;
                 keeper.copy_all(None).await?;
-                if minute % 60 == 0 { keeper.tidy_all().await } else { Ok(()) }
+                if tidied.is_none_or(|t| t.elapsed().as_secs() >= 3600) {
+                    tidied = Some(std::time::Instant::now());
+                    keeper.tidy_all().await?;
+                }
+                anyhow::Ok(())
             };
             if let Err(e) = done.await {
                 tracing::error!(error = %format!("{e:#}"), "the teams could not be looked after");
             }
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            keeper.asked().await;
         }
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;

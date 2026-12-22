@@ -17,7 +17,7 @@ import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags, when } fr
 /** Only on a server with many teams. Elsewhere it is not part of the policy at all. */
 export const ifMany = (statement) => when("HoldsMany", statement);
 /** What makes and looks after a team's own pool of accounts. Each pool carries the install's tag. */
-export const POOLS = ["cognito-idp:SetUserPoolMfaConfig", "cognito-idp:CreateUserPoolDomain", "cognito-idp:ListUserPoolClients", "cognito-idp:CreateUserPoolClient", "cognito-idp:CreateManagedLoginBranding"];
+export const POOLS = ["cognito-idp:SetUserPoolMfaConfig", "cognito-idp:CreateUserPoolDomain", "cognito-idp:ListUserPoolClients", "cognito-idp:CreateUserPoolClient", "cognito-idp:CreateManagedLoginBranding", "cognito-idp:DeleteUserPoolDomain", "cognito-idp:DeleteUserPool"];
 export const PEOPLE = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"];
 const tagged = { StringEquals: { "aws:ResourceTag/harbor:install": sub(NAME) } };
 /** Making a pool. AWS names no pool before it exists, so the tag it must carry is the limit. */

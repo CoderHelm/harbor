@@ -1,0 +1,61 @@
+# Hosted, or on your own
+
+Harbor is one program. You can install it in your own AWS account, or have a team on a server that somebody else runs. Both do the same work, and you can move from one to the other.
+
+> **Hosted Harbor is not open yet.** This page says how it works, so that you can check it before it is.
+
+| | Hosted | In your own account |
+| --- | --- | --- |
+| To begin | An email, and a few minutes | An AWS account, and [about half an hour](install.md) |
+| Who updates it | Whoever runs the server | You, with [one press](updating.md) |
+| Your data | A database of your own on a shared server | Your own server, that nobody else can reach |
+| Your address | A name under the server's | Any name you own |
+| To leave | Take your files and delete the team | Take your files and uninstall |
+
+## Start a team
+
+1. Open `/start` and give the name of your organization, an address, your name and your email.
+2. Type the code we email you.
+3. Wait a minute or two. You can close the page: we email you when your team is ready.
+
+You are in, as the first administrator. The first page says what to do next:
+
+- **Add a club**, or **bring your files** from the system you use now. See [moving your data in](moving-in.md).
+- **Invite staff**, each with a sign in of their own.
+- **Set your password and a second step.** An email with a first password is sent to you.
+- **Sign in with Microsoft or Google**, if your staff have such accounts. See [sign-in](sign-in.md).
+
+Only want to look? Press **Add invented people**. **Take them out**, at the top of every page, leaves an empty team again. It also deletes what you added in between, except your staff.
+
+## Find your team again
+
+Open the address without your team's name in front, and type your email. We send you a link to all your teams. The page never says whether it knows an email, so look in your inbox.
+
+## Move from hosted to your own account
+
+1. [Install Harbor](install.md) in your account.
+2. In the hosted team, open **Settings**, **Move data**, and choose **Make a copy**. Download the zip.
+3. In your own Harbor, open **Move data** and send it that zip. It shows every row before it saves anything.
+4. Compare the totals that both show.
+5. Invite your staff there, and set up sign-in and API keys.
+6. When you work in the new one, open **Settings**, **Your team** in the old one, and choose **Delete the team**.
+
+## Move from your own account to hosted
+
+The same, the other way around: make a copy in your own Harbor, start a team, and send it the zip. [Uninstall](uninstalling.md) the old one when you no longer need it.
+
+## What the copy holds
+
+Clubs, people, families, plans, memberships, balances and notes. [Taking your data out](taking-data-out.md) has the details.
+
+It does not hold staff, roles, API keys, sign-in, the class schedule, or the list of who did what. Set those up again before you switch. Do not work in both at once: a change in one does not reach the other.
+
+## Delete a team
+
+**Settings**, **Your team**, **Delete the team**. Take a copy first.
+
+- The team closes at once. Nobody can sign in, and API keys stop.
+- For 30 days an administrator can open it again. Type your email at the address without your team's name, and choose the team.
+- Then everything is deleted: the database, files, pictures, daily copies, passwords and keys. We email you when it is done. The server's own backups forget it 35 days later.
+
+A team that has no club and that nobody opens is closed by itself after 30 days. You get an email a week before.

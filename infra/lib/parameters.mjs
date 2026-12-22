@@ -60,6 +60,14 @@ export const parameters = {
     Type: "String", Default: "", AllowedPattern: "^$|^[^\\s@<>\"]+@[a-z0-9.-]+\\.[a-z]{2,63}$", ConstraintDescription: "an email address, or empty",
     Description: "With many teams: who invitations and links come from. Empty for no-reply@ your Hostname, which is then set up for email with DKIM, SPF and DMARC. For another address, its domain has to be verified in Amazon SES in this account and region.",
   },
+  SignUp: {
+    Type: "String", Default: "off", AllowedValues: ["off", "on"],
+    Description: "With many teams: on lets anybody make a team at /start under your Hostname. off lets only people make one whom you invited with the teams command.",
+  },
+  Terms: {
+    Type: "String", Default: "", MaxLength: 300, AllowedPattern: "^$|^https://[^\\s\"<>]+$", ConstraintDescription: "an address that starts with https://",
+    Description: "With many teams: the page with the terms that whoever makes a team agrees to. Needed for SignUp.",
+  },
   Demo: {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "on makes this a public demo that anyone can enter without a login, with invented members and nothing kept. Never for a club: Harbor refuses it when the database holds a real one.",
@@ -79,7 +87,7 @@ const groups = [
   ["Database", ["DatabaseMin", "DatabaseMax", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone", "RolesBoundary"]],
   ["Deleting", ["KeepFilesOnDelete"]],
-  ["Many teams", ["Hosting", "MailFrom"]],
+  ["Many teams", ["Hosting", "MailFrom", "SignUp", "Terms"]],
   ["Public demo", ["Demo"]],
 ];
 
@@ -116,6 +124,13 @@ export const rules = {
       { Assert: not(is("DatabaseMin", "0")), AssertDescription: "A server with many teams is never asleep. Choose a DatabaseMin of 0.5 or more." },
       { Assert: is("Demo", "off"), AssertDescription: "A public demo cannot hold teams. Install it on its own." },
       { Assert: is("KeepFilesOnDelete", "true"), AssertDescription: "The files of teams are kept when the stack is deleted." },
+    ],
+  },
+  SignUpNeeds: {
+    RuleCondition: is("SignUp", "on"),
+    Assertions: [
+      { Assert: is("Hosting", "many"), AssertDescription: "Only a Harbor with many teams has a sign up." },
+      { Assert: not(is("Terms", "")), AssertDescription: "SignUp needs Terms, the page that whoever signs up agrees to." },
     ],
   },
   HostnameNeedsItsCertificate: {

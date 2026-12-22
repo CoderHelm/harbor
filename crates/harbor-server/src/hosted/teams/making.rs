@@ -23,6 +23,10 @@ pub struct New<'a> {
     pub address: &'a str,
     pub owner_email: &'a str,
     pub owner_name: &'a str,
+    /// The terms they agreed to.
+    pub terms: Option<&'a str>,
+    /// A hash of the address on the internet it is made from.
+    pub made_from: &'a str,
 }
 
 /// How long making a team may take before we write to the owner that it is ready.
@@ -60,7 +64,10 @@ impl Teams {
     pub async fn free(&self, wanted: &str) -> Result<String> {
         let address = address::allowed(wanted)?;
         let there: Option<(bool,)> =
-            sqlx::query_as("SELECT true FROM platform.team WHERE looks_like = $1").bind(address::looks_like(&address)).fetch_optional(self.main()).await?;
+            sqlx::query_as("SELECT true FROM platform.team WHERE looks_like = $1 UNION ALL SELECT true FROM platform.team_gone WHERE looks_like = $1 LIMIT 1")
+                .bind(address::looks_like(&address))
+                .fetch_optional(self.main())
+                .await?;
         if there.is_some() { Err(taken()) } else { Ok(address) }
     }
 
@@ -81,11 +88,25 @@ impl Teams {
         let mut tx = self.main().begin().await?;
         // One at a time for each person, so the count holds.
         sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(db::lock_key(&format!("teams of {owner}"))).execute(&mut *tx).await?;
-        let (made,): (i64,) =
-            sqlx::query_as("SELECT count(*) FROM platform.team WHERE owner_email = $1 AND state <> 'closed'").bind(&owner).fetch_one(&mut *tx).await?;
+        let (made,): (i64,) = sqlx::query_as("SELECT count(*) FROM platform.team WHERE owner_email = $1 AND state IN ('making', 'open')")
+            .bind(&owner)
+            .fetch_one(&mut *tx)
+            .await?;
         allowance::one_more(made)?;
+        let (near,): (i64,) = sqlx::query_as("SELECT count(*) FROM platform.team WHERE made_from = $1 AND created_at > now() - interval '1 day'")
+            .bind(new.made_from)
+            .fetch_one(&mut *tx)
+            .await?;
+        allowance::one_more_from(near)?;
+        let (gone,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.team_gone WHERE looks_like = $1)")
+            .bind(address::looks_like(&address))
+            .fetch_one(&mut *tx)
+            .await?;
+        if gone {
+            return Err(taken());
+        }
         let id = Uuid::now_v7();
-        sqlx::query("INSERT INTO platform.team (id, name, country, address, looks_like, owner_email, owner_name) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        sqlx::query("INSERT INTO platform.team (id, name, country, address, looks_like, owner_email, owner_name, terms, made_from) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(id)
             .bind(name)
             .bind(new.country)
@@ -93,6 +114,8 @@ impl Teams {
             .bind(address::looks_like(&address))
             .bind(&owner)
             .bind(owner_name)
+            .bind(new.terms)
+            .bind(new.made_from)
             .execute(&mut *tx)
             .await
             .map_err(|e| match e.as_database_error() {

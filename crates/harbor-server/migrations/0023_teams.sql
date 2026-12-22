@@ -28,7 +28,7 @@ CREATE TABLE platform.team (
   -- the address with letters that look alike made the same, so nobody can pose as another team
   looks_like    text NOT NULL UNIQUE,
   database      text UNIQUE REFERENCES platform.team_database (name),
-  state         text NOT NULL DEFAULT 'making' CHECK (state IN ('making', 'open', 'closed')),
+  state         text NOT NULL DEFAULT 'making' CHECK (state IN ('making', 'open', 'closed', 'ending')),
   owner_email   text NOT NULL,
   owner_name    text NOT NULL,
   -- the team's own password accounts, once there are any
@@ -44,10 +44,41 @@ CREATE TABLE platform.team (
   created_at    timestamptz NOT NULL DEFAULT now(),
   opened_at     timestamptz,
   closed_at     timestamptz,
-  CHECK (state = 'making' OR (database IS NOT NULL AND sign_in IS NOT NULL AND opened_at IS NOT NULL)),
-  CHECK ((state = 'closed') = (closed_at IS NOT NULL))
+  -- the terms whoever made it agreed to, and a hash of where that was
+  terms         text,
+  made_from     text NOT NULL DEFAULT '',
+  -- the clubs and people in it are invented by Harbor
+  invented      boolean NOT NULL DEFAULT false,
+  -- when to look again whether somebody uses it, and when its owner was told that nobody does
+  quiet_after   timestamptz NOT NULL DEFAULT now() + interval '23 days',
+  warned_at     timestamptz,
+  -- when a closed team is thrown away, and who closed it. Empty when whoever runs the server did
+  ends_at       timestamptz,
+  ended_by      text,
+  CHECK (state IN ('making', 'ending') OR (database IS NOT NULL AND sign_in IS NOT NULL AND opened_at IS NOT NULL)),
+  CHECK (state = 'ending' OR (state = 'closed') = (closed_at IS NOT NULL)),
+  CHECK (ends_at IS NULL OR state IN ('closed', 'ending'))
 );
 CREATE INDEX team_owner ON platform.team (owner_email);
+CREATE INDEX team_made_from ON platform.team (made_from, created_at);
+
+-- What is left of a team that was thrown away. Its address is never given to another.
+CREATE TABLE platform.team_gone (
+  id          uuid PRIMARY KEY,
+  name        text NOT NULL,
+  address     text NOT NULL,
+  looks_like  text NOT NULL UNIQUE,
+  opened_at   timestamptz NOT NULL,
+  ended_by    text NOT NULL,
+  ended_at    timestamptz NOT NULL DEFAULT now()
+);
+
+-- Who may make a team while sign up is closed.
+CREATE TABLE platform.team_invite (
+  email_hash  text PRIMARY KEY,
+  by          text NOT NULL CHECK (by <> ''),
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
 
 -- Which teams somebody can go to. An email is kept only as a hash.
 CREATE TABLE platform.team_person (
@@ -60,6 +91,9 @@ CREATE INDEX team_person_team ON platform.team_person (team_id);
 -- The front door: a link that proves an email, and the browser that used it.
 CREATE TABLE platform.front_link (
   token_hash    text PRIMARY KEY,
+  -- set for a code that is typed in. The page that asked holds the other half
+  code_hash     text,
+  tries         int NOT NULL DEFAULT 0,
   email         text NOT NULL,
   address_hash  text NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
@@ -106,7 +140,7 @@ CREATE INDEX team_copy_team ON platform.team_copy (team_id, made_at);
 CREATE TABLE platform.team_restore (
   id        uuid PRIMARY KEY,
   team_id   uuid NOT NULL REFERENCES platform.team (id),
-  -- a copy, a database that was replaced, or the address of another server
+  -- a copy, a database that was replaced, the address of another server, `invented` or `empty`
   source    text NOT NULL,
   practice  boolean NOT NULL,
   by        text NOT NULL,

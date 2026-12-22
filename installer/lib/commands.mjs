@@ -15,6 +15,8 @@ On a server with many teams, for whoever runs it. None of it shows what is in a 
   teams close <team> --by <you>  Let nobody in any more. Nothing is thrown away
   teams open <team> --by <you>   Open it again
   teams help <team> --by <you>   A link in, while an administrator of the team lets support in
+  teams invite <email> --by <you>
+                                 Let somebody make a team while sign up is closed
   teams copies <team>            The copies there are of a team, and what was put back
   teams restore <team> --by <you> --from <copy>
                                  Put one team back as it was. The others are not touched
@@ -263,7 +265,7 @@ const day = (time) => (time ?? "never").slice(0, 10);
 
 /** Asks the one function that looks after teams. Whoever may invoke it in this account may do this. */
 async function teams(io, o) {
-  if (!["list", "close", "open", "help", "copies", "restore"].includes(o.what)) throw new Error(`There is no "teams ${o.what}".\n\n${HELP}`);
+  if (!["list", "close", "open", "help", "invite", "copies", "restore"].includes(o.what)) throw new Error(`There is no "teams ${o.what}".\n\n${HELP}`);
   if (o.what === "copies" ? !o.team : o.what !== "list" && !(o.team && o.by)) throw new Error(`Say which team, and who you are: teams ${o.what} tidewater --by "Your name"`);
   if (o.what === "restore" && !o.from) throw new Error(`Say where from: --from with the id of a copy, "before" to take back the last restore, or the address of a server AWS brought back.`);
   const at = await where(io, o);
@@ -272,7 +274,7 @@ async function teams(io, o) {
   const file = join(folder, "answer.json");
   let told;
   try {
-    const ask = o.what === "list" ? { do: "list" } : { do: o.what, team: o.team, ...(o.what !== "copies" && { by: o.by }), ...(o.what === "restore" && { from: o.from }) };
+    const ask = o.what === "list" ? { do: "list" } : { do: o.what, [o.what === "invite" ? "email" : "team"]: o.team, ...(o.what !== "copies" && { by: o.by }), ...(o.what === "restore" && { from: o.from }) };
     const ran = await io.aws(["lambda", "invoke", "--function-name", `${at.name}-operator`, "--cli-binary-format", "raw-in-base64-out", "--payload", JSON.stringify(ask), file], { region: at.region })
       .catch((e) => { throw /ResourceNotFound/.test(e.message) ? new Error(`${at.name} in ${at.region} does not hold many teams.`) : e; });
     if (ran.FunctionError) throw new Error(`That did not work. The log /aws/lambda/${at.name}-operator says why.`);
@@ -281,7 +283,8 @@ async function teams(io, o) {
     rmSync(folder, { recursive: true, force: true });
   }
   if (told.problem) throw new Error(told.problem);
-  if (told.url) io.say(`Open this within 5 minutes. It works once. The team sees that you came.\n${told.url}\nThey let support in until ${told.until}.`);
+  if (told.invited) io.say(`${told.invited} can make a team now. They sign in with that email at ${told.url}. Harbor has not written to them.`);
+  else if (told.url) io.say(`Open this within 5 minutes. It works once. The team sees that you came.\n${told.url}\nThey let support in until ${told.until}.`);
   else if (told.team) io.say(`${told.team} is ${told.state}.`);
   else if (told.restore) io.say(`Harbor begins within a minute. ${o.team} works on until the copy is in place and proven. See how it goes with: teams copies ${o.team}`);
   else if (told.copies) {

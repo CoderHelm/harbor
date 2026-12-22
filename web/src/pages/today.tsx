@@ -3,9 +3,11 @@ import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
 import { count, many, money, month } from "../format";
+import { HOSTED } from "../hosting";
 import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
+import { FirstSteps } from "./team";
 import { attention, counting, problemOf, useOverview } from "./people";
 
 const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
@@ -18,6 +20,7 @@ export function Today() {
   if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title={title()}><Loading rows={8} /></Page>;
   const { totals, clubs, months } = q.data;
+  if (!clubs.length && HOSTED) return <FirstSteps />;
   if (!clubs.length) {
     return (
       <Page title={title()}>

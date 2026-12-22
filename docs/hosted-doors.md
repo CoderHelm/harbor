@@ -43,6 +43,10 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Answer to a slow question | Kept under the team that asked | `a_question_is_answered_where_it_was_asked` |
 | Kept answers of CloudFront | The host name is in the key. Only the program's own files are kept, and no answer of the API | In `infra/test/template.test.mjs`, "what CloudFront keeps is kept for each address apart" |
 | The front door | Shows the teams of a proven email, and says the same whether or not an email is known | `the_front_door_does_not_say_who_has_an_account`, `somebody_in_two_teams_goes_from_one_to_the_other` |
+| Sign up | An email is proven by a code before anything is made. The code works only with the half that the page was given, once, for 20 minutes, and not after five wrong ones. One that was not sent can never be right | `somebody_signs_up_alone_with_a_code`, `while_sign_up_is_closed_only_who_is_invited_makes_a_team` |
+| What a team does about itself, `/v1/team` | It is about the team of the host name, and names no other. Changes are for an administrator with a session, never for a key, and closing needs a fresh sign in | `a_team_closes_itself_and_is_gone_after_a_month` |
+| Invented people | Made in a new database, for a team with nothing of its own, and never put over a club or a person | `invented_people_come_and_go_and_leave_nothing` |
+| Deleting | Everything named by the team's id or its databases, and nothing else. Its files with its own rights. The address is not given out again | `a_team_closes_itself_and_is_gone_after_a_month`, `a_team_that_cannot_be_made_leaves_nothing_and_can_be_tried_again`, `a_team_nobody_uses_is_told_and_then_closed` |
 | Address that looks like another | Reserved and lookalike names are refused | In `hosted/teams/address.rs`, `names_that_look_alike_are_one_name` |
 | Update | A team is changed whole or not at all, and one that fails stops the release | `an_update_that_breaks_leaves_every_team_whole` |
 | Copy and restore | A copy is found only under the team it was made of, only one program reaches copies, and a restore opens the databases of that team alone. Staff, roles and keys stay as they are now | `one_team_is_put_back_and_the_others_are_not_touched`, `a_copy_that_is_not_whole_changes_nothing`, and in `infra/test/template.test.mjs` "only the program that looks after teams reaches the copies of them" |
@@ -88,6 +92,8 @@ Payments and member sign in stay switched off on such a server until each has ha
 - **One program serves all.** The same process works for one team after another. It holds connections for several at once, so the check at every checkout matters.
 - **Whoever administers the AWS account** can reach the server and everything on it. The promise that nobody looks in is about the commands Harbor gives, and AWS's own log is where to check the rest.
 - **On a person's own machine** the walls for files are only in the program. `serve --teams` is for trying it out.
+- **The address check** on the sign up page tells anybody whether a team has an address. Going to that address says the same.
+- **Any function that may ask the directory function a question** can ask it to throw a team's accounts away. It is the same right that lets a team sign in, and the program asks only for a team that is being deleted.
 - **Password accounts** of teams are not removed yet when the whole stack is deleted.
 
 ## Trying to break it

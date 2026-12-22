@@ -38,6 +38,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 const BASE: &str = "app.example.com";
+const TERMS: &str = "https://example.com/terms";
 const SECRET: &str = "the secret of this server";
 
 struct Server {
@@ -52,6 +53,10 @@ impl Server {
     }
 
     async fn of(main: App) -> Self {
+        Self::with(main, true).await
+    }
+
+    async fn with(main: App, sign_up: bool) -> Self {
         let parts = Parts {
             base: Base::new(BASE).unwrap(),
             login: Login::Secret(SECRET.into()),
@@ -61,6 +66,8 @@ impl Server {
             most: 4,
             other_server: None,
             jobs: false,
+            sign_up,
+            terms: Some(TERMS.into()),
             main: main.clone(),
         };
         let teams = Teams::new(parts);
@@ -74,7 +81,10 @@ impl Server {
         v.prove(owner).await;
         let r = v
             .at(BASE)
-            .post("/v1/hosting/teams", json!({ "name": format!("Club {address}"), "country": "NL", "address": address, "your_name": "Ada Moss" }))
+            .post(
+                "/v1/hosting/teams",
+                json!({ "name": format!("Club {address}"), "country": "NL", "address": address, "your_name": "Ada Moss", "agreed": true }),
+            )
             .await;
         assert_eq!(r.status, 201, "{}", r.body);
         assert_eq!(r.body["state"], "open");
@@ -216,22 +226,21 @@ async fn somebody_makes_a_team_and_is_in_it(pool: PgPool) {
     let s = Server::new(pool).await;
     let mut v = s.visitor();
     assert_eq!(v.get("/v1/hosting/session").await.status, 401);
-    assert_eq!(v.get("/v1/hosting/addresses/tidewater").await.status, 401);
     v.prove(" Ada@Example.com ").await;
     let me = v.get("/v1/hosting/session").await.body;
     assert_eq!((&me["email"], &me["base"], &me["teams"]), (&json!("ada@example.com"), &json!(BASE), &json!([])));
 
     assert_eq!(v.get("/v1/hosting/addresses/Tidewater").await.body["address"], "tidewater");
     for (bad, field) in [
-        (json!({ "name": "T", "country": "NL", "address": "admin", "your_name": "Ada" }), "address"),
-        (json!({ "name": " ", "country": "NL", "address": "tidewater", "your_name": "Ada" }), "name"),
-        (json!({ "name": "T", "country": "nl", "address": "tidewater", "your_name": "Ada" }), "country"),
-        (json!({ "name": "T", "country": "NL", "address": "tidewater", "your_name": "" }), "your_name"),
+        (json!({ "name": "T", "country": "NL", "address": "admin", "your_name": "Ada", "agreed": true }), "address"),
+        (json!({ "name": " ", "country": "NL", "address": "tidewater", "your_name": "Ada", "agreed": true }), "name"),
+        (json!({ "name": "T", "country": "nl", "address": "tidewater", "your_name": "Ada", "agreed": true }), "country"),
+        (json!({ "name": "T", "country": "NL", "address": "tidewater", "your_name": "", "agreed": true }), "your_name"),
     ] {
         let r = v.post("/v1/hosting/teams", bad).await;
         assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!(field)), "{}", r.body);
     }
-    let r = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss" })).await;
+    let r = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true })).await;
     assert_eq!((r.status.as_u16(), &r.body["state"], &r.body["host"]), (201, &json!("open"), &json!("tidewater.app.example.com")), "{}", r.body);
     let id = r.body["id"].as_str().unwrap().to_string();
     // The address is taken now, and so is one that looks like it.
@@ -239,7 +248,7 @@ async fn somebody_makes_a_team_and_is_in_it(pool: PgPool) {
     other.prove("ben@example.com").await;
     for name in ["tidewater", "t1dewater", "tide-water"] {
         assert_eq!(other.get(&format!("/v1/hosting/addresses/{name}")).await.status, 422, "{name}");
-        let r = other.post("/v1/hosting/teams", json!({ "name": "X", "country": "NL", "address": name, "your_name": "Ben" })).await;
+        let r = other.post("/v1/hosting/teams", json!({ "name": "X", "country": "NL", "address": name, "your_name": "Ben", "agreed": true })).await;
         assert_eq!(r.status, 422, "{name}");
     }
     // Somebody else's team is not there for them.
@@ -669,7 +678,7 @@ async fn a_team_that_has_to_wait_is_carried_on_and_never_left_half_made(pool: Pg
     let s = Server::of(main).await;
     let mut v = s.visitor();
     v.prove("ada@example.com").await;
-    let made = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada" })).await;
+    let made = v.post("/v1/hosting/teams", json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada", "agreed": true })).await;
     assert_eq!((made.status.as_u16(), &made.body["state"]), (201, &json!("making")));
     let id = made.body["id"].as_str().unwrap().to_string();
     let path = format!("/v1/hosting/teams/{id}");
@@ -756,7 +765,7 @@ async fn a_team_has_so_many_jobs_at_once_and_the_others_wait(pool: PgPool) {
     for (address, owner) in [("tidewater", "ada@example.com"), ("saltmarsh", "ben@example.com")] {
         let mut v = s.visitor();
         v.prove(owner).await;
-        let r = v.post("/v1/hosting/teams", json!({ "name": "T", "country": "NL", "address": address, "your_name": "A" })).await;
+        let r = v.post("/v1/hosting/teams", json!({ "name": "T", "country": "NL", "address": address, "your_name": "A", "agreed": true })).await;
         let id = r.body["id"].as_str().unwrap().to_string();
         for _ in 0..200 {
             if v.get(&format!("/v1/hosting/teams/{id}")).await.body["state"] == "open" {
@@ -915,7 +924,7 @@ async fn many_at_once_get_one_team_each(pool: PgPool) {
             v.prove(&format!("n{n}@example.com")).await;
             // Two of them want the same address.
             let address = ["alpine", "birch", "cedar", "dune", "ember", "alpine"][n];
-            v.post("/v1/hosting/teams", json!({ "name": "T", "country": "NL", "address": address, "your_name": "A" })).await
+            v.post("/v1/hosting/teams", json!({ "name": "T", "country": "NL", "address": address, "your_name": "A", "agreed": true })).await
         }
     }))
     .await;
@@ -931,7 +940,9 @@ async fn many_at_once_get_one_team_each(pool: PgPool) {
     v.prove("greedy@example.com").await;
     let mut made = 0;
     for address in ["one-a", "one-b", "one-c", "one-d", "one-e", "one-f"] {
-        made += i32::from(v.post("/v1/hosting/teams", json!({ "name": "T", "country": "NL", "address": address, "your_name": "A" })).await.status == 201);
+        made += i32::from(
+            v.post("/v1/hosting/teams", json!({ "name": "T", "country": "NL", "address": address, "your_name": "A", "agreed": true })).await.status == 201,
+        );
     }
     assert_eq!(made, 5);
     s.end().await;
@@ -1064,6 +1075,12 @@ async fn put_back(s: &Server, team: &str, from: &str) -> teams::copies::Restored
     copies_of(s, team).await.1.into_iter().find(|r| !r.practice).unwrap()
 }
 
+/// Signs somebody in again who has been in before.
+async fn back_in(s: &Server, v: &mut Visitor, team: &str, email: &str) {
+    let (token, _) = auth::sign_in_link(&s.app(team).await.pool, email, "Ada Moss").await.unwrap();
+    assert_eq!(v.at(team).post("/v1/session", json!({ "token": token })).await.status, 204);
+}
+
 async fn last_names(app: &App) -> Vec<String> {
     sqlx::query_scalar("SELECT last_name FROM people.person ORDER BY 1").fetch_all(&app.pool).await.unwrap()
 }
@@ -1127,8 +1144,7 @@ async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
     // Everybody signs in again, in this team only. The way it guards itself is back too.
     assert_eq!(a.at("tidewater").get("/v1/people").await.status, 401);
     assert_eq!(b.at("saltmarsh").get("/v1/people").await.status, 200);
-    let (id,): (String,) = sqlx::query_as("SELECT id::text FROM platform.team WHERE address = 'tidewater'").fetch_one(&s.main.pool).await.unwrap();
-    a.go_in(&id).await;
+    back_in(&s, &mut a, "tidewater", "ada@example.com").await;
     let log = a.get("/v1/audit-log").await.body.to_string();
     assert!(log.contains("team.restored") && log.contains("Robin"), "{log}");
     assert!(sqlx::query("UPDATE platform.audit_log SET action = 'x'").execute(&now.pool).await.is_err());
@@ -1209,4 +1225,285 @@ async fn a_copy_that_is_not_whole_changes_nothing(pool: PgPool) {
 
 async fn name_of(s: &Server, address: &str) -> String {
     sqlx::query_scalar("SELECT database FROM platform.team WHERE address = $1").bind(address).fetch_one(&s.main.pool).await.unwrap()
+}
+
+/// The code in the newest email to somebody, and the half the page was given.
+async fn code_for(v: &mut Visitor, email: &str) -> (String, String) {
+    let r = v.at(BASE).post("/v1/hosting/codes", json!({ "email": email })).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let text = mails(&v.files, email).await.last().cloned().unwrap_or_default();
+    (r.body["id"].as_str().unwrap().into(), text.split_whitespace().next().unwrap_or_default().into())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn somebody_signs_up_alone_with_a_code(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut v = s.visitor();
+    let start = v.get("/v1/hosting/start").await.body;
+    assert_eq!((&start["open"], &start["terms"], &start["base"]), (&json!(true), &json!(TERMS), &json!(BASE)));
+    // Before anything is proven the address can be checked, and nothing can be made.
+    assert_eq!(v.get("/v1/hosting/addresses/Tidewater").await.body["address"], "tidewater");
+    assert_eq!(v.get("/v1/hosting/addresses/harbor-support").await.status, 422);
+    let team = json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada Moss", "agreed": true });
+    assert_eq!(v.post("/v1/hosting/teams", team.clone()).await.status, 401);
+
+    let (id, code) = code_for(&mut v, "ada@example.com").await;
+    assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()), "{code}");
+    // The code alone is of no use, nor is the half the page has.
+    for bad in [json!({ "id": NOBODY, "code": code }), json!({ "token": id }), json!({ "token": code })] {
+        assert_eq!(v.post("/v1/hosting/session", bad).await.status, 401);
+    }
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    let r = v.post("/v1/hosting/session", json!({ "id": id, "code": wrong })).await;
+    assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!("code")));
+    assert_eq!(v.post("/v1/hosting/session", json!({ "id": id, "code": code })).await.status, 204);
+    assert_eq!(v.post("/v1/hosting/session", json!({ "id": id, "code": code })).await.status, 401, "a code works once");
+
+    // Five guesses, and then not even the right one.
+    let mut guess = s.visitor();
+    let (id, code) = code_for(&mut guess, "ben@example.com").await;
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    for _ in 0..5 {
+        assert_eq!(guess.post("/v1/hosting/session", json!({ "id": id, "code": wrong })).await.status, 422);
+    }
+    assert_eq!(guess.post("/v1/hosting/session", json!({ "id": id, "code": code })).await.body["type"], "code_over");
+    // Somebody who asks for many gets no more emails, and the ones not sent can never be right.
+    for _ in 0..6 {
+        code_for(&mut guess, "ben@example.com").await;
+    }
+    assert_eq!(mails(&s.main.files, "ben@example.com").await.len(), 5);
+
+    let mut no = team.clone();
+    no["agreed"] = json!(false);
+    assert_eq!(v.post("/v1/hosting/teams", no).await.body["field"], "agreed");
+    let r = v.post("/v1/hosting/teams", team).await;
+    assert_eq!((r.status.as_u16(), &r.body["state"], &r.body["step"]), (201, &json!("open"), &Value::Null), "{}", r.body);
+    let (terms,): (String,) = sqlx::query_as("SELECT terms FROM platform.team").fetch_one(&s.main.pool).await.unwrap();
+    assert_eq!(terms, TERMS);
+    v.go_in(r.body["id"].as_str().unwrap()).await;
+    assert_eq!(v.get("/v1/session").await.body["name"], "Ada Moss");
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn while_sign_up_is_closed_only_who_is_invited_makes_a_team(pool: PgPool) {
+    let s = Server::with(common::app(pool), false).await;
+    let mut v = s.visitor();
+    assert_eq!(v.get("/v1/hosting/start").await.body["open"], false);
+    assert_eq!(v.post("/v1/hosting/codes", json!({ "email": "ada@example.com" })).await.status, 403);
+    assert_eq!(v.get("/v1/hosting/addresses/tidewater").await.status, 401);
+    v.prove("ada@example.com").await;
+    assert_eq!(v.get("/v1/hosting/session").await.body["may_make"], false);
+    let team = json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada", "agreed": true });
+    assert_eq!(v.post("/v1/hosting/teams", team.clone()).await.body["type"], "sign_up_closed");
+    assert!(s.teams.operate(Ask::Invite { email: "ada@example.com".into(), by: " ".into() }).await.is_err());
+    s.teams.operate(Ask::Invite { email: " Ada@example.com".into(), by: "Robin".into() }).await.unwrap();
+    assert_eq!(v.get("/v1/hosting/session").await.body["may_make"], true);
+    assert_eq!(v.post("/v1/hosting/teams", team).await.status, 201);
+    s.end().await;
+}
+
+async fn later(s: &Server, sql: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).execute(&s.main.pool).await.unwrap();
+    s.teams.keep().await.unwrap();
+}
+
+/// Everything the server has with this team's id or database in it.
+async fn traces(s: &Server, id: Uuid, database: &str) -> Vec<String> {
+    let mut found = vec![];
+    for (table, rows) in words(&s.main.pool).await {
+        // What is kept on purpose: that there was such a team.
+        if table != "platform.team_gone" && rows.iter().any(|r| r.contains(&id.to_string()) || r.contains(database)) {
+            found.push(table);
+        }
+    }
+    let Files::Folder(folder) = &s.main.files else { panic!() };
+    let mut open = vec![folder.clone()];
+    while let Some(at) = open.pop() {
+        for entry in std::fs::read_dir(at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.to_string_lossy().contains(&id.to_string()) {
+                found.push(path.display().to_string());
+            } else if path.is_dir() {
+                open.push(path);
+            }
+        }
+    }
+    let (there,): (bool,) =
+        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)")
+            .bind(database)
+            .fetch_one(&s.main.pool)
+            .await
+            .unwrap();
+    if there {
+        found.push(database.into());
+    }
+    found
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_closes_itself_and_is_gone_after_a_month(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    bring(&s.app("tidewater").await, "Alderton").await;
+    bring(&s.app("saltmarsh").await, "Birchwood").await;
+    s.app("tidewater").await.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
+    s.teams.copy_all(None).await.unwrap();
+    let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
+    let first = name_of(&s, "tidewater").await;
+    put_back(&s, "tidewater", &copy).await;
+    let (id, database) = (s.found("tidewater").await.id, name_of(&s, "tidewater").await);
+    back_in(&s, &mut a, "tidewater", "ada@example.com").await;
+    let other = words(&s.app("saltmarsh").await.pool).await;
+
+    // Its name has to be typed, and nobody but its administrator can do it.
+    let r = a.at("tidewater").post("/v1/team/close", json!({ "name": "tidewater" })).await;
+    assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!("name")));
+    assert_eq!(s.visitor().at("tidewater").post("/v1/team/close", json!({ "name": "Club tidewater" })).await.status, 401);
+    let key = s.app("tidewater").await;
+    let key = auth::create_key(&key.pool, "all", &["settings.manage".to_string()]).await.unwrap();
+    let mut program = s.visitor();
+    program.extra = vec![("x-api-key".into(), key)];
+    assert_eq!(program.at("tidewater").post("/v1/team/close", json!({ "name": "Club tidewater" })).await.status, 403);
+    assert_eq!(program.get("/v1/team").await.status, 200);
+
+    let r = a.post("/v1/team/close", json!({ "name": "Club tidewater" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(mails(&s.main.files, "ada@example.com").await.last().unwrap().contains("Until then"));
+    assert_eq!(a.get("/v1/session").await.body["type"], "closed");
+    // The administrator can take it back. Somebody else sees nothing of it.
+    let path = format!("/v1/hosting/teams/{id}/open");
+    assert_eq!(b.at(BASE).post(&path, json!({})).await.status, 404);
+    let r = a.at(BASE).post(&path, json!({})).await;
+    assert_eq!((r.status.as_u16(), &r.body["state"]), (200, &json!("open")), "{}", r.body);
+    assert_eq!(a.at("tidewater").get("/v1/people?q=Alderton").await.body["people"].as_array().unwrap().len(), 1);
+    let log = a.get("/v1/audit-log").await.body.to_string();
+    assert!(log.contains("team.closed") && log.contains("team.opened"), "{log}");
+
+    a.post("/v1/team/close", json!({ "name": "Club tidewater" })).await;
+    later(&s, "UPDATE platform.team SET ends_at = now() + interval '1 hour' WHERE state = 'closed'").await;
+    assert_eq!(a.get("/v1/session").await.body["type"], "closed", "not a day too soon");
+    later(&s, "UPDATE platform.team SET ends_at = now() - interval '1 second' WHERE state = 'closed'").await;
+    // The databases go in the round after.
+    s.teams.keep().await.unwrap();
+    for database in [&first, &database] {
+        assert_eq!(traces(&s, id, database).await, Vec::<String>::new());
+    }
+    assert_eq!(a.get("/v1/session").await.body["type"], "no_team");
+    assert!(mails(&s.main.files, "ada@example.com").await.last().unwrap().contains("is deleted"));
+    // Nobody gets its address, or one that looks like it.
+    let mut eve = s.visitor();
+    eve.prove("eve@example.com").await;
+    assert_eq!(eve.get("/v1/hosting/addresses/t1dewater").await.status, 422);
+    let again = json!({ "name": "T", "country": "NL", "address": "tidewater", "your_name": "Eve", "agreed": true });
+    assert_eq!(eve.post("/v1/hosting/teams", again).await.status, 422);
+    assert_eq!(words(&s.app("saltmarsh").await.pool).await, other);
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_nobody_uses_is_told_and_then_closed(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    let club = json!({ "name": "North", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" });
+    assert_eq!(b.at("saltmarsh").post("/v1/clubs", club).await.status, 201);
+    let weeks = "UPDATE platform.team SET quiet_after = now(), last_used_at = now() - interval '40 days', opened_at = now() - interval '41 days'";
+    let told = async |to: &str| mails(&s.main.files, to).await.iter().filter(|m| m.contains("Nobody has used")).count();
+    later(&s, weeks).await;
+    later(&s, "SELECT 1").await;
+    assert_eq!((told("ada@example.com").await, told("ben@example.com").await), (1, 0), "one with a club is left alone");
+    assert_eq!(a.at("tidewater").get("/v1/session").await.status, 200);
+    // Using it is enough to keep it.
+    later(&s, "UPDATE platform.team SET quiet_after = now()").await;
+    assert_eq!(a.get("/v1/session").await.status, 200);
+
+    later(&s, weeks).await;
+    later(&s, "UPDATE platform.team SET quiet_after = now(), last_used_at = now() - interval '48 days'").await;
+    assert_eq!(a.get("/v1/session").await.body["type"], "closed");
+    assert_eq!(b.get("/v1/session").await.status, 200);
+    let mine = a.at(BASE).get("/v1/hosting/session").await.body;
+    assert!(mine["teams"][0]["ends_at"].is_string(), "{mine}");
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_that_cannot_be_made_leaves_nothing_and_can_be_tried_again(pool: PgPool) {
+    let mut main = common::app(pool);
+    main.directory = None;
+    main.work = Work::Queue;
+    main.sign_in = Arc::default();
+    let s = Server::of(main).await;
+    let mut v = s.visitor();
+    v.prove("ada@example.com").await;
+    let team = json!({ "name": "Tidewater", "country": "NL", "address": "tidewater", "your_name": "Ada", "agreed": true });
+    let made = v.post("/v1/hosting/teams", team.clone()).await;
+    assert_eq!((&made.body["state"], &made.body["step"]), (&json!("making"), &json!("accounts")), "{}", made.body);
+    let id: Uuid = made.body["id"].as_str().unwrap().parse().unwrap();
+    let database = name_of(&s, "tidewater").await;
+    later(&s, "UPDATE platform.team SET created_at = now() - interval '2 days'").await;
+    assert_eq!(v.get("/v1/hosting/session").await.body["teams"], json!([]));
+    // The accounts go first, and that takes an answer from outside.
+    let (asked,): (Uuid,) = sqlx::query_as("SELECT asked FROM platform.team").fetch_one(&s.main.pool).await.unwrap();
+    let app = App { files: Files::Within { files: Box::new(s.main.files.clone()), place: id.to_string(), kinds: &["directory/answers"] }, ..s.main.clone() };
+    app.files.put(&format!("directory/answers/{asked}.json"), serde_json::to_vec(&Answer::default()).unwrap()).await.unwrap();
+    s.teams.keep().await.unwrap();
+    s.teams.keep().await.unwrap();
+    assert_eq!(traces(&s, id, &database).await, Vec::<String>::new());
+    assert!(mails(&s.main.files, "ada@example.com").await.last().unwrap().contains("could not finish"));
+    assert_eq!(v.post("/v1/hosting/teams", team).await.status, 201);
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    let before = words(&s.app("tidewater").await.pool).await;
+    assert_eq!(a.at("tidewater").send("DELETE", "/v1/team/invented", None).await.status, 409);
+    assert_eq!(a.post("/v1/team/invented", json!({})).await.status, 202);
+    assert_eq!(a.post("/v1/team/invented", json!({})).await.status, 409);
+    assert_eq!(a.get("/v1/team").await.body["doing"], "invented");
+    s.teams.copy_all(None).await.unwrap();
+    // Nobody had to sign in again, and only this team has them.
+    let now = a.get("/v1/team").await.body;
+    assert_eq!((&now["invented"], &now["doing"], &now["failed"]), (&json!(true), &Value::Null, &json!(false)), "{now}");
+    let people = a.get("/v1/people").await.body["people"].as_array().unwrap().len();
+    assert!(people > 10, "{people}");
+    assert_eq!(b.at("saltmarsh").get("/v1/people").await.body["people"], json!([]));
+    // Somebody invited while looking around stays.
+    let app = s.app("tidewater").await;
+    assert_eq!(words(&app.pool).await["platform.staff_user"].len(), 1, "no invented staff who could sign in");
+    sqlx::query("INSERT INTO platform.staff_user (id, email, name) VALUES ($1, 'cleo@example.com', 'Cleo')")
+        .bind(Uuid::now_v7())
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    assert_eq!(a.send("DELETE", "/v1/team/invented", None).await.status, 202);
+    s.teams.copy_all(None).await.unwrap();
+    assert_eq!(a.get("/v1/team").await.body["invented"], false);
+    let after = words(&s.app("tidewater").await.pool).await;
+    let ours = ["platform.staff_", "platform.sign_in_", "platform.audit_log", "platform.outbox_event"];
+    for (table, rows) in before.iter().filter(|(t, _)| !ours.iter().any(|o| t.starts_with(o))) {
+        // Rows every database begins with carry the time it was made.
+        assert_eq!(after[table].len(), rows.len(), "{table}");
+    }
+    assert_eq!(after["platform.staff_user"].len(), 2);
+    assert_eq!(a.get("/v1/people").await.body["people"], json!([]));
+
+    // Not for a team that has begun.
+    let club = json!({ "name": "North", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" });
+    assert_eq!(a.post("/v1/clubs", club.clone()).await.status, 201);
+    assert_eq!(a.post("/v1/team/invented", json!({})).await.status, 409);
+    // Nor when the club came while they were on their way.
+    assert_eq!(b.post("/v1/team/invented", json!({})).await.status, 202);
+    assert_eq!(b.post("/v1/clubs", club).await.status, 201);
+    s.teams.copy_all(None).await.unwrap();
+    let now = b.get("/v1/team").await.body;
+    assert_eq!((&now["invented"], &now["failed"]), (&json!(false), &json!(true)), "{now}");
+    assert_eq!(b.get("/v1/clubs").await.body.as_array().unwrap().len(), 1);
+    s.end().await;
 }

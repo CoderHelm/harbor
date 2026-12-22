@@ -19,6 +19,8 @@ const EVERYONE: Allowance = Allowance { jobs: 2, connections: 20, page_seconds: 
 
 /// Teams one person can have made.
 const TEAMS_EACH: i64 = 5;
+/// Teams made from one address on the internet in a day. An office may share one.
+const TEAMS_FROM_ONE: i64 = 10;
 
 /// What this team may use. The same for all today.
 pub fn of(_team: &Team) -> Allowance {
@@ -36,4 +38,9 @@ pub fn one_more(made: i64) -> Result<()> {
         return Ok(());
     }
     Err(Error::conflict(format!("You have made {TEAMS_EACH} teams, and that is the most one person can make.")))
+}
+
+/// Whether one more can be made from where this many were made today.
+pub fn one_more_from(made: i64) -> Result<()> {
+    if made < TEAMS_FROM_ONE { Ok(()) } else { Err(Error::because(429, "enough", "Many teams were made from your network today. Try again tomorrow.")) }
 }

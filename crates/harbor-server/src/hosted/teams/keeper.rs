@@ -24,16 +24,15 @@ impl Teams {
         match self.parts.main.work {
             Work::Caller => {}
             Work::Queue => self.parts.main.files.put(&format!("hosted/{}.json", Uuid::now_v7()), b"{}".to_vec()).await?,
-            Work::Here => {
-                let teams = self.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = teams.keep().await {
-                        tracing::error!(error = %format!("{e:#}"), "the teams could not be looked after");
-                    }
-                });
-            }
+            // The one that runs beside the server.
+            Work::Here => self.asked.notify_one(),
         }
         Ok(())
+    }
+
+    /// Waits until somebody asks, for a minute at most.
+    pub async fn asked(&self) {
+        tokio::time::timeout(std::time::Duration::from_secs(60), self.asked.notified()).await.ok();
     }
 
     /// Looks after everything once. Safe to stop anywhere and to run again.
@@ -82,6 +81,7 @@ impl Teams {
                 tracing::error!(team = %id, error = %e, "a team could not be carried on");
             }
         }
+        self.end_what_is_over().await?;
         jobs::wake(&self.parts.main).await?;
         self.measure().await?;
         for sql in

@@ -170,6 +170,11 @@ test("teams are listed, closed and helped only by saying who does it", async () 
   await main(["teams", "copies", "tidewater", ...on], copies.io);
   assert.match(copies.io.said.join("\n"), /c1 +2030-01-02 03:04 +3 MB +put back to try it on 2030-01-03, in 12 seconds[^]*by Robin: failed, a part is missing/);
 
+  const invite = answering({ invited: "ada@example.com", url: "https://app.example.com" });
+  await main(["teams", "invite", "ada@example.com", "--by", "Robin", ...on], invite.io);
+  assert.match(invite.io.said[0], /ada@example\.com can make a team/);
+  assert.deepEqual(asked.pop()[1], { do: "invite", email: "ada@example.com", by: "Robin" });
+
   const restore = ["teams", "restore", "tidewater", "--by", "Robin", ...on];
   await assert.rejects(main([...restore, "--yes"], answering({}).io), /Say where from/);
   const back = answering({ restore: "r1" });

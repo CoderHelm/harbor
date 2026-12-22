@@ -48,6 +48,8 @@ pub enum Question {
     Account { act: Act, username: String, name: String },
     /// Make the password accounts of a team, which are its own. Asked again, it finds what it made.
     Open { origin: String, name: String },
+    /// Throw away the password accounts of a team and every secret it has.
+    Close,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +206,28 @@ impl Keep {
                 put.send().await.map_err(|e| {
                     anyhow::anyhow!("a secret could not be kept: {}", e.as_service_error().map_or("no answer", |s| s.meta().code().unwrap_or("refused")))
                 })?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Throws away everything in this part.
+    async fn clear(&self) -> anyhow::Result<()> {
+        match self {
+            Keep::Folder(folder) => match tokio::fs::remove_dir_all(folder).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("secrets could not be thrown away"),
+                _ => Ok(()),
+            },
+            #[cfg(feature = "aws")]
+            Keep::Parameters { client, prefix } => {
+                let mut pages = client.get_parameters_by_path().path(prefix).recursive(true).into_paginator().send();
+                let mut names = Vec::new();
+                while let Some(page) = pages.next().await {
+                    names.extend(page.context("secrets could not be listed")?.parameters().iter().filter_map(|p| p.name().map(String::from)));
+                }
+                for name in names {
+                    client.delete_parameter().name(name).send().await.context("a secret could not be thrown away")?;
+                }
                 Ok(())
             }
         }
@@ -372,6 +396,15 @@ impl Directory {
             Question::Open { origin, name } => {
                 self.ready(files).await?;
                 answer.page = self.open_accounts(&origin, &name).await?;
+            }
+            Question::Close => {
+                let Some(team) = self.team else { return Err(trouble(TroubleKind::Setup, "Only a team can be thrown away.")) };
+                #[cfg(feature = "aws")]
+                if let Accounts::Each(pools) = &self.accounts {
+                    pools.close(&self.keep, team).await?;
+                }
+                tracing::info!(%team, "the accounts and secrets of a team are thrown away");
+                self.keep.clear().await?;
             }
         }
         Ok(answer)

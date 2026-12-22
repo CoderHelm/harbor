@@ -657,6 +657,8 @@ Resources:
               - "cognito-idp:ListUserPoolClients"
               - "cognito-idp:CreateUserPoolClient"
               - "cognito-idp:CreateManagedLoginBranding"
+              - "cognito-idp:DeleteUserPoolDomain"
+              - "cognito-idp:DeleteUserPool"
             Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*" }]
             Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-hosted" } }
           - "Fn::If":

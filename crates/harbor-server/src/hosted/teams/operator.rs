@@ -11,9 +11,10 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use super::copies::{Copied, Restored};
-use super::{Teams, help};
+use super::{Teams, help, person};
 use crate::change::audit;
 use crate::error::{Error, Result};
+use crate::mail;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
@@ -31,6 +32,11 @@ pub enum Ask {
     /// A link in, for as long as the team lets us.
     Help {
         team: String,
+        by: String,
+    },
+    /// Let somebody make a team while sign up is closed.
+    Invite {
+        email: String,
         by: String,
     },
     Copies {
@@ -70,6 +76,7 @@ pub enum Told {
     Link { url: String, until: DateTime<Utc> },
     Copies { copies: Vec<Copied>, restores: Vec<Restored> },
     Asked { restore: Uuid },
+    Invited { invited: String, url: String },
 }
 
 impl Teams {
@@ -87,6 +94,21 @@ impl Teams {
             Ask::Close { team, by } => self.turn_to(team, by, "open", "closed").await,
             Ask::Open { team, by } => self.turn_to(team, by, "closed", "open").await,
             Ask::Help { team, by } => self.help_link(&team, &by).await,
+            Ask::Invite { email, by } => {
+                let email = email.trim().to_lowercase();
+                if !mail::good_address(&email) {
+                    return Err(Error::invalid("email", "That does not look like an email address."));
+                }
+                if by.trim().is_empty() {
+                    return Err(Error::invalid("by", "Say who does this."));
+                }
+                sqlx::query("INSERT INTO platform.team_invite (email_hash, by) VALUES ($1, $2) ON CONFLICT (email_hash) DO NOTHING")
+                    .bind(person(&email))
+                    .bind(by.trim())
+                    .execute(self.main())
+                    .await?;
+                Ok(Told::Invited { invited: email, url: self.base().front() })
+            }
             Ask::Copies { team } => {
                 let id = self.named(&team).await?;
                 let copies = sqlx::query_as(
@@ -155,7 +177,8 @@ impl Teams {
     async fn turn_to(&self, team: String, by: String, from: &str, to: &'static str) -> Result<Told> {
         let mut tx = self.main().begin().await?;
         let id: Option<(Uuid,)> = sqlx::query_as(
-            "UPDATE platform.team SET state = $3, closed_at = CASE WHEN $3 = 'closed' THEN now() END WHERE address = $1 AND state = $2 RETURNING id",
+            "UPDATE platform.team SET state = $3, closed_at = CASE WHEN $3 = 'closed' THEN now() END, ends_at = NULL, ended_by = NULL,
+               warned_at = NULL, quiet_after = now() + interval '23 days' WHERE address = $1 AND state = $2 RETURNING id",
         )
         .bind(&team)
         .bind(from)

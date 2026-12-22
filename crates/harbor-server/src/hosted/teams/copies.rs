@@ -16,9 +16,12 @@ use sqlx::migrate::Migrator;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
+use super::ending::is_invented;
 use super::{Team, Teams, newest};
+use crate::app::{App, Work};
 use crate::change::audit;
-use crate::{copy, db};
+use crate::files::Files;
+use crate::{copy, db, demo};
 
 /// Taken from the team as it is now.
 const NOW: &[&str] = &[
@@ -34,6 +37,10 @@ const NOW: &[&str] = &[
     "platform.staff_identity",
     "platform.staff_user",
 ];
+/// Taken as well when the invented people come or go, so nobody has to sign in again.
+const SESSIONS: &[&str] = &["platform.sign_in_link", "platform.staff_session"];
+/// About how many people are invented for a team that looks around.
+const INVENTED: usize = 600;
 /// Restores that were cut off this often are given up.
 const TRIES: i32 = 3;
 /// Neither a copy nor a restore begins with less time than this.
@@ -80,10 +87,16 @@ enum Source {
     Kept(String),
     /// Another server, which AWS brought back as it was at some second.
     Server(String),
+    /// Tidewater, to look around in.
+    Invented,
+    /// Nothing at all, to begin with a club of one's own.
+    Empty,
 }
 
 fn source(text: &str) -> Source {
     match Uuid::parse_str(text) {
+        _ if text == "invented" => Source::Invented,
+        _ if text == "empty" => Source::Empty,
         Ok(id) => Source::Copy(id),
         Err(_) if text.starts_with("harbor_team_") => Source::Kept(text.into()),
         Err(_) => Source::Server(text.into()),
@@ -258,7 +271,7 @@ impl Teams {
 
     async fn restore_into(self: &Arc<Self>, asked: &Asked, team: &Arc<Team>, new: &str) -> anyhow::Result<()> {
         self.set_up(new, None).await?;
-        let into = db::connect(self.owner(new), 1).await?;
+        let into = db::connect(self.owner(new), 4).await?;
         let filled = self.filled(asked, team, &into).await;
         let done = match filled {
             Ok(from) if !asked.practice => self.take_over(asked, team, new, &into, from).await,
@@ -279,6 +292,21 @@ impl Teams {
                 copy::read(files, &folder, &manifest, into).await?;
                 Some(manifest.made_at)
             }
+            Source::Empty => {
+                db::apply(&db::MIGRATIONS, into).await?;
+                None
+            }
+            Source::Invented => {
+                db::apply(&db::MIGRATIONS, into).await?;
+                // As far as this is concerned it is nobody's, so what it writes beside the database stays here.
+                let folder = std::env::temp_dir().join(format!("harbor-{}", asked.id));
+                let app =
+                    App { pool: into.clone(), files: Files::Folder(folder.clone()), work: Work::Caller, place: None, team: None, ..self.parts.main.clone() };
+                let filled = demo::clubs(&app, INVENTED, false, false).await;
+                tokio::fs::remove_dir_all(&folder).await.ok();
+                filled?;
+                None
+            }
             live => {
                 let options = match &live {
                     Source::Server(server) => {
@@ -294,7 +322,7 @@ impl Teams {
                         ensure!(theirs.is_some(), "that database was never of this team");
                         self.owner(name)
                     }
-                    Source::Copy(_) => bail!("a copy is read from its files"),
+                    _ => bail!("this comes from no other database"),
                 };
                 let from = db::connect(options, 2).await?;
                 let done = async {
@@ -325,22 +353,36 @@ impl Teams {
         self.bring_back(team, &photos).await?;
         // From here on nothing is written to the old one, or it would be lost without a word.
         self.may_enter(&team.database, false).await?;
+        let from_us = matches!(source(&asked.source), Source::Invented | Source::Empty);
+        let invented = is_invented(into).await?;
+        let tables: Vec<&str> = NOW.iter().chain(if from_us { SESSIONS } else { &[] }).copied().collect();
         let old = db::connect(self.owner(&team.database), 2).await?;
         let mut tx = into.begin().await?;
-        let kept = copy::across(&old, &mut tx, Some(NOW)).await;
+        let kept = async {
+            if invented && from_us {
+                let (real,): (bool,) =
+                    sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.club) OR EXISTS (SELECT 1 FROM people.person)").fetch_one(&old).await?;
+                ensure!(!real, "the team has clubs or people of its own by now");
+            }
+            copy::across(&old, &mut tx, Some(&tables)).await
+        }
+        .await;
         old.close().await;
         kept.context("who may come in could not be taken over")?;
-        for sql in [
+        let over: &[&'static str] = &[
             "DELETE FROM platform.sign_in_attempt",
             "DELETE FROM platform.sign_in_link",
             "DELETE FROM platform.staff_session",
             "UPDATE platform.help_grant SET ended_at = now() WHERE ended_at IS NULL",
-        ] {
-            sqlx::query(sql).execute(&mut *tx).await?;
+        ];
+        if !from_us {
+            for sql in over {
+                sqlx::query(*sql).execute(&mut *tx).await?;
+            }
+            let actor = json!({ "kind": "harbor", "name": "Harbor" });
+            let what = json!({ "as_of": from, "from": asked.source, "by": asked.by });
+            audit(&mut tx, &actor, "team.restored", ("team", team.id), None, None, Some(what)).await?;
         }
-        let actor = json!({ "kind": "harbor", "name": "Harbor" });
-        let what = json!({ "as_of": from, "from": asked.source, "by": asked.by });
-        audit(&mut tx, &actor, "team.restored", ("team", team.id), None, None, Some(what)).await?;
         tx.commit().await?;
 
         let mut main = self.main().begin().await?;
@@ -348,10 +390,11 @@ impl Teams {
         let jobs: Vec<String> =
             sqlx::query_scalar("DELETE FROM platform.team_job WHERE team_id = $1 RETURNING key").bind(team.id).fetch_all(&mut *main).await?;
         sqlx::query("UPDATE platform.team_database SET state = 'taken', version = $2 WHERE name = $1").bind(new).bind(newest()).execute(&mut *main).await?;
-        let moved = sqlx::query("UPDATE platform.team SET database = $2, copy_after = now() WHERE id = $1 AND database = $3")
+        let moved = sqlx::query("UPDATE platform.team SET database = $2, invented = $4, copy_after = now() WHERE id = $1 AND database = $3")
             .bind(team.id)
             .bind(new)
             .bind(&team.database)
+            .bind(invented)
             .execute(&mut *main)
             .await?;
         ensure!(moved.rows_affected() == 1, "the team got another database in the meantime");

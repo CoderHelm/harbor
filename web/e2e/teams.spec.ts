@@ -30,6 +30,16 @@ async function linkFor(email: string) {
   return found!;
 }
 
+/** The code in the newest email to somebody. */
+async function codeFor(email: string) {
+  let found: string | undefined;
+  await expect.poll(() => {
+    const all = readdirSync(mail).toSorted().map((f) => JSON.parse(readFileSync(join(mail, f), "utf8")) as { to: string; text: string });
+    return (found = all.filter((m) => m.to === email).at(-1)?.text.match(/^\d{6}/)?.[0]);
+  }).toBeTruthy();
+  return found!;
+}
+
 /** Looks at the page on every screen, and keeps a picture of it. */
 async function works(name: string) {
   for (const colorScheme of ["light", "dark"] as const) {
@@ -48,6 +58,86 @@ async function works(name: string) {
 }
 const heading = (name: string | RegExp, of = page) => of.getByRole("heading", { level: 1, name });
 
+test("while sign up is closed the page says so", async () => {
+  await page.route("**/v1/hosting/start", (route) => route.fulfill({ json: { open: false, terms: null, base: "teams.localhost" } }));
+  await page.goto(`${base}/start`);
+  await expect(heading("Not open yet")).toBeVisible();
+  await works("start-closed");
+  await page.unrouteAll();
+});
+
+test("somebody goes from the first page to a working Harbor alone", async () => {
+  await page.goto(`${base}/start`);
+  await expect(heading("Start with Harbor")).toBeVisible();
+  await works("start");
+  await page.getByLabel("Name of your organization").fill("Harbor Point");
+  await page.getByLabel("Address").fill("point");
+  await expect(page.getByText("This address is free.")).toBeVisible();
+  await page.getByLabel("Your name").fill("Cleo Hart");
+  await page.getByLabel("Your email").fill("cleo@example.com");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("checkbox")).toHaveAccessibleDescription(/agree to them first/);
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(heading("Check your email")).toBeVisible();
+  await works("code");
+  const code = await codeFor("cleo@example.com");
+  await page.getByLabel("Code").fill(code === "000000" ? "000001" : "000000");
+  await page.getByRole("button", { name: "Make team" }).click();
+  await expect(page.getByLabel("Code")).toHaveAccessibleDescription(/not the code/);
+  await page.getByLabel("Code").fill(code);
+  await page.getByRole("button", { name: "Make team" }).click();
+  await expect(heading("Welcome to Harbor Point")).toBeVisible({ timeout: 60_000 });
+  expect(new URL(page.url()).origin).toBe(at("point"));
+  await works("first-steps");
+});
+
+test("the page that waits says how far it is", async () => {
+  const team = { id: "0199c000-0000-7000-8000-000000000001", name: "Saltmarsh", host: "saltmarsh.teams.localhost", state: "making", step: "accounts", slow: false, ends_at: null };
+  await page.route("**/v1/hosting/teams/*", (route) => route.fulfill({ json: team }));
+  await page.route("**/v1/hosting/session", (route) => route.fulfill({ json: { email: "cleo@example.com", base: "teams.localhost", teams: [team], may_make: true, terms: null } }));
+  await page.goto(base);
+  await page.getByRole("button", { name: "Saltmarsh" }).click();
+  await expect(heading("Making Saltmarsh")).toBeVisible();
+  await expect(page.getByRole("listitem").nth(1)).toHaveAttribute("aria-current", "step");
+  await works("waiting");
+  await page.unrouteAll();
+});
+
+test("invented people come and go", async () => {
+  await page.goto(at("point"));
+  await page.getByRole("button", { name: "Add invented people" }).click();
+  await expect(page.getByText("The people here are invented.")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+  await works("invented");
+  await page.getByRole("button", { name: "Take them out" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await works("take-out");
+  await page.getByRole("dialog").getByRole("button", { name: "Take them out" }).click();
+  await expect(heading("Welcome to Harbor Point")).toBeVisible({ timeout: 90_000 });
+});
+
+test("a team is deleted by its administrator, and opened again", async () => {
+  await page.goto(`${at("point")}/settings/team`);
+  await expect(heading("Your team")).toBeVisible();
+  await works("your-team");
+  await page.getByRole("button", { name: "Delete the team" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Delete the team" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Type Harbor Point");
+  await dialog.getByLabel("Type Harbor Point to go on").fill("Harbor Point");
+  await works("delete");
+  await dialog.getByRole("button", { name: "Delete the team" }).click();
+  await expect(heading("Your teams")).toBeVisible();
+  await page.getByRole("button", { name: "Harbor Point" }).click();
+  await works("closed-team");
+  await page.getByRole("button", { name: "Open it again" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${at("point")}`));
+  await page.goto(base);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(heading("Sign in to Harbor")).toBeVisible();
+});
+
 test("an email is proven by a link", async () => {
   await page.goto(base);
   await expect(heading("Sign in to Harbor")).toBeVisible();
@@ -62,7 +152,7 @@ test("an email is proven by a link", async () => {
   const link = await linkFor("ada@example.com");
   await page.goto("about:blank");
   await page.goto(link);
-  await expect(heading("New team")).toBeVisible();
+  await expect(heading("No teams yet")).toBeVisible();
   // Not left in the address, and of no use to anybody else.
   expect(page.url()).toBe(`${base}/`);
   const other = await context.browser()!.newContext();
@@ -74,6 +164,8 @@ test("an email is proven by a link", async () => {
 });
 
 test("a team is made, and whoever made it is in it", async () => {
+  await page.getByRole("button", { name: "New team" }).click();
+  await expect(heading("New team")).toBeVisible();
   await page.getByLabel("Name of your organization").fill("Tidewater Clubs");
   await expect(page.getByLabel("Address")).toHaveValue("tidewater-clubs");
   await expect(page.getByText("This address is free.")).toBeVisible();
@@ -85,15 +177,16 @@ test("a team is made, and whoever made it is in it", async () => {
   await expect(page.getByLabel("Your name")).toHaveAccessibleDescription("Give your name.");
   await page.getByLabel("Your name").fill("Ada Moss");
   await page.getByLabel("Country").selectOption("NL");
+  await page.getByRole("checkbox").check();
   await works("new");
   await page.getByRole("button", { name: "Make team" }).click();
-  await expect(page.getByRole("heading", { name: "Nothing here yet" })).toBeVisible({ timeout: 60_000 });
+  await expect(heading("Welcome to Tidewater Clubs")).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).origin).toBe(at("tidewater"));
   await works("empty");
 });
 
 test("the first club is added", async () => {
-  await page.getByRole("link", { name: "Add a club" }).click();
+  await page.getByRole("link", { name: /^Add a club/ }).click();
   await expect(page.getByLabel("Time zone")).toHaveValue("Europe/Amsterdam");
   await page.getByLabel("Name").fill("Tidewater North");
   await page.getByLabel("Country").selectOption("NL");
@@ -125,8 +218,9 @@ test("a second team is beside the first, and shares nothing with it", async () =
   await page.getByLabel("Name of your organization").fill("Saltmarsh");
   await page.getByLabel("Your name").fill("Ada Moss");
   await page.getByLabel("Country").selectOption("NL");
+  await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Make team" }).click();
-  await expect(page.getByRole("heading", { name: "Nothing here yet" })).toBeVisible({ timeout: 60_000 });
+  await expect(heading("Welcome to Saltmarsh")).toBeVisible({ timeout: 60_000 });
   expect(new URL(page.url()).origin).toBe(at("saltmarsh"));
   // Signed in to both, each with its own.
   await page.goto(`${at("tidewater")}/settings/clubs`);

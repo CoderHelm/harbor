@@ -28,12 +28,22 @@ One place decides, `hosted/teams`, before any route runs. It reads the main data
 
 ## Making a team
 
-1. Somebody types an email on the first page and opens the link that is sent. The page says the same whether or not the email is known.
-2. They give the name, the country and an address, such as `tidewater.app.example.com`. Names of Harbor's own services and names that look like another team's are refused.
+1. On `/start`, somebody gives the name of their organization, the country, an address such as `tidewater.app.example.com`, their own name and an email. They agree to the terms. Names of Harbor's own services and names that look like another team's are refused while they type.
+2. A code of six digits goes to that email. Nothing is made before it is typed in. It works on the page that asked for it, for 20 minutes, and five wrong ones end it.
 3. The team gets a database that was kept ready, a database user of its own, and accounts for passwords.
-4. They are its first administrator, and add a first club or move their data in.
+4. They are its first administrator and are let in. The first page says what to do: add a club, bring files, invite staff, set a password.
 
-Whatever stops halfway, such as a limit of AWS, is carried on by the keeper, which looks every minute. Until then the address says that the team is being made. An email that is not proven holds nothing.
+The page says which of the steps is done. It can be closed, and an email says when the team is ready.
+
+Somebody who forgot their address types their email on the first page and gets a link to their teams. The page and the email are the same whether or not the email is known.
+
+Whatever stops halfway, such as a limit of AWS, is carried on by the keeper, which looks every minute. Until then the address says that the team is being made. One that is not finished in a day is thrown away whole, and whoever asked for it is told to try again with the same address.
+
+**Sign up is off** until `SignUp` is set to `on`, and it needs `Terms`, the page people agree to. While it is off, `/start` says so, and `teams invite <email>` lets one person make a team.
+
+### Looking around first
+
+A team without a club can fill itself with Tidewater, our invented clubs. They are made in a new database that then takes the place of the empty one, as a [restore](#putting-one-team-back) does. Taking them out does the same with an empty one. So nothing invented can be left over. Staff, roles, sign in and the list of who did what are carried across both times, and nobody has to sign in again. Harbor refuses once the team has a club or a person of its own.
 
 Somebody who works for two teams sees both on the first page, and going to one does not sign them out of the other.
 
@@ -108,14 +118,14 @@ A copy has to be made and put back within the 15 minutes a function has. How lar
 
 ## Deleting a team
 
-Closing and opening again work, by a command of whoever runs the server. The rest is a plan.
-
-1. An administrator types the team's name. They are offered a copy first.
-2. The team is closed at once: nobody signs in, no job runs, no bill is made. For 30 days an administrator can open it again.
-3. Then its database, its files, its daily copies, its host name, its accounts and its keys are removed. The keeper repeats this until all of it is gone.
+1. An administrator opens **Settings**, **Your team**, and types the team's name. They are offered a copy first.
+2. The team is closed at once: nobody signs in, no job runs, no bill is made. For 30 days an administrator can open it again, from the first page.
+3. Then its databases, its files, its daily copies, its accounts and its keys are removed. The keeper repeats this until all of it is gone.
 4. The server's own backups forget it 35 days later. We say so, and do not claim it was sooner.
 
-What is left is the team's name, the dates and who asked.
+What is left is the team's name, its address, the dates and who asked. Nobody gets the address again, because links and programs may still point at it.
+
+**A team nobody uses** is closed too. If it has no club of its own and nobody opened it for 23 days, its owner gets an email. A week later it is closed, and 30 days after that it is deleted. A team with a club is never closed this way.
 
 ## Limits
 
@@ -128,6 +138,8 @@ All limits of a team are in one file, `hosted/teams/allowance.rs`.
 | Connections | 20 to each team's database, from all functions together. The number of functions is capped too |
 | A question to the database | 25 seconds for a page, 14 minutes for a job |
 | Teams made by one person | 5 |
+| Teams made from one address on the internet | 10 in a day |
+| Emails with a link or a code | 5 in an hour to one person, 20 from one address on the internet |
 | Teams on one server | Some hundreds at first. The true number has to be measured |
 | Storage | Counted for each team, and never a reason to stop a front desk |
 | Sleeping | Such a server never sleeps, and the template refuses it |

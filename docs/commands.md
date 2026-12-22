@@ -12,7 +12,8 @@ Every command prints its own help with `--help`.
 | `harbor migrate` | Applies database changes and stops |
 | `harbor demo` | Loads Tidewater, an invented group of clubs |
 | `harbor serve --teams <address>` | The same for [many teams](spec/09-hosted-clubs.md), each at a name below that address |
-| `harbor teams ...` | Looks after those teams on this machine: `list`, `close`, `open`, `help`, `copies` and `restore` |
+| `harbor serve --teams <address> --sign-up <terms>` | Lets anybody make a team there who agrees to the terms at that address |
+| `harbor teams ...` | Looks after those teams on this machine: `list`, `close`, `open`, `help`, `invite`, `copies` and `restore` |
 | `harbor sign-in-link <email>` | Prints a link that signs a staff member in once, within fifteen minutes |
 | `harbor api-key <name> <permission>...` | Makes a key another program can use. It is shown once |
 | `harbor import ...` | Moves data in. See below |

@@ -12,12 +12,14 @@
 pub mod address;
 pub mod allowance;
 pub mod copies;
+pub mod ending;
 pub mod front;
 pub mod help;
 pub mod jobs;
 pub mod keeper;
 pub mod making;
 pub mod operator;
+pub mod own;
 #[cfg(feature = "aws")]
 pub mod pools;
 
@@ -112,6 +114,10 @@ pub struct Parts {
     pub other_server: Option<OtherServer>,
     /// Whether it runs jobs, which may take longer than a page.
     pub jobs: bool,
+    /// Whether anybody can make a team. Otherwise only who was invited can.
+    pub sign_up: bool,
+    /// Where the terms are that somebody who makes a team agrees to.
+    pub terms: Option<String>,
 }
 
 struct Open {
@@ -126,6 +132,8 @@ struct Open {
 pub struct Teams {
     parts: Parts,
     open: Mutex<Vec<Open>>,
+    /// Somebody asked the keeper beside this server to come now.
+    asked: tokio::sync::Notify,
 }
 
 /// What is at a host name.
@@ -157,7 +165,7 @@ pub(crate) fn newest() -> i64 {
 
 impl Teams {
     pub fn new(parts: Parts) -> Arc<Self> {
-        Arc::new(Self { parts, open: Mutex::default() })
+        Arc::new(Self { parts, open: Mutex::default(), asked: Default::default() })
     }
 
     pub fn base(&self) -> &Base {
@@ -177,7 +185,7 @@ impl Teams {
             Some(row) => match row.state.as_str() {
                 "open" if row.version < Some(newest()) => Found::Not("updating"),
                 "open" => self.team(row)?.map_or(Found::Not("making"), Found::Team),
-                "closed" => Found::Not("closed"),
+                "closed" | "ending" => Found::Not("closed"),
                 _ => Found::Not("making"),
             },
         })

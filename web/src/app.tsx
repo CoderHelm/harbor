@@ -12,6 +12,7 @@ import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
 import { SignIn, signOut } from "./pages/sign-in";
+import { TeamBar } from "./pages/team";
 import { type Session, useSession } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts } from "./ui";
@@ -35,7 +36,7 @@ function SignedIn() {
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
   if (!session.data) return DEMO ? <Asleep>{null}</Asleep> : null;
   if (!Object.keys(session.data.permissions).length) return <NoRole session={session.data} />;
-  return <><Shell session={session.data} above={DEMO && <DemoBar name={session.data.name} />} /><Door session={session.data} /></>;
+  return <><Shell session={session.data} above={DEMO ? <DemoBar name={session.data.name} /> : HOSTED && <TeamBar />} /><Door session={session.data} /></>;
 }
 
 /** One person after another is a new page, and not the same one with old answers in it. */
