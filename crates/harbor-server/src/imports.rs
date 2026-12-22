@@ -167,7 +167,7 @@ pub(crate) async fn follow(db: &mut PgConnection) -> Result<()> {
 }
 
 /// Old ids that rows can point at, and what they are here.
-struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
+pub(crate) struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
 
 impl Links {
     async fn read(db: &mut PgConnection, source: &str) -> Result<Self> {
@@ -1799,7 +1799,7 @@ fn by_word(skipped: &[Skipped]) -> Vec<SkippedRows> {
 /// A refusal without the value it names, which is another one in every row.
 fn in_common(message: &str) -> String {
     let parts: Vec<&str> = message.split('"').collect();
-    if parts.len() % 2 == 0 {
+    if parts.len().is_multiple_of(2) {
         return message.into();
     }
     parts.iter().enumerate().map(|(n, p)| if n % 2 == 1 { "\"...\"" } else { p }).collect()
@@ -2424,7 +2424,7 @@ pub struct SayNeverBilled {
     responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn never_billed(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SayNeverBilled>) -> Result<Answer> {
     caller.need("imports.run")?;
-    crate::moves::decides(&caller)?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/never-billed"));
     let name = body.name.trim();

@@ -285,9 +285,16 @@ fn harbor_never_chooses_between_two_ends_for_one_membership() {
     }
     let said = both(open, past).problems.iter().find(|p| p.file == "memberships").unwrap().message.clone();
     assert!(
-        said.contains("active, from 2030-01-01, billed through 2030-03-31; or ended, from 2030-01-01, billed through 2030-03-31, last day 2030-03-31."),
+        said.contains(
+            "active, from 2030-01-01, billed through 2030-03-31, no last day; or ended, from 2030-01-01, billed through 2030-03-31, last day 2030-03-31."
+        ),
         "{said}"
     );
+    // A later row that leaves out the day it was billed through adds nothing. When the first leaves it out, months could be billed again.
+    let unsaid = "active,129.00,USD,2030-01-01,,";
+    assert_eq!(rows(&both(open, unsaid).files, "memberships").len(), 1);
+    let c = both(unsaid, open);
+    assert_eq!((rows(&c.files, "memberships").len(), c.unbilled.len()), (0, 1));
     // Nobody would be billed by either.
     let c = both(past, "ended,129.00,USD,2030-01-01,2030-02-28,2030-02-28");
     assert_eq!((rows(&c.files, "memberships").len(), c.unbilled.len()), (1, 0));

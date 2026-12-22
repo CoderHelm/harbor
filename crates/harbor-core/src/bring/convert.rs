@@ -181,7 +181,12 @@ impl Making<'_> {
                 let old = here.cells.get(c.0).map_or("", String::as_str);
                 telling.is_none_or(|t| t.contains(&c.0)) && !old.is_empty() && !c.1.is_empty() && !old.eq_ignore_ascii_case(c.1)
             };
-            if own && !cells.iter().any(differs) {
+            // One row that ends and one that goes on are not the same agreement. Filled in, it would be billed too long or not at all.
+            let ends = |of: &dyn Fn(&str) -> bool| ["starts_on", "ends_on", "billed_through"].into_iter().any(of).then(|| of("ends_on"));
+            let given = |c: &str| cells.iter().any(|(k, v)| *k == c && !v.is_empty());
+            let had = |c: &str| here.cells.get(c).is_some_and(|v| !v.is_empty());
+            let open = file == "memberships" && ends(&given).zip(ends(&had)).is_some_and(|(a, b)| a != b);
+            if own && !open && !cells.iter().any(differs) {
                 for (c, v) in cells {
                     if !v.is_empty() && here.cells.get(c).is_none_or(String::is_empty) {
                         here.cells.insert(c, (*v).into());
