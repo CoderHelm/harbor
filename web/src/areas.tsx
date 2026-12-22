@@ -11,6 +11,10 @@ import { Webhook, Webhooks } from "./pages/desk/webhooks";
 import { DeveloperApp, Developers } from "./pages/developers";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
+import { Coming } from "./pages/memberships/coming";
+import { Companies, CompanyPage } from "./pages/memberships/companies";
+import { Increase, Increases } from "./pages/memberships/increases";
+import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { Plans } from "./pages/plans";
 import { Classes } from "./pages/schedule/classes";
@@ -53,9 +57,12 @@ export const places: Place[] = [
   { area: "Schedule", name: "Coaches", to: "/coaches", page: Coaches, inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
   { area: "Schedule", name: "Closures", to: "/closures", page: Closures, inner: { "*": Closures }, also: "holds rent rental requests" },
   { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
-  { area: "Members", name: "Everyone", to: "/members", page: Members, inner: { ":id/*": Member }, also: "people find" },
+  { area: "Members", name: "Everyone", to: "/members", page: Members, inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Documents", to: "/documents", page: Documents, inner: { "*": Documents }, also: "waiver contract sign letters texts" },
+  { area: "Members", name: "Coming changes", to: "/coming", page: Coming, also: "planned freezes leaving upcoming" },
+  { area: "Members", name: "Companies", to: "/companies", page: Companies, inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, also: "prices memberships" },
+  { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, inner: { ":id": Increase } },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, inner: { ":id": Import }, also: "import export files copy download" },
   { area: "Settings", name: "Access", to: "/access", page: Access, inner: { "*": Access }, also: "doors machines cards rules" },
   { area: "Settings", name: "Messages", to: "/messages", page: Messages, inner: { "*": Messages }, also: "email text quiet hours" },

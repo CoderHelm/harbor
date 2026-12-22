@@ -294,38 +294,25 @@ async fn what_is_shown_once_is_not_kept_for_a_repeat(pool: PgPool) {
     }
 }
 
-/// Points everything at the kept person, the way two records become one.
-async fn become_one(db: &PgPool, kept: Uuid, gone: Uuid, says_so: bool) -> Result<(), String> {
-    let columns: Vec<(String, String)> = sqlx::query_as(
-        "SELECT n.nspname || '.' || t.relname, a.attname::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
-         JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
-         WHERE k.contype = 'f' AND k.confrelid = 'people.person'::regclass AND cardinality(k.conkey) = 1 AND n.nspname IN ('access', 'desk', 'documents', 'messages') ORDER BY 1, 2",
-    )
-    .fetch_all(db)
-    .await
-    .unwrap();
-    assert!(columns.len() >= 9, "{columns:?}");
-    let mut tx = db.begin().await.unwrap();
-    for (table, column) in columns {
-        let sql = format!("UPDATE {table} SET {column} = $1 WHERE {column} = $2");
-        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(kept).bind(gone).execute(&mut *tx).await.map_err(|e| format!("{table}.{column}: {e}"))?;
-    }
-    if says_so {
-        sqlx::query("UPDATE people.person SET merged_into = $1, status = 'closed' WHERE id = $2").bind(kept).bind(gone).execute(&mut *tx).await.unwrap();
-    }
-    tx.commit().await.map_err(|e| e.to_string())
-}
-
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn papers_and_a_no_follow_somebody_who_had_two_records(pool: PgPool) {
     let p = place(pool).await;
     let db = &p.app.pool;
-    sqlx::query("ALTER TABLE people.person ADD COLUMN IF NOT EXISTS merged_into uuid REFERENCES people.person (id)").execute(db).await.unwrap();
     waiver(&p).await;
     let twice = person(db, p.club, "Ada", "1985-02-03").await;
     member(db, twice, &[twice], p.club, p.plan, "active").await;
+    // Both have an account and a photo, which can be there once.
+    member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    sqlx::query(
+        "INSERT INTO people.person_photo (person_id, content_type, object_key) SELECT id, 'image/png', 'photos/' || id FROM people.person WHERE id IN ($1, $2)",
+    )
+    .bind(p.ada)
+    .bind(twice)
+    .execute(db)
+    .await
+    .unwrap();
     let racket = thing(&p, 1_000).await;
-    let sale = json!({ "club_id": p.club, "person_id": twice, "lines": [{ "item_id": racket, "quantity": 1, "unit_minor": 1_000 }], "payments": [{ "method": "check", "amount_minor": 1_000, "reference": "7" }] });
+    let sale = json!({ "club_id": p.club, "person_id": twice, "lines": [{ "item_id": racket, "quantity": 1, "unit_minor": 1_000 }], "payments": [{ "method": "on_account", "amount_minor": 1_000, "payer_id": twice }] });
     p.made("/v1/desk/sales", sale).await;
     p.made("/v1/desk/entries", json!({ "club_id": p.club, "point_id": p.desk, "person_id": twice, "let_in": true, "note": "Known here" })).await;
     let phone = opened(&p, twice).await;
@@ -340,10 +327,23 @@ async fn papers_and_a_no_follow_somebody_who_had_two_records(pool: PgPool) {
     says(p.ada, "service", true).await;
 
     // Without a merge nothing of this moves to another person.
-    let refused = become_one(db, p.ada, twice, false).await.unwrap_err();
-    assert!(refused.contains("moves only"), "{refused}");
+    for sql in [
+        "UPDATE documents.document SET person_id = $1",
+        "UPDATE access.entry SET person_id = $1",
+        "UPDATE desk.sale SET person_id = $1",
+        "UPDATE messages.consent SET person_id = $1",
+    ] {
+        let refused = sqlx::query(sql).bind(p.ada).execute(db).await.unwrap_err().to_string();
+        assert!(refused.contains("moves only"), "{sql}: {refused}");
+    }
     assert!(sqlx::query("UPDATE documents.document SET person_id = $1, signed_name = 'X'").bind(p.ada).execute(db).await.is_err());
-    become_one(db, p.ada, twice, true).await.unwrap();
+    let both = p.staff.get(&format!("/v1/people/{}/merge/{twice}", p.ada)).await.body;
+    let body = json!({ "other_id": twice, "other_version": both["other"]["version"], "reason": "Same card and address" });
+    let done = p.if_match(both["keep"]["version"].as_i64().unwrap() as i32, "POST", &format!("/v1/people/{}/merge", p.ada), body).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let charged = "SELECT a.person_id FROM desk.sale_payment sp JOIN billing.account a ON a.id = sp.account_id WHERE a.merged_into IS NULL";
+    assert_eq!(p.one::<Uuid>(charged).await, p.ada);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry e JOIN people.person p ON p.id = e.person_id AND p.status = 'active'").await, 1);
     let paper = "SELECT count(*) FROM documents.document d JOIN people.person p ON p.id = d.person_id AND p.status = 'active' JOIN people.person s ON s.id = d.signer_person_id AND s.status = 'active'";
     assert_eq!(p.one::<i64>(paper).await, 1);
     let now = p.staff.get(&format!("/v1/people/{}/consents", p.ada)).await.body;

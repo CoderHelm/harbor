@@ -31,7 +31,7 @@ async fn an_export_loaded_elsewhere_exports_the_same(pool: PgPool) {
     sqlx::raw_sql(
         "SET session_replication_role = replica;
          TRUNCATE platform.club, people.person, catalog.plan, platform.import_batch, platform.audit_log CASCADE;
-         SET session_replication_role = origin;",
+         RESET session_replication_role;",
     )
     .execute(&pool)
     .await
@@ -138,7 +138,7 @@ async fn a_stopped_load_carries_on_with_the_same_counts(pool: PgPool) {
     sqlx::raw_sql(
         "SET session_replication_role = replica;
          TRUNCATE platform.club, people.person, catalog.plan, platform.import_record, platform.audit_log CASCADE;
-         SET session_replication_role = origin;",
+         RESET session_replication_role;",
     )
     .execute(&pool)
     .await

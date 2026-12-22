@@ -21,7 +21,7 @@ use crate::developer::{self, parts};
 use crate::error::Result;
 use crate::files::Files;
 use crate::{access, desk, documents, machines, messages, routing, sales, signing, stock, webhooks};
-use crate::{adults, events, export, imports, mapping, overview, people, plans, schedule, updates, web};
+use crate::{adults, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -53,6 +53,9 @@ pub enum Job {
     Export(Uuid),
     /// Sends the code of a member's visit to the sign-in page.
     MemberCode(Uuid),
+    /// Changes to memberships whose day has come.
+    Memberships,
+    PriceIncrease(Uuid),
     Tidy,
     /// Looks at what happened, for messages, letters and webhooks.
     Route,
@@ -149,11 +152,24 @@ impl App {
             }
             Job::Export(id) => export::run(self, id).await?,
             Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
+            Job::Memberships => {
+                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
+            Job::PriceIncrease(id) => {
+                if !memberships::increases::run(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
             Job::Tidy => {
                 tidy(self).await?;
                 routing::route(self).await?;
                 developer::tidy(&self.pool).await?;
                 self.keep_schedule(deadline).await?;
+                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                    self.queue(Job::Memberships).await?;
+                }
             }
             Job::Route => routing::route(self).await?,
             Job::Send => routing::send(self).await?,
@@ -227,6 +243,41 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
         .routes(routes!(adults::say))
+        .routes(routes!(family::read))
+        .routes(routes!(family::start))
+        .routes(routes!(family::rename))
+        .routes(routes!(family::add))
+        .routes(routes!(family::change_role))
+        .routes(routes!(family::leave))
+        .routes(routes!(family::add_tie))
+        .routes(routes!(family::change_tie))
+        .routes(routes!(family::end_tie))
+        .routes(routes!(blocks::add))
+        .routes(routes!(blocks::lift))
+        .routes(routes!(merge::compare))
+        .routes(routes!(merge::merge))
+        .routes(routes!(companies::list, companies::create))
+        .routes(routes!(companies::read, companies::update))
+        .routes(routes!(companies::agree))
+        .routes(routes!(companies::change_agreement))
+        .routes(routes!(companies::add_people))
+        .routes(routes!(companies::remove_person))
+        .routes(routes!(memberships::reading::person))
+        .routes(routes!(memberships::reading::timeline))
+        .routes(routes!(memberships::reading::upcoming))
+        .routes(routes!(memberships::reading::choices))
+        .routes(routes!(memberships::reading::endless))
+        .routes(routes!(memberships::reading::one))
+        .routes(routes!(memberships::join::join))
+        .routes(routes!(memberships::join::preview))
+        .routes(routes!(memberships::changes::make))
+        .routes(routes!(memberships::changes::preview))
+        .routes(routes!(memberships::changes::undo))
+        .routes(routes!(memberships::increases::list, memberships::increases::draft))
+        .routes(routes!(memberships::increases::read))
+        .routes(routes!(memberships::increases::items, memberships::increases::leave_out))
+        .routes(routes!(memberships::increases::commit))
+        .routes(routes!(memberships::increases::drop_draft))
         .routes(routes!(imports::list, imports::create))
         .routes(routes!(imports::template))
         .routes(routes!(imports::read))
