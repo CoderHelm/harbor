@@ -19,6 +19,7 @@ use super::{harbor, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
+use crate::db::not_long;
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -46,6 +47,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
     let mut tx = app.pool.begin().await?;
+    not_long(&mut tx).await?;
     let payer = hold(&mut tx, id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
     if !payments::may_charge(&mut tx, id).await? {
@@ -256,6 +258,7 @@ async fn next(tx: &mut PgConnection, open: &Open) -> Result<Option<Ask>> {
 /// whoever comes back from a page is not believed, so this is all that happens then too.
 async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<()> {
     let mut tx = app.pool.begin().await?;
+    not_long(&mut tx).await?;
     hold(&mut tx, account).await?;
     let mut ask = None;
     if let Some(mut open) = open(&mut tx, account).await?.filter(Open::is_page) {
@@ -297,7 +300,10 @@ pub(super) async fn close(app: &App, account: Uuid) -> Result<()> {
 /// that is on its way: that takes half an hour at least. Safe to ask for again.
 pub async fn close_all(app: &App, club: Uuid) -> Result<()> {
     settings::club(&mut *app.pool.acquire().await?, club).await?;
-    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = now() + interval '2 hours' WHERE club_id = $1").bind(club).execute(&app.pool).await?;
+    let mut tx = app.pool.begin().await?;
+    not_long(&mut tx).await?;
+    sqlx::query("UPDATE billing.club_settings SET pages_stopped_until = now() + interval '2 hours' WHERE club_id = $1").bind(club).execute(&mut *tx).await?;
+    tx.commit().await?;
     let open: Vec<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE club_id = $1 AND cause = 'link' AND state IN ('sent', 'pending') ORDER BY id")
             .bind(club)
@@ -467,8 +473,9 @@ pub struct LetGo {
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.refund"])?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let mut tx = app.pool.begin().await?;
+    not_long(&mut tx).await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
     caller.need_of("billing.refund", pay.club_id, "payment")?;
     if !body.looked_there {

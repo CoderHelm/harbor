@@ -21,7 +21,7 @@ use crate::billing::ledger::PAYER;
 use crate::billing::pay_links;
 use crate::billing::payments::send;
 use crate::change::{Answer, Secret, audit, event};
-use crate::db::fixed;
+use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -211,6 +211,7 @@ pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Resul
     responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { secret, agreed }): Json<OpenLink>) -> Result<Answer> {
     let mut tx = app.pool.begin().await?;
+    not_long(&mut tx).await?;
     let link = behind(&mut tx, &secret).await?;
     let payer = hold(&mut tx, link.account_id).await?;
     // Read again now that nobody else can open it.

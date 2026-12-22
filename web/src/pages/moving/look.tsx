@@ -41,7 +41,7 @@ export function Look({ move: m }: { move: Move }) {
       {pick.error && <Failed error={pick.error} />}
       {bad.length > 0 && (
         <Section title="To put right">
-          <List label="To put right" first="Member" rows={bad} id={(p) => p.person_id} name={(p) => p.name} open={(p) => setOpen(p.person_id)} columns={[{ name: "What is wrong", phone: true, cell: (p) => p.note }, { name: "Said by", cell: (p) => p.looked_by }]} />
+          <List label="To put right" first="Member" rows={bad} id={(p) => p.person_id} name={(p) => p.name} open={(p) => setOpen(p.person_id)} columns={[{ name: "What is wrong", phone: true, wraps: true, cell: (p) => p.note }, { name: "Said by", cell: (p) => p.looked_by }]} />
         </Section>
       )}
       <Section title="Picked members">

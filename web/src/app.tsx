@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ComponentType, useEffect, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router";
 import { Failure } from "./api";
 import { areasFor, placeOf, places } from "./areas";
@@ -7,6 +7,7 @@ import { useClub } from "./club";
 import { Palette } from "./palette";
 import { PayLink } from "./pages/pay-link";
 import { WhoCharges } from "./pages/who-charges";
+import { Asleep, DEMO, DemoBar, OnlyToSee, Welcome } from "./pages/demo";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
@@ -17,7 +18,7 @@ import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Me
 
 export function App() {
   const { pathname } = useLocation();
-  if (pathname === "/sign-in") return <SignIn />;
+  if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
   if (pathname === "/pay") return <PayLink />;
   return <SignedIn />;
 }
@@ -31,9 +32,9 @@ function SignedIn() {
     return <Navigate to="/sign-in" replace />;
   }
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
-  if (!session.data) return null;
+  if (!session.data) return DEMO ? <Asleep>{null}</Asleep> : null;
   if (!Object.keys(session.data.permissions).length) return <NoRole session={session.data} />;
-  return <><Shell session={session.data} /><Door session={session.data} /></>;
+  return <><Shell session={session.data} above={DEMO && <DemoBar name={session.data.name} />} /><Door session={session.data} /></>;
 }
 
 /** One person after another is a new page, and not the same one with old answers in it. */
@@ -42,7 +43,7 @@ function Fresh({ page: Its }: { page: ComponentType }) {
   return <Its key={id} />;
 }
 
-function Shell({ session }: { session: Session }) {
+function Shell({ session, above }: { session: Session; above?: ReactNode }) {
   const [finding, setFinding] = useState(false);
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
@@ -70,10 +71,12 @@ function Shell({ session }: { session: Session }) {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
+      {above}
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
         {here?.area === "Billing" && <WhoCharges />}
+        {DEMO && <OnlyToSee path={pathname} />}
         <Routes>
           {places.flatMap((p) => [
             <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,

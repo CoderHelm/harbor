@@ -61,7 +61,7 @@ export function PayLink() {
   const gone = link.error instanceof Failure && link.error.status === 404;
   return (
     <div className="member-page">
-      <div className="bar"><div className="wide"><Logo /></div></div>
+      <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
         {!secret ? <><h1>Open your link again</h1><p>This page only works from the link your club sent you. If you went on in another browser, open the link there or here to see how it went.</p></> : gone ? <><h1>This link no longer works</h1><p>Ask your club for a new one.</p></> : link.error ? <><h1>Your link</h1><Failed error={link.error} again={() => link.refetch()} /></> : !l || !said || back.isPending ? <Loading rows={3} /> : (
           <>

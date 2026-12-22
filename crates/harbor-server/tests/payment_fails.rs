@@ -213,7 +213,7 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         assert_eq!(failures.as_array().unwrap().len(), usize::from(state != "won"), "{state}");
         // Something else is owed that the steps would charge for.
         w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 500 }] })).await;
-        sqlx::query("UPDATE billing.invoice SET due_on = due_on - 30 WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+        common::age_bills(&w.pool, w.club, 30).await;
         pass(&w, 0).await;
         pass(&w, 3).await;
         assert_eq!(tries(&w, 0).await, if state == "won" { 2 } else { 1 }, "{state}");
@@ -441,7 +441,7 @@ async fn staff_see_why_and_what_to_say_and_hear_before_too_many_come_back(pool: 
     assert_eq!((rate["debits"].as_i64(), rate["unauthorized"].as_i64(), rate["administrative"].as_i64()), (Some(3), Some(1), Some(0)));
     assert_eq!((rate["unauthorized_ppm"].as_i64(), rate["over"].as_bool()), (Some(333_333), Some(true)));
 
-    sqlx::query("UPDATE billing.invoice SET due_on = due_on - 40").execute(&w.pool).await.unwrap();
+    common::age_bills(&w.pool, w.club, 40).await;
     pass(&w, 0).await;
     let debts = w.get(&format!("/v1/billing/debts?club_id={}", w.club)).await;
     let debt = debts["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == json!(w.accounts[0])).unwrap();

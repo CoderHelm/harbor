@@ -93,14 +93,16 @@ pub fn read_folder(path: &std::path::Path) -> anyhow::Result<Folder> {
 }
 
 /// A folder in Harbor's own format, made with the mapping.json beside the files when they are not.
-pub fn read_own(path: &std::path::Path) -> anyhow::Result<Folder> {
+/// With it comes what is worth knowing about rows that are not in it as they were.
+pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)> {
     let mut folder = read_folder(path)?;
-    let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok(folder) };
+    let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok((folder, Vec::new())) };
     let recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
     let own = bring::own(&mut folder);
-    let mut made = bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive()).folder;
-    made.extend(own);
-    Ok(made)
+    let mut made = bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive());
+    made.folder.extend(own);
+    let told = made.left.iter().chain(&made.differing).map(|((file, line), why)| format!("{file} line {line}: warning: {why}")).collect();
+    Ok((made.folder, told))
 }
 
 async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
@@ -992,7 +994,8 @@ enum Found {
 #[derive(Default)]
 struct Origin {
     places: HashMap<(String, u64), (String, u64)>,
-    left: Vec<((String, u64), String)>,
+    /// Rows left out or not kept, with the reason.
+    told: Vec<((String, u64), String)>,
 }
 
 impl Origin {
@@ -1033,8 +1036,8 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             })
         });
         match made.await.map_err(|e| Error::Broken(e.into()))?.map_err(told)? {
-            Ok(Converted { folder: own, places, left }) => {
-                (folder, origin) = (own, Origin { places, left });
+            Ok(Converted { folder: own, places, left, differing }) => {
+                (folder, origin) = (own, Origin { places, told: [left, differing].concat() });
                 folder.extend(beside);
             }
             Err(sketches) => return Ok(Found::Theirs(sketches)),
@@ -1070,9 +1073,9 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
         .take(MAX_PROBLEMS)
         .map(|p| Ok(origin.mark(serde_json::to_value(p)?)))
         .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
-    let left = origin.left.iter().take(MAX_PROBLEMS - problems.len());
+    let told = origin.told.iter().take(MAX_PROBLEMS - problems.len());
     problems.extend(
-        left.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
+        told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
     );
     save_problems(&mut tx, batch, &problems).await?;
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
@@ -1735,9 +1738,9 @@ pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<U
             .bind(id)
             .fetch_optional(&mut *db)
             .await?;
-    // Whoever says which card is charged for whom has just signed in.
+    // Which card is charged for whom is said by a person who has just signed in.
     if cards == Some(true) {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     begin_load(&mut db, id, &body).await?;
     drop(db);

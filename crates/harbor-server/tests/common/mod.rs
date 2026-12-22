@@ -42,6 +42,20 @@ pub fn day() -> chrono::NaiveDate {
     chrono::Utc::now().date_naive()
 }
 
+/// Makes the bills of a club older. They are only added to, so nothing in Harbor can do this.
+pub async fn age_bills(pool: &PgPool, club: uuid::Uuid, days: i32) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("ALTER TABLE billing.invoice DISABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE billing.invoice SET issued_on = issued_on - $2::int, due_on = due_on - $2::int WHERE club_id = $1")
+        .bind(club)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE billing.invoice ENABLE TRIGGER invoice_kept").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Two clubs' worth of the least a move needs, plus any other files.
 pub fn folder(files: &[(&str, &str)]) -> Folder {
     let mut f = Folder::from([
@@ -102,6 +116,17 @@ pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
     let permissions: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
     let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
     Client::new(app).with("x-api-key", &key)
+}
+
+/// A person who just signed in and may do these things at every club. Each call is somebody else.
+pub async fn with_person(app: &App, permissions: &[&str]) -> Client {
+    // Whoever comes in first becomes the administrator, who may do everything.
+    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
+    let name = format!("person-{}", uuid::Uuid::now_v7().simple());
+    let list: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(list).execute(&app.pool).await.unwrap();
+    let it = Browser::staff(app, &format!("{name}@example.com"), &[(&name, None)]).await;
+    Client::new(app).with("cookie", &format!("harbor={}", it.token())).with("x-harbor-request", "1")
 }
 
 /// Someone in a browser: keeps cookies, and sends the header Harbor's own page sends.

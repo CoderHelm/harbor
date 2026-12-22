@@ -27,6 +27,12 @@ pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// From here on this transaction waits at most ten seconds for what somebody else holds, and then
+/// refuses. A request on AWS ends after half a minute, so without this nobody would hear why.
+pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SET LOCAL lock_timeout = '10s'").execute(tx).await.map(drop)
+}
+
 /// The advisory lock that keeps two loads from one source apart.
 pub fn lock_key(name: &str) -> i64 {
     use sha2::{Digest, Sha256};

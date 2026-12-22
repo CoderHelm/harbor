@@ -4,10 +4,10 @@ import { Link, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
-import { feeWords, SettleFee } from "./account";
+import { feeWords, SettleFee, settles } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
-import { how, NothingHere, signed, Sure, useDo, wrong, Wrong } from "./shared";
+import { how, NothingHere, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Run = Schemas["BillingRun"];
 type Item = Schemas["RunItem"];
@@ -51,12 +51,14 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const [params, setParams] = useSearchParams();
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
-  const c = r.currency;
+  const c = r.currency, can = useCan(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
+  const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
-    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && <Actions run={r} named={named} />}>
+    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
       {r.state === "paused" && r.failure && <Now problem title="Harbor paused this run"><p>{r.failure}</p></Now>}
+      {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
-      {r.needs_approval && !r.approved_by && r.state === "ready" && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
+      {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
       <Section title="Why it changed">
@@ -96,12 +98,12 @@ function Actions({ run: r, named }: { run: Run; named: string }) {
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };
-  const waits = r.needs_approval && !r.approved_by;
+  const waits = r.needs_approval && !r.approved_by, approves = useCan(r.club_id)("billing.refund");
   return (
     <>
       {act.error && !asking && <Wrong error={act.error} />}
       {r.state === "ready" && <Menu words="More" items={[...(waits ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), { name: "Drop this run", do: () => setAsking("drop" as const) }]} />}
-      {r.state === "ready" && (waits ? <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
+      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
       {r.state === "running" && <Button kind="main" busy={act.isPending} onClick={does("pause")}>Pause</Button>}
       {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={does("resume")}>Go on billing</Button>}
       {asking === "start" && (
@@ -144,7 +146,7 @@ function Progress({ run: r }: { run: Run }) {
 
 /** Every membership of the month: billed, excused, or to look at. */
 function Check({ run: r }: { run: Run }) {
-  const [asking, setAsking] = useState<Schemas["LeftOver"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
+  const [asking, setAsking] = useState<Schemas["LeftOver"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>(), can = useCan(r.club_id);
   const q = useQuery({ queryKey: ["billing", "check", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/check", { params: { path: { id: r.id } } })) });
   if (q.error) return <Section title="Was anybody missed?"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Was anybody missed?"><Loading rows={2} /></Section>;
@@ -162,9 +164,10 @@ function Check({ run: r }: { run: Run }) {
       {c.listed.length > 0 && (
         <Section title="To look at">
           <List label="To look at" rows={c.listed.slice(0, 100)} id={(l) => l.membership_id} name={(l) => l.payer ?? "Unknown"} sub={(l) => l.plan} to={(l) => (l.person_id ? `/members/${l.person_id}/payments` : "/owed")} columns={[
-            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{(l.note || l.days > 0) && <small>{l.note ?? `${many(l.days, "day")} of the month`}</small>}{l.credit_id && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}</> },
+            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{(l.note || l.days > 0) && <small>{l.note ?? `${many(l.days, "day")} of the month`}</small>}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}</> },
             { name: "Amount", right: true, cell: (l) => (l.amount_minor ? money(l.amount_minor, r.currency) : null) },
           ]} />
+          {c.listed.some((l) => l.credit_id) && <WhoCan to="say what a credit was for" needs={["billing.write"]} club={r.club_id} />}
           {c.listed.length > 100 && <p className="quiet">The first 100 of {count(c.listed.length)}.</p>}
         </Section>
       )}
@@ -183,13 +186,14 @@ function Check({ run: r }: { run: Run }) {
       {c.booking_fees.length > 0 && (
         <Section title="Booking fees to look at">
           {c.booking_fees_minor > 0 && <p className="quiet">{money(c.booking_fees_minor, r.currency)} for late cancels and no shows is on no bill.</p>}
-          <List label="Booking fees to look at" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => `${f.what}, ${date(f.on)}`} open={setWaiving} columns={[
+          <List label="Booking fees to look at" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => `${f.what}, ${date(f.on)}`} open={settles(can) ? setWaiving : undefined} columns={[
             { name: "Why", cell: (f) => <Problem>{feeWords[f.reason]}</Problem> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
           ]} />
+          {!settles(can) && <WhoCan to="settle a fee" needs={["billing.write"]} club={r.club_id} />}
           {c.booking_fees.length > 100 && <p className="quiet">The first 100 of {count(c.booking_fees.length)}.</p>}
         </Section>
       )}
-      {waiving && <SettleFee fee={waiving} currency={r.currency} onClose={() => setWaiving(undefined)} />}
+      {waiving && <SettleFee fee={waiving} club={r.club_id} currency={r.currency} onClose={() => setWaiving(undefined)} />}
       {asking && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
     </>
   );

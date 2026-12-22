@@ -97,7 +97,33 @@ pub async fn held(tx: &mut PgConnection, by: &By, id: Uuid) -> Result<Session> {
     sqlx::query("SELECT 1 FROM bookings.session WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
     let s = one(tx, id).await?;
     may_write(tx, by, s.club_id, s.activity_id, s.pattern_id).await?;
+    if !by.quiet {
+        let sql = format!(
+            "SELECT e.system FROM bookings.session s JOIN bookings.external_ref e ON e.kind = 'session' AND e.record_id = s.id WHERE s.id = $1 AND {COPIED_ALONE} LIMIT 1"
+        );
+        let system: Option<String> = sqlx::query_scalar(fixed(sql)).bind(id).fetch_optional(&mut *tx).await?;
+        if let Some(system) = system {
+            return Err(kept_in(Some(&system)));
+        }
+    }
     Ok(s)
+}
+
+/// A session `s` that another system sent without a weekly pattern, and nobody said yet that Harbor runs such classes.
+/// An export of this Harbor names its own sessions by their id, and those were always Harbor's.
+const COPIED_ALONE: &str = "(s.pattern_id IS NULL AND platform.runner(s.club_id, 'classes', NULL, s.activity_id) IS DISTINCT FROM 'here'
+     AND EXISTS (SELECT 1 FROM bookings.external_ref WHERE kind = 'session' AND record_id = s.id AND value <> s.id::text))";
+
+/// A session `s` that another system still runs, so nothing here may change it or make it public.
+pub fn kept_there() -> String {
+    format!(
+        "(platform.runner(s.club_id, 'classes', NULL, s.activity_id) IS NOT DISTINCT FROM 'there'
+           OR EXISTS (SELECT 1 FROM bookings.pattern WHERE id = s.pattern_id AND NOT makes) OR {COPIED_ALONE})"
+    )
+}
+
+fn kept_in(system: Option<&str>) -> Error {
+    Error::conflict(format!("This class is still kept in {}. Change it there.", system.unwrap_or("another system")))
 }
 
 /// Classes and patterns still kept in another system are changed there. Their copies here only follow.
@@ -113,7 +139,7 @@ pub async fn may_write(tx: &mut PgConnection, by: &By, club: Uuid, activity: Uui
     .fetch_optional(tx)
     .await?;
     match kept {
-        Some((system,)) => Err(Error::conflict(format!("This class is still kept in {}. Change it there.", system.as_deref().unwrap_or("another system")))),
+        Some((system,)) => Err(kept_in(system.as_deref())),
         None => Ok(()),
     }
 }

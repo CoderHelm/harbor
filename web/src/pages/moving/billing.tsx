@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import { Link } from "react-router";
+import api, { ask, type Schemas, sure } from "../../api";
 import { count, many, money, month, today } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, List, Loading, More, Now, Problem, Section, Sum, TextButton } from "../../ui";
 import { addMonths } from "../../ui/dates";
@@ -20,7 +21,7 @@ export function Billing({ move: m }: { move: Move }) {
   const [shown, setShown] = useState<string>();
   const [about, setAbout] = useState<Cause>();
   const now = q.data?.find((p) => p.id === shown) ?? q.data?.[0];
-  const say = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "billing", key: lasting(about!) ? about!.key : `${about!.key} ${now!.month}`, reason } })), () => setAbout(undefined));
+  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "billing", key: lasting(about!) ? about!.key : `${about!.key} ${now!.month}`, reason } })), () => setAbout(undefined));
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
   const gate = m.gates.find((g) => g.key === "billing");
@@ -63,7 +64,7 @@ function Causes({ proof: p, onSay }: { proof: Proof; onSay: (c: Cause) => void }
   return (
     <>
       {p.causes.map((c) => (
-        <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Explain it"}<span className="hidden">, {c.title}</span></TextButton>}>
+        <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Explain it"}<span className="hidden"> {c.title}</span></TextButton>}>
           <p>{c.advice}</p>
           {c.reason && <p>Explained by {c.reason_by}: {c.reason}</p>}
           <Differing cause={c} currency={cur} />
@@ -120,22 +121,22 @@ function Payers({ move: m }: { move: Move }) {
   const q = useQuery({ queryKey: ["move", m.id, "payers"], queryFn: () => ask(api.GET("/v1/moves/{id}/payers", { params: { path: { id: m.id } } })), enabled: Boolean(m.club_id) });
   const [most, setMost] = useState(10);
   const [about, setAbout] = useState<Schemas["PayerReady"]>();
-  const say = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "payer", key: about!.person_id, reason } })), () => setAbout(undefined));
+  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "payer", key: about!.id, reason } })), () => setAbout(undefined));
   if (!m.club_id) return null;
-  const open = q.data?.filter((p) => p.state !== "matched" && !p.reason) ?? [], excused = q.data?.filter((p) => p.reason) ?? [];
-  const words: Record<string, string> = { unproven: "Not checked with the payment provider", missing: "No way to pay", matched: "Matched" };
-  const rows = [...open, ...excused];
+  const all = q.data ?? [], excused = all.filter((p) => p.reason), invoiced = all.filter((p) => !p.reason && p.state === "invoice"), open = all.filter((p) => !p.reason && !["matched", "invoice"].includes(p.state));
+  const words: Record<string, string> = { unproven: "Not checked with the payment provider", missing: "No way to pay", matched: "Matched", invoice: "By invoice" };
+  const rows = [...open, ...excused, ...invoiced];
   return (
     <Section title="Can Harbor charge them?">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : (
         <>
-          <Sum lines={[["Matched with the payment provider", count(q.data.length - rows.length)], ["Excused by name", count(excused.length)], ["To settle", open.length ? <Problem>{count(open.length)}</Problem> : "0"]]} total={["People who pay", count(q.data.length)]} />
+          <Sum lines={[["Matched with the payment provider", count(q.data.length - rows.length)], ["By invoice", count(invoiced.length)], ["Excused by name", count(excused.length)], ["To settle", open.length ? <Problem>{count(open.length)}</Problem> : "0"]]} total={["People who pay", count(q.data.length)]} />
           {rows.length > 0 && (
             <List
-              label="Payers to settle" first="Payer" rows={rows.slice(0, most)} id={(p) => p.person_id} name={(p) => p.name} to={(p) => `/members/${p.person_id}`} sub={(p) => p.label}
+              label="Payers to settle" first="Payer" rows={rows.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.label}
               columns={[
-                { name: "Status", phone: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : <Problem>{words[p.state] ?? p.state}</Problem>) },
-                { name: "Excuse", quiet: true, right: true, cell: (p) => !p.reason && <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton> },
+                { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : <Problem>{words[p.state] ?? p.state}</Problem>) },
+                { name: "Excuse", quiet: true, right: true, cell: (p) => !p.reason && p.state !== "invoice" && <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton> },
               ]}
             />
           )}

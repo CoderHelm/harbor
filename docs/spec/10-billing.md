@@ -63,7 +63,7 @@ What a membership costs is worked out in one place, `harbor_core::membership`, f
 - Something owed once, such as the price of leaving early, has no days. Its record is the invoice line: `once_key` is `once:` and the id of the change that led to it, and no two lines can have the same one.
 - A fee for a late cancel or a no show is on the next bill of whoever pays for the membership the person came with, whatever month the class was in. Somebody without a membership gets a bill of their own, and a company never pays the fee of its staff. Its record is the invoice line too, with `booking:` and the id of the booking. The club chooses the income account and the tax.
 - Staff can let such a fee go with a reason, `POST /v1/bookings/{id}/waive-fee`. When it was billed already, a credit note takes exactly that line and its tax off, once.
-- A fee from before Harbor began to charge for a club or a person is never billed by itself, nor one of a payer whom another system charges again. `platform.may_charge_for` says so and `platform.why_not_charged` says why. These stay listed with the reason until somebody bills them once, `POST /v1/bookings/{id}/bill-fee` with a yes that the other system did not charge them, or lets them go.
+- A fee from before Harbor began to charge for a club or a person is never billed by itself, nor one of a payer whom another system charges again. This goes by the moment it happened, also on the day itself, while dues go by the day. `platform.may_charge_for` says so and `platform.why_not_charged` says why. These stay listed with the reason until somebody bills them once, `POST /v1/bookings/{id}/bill-fee` with a yes that the other system did not charge them, or lets them go.
 - A run looks one month back for days nobody was billed for. Anything older is shown to a person and not billed.
 - Days that were billed stay billed. If a change makes them cost something else afterwards, the next run bills the difference, as the next section says.
 
@@ -87,7 +87,7 @@ A person decides, and Harbor corrects nothing, when:
 | `payment_open` | The payment for the days is disputed, was taken back, or has no answer yet. They are corrected once that is settled |
 | `other_club` | The membership has moved to another club since |
 
-Harbor corrects only days it has billed itself. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
+Harbor corrects only days it has billed itself. When a club goes back to its old system, all that Harbor billed until then keeps the payer, the price and the parts it was billed with, also when the club switches again. The view `billing.days_to_settle` leaves those days out. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
 
 ## The billing run
 
@@ -156,6 +156,10 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 ### On AWS
 
 The functions that reach the database have no way out to the internet. A question for a provider is a small file under `payments/asks/`. A function outside the network, which is the only one that may read the provider's keys, asks it and leaves the answer as a file that starts the worker. It cannot reach the database.
+
+### In the demo
+
+A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.
 
 ### Switching a provider on
 
@@ -246,10 +250,12 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | --- | --- |
 | `billing.read` | Seeing invoices, payments, runs, debts and the journal |
 | `billing.write` | Billing, charging, taking payments, small refunds, matching |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. Taking on a risk before a switch, deciding about a failed payment and letting go of a payment page |
-| `settings.manage` | Changing accounts, tax, debt steps and providers |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
+| `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
 
-Each counts at the clubs a person has it for. A record of another club answers as if it did not exist. Refunds, approvals and everything that could make somebody pay twice also want a sign in from the last ten minutes.
+Approving, starting or resuming a run, a write off, the provider and anything above the limit take a person with a sign in from the last ten minutes. So does everything that could make somebody pay twice: taking on a risk before a switch and settling it, saying what a payment of the old system was for, letting go of a payment page, deciding about a failed payment, and bringing in or changing the tokens of stored cards. A key is refused there with `403`. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
+
+Each counts at the clubs a person has it for. A record of another club answers as if it did not exist.
 
 ## Events
 

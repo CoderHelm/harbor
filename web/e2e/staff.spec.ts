@@ -38,7 +38,7 @@ test("someone is invited, gets a role at one club, and is turned off", async ({ 
 
   await page.getByRole("link", { name: "Check what Iris can do" }).click();
   await expect(page.getByRole("row", { name: /Check members in/ })).toContainText("Front desk");
-  await expect(page.getByRole("row", { name: /Refund a payment/ })).toContainText("No");
+  await expect(page.getByRole("row", { name: /Give back more than the limit/ })).toContainText("No");
   await works(page, "check a person");
 
   await page.getByRole("link", { name: "Change role" }).click();
@@ -62,10 +62,10 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await page.getByRole("link", { name: "Copy role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Add a role" })).toBeVisible();
   await page.getByLabel("Name").fill(`Books ${unique}`);
-  await page.getByLabel("Refund a payment").uncheck();
+  await page.getByLabel("Give back more than the limit, and approve").uncheck();
   await page.getByRole("button", { name: "Add role" }).click();
   await page.getByRole("link", { name: `Books ${unique}` }).first().click();
-  await expect(page.getByLabel("Refund a payment")).not.toBeChecked();
+  await expect(page.getByLabel("Give back more than the limit, and approve")).not.toBeChecked();
   await page.getByRole("button", { name: "Delete role" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Roles" })).toBeVisible();
@@ -81,11 +81,16 @@ test("a key is shown once", async ({ page }) => {
   await page.getByLabel("What it is for").fill(`Lobby screen ${unique}`);
   await page.getByLabel("See the schedule").check();
   await expect(page.getByRole("checkbox", { name: /See answers about health.*Sensitive/ })).toBeEnabled();
+  // Money is off until somebody chooses it, is marked, and says what it means for a program.
+  for (const words of [/Send bills and take payments.*gives nothing back.*Sensitive/, /Give money back.*up to the limit of the club.*Sensitive/]) await expect(page.getByRole("checkbox", { name: words })).not.toBeChecked();
+  await expect(page.getByText("a person who just signed in has to approve, start or go on with a billing run")).toBeVisible();
   await works(page, "new key");
   await page.getByRole("button", { name: "Add key" }).click();
   const key = await page.getByLabel("Secret key", { exact: true }).inputValue();
   expect(key).toMatch(/^hbr_/);
   await page.getByRole("button", { name: "I have saved the key" }).click();
+  await expect(page).toHaveURL(/\/settings\/keys$/);
+  await expect(page.getByRole("heading", { level: 1, name: "API keys" })).toBeVisible();
   await expect(page.getByText(`Lobby screen ${unique}`)).toBeVisible();
   expect(await page.content()).not.toContain(key);
 });

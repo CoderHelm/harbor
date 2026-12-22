@@ -393,7 +393,7 @@ pub struct WhatFor {
     responses((status = 200, body = [PaidDays]), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WhatFor>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let why = reason(&body.reason)?;
     let row: Option<(Uuid, Uuid, Option<Uuid>)> =
         sqlx::query_as("SELECT a.club_id, a.id, a.person_id FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")

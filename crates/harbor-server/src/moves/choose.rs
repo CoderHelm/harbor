@@ -170,10 +170,11 @@ pub async fn in_harbor(
     leave_out: &[Uuid],
 ) -> Result<std::result::Result<Vec<Comes>, Split>> {
     let ties: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "SELECT p.person_id, a.person_id, 'paid_by' FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id
-           JOIN billing.account a ON a.id = m.account_id WHERE a.person_id <> p.person_id AND m.state <> 'ended' AND p.ends_on IS NULL
+        "WITH pays AS (SELECT id AS membership_id, account_id FROM memberships.membership UNION SELECT membership_id, account_id FROM billing.split WHERE ends_on IS NULL OR ends_on >= current_date)
+         SELECT p.person_id, a.person_id, 'paid_by' FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id
+           JOIN pays s ON s.membership_id = m.id JOIN billing.account a ON a.id = s.account_id WHERE a.person_id <> p.person_id AND m.state <> 'ended' AND p.ends_on IS NULL
          UNION SELECT a.person_id, p.person_id, 'pays_for' FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id
-           JOIN billing.account a ON a.id = m.account_id WHERE a.person_id <> p.person_id AND m.state <> 'ended' AND p.ends_on IS NULL
+           JOIN pays s ON s.membership_id = m.id JOIN billing.account a ON a.id = s.account_id WHERE a.person_id <> p.person_id AND m.state <> 'ended' AND p.ends_on IS NULL
          UNION SELECT x.person_id, y.person_id, 'same_membership' FROM memberships.membership_person x JOIN memberships.membership_person y USING (membership_id)
            JOIN memberships.membership m ON m.id = membership_id WHERE x.person_id <> y.person_id AND m.state <> 'ended' AND x.ends_on IS NULL AND y.ends_on IS NULL
          UNION SELECT x.person_id, y.person_id, 'same_household' FROM people.household_member x JOIN people.household_member y USING (household_id)
@@ -187,8 +188,10 @@ pub async fn in_harbor(
         links.push(Link { from: from.to_string(), to: to.to_string(), tie: serde_json::from_value(tie.into())? });
     }
     let on_plans: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT a.person_id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
-         WHERE m.club_id = $1 AND m.plan_id = ANY($2) AND m.state <> 'ended' AND a.person_id IS NOT NULL",
+        // Where a company pays, the members are chosen, so that nobody on a plan is left out without a word.
+        "SELECT DISTINCT coalesce(a.person_id, p.person_id) FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+         LEFT JOIN memberships.membership_person p ON p.membership_id = m.id AND p.ends_on IS NULL AND a.person_id IS NULL
+         WHERE m.club_id = $1 AND m.plan_id = ANY($2) AND m.state <> 'ended' AND coalesce(a.person_id, p.person_id) IS NOT NULL",
     )
     .bind(club)
     .bind(plans)

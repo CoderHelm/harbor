@@ -22,7 +22,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::billing_help::{EVERYTHING, month, send};
-use crate::common::{Client, Reply, actor, folder, with_key};
+use crate::common::{Client, Reply, actor, folder, with_person};
 
 pub const ACCOUNT: &str = "TidewaterCards";
 const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
@@ -399,8 +399,8 @@ pub async fn moved(app: App, files: Vec<(&'static str, String)>, holds: usize) -
         fake.holds(ACCOUNT, &format!("SHOP{n}"), &format!("TOK{n}"), &format!("100{n}"));
     }
     let provider = fake.switch_on(&pool, club, ACCOUNT, &["card", "bank"]).await;
-    let (desk, boss) = (with_key(&app, EVERYTHING).await, with_key(&app, EVERYTHING).await);
-    let lead = with_key(&app, &["imports.run", "people.read", "settings.manage", "billing.read", "billing.write"]).await;
+    let (desk, boss) = (with_person(&app, EVERYTHING).await, with_person(&app, EVERYTHING).await);
+    let lead = with_person(&app, &["imports.run", "people.read", "settings.manage", "billing.read", "billing.write"]).await;
     Mover { app, pool, fake, desk, boss, lead, club, provider }
 }
 

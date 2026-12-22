@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{club, membership, month, send, world};
-use common::{app, with_key};
+use common::{app, with_key, with_person};
 use harbor::billing::{payments, runs, stops};
 use serde_json::json;
 use sqlx::PgPool;
@@ -477,11 +477,11 @@ async fn a_run_waits_for_somebody_else_to_approve_it(pool: PgPool) {
     let approve = json!({ "action": "approve" });
     assert_eq!(send(&w.desk, "POST", &path, start.clone(), r_version(&w, &path).await).await.status, StatusCode::CONFLICT);
     assert_eq!(send(&w.desk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN, "not by whoever worked it out");
-    let clerk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let clerk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&clerk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN);
     // The database holds it too.
     assert!(sqlx::query("UPDATE billing.run SET state = 'running'").execute(&w.pool).await.is_err());
-    let finance = with_key(&w.app, billing_help::EVERYTHING).await;
+    let finance = with_person(&w.app, billing_help::EVERYTHING).await;
     let r = send(&finance, "POST", &path, approve, r_version(&w, &path).await).await;
     assert_eq!((r.status, r.body["state"].as_str()), (StatusCode::OK, Some("ready")), "{}", r.body);
     assert_eq!(send(&w.desk, "POST", &path, start, r_version(&w, &path).await).await.status, StatusCode::OK);

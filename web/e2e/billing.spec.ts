@@ -112,7 +112,7 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
   const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-1)!;
   await page.goto(`/members/${debt.person_id}/payments`);
-  await page.getByRole("button", { name: "More", exact: true }).first().click();
+  await page.getByRole("button", { name: "More about this balance" }).first().click();
   await page.getByRole("menuitem", { name: "Make a link to pay" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Make the link" }).click();
@@ -158,4 +158,38 @@ test("a payer who comes back while the bank is asked sees that it is on its way"
   await sound(page, "billing a payment on its way");
   state = "done";
   await expect(page.getByRole("heading", { name: "Thank you, this is paid" })).toBeVisible({ timeout: 15_000 });
+});
+
+test("whoever may only look sees who can do the rest", async ({ page }) => {
+  await chooseClub(page);
+  await page.route("**/v1/session", async (route) => {
+    const answer = await route.fetch(), session = await answer.json();
+    await route.fulfill({ response: answer, json: { ...session, permissions: { "billing.read": null, "people.read": null, "memberships.read": null } } });
+  });
+  const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
+  const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
+  const tries: [string, string, string[]][] = [
+    ["/billing", "Take payments and send bills", ["Compare with another system"]],
+    [`/billing/${open.id}`, "Take payments and send bills", ["Start billing", "Approve", "More"]],
+    [`/members/${debt.person_id}/payments`, "Take payments and send bills", ["Take payment", "Remove", "Use first"]],
+    [`/invoices/${invoices[0]!.id}`, "Take payments and send bills", ["Take payment", "More"]],
+    ["/matching", "Take payments and send bills", ["Record a deposit"]],
+    ["/billing-setup", "Change sign-in, API keys and updates", ["Change"]],
+    ["/billing-setup/provider", "Change sign-in, API keys and updates", ["Change", "Add a provider"]],
+    ["/billing-setup/companies", "Take payments and send bills", []],
+  ];
+  for (const [n, [at, says, gone]] of tries.entries()) {
+    await page.goto(at);
+    await expect(page.getByText(`ask somebody whose role has "${says}"`).first(), at).toBeVisible();
+    for (const name of gone) await expect(page.getByRole("main").getByRole("button", { name, exact: true }), `${name} at ${at}`).toHaveCount(0);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/billing-only-looking-${n}-${width}.png`, fullPage: true });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+  await page.goto("/owed");
+  await page.locator("table .opens").first().click();
+  await expect(page.locator(".drawer").getByText("ask somebody whose role has")).toBeVisible();
+  await expect(page.locator(".drawer").getByRole("button", { name: "Take payment" })).toHaveCount(0);
 });

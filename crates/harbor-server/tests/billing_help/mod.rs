@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::common::{Client, Reply, actor, folder, with_key};
+use crate::common::{Client, Reply, actor, folder, with_person};
 
 pub const EVERYTHING: &[&str] = &["billing.read", "billing.write", "billing.refund", "settings.manage", "people.read"];
 
@@ -108,7 +108,7 @@ pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
     .await
     .unwrap();
     assert_eq!(accounts.len(), tokens.len());
-    let desk = with_key(&app, EVERYTHING).await;
+    let desk = with_person(&app, EVERYTHING).await;
     let world = World { app, pool, desk, club, accounts };
     world.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
     world

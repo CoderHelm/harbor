@@ -87,8 +87,10 @@ impl std::fmt::Display for Error {
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
         // The database's own guard, whichever change ran into it.
-        if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
-            return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
+            Some("55P03") => return Error::conflict("Somebody is working on this right now. Nothing was changed. Try again in a moment."),
+            _ => {}
         }
         match e.as_database_error().and_then(|d| d.constraint()) {
             Some("shared_one_way") => {

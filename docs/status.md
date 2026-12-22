@@ -17,6 +17,8 @@ When you do install it, use an account that holds nothing you need, and [tell us
 ## Works
 
 - **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
+- **The guided move.** Ten steps from the first export to the last bill of your old system: Harbor follows it one way, compares a month of bills, rehearses, takes over a club, some people or some classes, and gives them back. It is tested with invented clubs, and no club has moved with it yet. [The guide](moving/README.md) says on each page what is missing.
+- **Classes and bookings from an old system,** when they come in Harbor's own files. Matching the columns of another export on screen is not built.
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
 - **Memberships.** Sell, freeze, end, change the plan, the price or who pays, and raise a price for everyone on a plan. Each change is shown first and can be undone before its day. What a membership owes goes on the next bill.
@@ -37,7 +39,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - Publishing what you sell and show: draft, preview, a second person approves, publish on a date, go back.
 - Billing proven with a real account at a payment provider, and payments for programs.
 - Booking by members themselves, and messages about a booking.
-- Bringing classes and bookings over from an old system.
+- Bringing over signed documents, packs, gift cards, programs and appointments.
 - The front desk, door codes and cards.
 - Contracts, waivers, signatures and messages.
 - A login for members.

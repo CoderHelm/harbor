@@ -4,7 +4,7 @@ import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, many, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, List, Loading, Problem, Section, Tick, toast } from "../../ui";
 import { PaymentPanel } from "./payment";
-import { useDo, wrong, Wrong } from "./shared";
+import { useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type PaymentFailure = Schemas["Failure"];
 type PaidThere = Schemas["PaidThere"];
@@ -73,16 +73,18 @@ export function ToDecide({ club }: { club?: string }) {
 
 /** The old system is off for good, so nobody has to compare any more. */
 function Settled({ unseen: u, onClose }: { unseen: Unseen; onClose: () => void }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(""), decides = useCan(u.club_id)("billing.refund");
   const does = useDo((_: void, key) => sure(() => api.POST("/v1/switch-exceptions/{id}/settle", { params: { path: { id: u.id } }, headers: key, body: { reason } })), () => { toast("Settled."); onClose(); });
   return (
     <Dialog title={`Is this settled at ${u.club}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && reason.trim()) does.mutate(); }}>
         <p>{u.said}</p>
         <Facts rows={[["Taken on by", `${u.accepted_by ?? "Unknown"}, ${moment(u.created_at)}`], ["Reason then", u.note]]} />
-        <Area label="How you know that the old system charges nobody any more" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
-        <Wrong error={does.error} fields={["reason"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim()}>Settled</Button></footer>
+        {decides ? <>
+          <Area label="How you know that the old system charges nobody any more" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
+          <Wrong error={does.error} fields={["reason"]} />
+        </> : <WhoCan to="settle this" needs={["billing.refund"]} club={u.club_id} />}
+        <footer><Button onClick={onClose}>{decides ? "Cancel" : "Close"}</Button>{decides && <Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim()}>Settled</Button>}</footer>
       </form>
     </Dialog>
   );
@@ -95,7 +97,8 @@ function WhatFor({ paid: p, onClose }: { paid: PaidThere; onClose: () => void })
   const theirs = found.data?.filter((m) => m.account_id === p.account_id) ?? [];
   const membership = chosen ?? theirs[0]?.membership_id ?? "";
   const does = useDo((_: void, key) => sure(() => api.POST("/v1/old-payments/{id}/what-for", { params: { path: { id: p.id } }, headers: key, body: { days: dues ? [{ membership_id: membership, from, to }] : [], reason } })), () => { toast("Saved."); onClose(); });
-  const done = Boolean(reason.trim()) && (!dues || Boolean(membership && from && to));
+  const writes = useCan(p.club_id)("billing.write"), done = Boolean(reason.trim()) && (!dues || Boolean(membership && from && to));
+  if (!writes) return <Dialog title={`What was ${money(p.amount_minor, p.currency)} for?`} onClose={onClose}><WhoCan to="say what this was for" needs={["billing.write"]} club={p.club_id} /><footer><Button onClick={onClose}>Close</Button></footer></Dialog>;
   return (
     <Dialog title={`What was ${money(p.amount_minor, p.currency)} for?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && done) does.mutate(); }}>
@@ -106,8 +109,8 @@ function WhatFor({ paid: p, onClose }: { paid: PaidThere; onClose: () => void })
             {found.error ? <Failed error={found.error} again={() => found.refetch()} /> : found.data && !theirs.length ? <Problem>They have no membership that is still on.</Problem> : theirs.length > 1 && (
               <Choose label="Membership" value={membership} onChange={(e) => setChosen(e.target.value)}>{theirs.map((m) => <option key={m.membership_id} value={m.membership_id}>{m.plan}</option>)}</Choose>
             )}
-            <DateField label="First day it paid for" value={from} onChange={setFrom} known />
-            <DateField label="Last day it paid for" value={to} onChange={setTo} known hint="Harbor never bills these days." error={wrong(does.error, "to")} />
+            <DateField label="First day it paid for" value={from} onChange={(day) => setFrom(day ?? "")} known />
+            <DateField label="Last day it paid for" value={to} onChange={(day) => setTo(day ?? "")} known hint="Harbor never bills these days." error={wrong(does.error, "to")} />
           </>
         ) : <p className="quiet">Harbor goes on charging them as usual.</p>}
         <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
@@ -122,14 +125,16 @@ function WhatFor({ paid: p, onClose }: { paid: PaidThere; onClose: () => void })
 export function Decision({ payment }: { payment: string }) {
   const [asking, setAsking] = useState<"allow" | "not_collected">();
   const q = useQuery({ queryKey: ["billing", "failures", "of", payment], queryFn: () => ask(api.GET("/v1/billing/failures", { params: { query: { payment_id: payment } } })) });
-  const f = q.data?.[0];
+  const f = q.data?.[0], can = useCan(f?.club_id ?? "");
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!f) return null;
+  const decides = can("billing.refund");
   return (
     <div className="part">
       <h3>{f.held ? "Waits for a decision" : "What went wrong"}</h3>
       <Facts rows={[["What happened", kindWord[f.kind] ?? f.kind], ["Why", causeWord[f.cause] ?? f.cause], ["Answer by", f.answer_by && <Problem>{moment(f.answer_by)}</Problem>], ["Can still be collected until", f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
-      {f.held && <p className="actions">{f.collects_until && <Button small onClick={() => setAsking("not_collected")}>It was not collected</Button>}<Button small onClick={() => setAsking("allow")}>Allow charging again</Button></p>}
+      {f.held && decides && <p className="actions">{f.collects_until && <Button small onClick={() => setAsking("not_collected")}>It was not collected</Button>}<Button small onClick={() => setAsking("allow")}>Allow charging again</Button></p>}
+      {f.held && <WhoCan to="decide about this" needs={["billing.refund"]} club={f.club_id} />}
       {asking && <Decide failure={f} action={asking} onClose={() => setAsking(undefined)} />}
     </div>
   );

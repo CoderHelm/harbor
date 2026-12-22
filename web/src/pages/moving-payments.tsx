@@ -265,6 +265,7 @@ function LastRun({ club }: { club: Club }) {
   );
 }
 
+const takeOn = (n: number) => (n === 1 ? "Take this one on" : `Take these ${count(n)} on`);
 const keyOf = (o: Open) => `${o.problem} ${o.account_id} ${o.membership_id}`;
 
 function OpenOnes({ club }: { club: Club }) {
@@ -286,7 +287,7 @@ function OpenOnes({ club }: { club: Club }) {
   const pick = (o: Open, on: boolean) => { const next = new Map(chosen); if (on) next.set(keyOf(o), o); else next.delete(keyOf(o)); setChosen(next); };
   return (
     <>
-      <Section title={turn ? "Of those who move before their club" : "By person"} aside={chosen.size > 0 && <TextButton onClick={() => setAsking(true)}>Take {many(chosen.size, "one", "of them")} on</TextButton>}>
+      <Section title={turn ? "Of those who move before their club" : "By person"} aside={chosen.size > 0 && <TextButton onClick={() => setAsking(true)}>{takeOn(chosen.size)}</TextButton>}>
         <Search label="What it is" hint="" value="" onChange={() => undefined}>
           <select aria-label="What it is" value={only} onChange={(e) => setQuery({ ...(turn && { turn }), ...(e.target.value && { problem: e.target.value }) }, { replace: true })}>
             <option value="">Everything</option>{ready.data?.blockers.map((b) => <option key={b.problem} value={b.problem}>{saying(b.problem)}: {count(b.count)}</option>)}
@@ -323,7 +324,7 @@ function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: st
   const wide = !turn && chosen.some((o) => !o.account_id);
   const save = useAct(() => sure(() => api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, turn, covers: wide && first ? "people" : undefined, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
   return (
-    <Dialog title={`Take ${many(chosen.length, "one", "of them")} on`} onClose={onClose}>
+    <Dialog title={takeOn(chosen.length)} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(undefined); }}>
         <p>They no longer stop the switch. Your name and the reason stay in the activity log.</p>
         <ul className="links-made">{chosen.map((o) => <li key={keyOf(o)}>{o.payer ?? "The whole club"}: {saying(o.problem).toLowerCase()}{o.note && <small>{o.note}</small>}</li>)}</ul>

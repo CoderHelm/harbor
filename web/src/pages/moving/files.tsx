@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { send } from "../send";
@@ -98,7 +98,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
 function Refusals({ move: m }: { move: Move }) {
   const q = useQuery({ queryKey: ["move", m.id, "refused"], queryFn: () => ask(api.GET("/v1/moves/{id}/refused", { params: { path: { id: m.id } } })) });
   const [about, setAbout] = useState<Refused>();
-  const say = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "refused", key: about!.key, reason } })), () => setAbout(undefined));
+  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "refused", key: about!.key, reason } })), () => setAbout(undefined));
   return (
     <Section title="Refused rows">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">None in the last complete import.</p> : (
@@ -106,7 +106,7 @@ function Refusals({ move: m }: { move: Move }) {
           label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
-            { name: "Reason", phone: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : <Problem>None yet</Problem>) },
+            { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : <Problem>None yet</Problem>) },
             { name: "Say why", quiet: true, right: true, cell: (r) => <TextButton onClick={() => setAbout(r)}>{r.reason ? "Change" : "Say why"}<span className="hidden"> {r.message}</span></TextButton> },
           ]}
         />

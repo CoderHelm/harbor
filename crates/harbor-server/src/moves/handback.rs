@@ -30,6 +30,9 @@ pub enum Scope {
 /// Not a file of an export: what was changed on memberships beside their rows.
 pub const MEMBERSHIP_CHANGES: &str = "membership_changes";
 
+/// Not a file of an export either: open bills of payers whose balance does not go along.
+pub const DEBTS: &str = "debts";
+
 const BALANCES: &str = "SELECT coalesce(o.id, a.id)::text AS id, a.person_id::text, a.club_id::text, l.sum::text AS amount, a.currency::text, coalesce(o.as_of, current_date)::text AS as_of
     FROM billing.account a LEFT JOIN billing.opening_balance o ON o.account_id = a.id
     CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS sum FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable') l
@@ -218,6 +221,35 @@ pub async fn beyond_the_rows(db: &mut PgConnection, now: &Snapshot) -> Result<Ve
             Some(Change { file: MEMBERSHIP_CHANGES.into(), id: e.id.to_string(), kind: "added", before: Map::new(), after: after.as_object()?.clone() })
         })
         .collect())
+}
+
+/// What is still open on bills Harbor made since the switch to companies, and to anybody who pays for these people without
+/// being one of them. It is owed to one system only, so a person says to which.
+pub async fn owed_from_outside(db: &mut PgConnection, turn: Uuid) -> Result<Vec<Change>> {
+    let rows: Vec<(Uuid, i64, Value)> = sqlx::query_as(
+        "SELECT x.id, x.minor, jsonb_strip_nulls(jsonb_build_object('person_id', x.person_id, 'payer', x.name, 'bill', x.bill, 'currency', x.currency)) FROM (
+           SELECT i.id, i.prefix || i.number AS bill, i.currency::text AS currency, a.person_id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS name,
+             least(i.open_minor, (SELECT sum(l.net_minor + l.tax_minor) FROM billing.invoice_line l WHERE l.invoice_id = i.id AND (t.what = 'club' OR l.person_id = ANY(g.people)
+               OR (l.person_id IS NULL AND l.membership_id IS NULL)
+               OR EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account o ON o.id = m.account_id WHERE m.id = l.membership_id AND (o.person_id = ANY(g.people)
+                 OR EXISTS (SELECT 1 FROM memberships.membership_person c WHERE c.membership_id = m.id AND c.person_id = ANY(g.people)))))))::bigint AS minor
+           FROM platform.move_turn t JOIN platform.move v ON v.id = t.move_id
+           CROSS JOIN LATERAL (SELECT ARRAY(SELECT person_id FROM platform.person_here WHERE turn_id = t.id) AS people) g
+           JOIN billing.invoice_standing i ON i.club_id = v.club_id AND i.created_at >= t.switched_at AND i.open_minor > 0 JOIN billing.account a ON a.id = i.account_id
+           LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
+           WHERE t.id = $1 AND (t.what = 'club' AND a.person_id IS NULL OR t.what = 'people' AND (a.person_id = ANY(g.people)) IS NOT TRUE
+             AND NOT platform.may_charge(i.club_id, a.person_id) AND a.id IN (SELECT account_id FROM platform.pays_for(i.club_id, g.people)))) x
+         WHERE x.minor > 0 ORDER BY x.id",
+    )
+    .bind(turn)
+    .fetch_all(db)
+    .await?;
+    let one = |(id, minor, about): (Uuid, i64, Value)| {
+        let mut after = about.as_object().cloned().unwrap_or_default();
+        after.insert("amount".into(), minor.into());
+        Change { file: DEBTS.into(), id: id.to_string(), kind: "added", before: Map::new(), after }
+    };
+    Ok(rows.into_iter().map(one).collect())
 }
 
 /// Keeps the changes of a turn. Doing it twice keeps them once.

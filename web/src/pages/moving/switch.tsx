@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { ago, date, local, many, weekdayDate } from "../../format";
 import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, PersonField, Problem, Section, type Someone, TextButton, Tick } from "../../ui";
 import { match, type Move, turnWords, useDo } from "./use";
@@ -13,7 +13,7 @@ type Gate = Schemas["Gate"];
 /** The five questions, the run sheet, the rehearsal and the switch. */
 export function Switch({ move: m }: { move: Move }) {
   const [asking, setAsking] = useState<"switch" | "rehearse">();
-  const start = useDo((rehearsal: boolean, key) => ask(api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "club", rehearsal, activities: [], who: { people: [], plans: [], leave_out: [] } } })), () => setAsking(undefined));
+  const start = useDo((rehearsal: boolean, key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "club", rehearsal, activities: [], who: { people: [], plans: [], leave_out: [] } } })), () => setAsking(undefined));
   const freeze = useDo((frozen: boolean, key) => ask(api.PUT("/v1/moves/{id}/freeze", { params: { path: { id: m.id } }, headers: key, body: { frozen } })));
   const stop = useDo((turn: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/stop", { params: { path: { id: m.id, turn } }, headers: key })));
   const live = m.turns.find((t) => t.what === "club" && ["switching", "switched", "returning"].includes(t.state));
@@ -76,7 +76,7 @@ export function Switch({ move: m }: { move: Move }) {
 
 function Gates({ move: m }: { move: Move }) {
   const [over, setOver] = useState<Gate>();
-  const pass = useDo((reason: string, key) => ask(api.PUT("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate: over!.key } }, headers: key, body: { reason } })), () => setOver(undefined));
+  const pass = useDo((reason: string, key) => sure(() => api.PUT("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate: over!.key } }, headers: key, body: { reason } })), () => setOver(undefined));
   const keep = useDo((gate: string) => ask(api.DELETE("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate } } })));
   const open = m.state === "preparing";
   return (
@@ -85,7 +85,7 @@ function Gates({ move: m }: { move: Move }) {
         label="Five questions before the switch" first="Question" rows={m.gates} id={(g) => g.key} name={(g) => g.title} sub={(g) => local(g.evidence)}
         columns={[
           { name: "Answer", phone: true, cell: (g) => (g.passed ? "Yes" : g.passed_over ? <>Passed over<small>{g.passed_over}, {g.passed_over_by}</small></> : <Problem>No</Problem>) },
-          { name: "Pass over", quiet: true, right: true, cell: (g) => open && !g.passed && (g.passed_over ? <TextButton onClick={() => keep.mutate(g.key)}>Ask it again<span className="hidden">, {g.title}</span></TextButton> : <TextButton onClick={() => setOver(g)}>Go without<span className="hidden">, {g.title}</span></TextButton>) },
+          { name: "Pass over", quiet: true, right: true, cell: (g) => open && !g.passed && (g.passed_over ? <TextButton onClick={() => keep.mutate(g.key)}>Ask it again<span className="hidden"> {g.title}</span></TextButton> : <TextButton onClick={() => setOver(g)}>Go without<span className="hidden"> {g.title}</span></TextButton>) },
         ]}
       />
       {keep.error && <Failed error={keep.error} />}
@@ -196,7 +196,7 @@ function Some({ move: m }: { move: Move }) {
   const some = people.length + plans.length > 0;
   const coming = useQuery({ queryKey: ["move", m.id, "coming", who], enabled: open && some, queryFn: () => ask(api.POST("/v1/moves/{id}/people", { params: { path: { id: m.id } }, body: who })) });
   const close = () => { setOpen(false); setPeople([]); setPlans([]); setOut([]); };
-  const move = useDo((_: void, key) => ask(api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "people", rehearsal: false, activities: [], who } })), close);
+  const move = useDo((_: void, key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "people", rehearsal: false, activities: [], who } })), close);
   return (
     <Section title="Some people first" aside={<TextButton onClick={() => setOpen(true)}>Move some people first</TextButton>}>
       <p>You can move a few members before the rest of the club. Harbor runs them for real: staff change them here, and Harbor charges them once you confirmed that your current system stopped.</p>
@@ -209,7 +209,7 @@ function Some({ move: m }: { move: Move }) {
             <>
               <h3>Who comes along: {many(coming.data.length, "person", "people")}</h3>
               <List label="Who comes along" rows={coming.data} id={(c) => c.person_id} name={(c) => c.name} columns={[
-                { name: "Why", phone: true, cell: (c) => c.why ?? "You chose them" },
+                { name: "Why", phone: true, wraps: true, cell: (c) => c.why ?? "You chose them" },
                 { name: "Leave behind", quiet: true, right: true, cell: (c) => c.why && !c.must && <TextButton onClick={() => setOut([...out, c.person_id])}>Leave behind<span className="hidden"> {c.name}</span></TextButton> },
               ]} />
             </>

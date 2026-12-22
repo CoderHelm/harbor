@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::ensure_staff;
 use crate::change::audit;
+use crate::demo::DESK;
 use crate::error::{Error, Result};
 use crate::memberships::{changes, increases, settle};
 
@@ -192,6 +193,9 @@ async fn holder(db: &PgPool, membership: Uuid) -> Result<Uuid> {
     row.map(|r| r.0).ok_or_else(|| Error::not_found("holder"))
 }
 
+/// On the list of every company, and not in Harbor yet.
+pub const WAITING: [&str; 3] = ["Marguerite van der Heijden", "Bo Ek", "Ignacio Larkspur"];
+
 async fn companies(db: &PgPool) -> Result<()> {
     let today = Utc::now().date_naive();
     let names = [
@@ -246,26 +250,23 @@ async fn companies(db: &PgPool) -> Result<()> {
             .bind(ends)
             .execute(db)
             .await?;
-        for n in 0..12 {
-            let found = if n < 9 { people.next() } else { None };
-            // A small club runs out of people before the last company.
-            if n < 9 && found.is_none() {
-                continue;
-            }
-            let waiting = ["Marguerite van der Heijden", "Bo Ek", "Ignacio Larkspur"][n % 3].to_string();
-            let mail = found.is_none().then(|| format!("{}@example.com", waiting.to_lowercase().replace(' ', ".")));
+        // Nine members, or as many as are left, and three people who have not joined yet.
+        let mut listed: Vec<(Option<Uuid>, String)> = people.by_ref().take(9).map(|(id, name)| (Some(id), name)).collect();
+        listed.extend(WAITING.map(|name| (None, name.to_string())));
+        for (n, (person, called)) in listed.into_iter().enumerate() {
+            let mail = person.is_none().then(|| format!("{}@example.com", called.to_lowercase().replace(' ', ".")));
             sqlx::query("INSERT INTO people.company_employee (id, company_id, person_id, name, email, number, added_on) VALUES ($1, $2, $3, $4, $5, $6, $7)")
                 .bind(Uuid::now_v7())
                 .bind(company)
-                .bind(found.as_ref().map(|f| f.0))
-                .bind(found.as_ref().map_or(waiting, |f| f.1.clone()))
+                .bind(person)
+                .bind(called)
                 .bind(mail)
                 .bind((n % 4 != 3).then(|| format!("{}", 1040 + n * 17)))
                 .bind(today - Days::new(30 * (n as u64 + 1)))
                 .execute(db)
                 .await?;
             // Most of them have used it.
-            if let Some((person, _)) = found.filter(|_| n % 5 != 4) {
+            if let Some(person) = person.filter(|_| n % 5 != 4) {
                 let membership: Option<(Uuid,)> = sqlx::query_as(
                     "SELECT m.id FROM memberships.membership m JOIN memberships.membership_person mp ON mp.membership_id = m.id AND mp.role = 'holder' WHERE mp.person_id = $1 AND m.state = 'active' LIMIT 1",
                 )
@@ -307,6 +308,16 @@ async fn twice(db: &PgPool) -> Result<()> {
         .bind(club)
         .execute(db)
         .await?;
+    // Says that this person is invented too.
+    sqlx::query(
+        "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, batch_id)
+         SELECT $1, 'people', 'again', '', $2, 1, batch_id FROM platform.import_record WHERE target_id = $3 AND file = 'people' LIMIT 1",
+    )
+    .bind(DESK)
+    .bind(again)
+    .bind(id)
+    .execute(db)
+    .await?;
     sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, 'phone', '+1 555 010 0177', true)")
         .bind(Uuid::now_v7())
         .bind(again)
@@ -327,8 +338,9 @@ async fn twice(db: &PgPool) -> Result<()> {
 
 async fn blocked(db: &PgPool) -> Result<()> {
     let people: Vec<(Uuid,)> = sqlx::query_as(
-        "SELECT p.id FROM people.person p JOIN platform.import_record r ON r.target_id = p.id AND r.file = 'people' WHERE p.birth_date < current_date - interval '20 years' ORDER BY r.source_key DESC LIMIT 2",
+        "SELECT p.id FROM people.person p JOIN platform.import_record r ON r.target_id = p.id AND r.file = 'people' AND r.source <> $1 WHERE p.birth_date < current_date - interval '20 years' ORDER BY r.source_key DESC LIMIT 2",
     )
+    .bind(DESK)
     .fetch_all(db)
     .await?;
     let stories = [

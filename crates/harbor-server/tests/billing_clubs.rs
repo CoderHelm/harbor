@@ -44,7 +44,14 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     let credit = find(&there, "SELECT source_id FROM billing.ledger_txn WHERE club_id = $1 AND kind = 'credit_given'").await;
     let wire = json!({ "club_id": there.club, "kind": "wire", "amount_minor": 900, "received_on": month().0, "payment_ids": [] });
     let deposit = id(&there.done("POST", "/v1/billing/deposits", wire.clone()).await);
-    let line = PayoutLine { line_ref: "1".into(), kind: "payment".into(), provider_ref: Some("demo_nobody".into()), gross_minor: 700, fee_minor: 0 };
+    let line = PayoutLine {
+        line_ref: "1".into(),
+        kind: "payment".into(),
+        provider_ref: Some("demo_nobody".into()),
+        payment_ref: None,
+        gross_minor: 700,
+        fee_minor: 0,
+    };
     let payout = Payout { provider_ref: "po_1".into(), arrived_on: month().0, net_minor: 700, currency: "USD".into(), lines: vec![line] };
     assert_eq!(there.notice(About::Payouts(vec![payout]), "1").await, 200);
     let payout = find(&there, "SELECT o.id FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = $1").await;

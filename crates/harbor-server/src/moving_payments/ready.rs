@@ -7,6 +7,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::paying::{Compared, LastRunKind};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
@@ -178,6 +179,17 @@ pub(super) async fn need_another(db: &mut PgConnection, club: Uuid) -> Result<Ve
     Ok(members.iter().filter(|m| m.problem().is_some_and(|p| NEEDS_ANOTHER.contains(&p))).map(|m| m.account_id).collect())
 }
 
+/// Why Harbor may not see whom the old system goes on charging, or nothing once that is seen or somebody took it on.
+/// What was taken on for some people counts for their turn alone. Before the turn is saved there is none to name.
+pub async fn unseen_open(db: &mut PgConnection, club: Uuid, some_people: bool, turn: Option<Uuid>) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT billing.unseen_open($1, $2, $3)")
+        .bind(club)
+        .bind(if some_people { "people" } else { "club" })
+        .bind(turn)
+        .fetch_one(db)
+        .await?)
+}
+
 /// The people a turn of the guided move brings over early. None for a turn of a whole club.
 pub async fn payers_of(db: &mut PgConnection, turn: Uuid) -> Result<Option<Vec<Uuid>>> {
     let what: String = sqlx::query_scalar("SELECT what FROM platform.move_turn WHERE id = $1")
@@ -213,7 +225,11 @@ async fn look(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Res
         None if members.iter().any(|m| m.pays) => found.push(Found::new("no_last_run", None, None)),
         None => {}
         Some(run) => {
-            let open = run.compared.iter().filter(|c| c.reason.is_none());
+            // Who is charged with nothing yet is on the list for that, and not for another card as well.
+            let undecided: HashSet<Uuid> =
+                members.iter().filter(|m| matches!(m.problem(), Some("no_method" | "no_usual" | "several_usual" | "other_payer"))).map(|m| m.id).collect();
+            let said = |c: &Compared<Uuid>| c.kind == LastRunKind::OtherMethod && c.membership.is_some_and(|m| undecided.contains(&m));
+            let open = run.compared.iter().filter(|c| c.reason.is_none() && !said(c));
             found.extend(open.filter_map(|c| Some(Found::new(last_run::problem(c.kind)?, Some(c.payer), c.membership))));
         }
     }
@@ -471,7 +487,7 @@ pub async fn exceptions(State(app): State<App>, caller: Caller, Path(id): Path<U
     responses((status = 201, body = [SwitchException]), (status = 422, body = Problem)))]
 pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewExceptions>) -> Result<Answer> {
     caller.need_at("billing.refund", id)?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Say why this is fine, or who takes care of it."));
@@ -614,7 +630,7 @@ pub struct SettleUnseen {
     responses((status = 200, body = SettleUnseen), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleUnseen>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let why = reason(&body.reason)?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.switch_exception WHERE id = $1 AND problem = $2")
         .bind(id)

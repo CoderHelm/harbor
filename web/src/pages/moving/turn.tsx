@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, date, many, money } from "../../format";
-import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton } from "../../ui";
+import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
 import { Why } from "./why";
@@ -14,7 +14,6 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
   const t = m.turns.find((o) => o.id === id);
   const [back, setBack] = useState(false);
   const go = useNavigate();
-  const give = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/back", { params: { path: { id: m.id, turn: id } }, headers: key, body: { reason } })), () => setBack(false));
   if (!t) return <Empty title="There is no such switch" action={<Button onClick={() => go(`/move/club/${m.id}/switch`)}>Go to the switch</Button>} />;
   const what = t.what === "club" ? "The whole club" : t.name;
   const live = t.state === "switched", bills = live && !t.rehearsal && t.what !== "classes";
@@ -34,16 +33,11 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
       </Now>
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
+      {["switched", "back", "closed"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Parts move={m} here={t.state !== "back"} />}
       {["back"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Billed move={m} turn={t} />}
       {t.state === "back" && <Changes move={m} turn={t} />}
-      {back && (
-        <Why title="Go back" does="Go back" blue busy={give.isPending} error={give.error} onClose={() => setBack(false)} onSay={(r) => give.mutate(r)} hint={t.rehearsal ? "For a rehearsal, say so." : undefined}>
-          <Effect>
-            <p>Your current system runs {t.what === "club" ? "this club" : t.name} again. Staff can no longer change it in Harbor{t.what === "classes" ? "." : ", and Harbor charges nobody."}</p>
-            <p>Harbor lists everything that was changed here since, for you to type in there. Nothing is lost.</p>
-          </Effect>
-        </Why>
-      )}
+      {t.state === "back" && <Debts move={m} turn={t} />}
+      {back && <GoBack move={m} turn={t} onClose={() => setBack(false)} />}
     </>
   );
 }
@@ -59,19 +53,47 @@ function Payments({ move: m, turn: t }: { move: Move; turn: Turn }) {
   return <p><Problem>{many(left, "thing")} about their payments {left === 1 ? "is" : "are"} still to be looked at.</Problem> <Link className="link" to={`/moving-payments/open${t.what === "people" ? `?turn=${t.id}` : ""}`} onClick={() => choose(club)}>See them</Link></p>;
 }
 
+/** The current system bills again after this, so it has to know of every bill that several people share. */
+function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose: () => void }) {
+  const bills = t.what !== "classes" && !t.rehearsal;
+  const params = { path: { id: m.id, turn: t.id } };
+  const q = useQuery({ queryKey: ["move", m.id, "shares", t.id], enabled: bills, queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/shares", { params })) });
+  const [told, setTold] = useState<string>();
+  const list = q.data?.shares ?? [], mark = q.data?.mark;
+  const give = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/back", { params, headers: key, body: { reason, shares: told ?? null } })), onClose);
+  return (
+    <Why title="Go back" does="Go back" blue wide={list.length > 0} busy={give.isPending} error={give.error} hint={t.rehearsal ? "For a rehearsal, say so." : undefined}
+      ready={!bills || (!!q.data && (!list.length || told === mark))} onClose={onClose} onSay={(reason) => give.mutate(reason, { onError: () => { q.refetch(); } })}>
+      <Effect>
+        <p>Your current system runs {t.what === "club" ? "this club" : t.name} again. Staff can no longer change it in Harbor{t.what === "classes" ? "." : ", and Harbor charges nobody."}</p>
+        <p>Harbor lists everything that was changed here since, for you to type in there. Nothing is lost.</p>
+      </Effect>
+      {bills && (q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : list.length > 0 && (
+        <>
+          <p>Several people pay one bill together. Set up in your current system who pays what, before it bills again. <a className="link" href={`/v1/moves/${m.id}/turns/${t.id}/shares.csv`} download>Download the list</a></p>
+          <List label="Shared bills" first="Payer" rows={list} id={(s) => `${s.membership_id}${s.payer_id}${s.from}`} name={(s) => s.payer} sub={(s) => [s.plan, s.old_id && `number ${s.old_id}`, s.to && `until ${date(s.to)}`].filter(Boolean).join(", ")} columns={[
+            { name: "Pays", phone: true, cell: (s) => s.pays }, { name: "Amount", phone: true, right: true, cell: (s) => <>{money(s.amount_minor, s.currency)}<small>of {money(s.whole_minor, s.currency)}</small></> },
+          ]} />
+          <Tick label="Our current system has every one of these" checked={told === mark} onChange={(e) => setTold(e.target.checked ? mark : undefined)} />
+        </>
+      ))}
+    </Why>
+  );
+}
+
 function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params: { path: { id: m.id, turn: t.id } } })) });
   const [most, setMost] = useState(20);
   const [asking, setAsking] = useState(false);
-  const off = useDo((payers: number, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
+  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
   if (t.confirmed_at) return null;
   return (
     <Section title="Take them off the old billing" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <>
           <p>In your current system, stop the billing of each of these {many(q.data.length, "payer")}. Take out planned runs, retries and payment links too. Then say so here.</p>
-          <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.person_id} name={(p) => p.name} to={(p) => `/members/${p.person_id}`} sub={(p) => p.old_id && `Number ${p.old_id}`} columns={[
-            { name: "Pays for", phone: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
+          <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.old_id && `Number ${p.old_id}`} columns={[
+            { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
           <Payments move={m} turn={t} />
@@ -90,24 +112,33 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
 }
 
 type Due = Schemas["Unbilled"];
+const shared = (d: Due) => d.parts.map((p) => `${p.payer} ${money(p.amount_minor, d.currency)}`).join(", ");
 
 function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "unbilled", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/unbilled", { params: { path: { id: m.id, turn: t.id } } })) });
   const [about, setAbout] = useState<{ due: Due[]; there: boolean }>();
   const [through, setThrough] = useState<string | null>(null);
   const [why, setWhy] = useState("");
-  const say = useDo((body: Schemas["WhoBilled"], key) => ask(api.PUT("/v1/moves/{id}/turns/{turn}/unbilled", { params: { path: { id: m.id, turn: t.id } }, headers: key, body })), () => setAbout(undefined));
+  const [billed, setBilled] = useState<string[]>([]);
+  const say = useDo((body: Schemas["WhoBilled"], key) => sure(() => api.PUT("/v1/moves/{id}/turns/{turn}/unbilled", { params: { path: { id: m.id, turn: t.id } }, headers: key, body })), () => setAbout(undefined));
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={3} />;
   const open = q.data.filter((d) => !d.reason);
-  const start = (due: Due[], there: boolean) => { setAbout({ due, there }); setThrough(due[0]!.to); setWhy(""); say.reset(); };
-  const submit = (e: FormEvent) => { e.preventDefault(); if (about && (!about.there || through)) say.mutate({ memberships: about.due.map((d) => d.membership_id), through: about.there ? through : null, reason: why }); };
+  const start = (due: Due[], there: boolean) => { setAbout({ due, there }); setThrough(due[0]!.to); setWhy(""); setBilled(due[0]!.parts.map((p) => p.id)); say.reset(); };
+  // Who was billed there is answered for one bill at a time.
+  const only = about?.there && about.due.length === 1 && about.due[0]!.parts.length > 1 ? about.due[0]! : undefined;
+  const some = only && billed.length < only.parts.length;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!about || (about.there && !through) || (only && !billed.length)) return;
+    say.mutate({ memberships: about.due.map((d) => d.membership_id), through: !about.there ? null : some ? only.to : through, only: some ? billed : null, reason: why });
+  };
   return (
     <Section title="Days nobody has billed" aside={open.length > 1 && <><TextButton onClick={() => start(open, true)}>All billed there</TextButton><TextButton onClick={() => start(open, false)}>Harbor bills all</TextButton></>}>
       {!q.data.length ? <p className="quiet">None. Every day is billed by one system.</p> : (
         <>
           <p>These days fell due, and Harbor knows of no bill for them. Look each up in your current system.</p>
-          <List label="Days nobody has billed" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => d.payer} sub={(d) => d.plan} to={(d) => `/members/${d.person_id}`} columns={[
+          <List label="Days nobody has billed" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => (d.parts.length > 1 ? `${d.plan}. ${shared(d)}` : d.plan)} columns={[
             { name: "Days", cell: (d) => <>{date(d.from)} to {date(d.to)}{d.gap && <small><Problem>Too old for a run. Bill the older days by hand.</Problem></small>}</> },
             { name: "Amount", right: true, cell: (d) => money(d.amount_minor, d.currency) },
             { name: "Who bills it", phone: true, right: true, cell: (d) => (d.reason ? <>Harbor<small>{d.reason}, {d.reason_by}</small></> : <Menu words="Say who" look="link" label={`Say who bills ${d.payer}`} items={[{ name: "Our current system did", do: () => start([d], true) }, { name: "Harbor should", do: () => start([d], false) }]} />) },
@@ -118,12 +149,59 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <Dialog title={about.there ? "Your current system billed them" : "Harbor bills them"} onClose={() => setAbout(undefined)}>
           <form onSubmit={submit}>
             <p>{about.due.length === 1 ? about.due[0]!.payer : many(about.due.length, "membership")}</p>
-            {about.there ? <DateField label="Billed there through" value={through} onChange={setThrough} known hint={through ? `Harbor bills from ${date(addDays(through, 1))}.` : undefined} error={failure(say.error, "through")} /> : <p>The next run bills these days. Be sure that nobody else has.</p>}
+            {!only && about.due.some((d) => d.parts.length > 1) && <p>Several people pay {about.due.length === 1 ? `this one: ${shared(about.due[0]!)}` : "some of these"}. Your answer counts for all of them.{about.there && " If one was left out there, answer for that bill by itself."}</p>}
+            {only && (
+              <fieldset className="which">
+                <legend>Who was billed there</legend>
+                {only.parts.map((p) => <Tick key={p.id} label={`${p.payer}, ${money(p.amount_minor, only.currency)}`} checked={billed.includes(p.id)} onChange={(e) => setBilled(e.target.checked ? [...billed, p.id] : billed.filter((b) => b !== p.id))} />)}
+              </fieldset>
+            )}
+            {only && !billed.length && <p><Problem>If nobody was, close this and choose that Harbor should bill them.</Problem></p>}
+            {some && billed.length > 0 && <p>This is for {date(only.from)} to {date(only.to)}. The others stay on a list of open parts until you bill each of them or let it go.</p>}
+            {some ? null : about.there ? <DateField label="Billed there through" value={through} onChange={setThrough} known hint={through ? `Harbor bills from ${date(addDays(through, 1))}.` : undefined} error={failure(say.error, "through")} /> : <p>The next run bills these days. Be sure that nobody else has.</p>}
             <Area label="How do you know" required maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} hint="Such as the name of the report you looked at." error={failure(say.error, "reason")} />
             {other(say.error, "through", "reason") !== undefined && <Failed error={say.error} />}
             <div className="actions"><Button onClick={() => setAbout(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={say.isPending}>Save</Button></div>
           </form>
         </Dialog>
+      )}
+    </Section>
+  );
+}
+
+type Part = Schemas["OpenPart"];
+
+/** What one of several payers still owes, because the current system billed only the others. */
+function Parts({ move: m, here }: { move: Move; here: boolean }) {
+  const q = useQuery({ queryKey: ["move", m.id, "parts"], queryFn: () => ask(api.GET("/v1/moves/{id}/parts", { params: { path: { id: m.id } } })) });
+  const [billing, setBilling] = useState<Part>();
+  const [waiving, setWaiving] = useState<Part>();
+  const params = (p: Part) => ({ path: { id: m.id, part: p.id } });
+  const bill = useDo((p: Part, key) => sure(() => api.POST("/v1/moves/{id}/parts/{part}/bill", { params: params(p), headers: key, body: { not_billed_elsewhere: true } })), () => setBilling(undefined));
+  const waive = useDo(({ p, reason }: { p: Part; reason: string }, key) => sure(() => api.POST("/v1/moves/{id}/parts/{part}/waive", { params: params(p), headers: key, body: { reason } })), () => setWaiving(undefined));
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data?.length) return null;
+  const open = q.data.filter((p) => p.state === "open").length;
+  const choices = (p: Part) => [...(here ? [{ name: "Bill it in Harbor", do: () => { bill.reset(); setBilling(p); } }] : []), { name: "Let it go", do: () => { waive.reset(); setWaiving(p); } }];
+  return (
+    <Section title="Parts of bills still open">
+      <p>{open ? <Problem>Nobody has billed {many(open, "part")}. {here ? "Bill each of them, or let it go with a reason." : "Bill each of them in your current system, then let it go here."}</Problem> : "Every one is dealt with."}</p>
+      <List label="Parts of bills still open" first="Payer" rows={q.data} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.payer}</Link> : p.payer)} sub={(p) => p.plan} columns={[
+        { name: "Days", cell: (p) => `${date(p.from)} to ${date(p.to)}` },
+        { name: "Amount", phone: true, right: true, cell: (p) => money(p.amount_minor, p.currency) },
+        { name: "What happened", phone: true, right: true, cell: (p) => (p.state === "open" ? <Menu words="Settle" look="link" label={`Settle the part of ${p.payer}`} items={choices(p)} /> : p.state === "billed" ? <><Link to={`/invoices/${p.invoice_id}`}>Billed</Link><small>{p.settled_by}</small></> : <>Let go<small>{p.reason}, {p.settled_by}</small></>) },
+      ]} />
+      {billing && (
+        <Dialog title={`Bill ${billing.payer}`} onClose={() => setBilling(undefined)}>
+          <Effect><p>{billing.payer} gets a bill for {money(billing.amount_minor, billing.currency)}, and tax where it applies.</p><p><Problem>If your previous system bills this part too, {billing.payer} pays twice.</Problem></p></Effect>
+          {bill.error && <Failed error={bill.error} />}
+          <div className="actions"><Button onClick={() => setBilling(undefined)}>Cancel</Button><Button kind="blue" busy={bill.isPending} onClick={() => bill.mutate(billing)}>I have checked, bill it</Button></div>
+        </Dialog>
+      )}
+      {waiving && (
+        <Why title={`Let the part of ${waiving.payer} go`} does="Let it go" busy={waive.isPending} error={waive.error} onClose={() => setWaiving(undefined)} onSay={(reason) => waive.mutate({ p: waiving, reason })}>
+          <p>Harbor never bills these {money(waiving.amount_minor, waiving.currency)}.</p>
+        </Why>
       )}
     </Section>
   );
@@ -148,6 +226,8 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
 }
 
 type Change = Schemas["ChangeBack"];
+/** Open bills are no change to type in. They have a list of their own. */
+const debts = "debts";
 /** No export has a file for these, so a person says that they are done. */
 const byHand = (c: Change) => c.file.startsWith("class_") || c.file === "membership_changes";
 
@@ -157,15 +237,16 @@ function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const settle = useDo(({ c, state, source_key }: { c: Change; state: string; source_key?: string }, key) => ask(api.PUT("/v1/moves/{id}/changes/{change}", { params: { path: { id: m.id, change: c.id } }, headers: { ...key, ...match(c.version) }, body: { state, source_key } })), () => setNumbering(undefined));
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={5} />;
+  const all = q.data.filter((c) => c.file !== debts);
   const words: Record<string, string> = { open: "To type in", entered: "It is there now", harbor: "Only in Harbor", theirs: "Theirs is kept" };
   const kinds: Record<string, string> = { added: "New", changed: "Changed", removed: "Taken out" };
-  const open = q.data.filter((c) => c.state === "open").length;
+  const open = all.filter((c) => c.state === "open").length;
   return (
-    <Section title="Changed in Harbor" aside={q.data.length > 0 && <><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.csv`} download>Download the list</a><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.zip`} download>As files</a></>}>
-      {!q.data.length ? <p className="quiet">Nothing was changed in Harbor while it ran this.</p> : (
+    <Section title="Changed in Harbor" aside={all.length > 0 && <><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.csv`} download>Download the list</a><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.zip`} download>As files</a></>}>
+      {!all.length ? <p className="quiet">Nothing was changed in Harbor while it ran this.</p> : (
         <>
           <p>{open ? `${many(open, "change is", "changes are")} not in your current system yet. Type each in there. Harbor ticks it when the next export has it, and no export writes over it before.` : "Every change is dealt with."}</p>
-          <List label="Changed in Harbor" first="Who or what" rows={q.data} id={(c) => c.id} name={(c) => c.person ?? c.file.replaceAll("_", " ")} sub={(c) => `${kinds[c.kind] ?? c.kind}, ${c.file.replaceAll("_", " ")}${c.source_key ? ` ${c.source_key}` : ""}`} columns={[
+          <List label="Changed in Harbor" first="Who or what" rows={all} id={(c) => c.id} name={(c) => c.person ?? c.file.replaceAll("_", " ")} sub={(c) => `${kinds[c.kind] ?? c.kind}, ${c.file.replaceAll("_", " ")}${c.source_key ? ` ${c.source_key}` : ""}`} columns={[
             { name: "What to type in", cell: (c) => (c.kind === "removed" ? "Take it out there" : c.lines.map((l) => <span className="line" key={l.field}>{l.field}: <strong>{l.now || "nothing"}</strong>{c.kind === "changed" && `, was ${l.was || "nothing"}`}</span>)) },
             { name: "Status", phone: true, right: true, cell: (c) => <Menu look="link" label={`${words[c.state]}, ${c.person ?? c.file}`} words={words[c.state] ?? c.state} items={[
               { name: "To type in", on: c.state === "open", do: () => settle.mutate({ c, state: "open" }) },
@@ -187,7 +268,41 @@ function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
           </form>
         </Dialog>
       )}
-      {q.data.length > 1 && <p className="quiet">{count(q.data.length)} changes in all.</p>}
+      {all.length > 1 && <p className="quiet">{count(all.length)} changes in all.</p>}
+    </Section>
+  );
+}
+
+/** What somebody still owes who does not go back with them. Only one system may collect it, and a person says which. */
+function Debts({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const q = useQuery({ queryKey: ["move", m.id, "changes", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/changes", { params: { path: { id: m.id, turn: t.id } } })) });
+  const [giving, setGiving] = useState<Change>();
+  const settle = useDo(({ c, state }: { c: Change; state: string }, key) => sure(() => api.PUT("/v1/moves/{id}/changes/{change}", { params: { path: { id: m.id, change: c.id } }, headers: { ...key, ...match(c.version) }, body: { state } })), () => setGiving(undefined));
+  const rows = (q.data ?? []).filter((c) => c.file === debts);
+  if (!rows.length) return null;
+  const about = (c: Change) => c.after as { payer: string; bill: string; amount: number; currency: string };
+  const owes = (c: Change) => money(about(c).amount, about(c).currency);
+  const open = rows.filter((c) => c.state === "open").length;
+  return (
+    <Section title="Still owed to Harbor">
+      <p>{open ? <Problem>Say for each of these who collects it: Harbor or your current system.</Problem> : "Each of these is collected by one system."} Harbor made these bills. They are not in the list of changes above.</p>
+      <List label="Still owed to Harbor" first="Payer" rows={rows} id={(c) => c.id} name={(c) => (c.person_id ? <Link to={`/members/${c.person_id}`}>{about(c).payer}</Link> : about(c).payer)} sub={(c) => `Bill ${about(c).bill}`} columns={[
+        { name: "Amount", phone: true, right: true, cell: owes },
+        { name: "Who collects it", phone: true, right: true, cell: (c) => (c.state === "theirs" ? <>Your current system<small>{c.settled_by}</small></> : (
+          <Menu look="link" label={`Who collects from ${about(c).payer}`} words={c.state === "harbor" ? "Harbor" : "Say who"} items={[
+            { name: "It stays owed to Harbor", on: c.state === "harbor", do: () => settle.mutate({ c, state: "harbor" }) },
+            { name: "Our current system collects it", do: () => { settle.reset(); setGiving(c); } },
+          ]} />
+        )) },
+      ]} />
+      {settle.error && !giving && <Failed error={settle.error} />}
+      {giving && (
+        <Dialog title={`Your current system collects ${owes(giving)}`} onClose={() => setGiving(undefined)}>
+          <Effect><p>Harbor takes {owes(giving)} off bill {about(giving).bill} of {about(giving).payer} and does not ask for it again. This cannot be undone.</p><p><Problem>Nobody collects it until it is entered in your current system.</Problem></p></Effect>
+          {settle.error && <Failed error={settle.error} />}
+          <div className="actions"><Button onClick={() => setGiving(undefined)}>Cancel</Button><Button kind="main" busy={settle.isPending} onClick={() => settle.mutate({ c: giving, state: "theirs" })}>Give it to them</Button></div>
+        </Dialog>
+      )}
     </Section>
   );
 }
@@ -204,7 +319,7 @@ export function Again({ move: m, turn: t }: { move: Move; turn: Turn }) {
       <p>Harbor had these when it ran this club before, and your old system has no place for them. Make each again on its membership, before the first bills go out.</p>
       <List label="To make again" first="Member" rows={rows} id={(c) => c.id} name={(c) => c.person ?? "A member"} to={(c) => `/members/${c.person_id}`} columns={[
         { name: "What", cell: (c) => c.lines.filter((l) => l.field !== "person").map((l) => <span className="line" key={l.field}>{l.now}</span>) },
-        { name: "Done", phone: true, right: true, cell: (c) => <TextButton onClick={() => done.mutate(c)}>I made it again<span className="hidden">, {c.person}</span></TextButton> },
+        { name: "Done", phone: true, right: true, cell: (c) => <TextButton onClick={() => done.mutate(c)}>I made it again<span className="hidden"> {c.person}</span></TextButton> },
       ]} />
       {done.error && <Failed error={done.error} />}
     </Section>

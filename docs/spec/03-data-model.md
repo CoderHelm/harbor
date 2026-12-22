@@ -143,7 +143,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `move_ask`, `move_reason`, `move_look`, `move_proof`, `move_staff`, `move_pass`, `move_line`, `move_day` | What is asked for, reasons with a name, members compared by eye, billing compared, desk staff, gates passed over, the run sheet, and the daily checks | built |
 | `feed` | A system Harbor follows, how often it delivers and what makes a delivery odd | built |
 | `move_change`, `incoming_change` | A change made in Harbor that the old system has to get, and one from the old system that was not applied | built |
-| `move_membership` | How a membership stood with its changes when it was given back. Its files count again from there. `membership.given_back_on` is that day, and days before it are never billed again or corrected | built |
+| `move_membership` | How a membership stood with its changes when it was given back. Its files count again from there. `membership.given_back_at` is that moment. What Harbor billed before it keeps its payer, its price and its parts, and is never corrected | built |
 | `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
 
 ## What the database itself refuses
@@ -172,9 +172,5 @@ These hold even if the program has a bug.
 - A person booked twice into one session.
 - Taking more sessions from a pack than it holds.
 - A cancelled session without a reason.
-- Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
-- An invoice that does not add up, or one settled for more than it comes to.
-- Giving back more than was taken, or spending more credit than there is.
-- Two charges on their way for the same payer.
 
 Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed, and in the bookings schema for two things: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. Everything else is a constraint.

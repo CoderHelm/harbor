@@ -20,8 +20,9 @@ pub enum Files {
 }
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
-/// such as `events/`, so nothing can leave a place.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves"];
+/// such as `events/` or `payments/asks/`, so nothing can leave a place. The last is where the
+/// pretend payment provider keeps its books.
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "payments/demo"];
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -42,9 +43,9 @@ impl Files {
 
     /// The key in the whole store of a file that one place knows as `key`.
     fn within(place: &str, key: &str) -> anyhow::Result<String> {
-        match key.split_once('/') {
-            Some((kind, rest)) if KINDS.contains(&kind) => Ok(format!("{kind}/{place}/{rest}")),
-            _ => bail!("the demo keeps no files of this kind"),
+        match KINDS.iter().find_map(|kind| Some((kind, key.strip_prefix(kind)?.strip_prefix('/')?))) {
+            Some((kind, rest)) => Ok(format!("{kind}/{place}/{rest}")),
+            None => bail!("the demo keeps no files of this kind"),
         }
     }
 
@@ -87,7 +88,11 @@ impl Files {
     /// The keys of all files in a folder and in the folders inside it.
     pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
         match self {
-            Files::Within { .. } => bail!("only the whole store is listed"),
+            Files::Within { files, place } => {
+                let whole = Self::within(place, prefix)?;
+                let found = Box::pin(files.list(&whole)).await?;
+                Ok(found.iter().filter_map(|key| Some(format!("{prefix}{}", key.strip_prefix(&whole)?))).collect())
+            }
             Files::Folder(folder) => {
                 let mut out = Vec::new();
                 let mut open = vec![prefix.trim_end_matches('/').to_string()];
@@ -202,7 +207,11 @@ mod tests {
         a.put("imports/1/0", b"mine".to_vec()).await.unwrap();
         assert_eq!(whole.get("imports/a/1/0").await.unwrap().unwrap(), b"mine");
         assert_eq!(b.get("imports/1/0").await.unwrap(), None);
-        for key in ["events/1", "updates/status.json", "hosted/1", "imports", ""] {
+        a.put("payments/demo/charges/1.json", b"mine".to_vec()).await.unwrap();
+        assert_eq!(whole.get("payments/demo/a/charges/1.json").await.unwrap().unwrap(), b"mine");
+        assert_eq!(a.list("payments/demo/charges").await.unwrap(), ["payments/demo/charges/1.json"]);
+        assert!(b.list("payments/demo/charges").await.unwrap().is_empty());
+        for key in ["payments/asks/1.json", "payments/answers/1.json", "payments/demo", "events/1", "updates/status.json", "hosted/1", "imports", ""] {
             assert!(a.put(key, vec![]).await.is_err() && a.get(key).await.is_err(), "{key}");
         }
         // Not even with a key made to climb out.

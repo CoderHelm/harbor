@@ -4,7 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Button, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
 import { NobodyCharges } from "./nobody";
-import { OneClub, useDo, Wrong } from "./shared";
+import { OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
@@ -13,7 +13,7 @@ export const alive = (state: string) => ["previewing", "ready", "running", "paus
 export const Runs = () => <OneClub title="Billing runs">{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
-  const go = useNavigate();
+  const go = useNavigate(), can = useCan(club.id);
   const q = useQuery({ queryKey: ["billing", "overview", club.id], queryFn: () => ask(api.GET("/v1/billing", { params: { query: { club_id: club.id } } })), refetchInterval: (it) => (it.state.data?.runs.some((r) => ["running", "previewing"].includes(r.state)) ? 3000 : false) });
   const look = useDo((next: { month: string; compare: boolean }, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: next.month, compare: next.compare, needs_approval: false } })), (run) => go(`/billing/${run.id}`));
   if (q.error) return <Page title="Billing runs"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -22,14 +22,15 @@ function Those({ club }: { club: Schemas["Club"] }) {
   const ask_ = (compare: boolean) => { if (!look.isPending) look.mutate({ month: b.next_month, compare }); };
   const named = month(b.next_month, true);
   return (
-    <Page title="Billing runs" about={club.name} actions={
+    <Page title="Billing runs" about={club.name} actions={can("billing.write") &&
       <>
         <Button onClick={() => ask_(true)}>Compare with another system</Button>
         {!live && <Button kind="main" busy={look.isPending} onClick={() => ask_(false)}>Work out {named}</Button>}
       </>
     }>
+      <WhoCan to={live ? "compare a month with another system" : `work out ${named}`} needs={["billing.write"]} club={club.id} />
       <Wrong error={look.error} />
-      {!b.has_provider && <Now title="No payment provider is switched on" action={<LinkButton to="/billing-setup">Set one up</LinkButton>}><p>Members can be billed, but no card or bank account can be charged.</p></Now>}
+      {!b.has_provider && <Now title="No payment provider is switched on" action={can("settings.manage") && <LinkButton to="/billing-setup/provider">Set one up</LinkButton>}><p>Members can be billed, but no card or bank account can be charged.</p><WhoCan to="set one up" needs={["settings.manage"]} club={club.id} /></Now>}
       {b.nobody_charges && <NobodyCharges of={b.nobody_charges} />}
       {b.returns && <Now problem title={b.returns.over ? "Too many bank debits come back" : "Many bank debits come back"}><p>Of {many(b.returns.debits, "debit")} in 60 days, {count(b.returns.unauthorized)} came back because the payer did not agree, {count(b.returns.administrative)} because the account is closed or wrong, and {count(b.returns.returned)} in all. The bank network allows 0.5, 3 and 15 percent.</p></Now>}
       {live && <Now title={`${month(live.period_start, true)}: ${(runWord[live.state] ?? live.state).toLowerCase()}`} action={<LinkButton kind="main" to={`/billing/${live.id}`}>{live.state === "running" ? "Watch it" : "Open it"}</LinkButton>}><p>{money(live.total_minor, live.currency)} for {count(live.payers)} payers{live.state === "ready" || live.state === "previewing" ? ". Nobody has been billed yet." : "."}</p></Now>}

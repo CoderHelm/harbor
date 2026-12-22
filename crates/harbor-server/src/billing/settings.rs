@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::provider::PROVIDERS;
+use super::provider::{ONLY_PRETEND, PRETEND, PROVIDERS};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -202,7 +202,7 @@ pub struct BillingSettings {
     pub provider_kinds: Vec<ProviderKind>,
 }
 
-async fn all(db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
+async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
     let club = club(db, id).await?;
     let accounts = sqlx::query_as(
         "SELECT g.code, coalesce(c.name, g.name) AS name, g.kind, c.export_code, coalesce(s.sum, 0)::bigint AS balance_minor
@@ -241,6 +241,7 @@ async fn all(db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
     .await?;
     let provider_kinds = PROVIDERS
         .iter()
+        .filter(|p| app.place.is_none() || p.0 == PRETEND)
         .map(|(code, name, fields)| ProviderKind {
             code: (*code).into(),
             name: (*name).into(),
@@ -268,7 +269,7 @@ async fn all(db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need_at("billing.read", id)?;
     let mut db = app.pool.acquire().await?;
-    let found = all(&mut db, id).await?;
+    let found = all(&app, &mut db, id).await?;
     let tag = change::etag(found.settings.version)?;
     Ok(([(axum::http::header::ETAG, tag)], Json(found)).into_response())
 }
@@ -305,6 +306,8 @@ fn days(field: &str, n: Option<i32>) -> Result<()> {
     responses((status = 200, body = BillingSettings), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsChange>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
+    // The refund limit is here, and no key may raise its own.
+    caller.person()?;
     let expected = change::expected_version(&headers)?;
     days("terms_days", body.terms_days)?;
     days("grace_days", body.grace_days)?;
@@ -366,7 +369,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if changed == 0 {
         return Err(Error::stale());
     }
-    let after = all(tx, id).await?;
+    let after = all(&app, tx, id).await?;
     let version = after.settings.version;
     let actor = caller.actor();
     audit(tx, &actor, "billing_settings.updated", ("club", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&after.settings)?))
@@ -462,13 +465,13 @@ fn code(field: &str, value: &str) -> Result<()> {
     if fine { Ok(()) } else { Err(Error::invalid(field, "Use lower case letters, digits and underscores, starting with a letter.")) }
 }
 
-/// Add or replace one part of a club's billing settings.
+/// Add or replace one part of a club's billing settings. Only a person can change the payment provider.
 #[utoipa::path(post, path = "/v1/clubs/{id}/billing", operation_id = "setBillingPart", tag = "Billing", params(("id" = Uuid, Path)), request_body = SettingsPart,
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
 pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
     if matches!(body, SettingsPart::Provider { .. }) {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/clubs/{id}/billing")).await? {
         Begin::New(change) => change,
@@ -593,6 +596,9 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         }
         SettingsPart::Provider { id: account, provider, name, kinds, key_name, settings, on } => {
             let Some((_, _, fields)) = PROVIDERS.iter().find(|p| p.0 == provider) else { return Err(Error::invalid("provider", "There is no such provider.")) };
+            if app.place.is_some() && provider != PRETEND {
+                return Err(Error::forbidden(ONLY_PRETEND));
+            }
             for (code, name) in *fields {
                 if settings.get(code).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) {
                     return Err(Error::invalid(code, format!("{name} is needed.")));
@@ -645,7 +651,7 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     }
     let actor = caller.actor();
     audit(tx, &actor, "billing_settings.updated", ("club", id), None, None, Some(serde_json::to_value(&body)?)).await?;
-    let after = all(tx, id).await?;
+    let after = all(&app, tx, id).await?;
     event(tx, &actor, "billing_settings.updated", ("club", id), after.settings.version, json!({})).await?;
     let answer = Answer::new(StatusCode::OK, after.settings.version, &after)?;
     change.finish(&app, answer).await

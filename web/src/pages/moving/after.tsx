@@ -35,7 +35,7 @@ export function After({ move: m }: { move: Move }) {
             { name: "Staff signed in", right: true, cell: (d) => count(d.staff) },
             { name: "Changes made", right: true, cell: (d) => count(d.changes) },
             { name: "Still changed there", right: true, cell: (d) => (d.incoming ? <Problem>{count(d.incoming)}</Problem> : "0") },
-            { name: "Looked at", phone: true, right: true, cell: (d) => (m.state === "switched" ? <TextButton onClick={() => setAbout(d)}>{d.looked_by ?? "Look at it"}<span className="hidden">, {date(d.day)}</span></TextButton> : d.looked_by) },
+            { name: "Looked at", phone: true, right: true, cell: (d) => (m.state === "switched" ? <TextButton onClick={() => setAbout(d)}>{d.looked_by ?? "Look at it"}<span className="hidden"> {date(d.day)}</span></TextButton> : d.looked_by) },
           ]} />
         )}
       </Section>

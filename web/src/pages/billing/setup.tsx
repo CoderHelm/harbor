@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { ago, date, many, money, today } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
-import { OneClub, useDo, useSettings, wrong, Wrong } from "./shared";
+import { OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
 type All = Schemas["BillingSettings"];
 type Part = Schemas["SettingsPart"];
@@ -24,6 +24,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
   return (
     <Page title="Billing setup" about={club.name}>
       <Views label="Billing setup" items={views.map(([key, name]) => ({ to: key ? `/billing-setup/${key}` : "/billing-setup", name, end: !key }))} />
+      {!["companies", "journal"].includes(view) && <WhoCan to="change this" needs={["settings.manage"]} club={club.id} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : view === "provider" ? <Providers all={q.data} /> : view === "debts" ? <Steps all={q.data} /> : view === "accounts" ? <Accounts all={q.data} /> : view === "companies" ? <Companies /> : view === "journal" ? <Journal club={club} /> : <General all={q.data} />}
     </Page>
   );
@@ -32,11 +33,11 @@ function Those({ club }: { club: Schemas["Club"] }) {
 const useSet = (club: string, done: () => void) => useDo((body: Part, key) => sure(() => api.POST("/v1/clubs/{id}/billing", { params: { path: { id: club } }, headers: key, body })), done);
 
 function General({ all }: Shown) {
-  const [editing, setEditing] = useState(false), s = all.settings;
+  const [editing, setEditing] = useState(false), s = all.settings, sets = useCan(all.club_id)("settings.manage");
   return (
-    <Section title="Invoices and billing" aside={<TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
+    <Section title="Invoices and billing" aside={sets && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       <Facts rows={[
-        ["Made out by", s.legal_name ?? all.club], ["Address", s.address], ["Tax number", s.tax_number], ["Numbers", `${s.invoice_prefix}00001 and ${s.credit_prefix}00001`], ["At the end", s.invoice_note],
+        ["Made out by", s.legal_name ?? all.club], ["Address", s.address && <span className="lines">{s.address}</span>], ["Tax number", s.tax_number], ["Numbers", `${s.invoice_prefix}00001 and ${s.credit_prefix}00001`], ["At the end", s.invoice_note],
         ["Time to pay", s.terms_days ? many(s.terms_days, "day") : "At once"], ["Days of grace", many(s.grace_days, "day")], ["Prices", s.prices_include_tax ? "Include tax" : "Are before tax"],
         ["Booking fees go to", all.accounts.find((a) => a.code === s.fee_ledger_code)?.name ?? s.fee_ledger_code], ["Tax on booking fees", all.tax_categories.find((t) => t.code === (s.fee_tax ?? s.default_tax))?.name],
         ["Refunds by staff", `Up to ${money(s.refund_limit_minor, all.currency)} for each payment`], ["Billing runs", s.approve_runs ? "Somebody else approves each one" : "Start without approval"],
@@ -77,12 +78,12 @@ function EditGeneral({ all, onClose }: Shown & { onClose: () => void }) {
 }
 
 function Providers({ all }: Shown) {
-  const [editing, setEditing] = useState<Schemas["ProviderAccount"] | "new">();
+  const [editing, setEditing] = useState<Schemas["ProviderAccount"] | "new">(), sets = useCan(all.club_id)("settings.manage");
   const nameOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.name ?? code;
   return (
     <>
       {all.providers.map((p) => (
-        <Section key={p.id} title={p.name ?? nameOf(p.provider)} aside={<TextButton onClick={() => setEditing(p)}>Change</TextButton>}>
+        <Section key={p.id} title={p.name ?? nameOf(p.provider)} aside={sets && <TextButton onClick={() => setEditing(p)}>Change</TextButton>}>
           <Facts rows={[
             ["Status", p.state === "on" ? "On" : "Off"], ["Provider", nameOf(p.provider)], ["Takes", p.kinds.map((k) => ({ card: "Cards", bank: "Bank debits" })[k] ?? k).join(" and ")], ["Name of the keys", p.key_name],
             ["Last notice", p.last_notice_at ? ago(p.last_notice_at) : p.provider === "demo" ? null : <Problem>None yet</Problem>], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
@@ -90,7 +91,7 @@ function Providers({ all }: Shown) {
         </Section>
       ))}
       {!all.providers.length && <p className="quiet">None. Members can pay with cash, checks and wires.</p>}
-      <p className="part"><Button onClick={() => setEditing("new")}>Add a provider</Button></p>
+      {sets && <p className="part"><Button onClick={() => setEditing("new")}>Add a provider</Button></p>}
       {editing && <EditProvider all={all} now={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} />}
     </>
   );
@@ -121,9 +122,9 @@ function EditProvider({ all, now, onClose }: Shown & { now?: Schemas["ProviderAc
 }
 
 function Steps({ all }: Shown) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(false), sets = useCan(all.club_id)("settings.manage");
   return (
-    <Section title="Steps" aside={<TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
+    <Section title="Steps" aside={sets && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       <Facts rows={all.steps.map((s) => [s.after_days ? `After ${many(s.after_days, "day")}` : "At once", <>{steps[s.action]}{s.message && <small>{s.message}</small>}</>])} />
       <p className="quiet part">Each step is taken once. A promise to pay holds them back, and paying ends them.</p>
       {editing && <EditSteps all={all} onClose={() => setEditing(false)} />}
@@ -155,18 +156,18 @@ function EditSteps({ all, onClose }: Shown & { onClose: () => void }) {
 }
 
 function Accounts({ all }: Shown) {
-  const [asking, setAsking] = useState<ReactNode>(null), close = () => setAsking(null);
+  const [asking, setAsking] = useState<ReactNode>(null), close = () => setAsking(null), sets = useCan(all.club_id)("settings.manage");
   const account = (code: string) => all.accounts.find((a) => a.code === code)?.name ?? code, tax = (code: string) => all.tax_categories.find((t) => t.code === code)?.name ?? code;
   const now = all.tax_rates.filter((r) => !r.ends_on || r.ends_on >= today());
   return (
     <>
-      <Section title="Plans"><List label="Plans" rows={all.plans} id={(p) => p.plan_id} name={(p) => p.plan} open={(p) => setAsking(<EditPlan all={all} plan={p} onClose={close} />)} columns={[{ name: "Income goes to", cell: (p) => account(p.ledger_code) }, { name: "Tax", right: true, phone: true, cell: (p) => tax(p.tax_category) }]} /></Section>
-      <Section title="Tax" aside={<><TextButton onClick={() => setAsking(<EditCategory all={all} onClose={close} />)}>Add a kind of tax</TextButton><TextButton onClick={() => setAsking(<EditRate all={all} onClose={close} />)}>Add a rate</TextButton></>}>
+      <Section title="Plans"><div className="listed"><List label="Plans" first="Plan" rows={all.plans} id={(p) => p.plan_id} name={(p) => p.plan} open={sets ? (p) => setAsking(<EditPlan all={all} plan={p} onClose={close} />) : undefined} columns={[{ name: "Income goes to", cell: (p) => account(p.ledger_code) }, { name: "Tax", right: true, phone: true, cell: (p) => tax(p.tax_category) }]} /></div></Section>
+      <Section title="Tax" aside={sets && <><TextButton onClick={() => setAsking(<EditCategory all={all} onClose={close} />)}>Add a kind of tax</TextButton><TextButton onClick={() => setAsking(<EditRate all={all} onClose={close} />)}>Add a rate</TextButton></>}>
         {now.length ? <Facts rows={now.map((r) => [tax(r.category), <>{r.name}, {percent(r.rate_ppm)}<small>{r.starts_on > today() ? `From ${date(r.starts_on)}` : r.ends_on ? `Until ${date(r.ends_on)}` : `Since ${date(r.starts_on)}`}</small></>])} /> : <p className="quiet">No tax is added.</p>}
       </Section>
       {Object.entries(kinds).map(([kind, name]) => {
         const rows = all.accounts.filter((a) => a.kind === kind);
-        return rows.length > 0 && <Section key={kind} title={name}><List label={name} rows={rows} id={(a) => a.code} name={(a) => a.name} sub={(a) => a.export_code && `Number ${a.export_code}`} open={(a) => setAsking(<EditAccount all={all} account={a} onClose={close} />)} columns={[{ name: "Stands at", right: true, phone: true, cell: (a) => money(kind === "asset" || kind === "expense" ? a.balance_minor : -a.balance_minor || 0, all.currency) }]} /></Section>;
+        return rows.length > 0 && <Section key={kind} title={name}><List label={name} rows={rows} id={(a) => a.code} name={(a) => a.name} sub={(a) => a.export_code && `Number ${a.export_code}`} open={sets ? (a) => setAsking(<EditAccount all={all} account={a} onClose={close} />) : undefined} columns={[{ name: "Stands at", right: true, phone: true, cell: (a) => money(kind === "asset" || kind === "expense" ? a.balance_minor : -a.balance_minor || 0, all.currency) }]} /></Section>;
       })}
       {asking}
     </>
@@ -230,14 +231,15 @@ type Paying = Schemas["PayingCompany"];
 
 /** What the bills of companies say and where they go. The rest of a company is on its own page. */
 function Companies() {
-  const [changing, setChanging] = useState<Paying>();
+  const [changing, setChanging] = useState<Paying>(), writes = useCan(null)("billing.write");
   const q = useQuery({ queryKey: ["billing", "companies"], queryFn: () => ask(api.GET("/v1/billing/companies")) });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={5} />;
   if (!q.data.length) return <Empty title="No companies yet">Add one under Members, and set here where its bills go.</Empty>;
   return (
     <>
-      <List label="Companies" first="Company" rows={q.data} id={(c) => c.id} name={(c) => c.name} sub={(c) => c.bill_email ?? c.contact_email ?? "No email for its bills"} open={setChanging} columns={[
+      <WhoCan to="change where bills go" needs={["billing.write"]} club={null} />
+      <List label="Companies" first="Company" rows={q.data} id={(c) => c.id} name={(c) => c.name} sub={(c) => c.bill_email ?? c.contact_email ?? "No email for its bills"} open={writes ? setChanging : undefined} columns={[
         { name: "Pays for", right: true, cell: (c) => many(c.members, "membership") },
         { name: "Owes", right: true, phone: true, cell: (c) => (c.currency ? money(c.owes_minor, c.currency) : null) },
       ]} />

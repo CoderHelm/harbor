@@ -181,7 +181,7 @@ A paid through date is a day at the club. Harbor reads `2030-01-31`, and also a 
 
 Looking takes `billing.read`, and proving, links and saying what a payment was for take `billing.write`. Taking on a risk by name, settling it later and deciding about a payment take `billing.refund`. All of it counts only at the clubs a person has it for, so somebody who moves one club sees nothing of the others.
 
-Bringing in the tokens of stored cards, pointing a card at another token, taking on a risk, letting a payment page go and settling what the old system took also ask for a new sign in when the last one is older than ten minutes.
+Bringing in the tokens of stored cards, pointing a card at another token, taking on a risk, letting a payment page go and settling what the old system took also ask for a new sign in when the last one is older than ten minutes. An API key can do none of these, whatever it was given: Harbor answers with `403`. A key can still look, start proving, and read a file of the provider without saving it.
 
 ## Not covered yet
 

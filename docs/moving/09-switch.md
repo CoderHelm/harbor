@@ -14,7 +14,7 @@ Harbor asks five questions, and answers them from its own data:
 | --- | --- |
 | **The data agrees** | The last export is in, and rows and money are the same on both sides |
 | **Billing matches** | Two months in a row have no unexplained difference |
-| **Every payer can be charged** | Each person who pays is matched with the payment provider, or excused by name |
+| **Every payer can be charged** | Everyone who pays, also a part of a bill, is matched with the payment provider, pays by invoice, or is excused by name |
 | **Desk staff are trained and signed in** | Everyone on the list is marked as trained and has signed in |
 | **Going back was rehearsed** | A rehearsal went there and back |
 
@@ -31,10 +31,10 @@ The third question is answered under [Moving payments](payments.md). Passing ove
 3. Press **Stop the regular updates**.
 4. Make the last export. Send it, and say that it is the last one for this club.
 5. Read the five questions. All of them say yes, or somebody has written why not.
-6. Press **Switch**. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
+6. Press **Switch**. If you signed in more than ten minutes ago, Harbor asks you to do it again. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.
-9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
+9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. It names everyone who pays, also a second person or a company who pays a part of a bill. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
 
 ![The switch, with its five questions](images/switch.png)
 
@@ -50,6 +50,12 @@ The club says **Run by Harbor**. A member's page lets you change a phone number.
 | **The last export refuses new rows** | Stop. Find out why. You can switch tomorrow |
 | **You find a mistake at half past six** | One member: correct it in Harbor. Everybody: [go back](going-back.md) |
 | **An export of the old system still arrives** | It changes nothing here. Harbor lists it, so that you see somebody is still working there |
+
+## Days nobody has billed
+
+A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows no bill for, under **Days nobody has billed**. Look each one up in your current system and say who bills it.
+
+When several people share the bill, tick those who were billed there. Harbor keeps the others under **Parts of bills still open**, by name and amount. Each stays there until you press **Bill it in Harbor** or **Let it go** and say why. The move cannot be closed before that.
 
 ## In the evening
 

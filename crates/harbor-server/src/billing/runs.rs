@@ -32,7 +32,7 @@ use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, TRIED_TODAY
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
-use crate::auth::Caller;
+use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -385,6 +385,15 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
     out
 }
 
+/// The lines each account would get for what is owed. Gives a company an account when it has none.
+pub async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Vec<(Uuid, Line)>> {
+    let (payers, books) = (payers(db, club, owed).await?, books(db, club.id).await?);
+    Ok(dues(owed, &payers, &books, &Ways::default(), club)
+        .into_iter()
+        .flat_map(|((account, _), due)| due.lines.into_iter().map(move |(_, line)| (account, line)))
+        .collect())
+}
+
 /// Why a payer's bill is not what it was last month.
 #[derive(Serialize, Deserialize, Clone, ToSchema)]
 pub struct BillChange {
@@ -685,7 +694,7 @@ pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool
         settings::club(&mut db, club).await?
     };
     // Any charge that was saved before a stop, and never asked for or never heard back.
-    payments::loose_ends(app, club.id, Some(id)).await?;
+    Box::pin(payments::loose_ends(app, club.id, Some(id))).await?;
     let run = Run { app, id, club: &club, month, actor: &actor, deadline };
     loop {
         // One that was billed and not charged is on its own. The others go by group.
@@ -752,7 +761,7 @@ async fn close(app: &App, id: Uuid) -> Result<()> {
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(version) = done {
-        let left = check::check(&mut tx, id).await?.left_over() as i32;
+        let left = Box::pin(check::check(&mut tx, id)).await?.left_over() as i32;
         sqlx::query("UPDATE billing.run SET left_over = $2 WHERE id = $1").bind(id).bind(left).execute(&mut *tx).await?;
         event(&mut tx, &harbor(), "billing_run.finished", ("billing_run", id), version, json!({})).await?;
     }
@@ -872,6 +881,7 @@ impl Run<'_> {
                 }
                 vec![item]
             }
+            // Boxed, as is each step below, since together they are more than a thread's stack should hold.
             None => match Box::pin(self.invoice(group)).await? {
                 Some(items) => items,
                 None => return Ok(Went::Paused),
@@ -974,10 +984,10 @@ impl Run<'_> {
         let memberships: Vec<Uuid> = items.iter().flat_map(|i| i.memberships.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
         sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
         let club = self.club;
-        let owed = owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships)).await?;
+        let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
         let ways = Ways::read(&mut tx, club.id, &memberships).await?;
         let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, &ways, club);
-        let fixes = corrections::work_out(&mut tx, club, Some(&memberships)).await?.fixes;
+        let fixes = Box::pin(corrections::work_out(&mut tx, club, Some(&memberships))).await?.fixes;
         let still: HashSet<Uuid> = owed.iter().map(|o| o.membership_id).chain(fixes.iter().map(|f| f.membership_id)).collect();
         for f in fixes {
             due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
@@ -1065,15 +1075,18 @@ impl Run<'_> {
                 corrections::record(&mut tx, self.id, f, bill.how(f)).await?;
             }
             // First, so that the bill is paid from it.
-            let back =
-                if bill.back.is_empty() { None } else { Some(invoices::give_back(&mut tx, club, &held[&i.account_id], bill.back, self.id, self.actor).await?) };
+            let back = if bill.back.is_empty() {
+                None
+            } else {
+                Some(Box::pin(invoices::give_back(&mut tx, club, &held[&i.account_id], bill.back, self.id, self.actor)).await?)
+            };
             let (lines, priced) = (bill.lines, bill.priced);
             let (state, invoice, note) = if priced.total() == 0 {
                 ("nothing", None, back.map(|_| "Kept as account credit."))
             } else {
                 let (from, to) = (lines.iter().filter_map(|l| l.period).map(|p| p.0).min(), lines.iter().filter_map(|l| l.period).map(|p| p.1).max());
                 let new = New { lines, due_on: None, period: from.zip(to), run_id: Some(self.id), taxed_on: self.month, actor: self.actor };
-                let made = invoices::issue(&mut tx, club, &held[&i.account_id], new).await?;
+                let made = Box::pin(invoices::issue(&mut tx, club, &held[&i.account_id], new)).await?;
                 match (made.open, i.how.as_str()) {
                     (0, _) => ("paid", Some(made.id), Some("Paid from credit.")),
                     (_, "invoice") => ("billed", Some(made.id), None),
@@ -1165,7 +1178,7 @@ impl Run<'_> {
         tx.commit().await?;
         stops::here().await;
         if let Some(ask) = ask {
-            send(self.app, *ask).await?;
+            Box::pin(send(self.app, *ask)).await?;
         }
         Ok(())
     }
@@ -1514,7 +1527,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct RunAction {
-    /// `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`.
+    /// `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume.
     pub action: String,
     /// With `start`: bill only about this many payers first, and then pause. Payers who share a bill stay together.
     #[serde(default)]
@@ -1530,7 +1543,7 @@ pub struct RunAction {
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RunAction>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     if ["approve", "start", "resume"].contains(&body.action.as_str()) {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
@@ -1550,7 +1563,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve", "ready") if !waits => return Err(Error::conflict("This run does not need to be approved.")),
         ("approve", "ready") => {
             caller.need_at("billing.refund", club)?;
-            if created_by["id"] == caller.actor()["id"] {
+            if auth::behind(&created_by) == auth::behind(&caller.actor()) {
                 return Err(Error::forbidden("You worked this run out. Somebody else has to approve it."));
             }
             ("ready", "billing_run.approved")
