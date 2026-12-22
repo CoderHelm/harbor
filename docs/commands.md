@@ -1,0 +1,87 @@
+# Commands
+
+There are two programs. `harbor` is Harbor itself, on your machine or beside its database. The installer puts Harbor in your AWS account and needs nothing but Node.js and the AWS CLI.
+
+## harbor
+
+Every command prints its own help with `--help`.
+
+| Command | What it does |
+| --- | --- |
+| `harbor serve` | Runs Harbor on this machine, and applies database changes first |
+| `harbor migrate` | Applies database changes and stops |
+| `harbor demo` | Loads Tidewater, an invented group of clubs |
+| `harbor sign-in-link <email>` | Prints a link that signs a staff member in once, within fifteen minutes |
+| `harbor api-key <name> <permission>...` | Makes a key another program can use. It is shown once |
+| `harbor import ...` | Moves data in. See below |
+| `harbor export <folder>` | Writes everything out to a new folder |
+| `harbor openapi` | Prints the API description |
+| `harbor tidy` | Removes old uploads, answers and sessions. On AWS this runs every day by itself |
+
+### Settings
+
+| Option | Variable | Used for |
+| --- | --- | --- |
+| `--database-url` | `DATABASE_URL` | The PostgreSQL database. Needed by every command that reads or writes data |
+| `--files` | `HARBOR_FILES` | Where uploaded and exported files are kept. `data/files` unless you say otherwise |
+| `--listen` | `HARBOR_LISTEN` | The address `serve` answers on. `127.0.0.1:4600` unless you say otherwise |
+| `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
+| | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
+
+`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine.
+
+### harbor import
+
+The folder holds Harbor's own files, or another system's files with the `mapping.json` that says what they are. See [moving your data in](moving-in.md).
+
+| Command | What it does |
+| --- | --- |
+| `harbor import format` | Prints the [format reference](import-format-v1.md) |
+| `harbor import template <folder>` | Writes blank files with the right headings |
+| `harbor import check <folder>` | Lists every problem. Needs no database, and fails if a row would be refused |
+| `harbor import preview <folder>` | Says what a load would do. Writes nothing |
+| `harbor import run <folder>` | Loads it, then proves it. Fails if the money or the rows do not agree |
+| `harbor import reconcile <folder>` | Proves that Harbor holds what the folder says |
+
+`preview` and `run` take `--overwrite`, which replaces records that staff changed in Harbor since they were loaded. Without it they are left alone and counted.
+
+### harbor demo
+
+| Option | What it does |
+| --- | --- |
+| `--people 300` | About how many people to invent. 1,200 unless you say otherwise |
+| `--mistakes` | Puts mistakes in the files, to see how they are reported |
+| `--write <folder>` | Writes the files instead of loading them |
+
+### harbor api-key
+
+```sh
+harbor api-key "Reports" people.read audit.read
+```
+
+[API and events](spec/04-api-and-events.md) lists the permissions and what each allows.
+
+This needs to reach the database, so on AWS make the key on screen instead, under **Settings, API keys**. There you can also give it clubs and a last day.
+
+## The installer
+
+```sh
+npx -y github:CoderHelm/harbor
+```
+
+| Command | What it does |
+| --- | --- |
+| *(none)* | Installs Harbor, one question at a time |
+| `status` | Where it is, what it runs and whether an alarm is ringing. Fails if something is wrong |
+| `update` | [Updates](updating.md) to the newest release |
+| `uninstall` | [Deletes it](uninstalling.md), after you type its name |
+
+| Option | What it does |
+| --- | --- |
+| `--name prod` | The short name of the install |
+| `--region us-east-1` | The AWS region |
+| `--version v1.2.3` | A release other than the newest |
+| `--email you@example.com` | The first admin, who also gets the alarms |
+| `--yes` | Answers yes, for a script. Installing with it needs `--email` too |
+
+It uses the AWS account you are signed in to in that terminal, and says which one before it does anything.

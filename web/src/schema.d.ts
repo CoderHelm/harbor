@@ -999,6 +999,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listKeys"];
+        put?: never;
+        /** Make a key. It is in this answer and nowhere else. */
+        post: operations["makeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop a key from working, at once and for good. */
+        delete: operations["revokeKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/levels": {
         parameters: {
             query?: never;
@@ -1715,6 +1749,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listRoles"];
+        put?: never;
+        post: operations["addRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a role. Everyone who has it can do the new things, and no longer the old, from their next click. */
+        put: operations["changeRole"];
+        post?: never;
+        /** Remove a role nobody has. */
+        delete: operations["removeRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/schedule": {
         parameters: {
             query?: never;
@@ -1997,6 +2065,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Who is signed in, and what they may do. */
         get: operations["readSession"];
         put?: never;
         /** Sign in with a link that works once. */
@@ -2007,7 +2076,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/session/directory": {
+    "/v1/session/begin": {
         parameters: {
             query?: never;
             header?: never;
@@ -2016,9 +2085,43 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign in with a token from the staff directory. */
-        post: operations["signInWithDirectory"];
+        /** Go to a sign-in page. The browser is remembered, and only it can come back. */
+        post: operations["beginSignIn"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock this screen. Opening it again takes a new sign in. */
+        post: operations["lockSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/open/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign out somewhere else. */
+        delete: operations["endSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2033,6 +2136,160 @@ export interface paths {
         };
         get: operations["signInOptions"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your own account: what you may do, how you sign in, and where you are signed in. */
+        get: operations["readProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Come back from a sign-in page. */
+        post: operations["finishSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The company directories that are set up here. */
+        get: operations["listProviders"];
+        put?: never;
+        /** Set a provider up. It is checked at once, and nobody else sees it yet. */
+        post: operations["addProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a provider and throw its secret away. */
+        delete: operations["removeProvider"];
+        options?: never;
+        head?: never;
+        /** Change how a provider is set up. What decides who gets in has to be tried again before it is on. */
+        patch: operations["changeProvider"];
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give everyone in a directory group a role. */
+        post: operations["addGroupRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/groups/{rule}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop a group from giving a role. It takes effect at once. */
+        delete: operations["removeGroupRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take it off the sign-in page, and sign everyone out who came in with it. */
+        post: operations["switchProviderOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put it on the sign-in page. It has to have signed an administrator in first. */
+        post: operations["switchProviderOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readSignInSettings"];
+        put: operations["saveSignInSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2069,6 +2326,75 @@ export interface paths {
         put: operations["changeSpace"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone who can sign in, or could. */
+        get: operations["listStaff"];
+        put?: never;
+        /** Invite someone. */
+        post: operations["inviteStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change someone's roles, or take their access away. */
+        patch: operations["changeStaff"];
+        trace?: never;
+    };
+    "/v1/staff/{id}/second-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** For someone who lost their phone: the next sign in with their password sets up a new second step. */
+        post: operations["resetSecondStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign someone out everywhere. */
+        delete: operations["endStaffSessions"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2273,10 +2599,40 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
+        ApiKey: {
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description How the key begins, to tell it from others. */
+            key_prefix: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            made_by?: Record<string, never> | null;
+            name: string;
+            permissions: string[];
+            /** Format: date-time */
+            revoked_at?: string | null;
+        };
         Approver: {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        Arrived: {
+            /** @description False while the directory has not answered. Send the same request again. */
+            done: boolean;
+            /**
+             * Format: uuid
+             * @description The provider that was tried.
+             */
+            provider?: string | null;
+            /** @description What the trip was for. */
+            purpose: string;
         };
         AskCover: {
             /**
@@ -2313,6 +2669,8 @@ export interface components {
             person_name?: string | null;
             /** Format: uuid */
             subject_id: string;
+            /** @description The name of the member of staff, role, key or provider it is about. */
+            subject_name?: string | null;
             subject_type: string;
         };
         AuditPage: {
@@ -2334,6 +2692,13 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        Begin: {
+            /** @description The address Harbor is open at, such as https://harbor.example.com */
+            address: string;
+            purpose: components["schemas"]["Purpose"];
+            /** @description `password` or the id of a provider. Left out when proving who you are again. */
+            way?: string | null;
+        };
         Block: {
             by: string;
             /** @description None is every club. */
@@ -2880,6 +3245,12 @@ export interface components {
             on_date: string;
             why: string;
         };
+        Grant: {
+            /** @description Null for every club. */
+            clubs?: string[] | null;
+            /** Format: uuid */
+            role_id: string;
+        };
         Group: {
             /** Format: uuid */
             id: string;
@@ -2889,6 +3260,19 @@ export interface components {
         };
         GroupForm: {
             name: string;
+        };
+        GroupRule: {
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** @description The group as the directory sends it. */
+            group_value: string;
+            /** Format: uuid */
+            id: string;
+            /** @description What people call it. */
+            label: string;
+            role: string;
+            /** Format: uuid */
+            role_id: string;
         };
         Health: {
             version: string;
@@ -3343,6 +3727,10 @@ export interface components {
              */
             version: number;
         };
+        MadeKey: components["schemas"]["ApiKey"] & {
+            /** @description The key itself, only in the first answer. Harbor does not keep it. */
+            key?: string | null;
+        };
         Mapping: {
             /** @description What a table can be, and what its columns can be. */
             kinds: components["schemas"]["TableKind"][];
@@ -3653,6 +4041,15 @@ export interface components {
             space_id?: string | null;
             starts_local: string;
         };
+        NewGroupRule: {
+            /** @description Left out for every club. */
+            clubs?: string[] | null;
+            /** @description The group exactly as the directory sends it: a name, or an id for Microsoft. */
+            group_value: string;
+            label?: string;
+            /** Format: uuid */
+            role_id: string;
+        };
         NewHold: {
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
             kind: string;
@@ -3721,6 +4118,18 @@ export interface components {
             /** Format: uuid */
             plan_id: string;
             reason: string;
+        };
+        NewKey: {
+            /** @description Left out for every club. */
+            clubs?: string[] | null;
+            /**
+             * Format: date-time
+             * @description Left out for a key that does not expire.
+             */
+            expires_at?: string | null;
+            /** @description What it is for. */
+            name: string;
+            permissions: string[];
         };
         NewMembership: (components["schemas"]["SetPrice"] | null) & {
             /** Format: uuid */
@@ -3796,6 +4205,18 @@ export interface components {
             phone?: string | null;
             preferred_name?: string | null;
         };
+        NewProvider: {
+            /** @description The address people open Harbor at. */
+            address: string;
+            client_id: string;
+            /** @description The email domains people may have. */
+            domains: string[];
+            groups_claim?: string | null;
+            issuer: string;
+            kind: string;
+            name: string;
+            proof?: components["schemas"]["ProviderProof"] | null;
+        };
         NewRate: {
             /**
              * Format: uuid
@@ -3851,6 +4272,13 @@ export interface components {
             turnover_minutes?: number | null;
             /** Format: int32 */
             waitlist_size?: number | null;
+        };
+        NewStaff: {
+            email: string;
+            name: string;
+            roles?: components["schemas"]["Grant"][];
+            /** @description The one way they may come in the first time: `password`, the id of a provider, or `link` where links are used. */
+            way: string;
         };
         NewTeam: {
             /** Format: uuid */
@@ -3982,6 +4410,21 @@ export interface components {
             system: string;
             value: string;
         };
+        OpenSession: {
+            /** @description The browser and the kind of machine. */
+            device: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Whether it is the one asking. */
+            here: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            locked: boolean;
+            /** Format: date-time */
+            started_at: string;
+        };
         Opening: {
             instructor: string;
             /** Format: uuid */
@@ -4006,6 +4449,25 @@ export interface components {
             clubs: components["schemas"]["ClubStanding"][];
             months: components["schemas"]["Month"][];
             totals: components["schemas"]["Totals"];
+        };
+        OwnRole: {
+            about: string;
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** @description The directory group it came from. */
+            group?: string | null;
+            name: string;
+        };
+        OwnWay: {
+            email: string;
+            /** Format: date-time */
+            last_sign_in_at: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null for the password account.
+             */
+            provider_id?: string | null;
         };
         PackLeft: {
             /** Format: date */
@@ -4377,6 +4839,58 @@ export interface components {
             /** Format: int32 */
             taken: number;
         };
+        Provider: components["schemas"]["ProviderRow"] & {
+            groups: components["schemas"]["GroupRule"][];
+            /** @description The address to give the provider, exactly. */
+            return_address: string;
+        };
+        ProviderChange: {
+            address?: string | null;
+            client_id?: string | null;
+            domains?: string[] | null;
+            /** @description Empty for no groups. */
+            groups_claim?: string | null;
+            /** @description Only until it has been checked once. */
+            issuer?: string | null;
+            name?: string | null;
+            proof?: components["schemas"]["ProviderProof"] | null;
+        };
+        ProviderProof: {
+            /** @description `amr` or `acr`, whichever the provider sends. */
+            claim: string;
+            /** @description Any one of these is enough. */
+            values: string[];
+        };
+        ProviderRow: {
+            address: string;
+            client_id: string;
+            domains: string[];
+            groups_claim?: string | null;
+            /** Format: uuid */
+            id: string;
+            issuer: string;
+            /** @description `microsoft`, `okta`, `google` or `openid`. */
+            kind: string;
+            name: string;
+            /** Format: date-time */
+            on_at?: string | null;
+            /**
+             * Format: int64
+             * @description People who sign in this way.
+             */
+            people: number;
+            problem?: string | null;
+            proof_claim?: string | null;
+            proof_values: string[];
+            /** @description `checking`, `problem`, `checked` when it can be tried, `tried` when it can be switched on, or `on`. */
+            state: string;
+            /** @description What came back the last time it was tried. */
+            trial?: Record<string, never> | null;
+            /** Format: date-time */
+            tried_at?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
         PublishReview: {
             items: components["schemas"]["Item"][];
             published: boolean;
@@ -4403,6 +4917,8 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @enum {string} */
+        Purpose: "sign_in" | "again" | "try" | "link";
         Qualification: {
             /** Format: uuid */
             id: string;
@@ -4561,13 +5077,50 @@ export interface components {
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
         };
+        Return: {
+            code?: string | null;
+            error?: string | null;
+            /** @description What the sign-in page sent back in the address. */
+            state: string;
+        };
         Review: {
             examples: components["schemas"]["Example"][];
             needs: components["schemas"]["Need"][];
             unknown: components["schemas"]["Unknown"][];
         };
+        Role: {
+            about: string;
+            /** @description Can do everything, and cannot be changed or removed. */
+            everything: boolean;
+            /**
+             * Format: int64
+             * @description Directory groups that give it.
+             */
+            groups: number;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Staff who hold it by name.
+             */
+            people: number;
+            permissions: string[];
+            /** Format: int32 */
+            version: number;
+        };
         RoleChange: {
             role: string;
+        };
+        RoleTerms: {
+            about?: string;
+            name: string;
+            permissions: string[];
+        };
+        Roles: {
+            /** @description Every permission a role can have. */
+            permissions: string[];
+            roles: components["schemas"]["Role"][];
         };
         RollSeason: {
             /** @description Only say what would be made. */
@@ -4723,7 +5276,28 @@ export interface components {
         };
         Session: {
             email: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description Minutes without use before the screen locks. Null for a key.
+             */
+            idle_minutes?: number | null;
+            /** @description `staff` or `key`. */
+            kind: string;
             name: string;
+            /** @description Each permission held, with the clubs it is held at. Null is every club. */
+            permissions: {
+                [key: string]: string[] | null;
+            };
+            /**
+             * Format: date-time
+             * @description Until when the most serious actions need no new sign in.
+             */
+            proved_until?: string | null;
+            way?: components["schemas"]["Way"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
         SessionChange: {
@@ -4809,13 +5383,27 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
-        /** @description How this install signs staff in. */
         SignInOptions: {
-            /** @description The sign-in page of the staff directory. Empty when links are used. */
-            authorize_url?: string | null;
-            client_id?: string | null;
-            sign_out_url?: string | null;
-            token_url?: string | null;
+            /** @description Whether one time links are used here. */
+            links: boolean;
+            /** @description The ways that are on, in the order to show them. */
+            ways: components["schemas"]["Way"][];
+        };
+        SignInSettings: {
+            /**
+             * Format: int32
+             * @description Minutes without use before a screen locks, from 5 to 240.
+             */
+            idle_minutes: number;
+            /**
+             * Format: int32
+             * @description Hours before everyone signs in again, 12 at most.
+             */
+            session_hours: number;
+        };
+        SignedOut: {
+            /** @description Where to send the browser so that the sign-in page forgets it too. */
+            go_to?: string | null;
         };
         /** @description What is kept of a table to show it on screen and to try a recipe on. */
         Sketch: {
@@ -4884,6 +5472,62 @@ export interface components {
             open: boolean;
             /** Format: int32 */
             row_no: number;
+        };
+        StaffChange: {
+            name?: string | null;
+            /** @description True takes their access away at once, false gives it back. */
+            off?: boolean | null;
+            /** @description All the roles they should have from now on. */
+            roles?: components["schemas"]["Grant"][] | null;
+        };
+        StaffMember: {
+            /** Format: date-time */
+            added_at: string;
+            email: string;
+            /** @description Roles that come from directory groups. */
+            group_roles: components["schemas"]["Grant"][];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When they last used Harbor.
+             */
+            last_seen_at?: string | null;
+            /** Format: date-time */
+            last_sign_in_at?: string | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description Where they are signed in now.
+             */
+            open_sessions: number;
+            /** @description What went wrong with their password account. */
+            problem?: string | null;
+            /** @description Roles given by name. */
+            roles: components["schemas"]["Grant"][];
+            /** @description `active`, `invited` until the first sign in, `waiting` for a role, or `off`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+            ways: components["schemas"]["StaffWay"][];
+        };
+        StaffProfile: {
+            /** @description Where to add a passkey to a password account, for someone who has one. */
+            add_passkey_url?: string | null;
+            email: string;
+            name: string;
+            roles: components["schemas"]["OwnRole"][];
+            sessions: components["schemas"]["OpenSession"][];
+            ways: components["schemas"]["OwnWay"][];
+        };
+        StaffWay: {
+            email: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null for a password account.
+             */
+            provider_id?: string | null;
         };
         /** @description Whether a person can have a place, before asking for one. */
         Standing: {
@@ -5053,6 +5697,10 @@ export interface components {
             /** Format: int64 */
             people: number;
         };
+        Trip: {
+            /** @description The sign-in page to send the browser to. */
+            url: string;
+        };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
             field: string;
@@ -5209,6 +5857,13 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "end_share";
+        };
+        Way: {
+            /** @description `password`, or the id of a provider. */
+            id: string;
+            /** @description `password`, `microsoft`, `okta`, `google` or `openid`. */
+            kind: string;
+            name: string;
         };
         WordChoice: {
             label: string;
@@ -7300,6 +7955,93 @@ export interface operations {
             };
         };
     };
+    listKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"][];
+                };
+            };
+        };
+    };
+    makeKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKey"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MadeKey"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addLevel: {
         parameters: {
             query?: never;
@@ -8925,6 +9667,134 @@ export interface operations {
             };
         };
     };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Roles"];
+                };
+            };
+        };
+    };
+    addRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleTerms"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRole: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleTerms"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readSchedule: {
         parameters: {
             query: {
@@ -9639,13 +10509,11 @@ export interface operations {
             };
         };
         responses: {
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["Session"];
-                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -9666,15 +10534,56 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SignedOut"];
+                };
             };
         };
     };
-    signInWithDirectory: {
+    beginSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Begin"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trip"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lockSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -9683,15 +10592,40 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Session"];
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
-            401: {
+        };
+    };
+    endSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9716,6 +10650,365 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInOptions"];
+                };
+            };
+        };
+    };
+    readProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProfile"];
+                };
+            };
+        };
+    };
+    finishSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Return"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Arrived"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Arrived"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"][];
+                };
+            };
+        };
+    };
+    addProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProvider"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeProvider: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addGroupRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGroupRule"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeGroupRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                rule: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchProviderOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchProviderOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignInSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+        };
+    };
+    saveSignInSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -9785,6 +11078,181 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"][];
+                };
+            };
+        };
+    };
+    inviteStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStaff"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeStaff: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resetSecondStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endStaffSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

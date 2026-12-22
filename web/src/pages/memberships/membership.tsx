@@ -2,6 +2,7 @@ import { type ComponentType, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { useClub } from "../../club";
 import { date, local, many, money } from "../../format";
+import { useMay, useSession } from "../../session";
 import { type Action, Facts, Failed, List, Loading, Menu, Problem, Section, TextButton } from "../../ui";
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
 import { covered, type Entry, type Held, holds, price, useHeld, useTakeBack } from "./data";
@@ -12,14 +13,14 @@ type Doing = ComponentType<{ held: Held; onClose: () => void }>;
 
 /** The memberships of one person, with everything that can be done to them. */
 export function Memberships({ person }: { person: string }) {
-  const q = useHeld(person);
+  const q = useHeld(person), sells = useMay("memberships.write");
   if (q.error) return <Section title="Membership"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Membership"><Loading rows={5} /></Section>;
   const now = q.data.filter((m) => m.state !== "ended"), over = q.data.filter((m) => m.state === "ended");
   return (
     <>
       {now.map((m) => <Membership key={m.id} held={m} person={person} />)}
-      {!now.length && <Section title="Membership" aside={<Link to={`/members/join?person=${person}`}>Sell a membership</Link>}><p className="quiet">None now.</p></Section>}
+      {!now.length && <Section title="Membership" aside={sells && <Link to={`/members/join?person=${person}`}>Sell a membership</Link>}><p className="quiet">None now.</p></Section>}
       {over.length > 0 && (
         <Section title="Earlier memberships">
           <List label="Earlier memberships" first="Plan" rows={over} id={(m) => m.id} name={(m) => m.plan} sub={(m) => m.club} columns={[
@@ -34,7 +35,9 @@ export function Memberships({ person }: { person: string }) {
 
 function Membership({ held: m, person }: { held: Held; person: string }) {
   const [doing, setDoing] = useState<{ it: Doing }>();
-  const clubs = useClub().clubs;
+  const clubs = useClub().clubs, writes = useSession().data?.permissions["memberships.write"];
+  // Null is every club, and no entry at all is none.
+  const mine = writes === null || writes?.includes(m.club_id);
   const go = (it: Doing) => () => setDoing({ it });
   const people = covered(m), share = m.shares.find((s) => holds(s, m.today));
   const more = ([
@@ -51,7 +54,7 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
     clubs.length > 1 && { name: "Move to another club", line: true, do: go(MoveClub) },
   ] as (Action | false)[]).filter((a) => a !== false);
   return (
-    <Section title="Membership" aside={(
+    <Section title="Membership" aside={mine && (
       <>
         {m.state === "frozen" ? <TextButton onClick={go(Unfreeze)}>End the freeze</TextButton> : <TextButton onClick={go(Freeze)}>Freeze</TextButton>}
         <TextButton onClick={go(ChangePlan)}>Change plan</TextButton>
@@ -90,11 +93,11 @@ function rows(m: Held, person: string): [string, ReactNode][] {
 
 /** One thing that is still to come, and the way to stop it. */
 function Planned({ entry: e }: { entry: Entry }) {
-  const takeBack = useTakeBack();
+  const takeBack = useTakeBack(), writes = useMay("memberships.write");
   return (
     <li>
       <div>{date(e.on)}: {e.title}<small>{local(e.text)}</small>{e.why_not && <small>Will not happen. {local(e.why_not)}</small>}</div>
-      {e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}
+      {writes && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}
     </li>
   );
 }

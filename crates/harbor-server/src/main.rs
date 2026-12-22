@@ -4,9 +4,11 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use harbor::app::{App, Job, Work, openapi, router};
+use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
 use harbor::imports::{self, Counts};
-use harbor::{auth, db, demo, export};
+use harbor::signin::Install;
+use harbor::{auth, db, demo, demo_staff, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
 use serde_json::json;
@@ -129,7 +131,18 @@ enum Import {
 
 async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
-    Ok(App { pool, files: Files::Folder(store.files.clone()), work, secure_cookie: false, sign_in: Arc::default(), may_call: Arc::default() })
+    // Secrets stay beside the files, and never among what can be downloaded.
+    let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
+    let sign_in = Install { links: true, ..Install::default() };
+    Ok(App {
+        pool,
+        files: Files::Folder(store.files.clone()),
+        work,
+        secure_cookie: false,
+        sign_in: Arc::new(sign_in),
+        directory: Some(Arc::new(directory)),
+        may_call: Arc::default(),
+    })
 }
 
 fn main() -> anyhow::Result<()> {
@@ -156,6 +169,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            app.ask(uuid::Uuid::now_v7(), Question::Ready).await?;
             // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
             let clock = app.clone();
             tokio::spawn(async move {
@@ -200,10 +214,12 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            demo_staff::load(&app.pool).await?;
             if !mistakes {
                 harbor::demo_memberships::more(&app).await?;
             }
             harbor::schedule::demo::seed(&app).await?;
+            demo_staff::coach(&app.pool).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

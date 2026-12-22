@@ -23,7 +23,7 @@ export function Merge({ person, name }: { person: string; name: string }) {
   const other = query.get("with") ?? "";
   return (
     <Page title="Make two records one" about={`For when ${name} is in Harbor twice.`}>
-      {other ? <Compare key={person + other} person={person} other={other} onOther={() => setQuery({}, { replace: true })} /> : <div className="narrow"><PersonField label="The other record" value={null} onChange={(p: Someone | null) => p && setQuery({ with: p.id })} /></div>}
+      {other ? <Compare key={person + other} person={person} other={other} onOther={() => setQuery({}, { replace: true })} /> : <div className="pick"><PersonField label="The other record" value={null} onChange={(p: Someone | null) => p && setQuery({ with: p.id })} /></div>}
     </Page>
   );
 }
@@ -66,7 +66,7 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
       <Section title="What happens">
         <p>Memberships, balances, ways to pay, bookings, notes, household and old numbers of both come together. Links and numbers of either record keep working.</p>
         {settles.length > 0 && <ul className="settles">{settles.map((s) => <li key={s}>{local(s)}</li>)}</ul>}
-        <div className="narrow why"><Field label="How do you know it is one person?" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" /></div>
+        <div className="pick why"><Field label="How do you know it is one person?" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" /></div>
         {save.error && !wrong("reason") && <Failed error={save.error} />}
       </Section>
       <Finish actions={<><Button onClick={onOther}>Choose another</Button><Button type="submit" kind="blue" busy={save.isPending}>Make one record</Button></>}>This cannot be undone.</Finish>
