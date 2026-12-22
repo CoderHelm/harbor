@@ -252,7 +252,7 @@ async fn one_membership_on_both_records_has_to_be_settled_first(pool: PgPool) {
     let c = open(pool).await;
     c.join(FAMILY, ADA, &[BEN], 0).await;
     let both = c.desk.get(&format!("/v1/people/{ADA}/merge/{BEN}")).await.body;
-    assert!(both["stops"][0].as_str().unwrap().contains("covers both records"), "{both}");
+    assert!(both["stops"][0]["text"].as_str().unwrap().contains("covers both records"), "{both}");
     assert!(both["doubts"][0].as_str().unwrap().contains("birth dates differ"));
     let body = json!({ "other_id": BEN, "other_version": both["other"]["version"], "reason": "x" });
     no(&c, "POST", &format!("/v1/people/{ADA}/merge"), v(&both["keep"]), body, "covers both").await;

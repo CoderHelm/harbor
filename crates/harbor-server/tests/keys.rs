@@ -145,6 +145,8 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
     ("TaxCategory", "code"),
+    // Where the browser goes to sign in. That request has no key and its answer is never kept, and only the browser that asked can come back.
+    ("Trip", "url"),
 ];
 
 fn changes(spec: &Value) -> Vec<(String, String, &Value)> {

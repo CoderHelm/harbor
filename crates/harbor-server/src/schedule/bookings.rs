@@ -435,7 +435,7 @@ pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<
 }
 
 /// Gives a session back to the pack it came from, once.
-async fn refund(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
+pub(super) async fn refund(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
     let pack: Option<(Uuid,)> = sqlx::query_as("UPDATE bookings.booking SET pack_used = false WHERE id = $1 AND pack_used RETURNING pack_id")
         .bind(booking)
         .fetch_optional(&mut *tx)
