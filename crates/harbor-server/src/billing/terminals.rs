@@ -153,7 +153,8 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         return Err(Error::invalid("account_id", "This payer belongs to another club."));
     }
     let actor = caller.actor();
-    payments::not_too_much(tx, &settings::club(tx, club).await?, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
+    let at = settings::club(tx, club).await?;
+    payments::not_too_much(tx, &at, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
     if let Some(invoice) = body.invoice_id {
         let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
             .bind(invoice)
