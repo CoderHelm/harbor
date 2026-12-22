@@ -11,6 +11,7 @@ use axum::http::{Request, header};
 use common::{Client, Reply, actor, app, folder, with_key};
 use harbor::app::{App, Job};
 use harbor::demo;
+use harbor::demo_memberships::WAITING;
 use harbor::hosted::front::{self, Address, Demo};
 use harbor::hosted::keeper::keep;
 use harbor::hosted::{Limits, Places};
@@ -410,6 +411,43 @@ async fn a_real_club_is_never_run_as_a_demo(pool: PgPool) {
     mine.insert("clubs.csv".into(), b"id,name,time_zone,currency,country\nC1,Tidewater Harbour,America/New_York,USD,US\n".to_vec());
     run_folder(&main, &mine, "mine", false, &actor()).await.unwrap();
     refused().await;
+}
+
+/// Fills a demo, and says how many could be on a company's list.
+async fn filled(main: &App, people: usize) -> i64 {
+    demo::fill(main, people, false).await.unwrap();
+    demo::only_invented(&main.pool).await.unwrap();
+    let waiting: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT c.name, array_agg(e.name ORDER BY e.name) FILTER (WHERE e.person_id IS NULL) FROM people.company c JOIN people.company_employee e ON e.company_id = c.id GROUP BY c.id",
+    )
+    .fetch_all(&main.pool)
+    .await
+    .unwrap();
+    assert_eq!(waiting.len(), 3);
+    let mut names = WAITING.map(String::from);
+    names.sort();
+    for (company, on_the_list) in waiting {
+        assert_eq!(on_the_list, names, "{company}");
+    }
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.session").fetch_one(&main.pool).await.unwrap();
+    assert!(sessions > 100, "{sessions}");
+    sqlx::query_scalar(
+        "SELECT count(*) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE p.name = 'All Clubs' AND m.state = 'active'",
+    )
+    .fetch_one(&main.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_small_demo_has_all_companies(pool: PgPool) {
+    // Too few for three companies of nine.
+    assert!(filled(&app(pool), limits().people).await < 27);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_demo_with_hardly_anyone_has_all_companies(pool: PgPool) {
+    assert!(filled(&app(pool), 12).await < 9);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
