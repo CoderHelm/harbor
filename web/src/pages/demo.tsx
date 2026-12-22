@@ -48,7 +48,7 @@ export function DemoBar({ name }: { name: string }) {
   return (
     <div className="demo-bar" role="region" aria-label="About this demo">
       <div className="wide">
-        <p><strong>Demo.</strong> Everyone here is invented.{ends && <> Your copy is deleted at {clock(ends)}.</>}{problem && <span role="alert" className="problem"> {problem}</span>}</p>
+        <p><strong>Demo.</strong><span className="if-room"> Everyone here is invented.</span>{ends && <> Your copy is deleted at {clock(ends)}.</>}{problem && <span role="alert" className="problem"> {problem}</span>}</p>
         {staff.length > 1 && <span>Signed in as <Menu look="link" label={`Signed in as ${name}. Change`} words={name} items={staff.map((s) => ({ name: `${s.name}, ${s.job.toLowerCase()}`, on: s.name === name, do: () => become(s.id) }))} /></span>}
         <a className="link" href={INSTALL}>Install Harbor</a>
       </div>

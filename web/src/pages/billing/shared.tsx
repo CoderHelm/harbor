@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import api, { ask, Failure, once, type Schemas } from "../../api";
-import { useClub } from "../../club";
+import { useClub, useOnly } from "../../club";
 import { local, money } from "../../format";
 import { useSession } from "../../session";
-import { Button, Dialog, Empty, Failed, List, Loading, Page } from "../../ui";
+import { Button, Dialog, Empty, Failed, Loading, Page } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
@@ -49,14 +49,10 @@ export const Wrong = ({ error, fields = [] }: { error: unknown; fields?: string[
 
 /** Billing is done one club at a time, since each has its own numbers, taxes and bank. */
 export function OneClub({ title, children }: { title: string; children: (club: Schemas["Club"]) => ReactNode }) {
-  const { clubs, club, choose } = useClub();
-  const only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
-  if (only) return children(only);
-  return (
-    <Page title={title}>
-      {!clubs.length ? <Loading rows={3} /> : <List label="Clubs" rows={clubs} id={(c) => c.id} name={(c) => c.name} open={(c) => choose(c.id)} columns={[{ name: "Currency", right: true, phone: true, cell: (c) => c.currency }]} first="Choose a club" />}
-    </Page>
-  );
+  const { clubs, club, last } = useClub();
+  const only = club ?? last ?? clubs[0];
+  useOnly(only?.id ?? "");
+  return only ? children(only) : <Page title={title}><Loading /></Page>;
 }
 
 export const useSettings = (club: string) => useQuery({ queryKey: ["billing", "settings", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing", { params: { path: { id: club } } })), enabled: Boolean(club) });

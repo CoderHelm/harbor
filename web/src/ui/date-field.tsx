@@ -27,10 +27,10 @@ export function DateField({ label, hint, error, optional, name, value, start, on
   const set = (next: string | null) => { setOwn(next); if (next !== day) onChange?.(next); };
   const write = (t: string) => { setTyped(true); setText(t); const read = readDate(t, from, known); set(read && !refuse(read, limits) ? read : null); };
   const read = text.trim() ? readDate(text, from, known) : undefined;
-  const wrong = !text.trim() || !typed || !left ? undefined : !read ? "Write a day, such as 3 Jan 2030." : refuse(read, limits);
+  const wrong = !text.trim() || !typed || !left ? undefined : !read ? `Write a day, such as ${date("2030-01-03")}.` : refuse(read, limits);
   const choose = (next: string) => { setTyped(false); setLeft(false); setText(date(next)); set(next); };
   return (
-    <Labelled label={label} optional={optional} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? "Such as 3 Jan 1990." : undefined)}>
+    <Labelled label={label} optional={optional} error={error ?? wrong} hint={typed && !left && read && !refuse(read, limits) ? weekdayDate(read) : hint ?? (known ? `Such as ${date("1990-01-03")}.` : undefined)}>
       {(its) => (
         <>
           <span className="date-field" ref={wrap}>

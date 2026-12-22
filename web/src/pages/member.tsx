@@ -94,7 +94,7 @@ function Beside({ person: p }: { person: Person }) {
             <li key={c.id}>
               {c.kind === "email" ? <a href={`mailto:${c.value}`}>{c.value}</a> : c.kind === "phone" ? <a href={`tel:${c.value}`}>{phone(c.value ?? "")}</a>
                 : <address>{[c.line1, c.line2, [c.city, c.region, c.postal_code].filter(Boolean).join(" ")].filter(Boolean).map((l) => <span key={l}>{l}</span>)}</address>}
-              {c.label && <small>{c.label}</small>}
+              {c.label && <small className="first-big">{c.label}</small>}
             </li>
           ))}
         </ul>

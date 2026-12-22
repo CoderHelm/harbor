@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { many } from "../../format";
+import { length, many } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Failed, Field, List, Loading, MoneyField, Page, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
 import "../schedule.css";
@@ -37,7 +37,7 @@ export function ScheduleSetup() {
           : <div className="even">{groups.filter((x) => x.its.length).map(({ g, its }) => (
             <Section key={g.id} title={g.name}>
               <List label={g.name} first="Class" rows={its} id={(a) => a.id} name={(a) => a.name} sub={(a) => a.description} open={(a) => setOpen({ what: "", id: a.id })} columns={[
-                { name: "Length", cell: (a) => `${here(a, id).minutes} min` },
+                { name: "Length", cell: (a) => length(here(a, id).minutes) },
                 { name: "Places", cell: (a) => <>{many(here(a, id).capacity, "place")}{a.waitlist_size > 0 && <small>{a.waitlist_size} can wait</small>}</> },
                 { name: "Needs", cell: (a) => s.qualifications.find((k) => k.id === a.qualification_id)?.name ?? <span className="quiet">Any coach</span> },
                 { name: "Offered", phone: true, right: true, cell: (a) => (a.state === "retired" ? "Retired" : !here(a, id).offered ? "Not here" : a.club_id ? "Only here" : clubs.length > 1 ? "Every club" : "Yes") },

@@ -3629,8 +3629,12 @@ export interface components {
             role?: string | null;
         };
         Attention: {
+            /** @description The `standing` that finds these people. */
             code: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description How many people it finds, counted up to 1,000.
+             */
             count: number;
         };
         AuditEntry: {
@@ -12763,7 +12767,10 @@ export interface operations {
     };
     readOverview: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Counts what needs someone at this club only. The rest stays about every club. */
+                club_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

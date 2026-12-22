@@ -6455,6 +6455,18 @@
         ],
         "summary": "How the clubs stand today.",
         "operationId": "readOverview",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Counts what needs someone at this club only. The rest stays about every club.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -11635,11 +11647,13 @@
         ],
         "properties": {
           "code": {
-            "type": "string"
+            "type": "string",
+            "description": "The `standing` that finds these people."
           },
           "count": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "How many people it finds, counted up to 1,000."
           }
         }
       },
