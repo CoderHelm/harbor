@@ -118,7 +118,7 @@ Only a complete delivery can show that something is gone. It is marked then, and
 - **Nothing guessed.** A time without a zone, a day kept as a time, an amount that is not exact, a lost column: each stops the read and says what the recipe has to say.
 - **One system, one key.** The key it uses can hand over files for one source and read how that went. It opens nothing else.
 
-PostgreSQL is read with the simplest part of its protocol, where every value is text, so that older databases that speak the same language can be read too. **That has been tried with PostgreSQL only.** No other database with this protocol has been tried yet.
+PostgreSQL is read with the simplest part of its protocol, where every value is text, so that older databases that speak the same language should be readable too. **None of this has been proven yet,** not with PostgreSQL, not with MySQL or MariaDB, and not with any other database.
 
 ### Some people first
 
