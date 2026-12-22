@@ -13,6 +13,7 @@ pub mod billing;
 pub mod blocks;
 pub mod change;
 pub mod companies;
+pub mod copy;
 pub mod db;
 pub mod demo;
 pub mod demo_memberships;

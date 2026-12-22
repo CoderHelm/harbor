@@ -59,6 +59,7 @@ impl Server {
             directory: main.directory.clone(),
             connections: 4,
             most: 4,
+            other_server: None,
             jobs: false,
             main: main.clone(),
         };
@@ -1040,4 +1041,172 @@ async fn one_person_in_two_teams_has_nothing_of_one_at_the_other(pool: PgPool) {
     assert_eq!(owners.get_mut("saltmarsh").unwrap().at("saltmarsh").get("/v1/session").await.status, 200);
     second.close().await;
     s.end().await;
+}
+
+/// Every row of every table a team has, in words.
+async fn words(pool: &PgPool) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    for (table, _) in everything(pool).await {
+        let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT t::text FROM {table} t ORDER BY 1"))).fetch_all(pool).await.unwrap();
+        out.insert(table, rows);
+    }
+    out
+}
+
+async fn copies_of(s: &Server, team: &str) -> (Vec<teams::copies::Copied>, Vec<teams::copies::Restored>) {
+    let Told::Copies { copies, restores } = s.teams.operate(Ask::Copies { team: team.into() }).await.unwrap() else { panic!() };
+    (copies, restores)
+}
+
+async fn put_back(s: &Server, team: &str, from: &str) -> teams::copies::Restored {
+    s.teams.operate(Ask::Restore { team: team.into(), by: "Robin".into(), from: from.into() }).await.unwrap();
+    s.teams.copy_all(None).await.unwrap();
+    copies_of(s, team).await.1.into_iter().find(|r| !r.practice).unwrap()
+}
+
+async fn last_names(app: &App) -> Vec<String> {
+    sqlx::query_scalar("SELECT last_name FROM people.person ORDER BY 1").fetch_all(&app.pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_team_is_put_back_and_the_others_are_not_touched(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let mut b = s.team("saltmarsh", "ben@example.com").await;
+    s.team("northwind", "cleo@example.com").await;
+    bring(&s.app("tidewater").await, "Line\\nand \u{e9}").await;
+    bring(&s.app("saltmarsh").await, "Birchwood").await;
+    let then = s.app("tidewater").await;
+    then.files.put("photos/a.webp", b"a picture".to_vec()).await.unwrap();
+    // Somebody whose place among the staff ends after the copy.
+    sqlx::query("INSERT INTO platform.staff_user (id, email, name) VALUES ($1, 'gone@example.com', 'Gone')")
+        .bind(Uuid::now_v7())
+        .execute(&then.pool)
+        .await
+        .unwrap();
+    let before = words(&then.pool).await;
+
+    s.teams.copy_all(None).await.unwrap();
+    let (copies, restores) = copies_of(&s, "tidewater").await;
+    assert_eq!((copies.len(), restores.len()), (1, 1));
+    assert!(copies[0].rows > 0 && copies[0].bytes > 0);
+    // The next round tries whether each of them can be put back.
+    s.teams.copy_all(None).await.unwrap();
+    let (copies, restores) = copies_of(&s, "tidewater").await;
+    assert!(copies.len() == 1 && copies[0].proved_at.is_some(), "one a day, and proven: {restores:?}");
+    assert!(restores[0].practice && restores[0].state == "done");
+    assert_eq!(words(&s.app("tidewater").await.pool).await, before, "trying it changes nothing");
+
+    // Things go wrong in the team.
+    sqlx::query("UPDATE people.person SET last_name = 'Wrong'").execute(&then.pool).await.unwrap();
+    sqlx::query("UPDATE platform.staff_user SET disabled_at = now() WHERE email = 'gone@example.com'").execute(&then.pool).await.unwrap();
+    then.files.remove("photos/a.webp").await.unwrap();
+    let kept = ["saltmarsh", "northwind"];
+    let mut others = vec![];
+    for team in &kept {
+        others.push((name_of(&s, team).await, words(&s.app(team).await.pool).await));
+    }
+
+    let done = put_back(&s, "tidewater", &copies[0].id.to_string()).await;
+    assert_eq!((done.state.as_str(), &done.problem), ("done", &None));
+    let now = s.app("tidewater").await;
+    let after = words(&now.pool).await;
+    for (table, rows) in &before {
+        // Who may come in and what was done stay as they are now.
+        if !["platform.staff_", "platform.audit_log", "platform.sign_in_", "platform.help_grant"].iter().any(|t| table.starts_with(t)) {
+            assert_eq!(&after[table], rows, "{table}");
+        }
+    }
+    assert_eq!(now.files.get("photos/a.webp").await.unwrap().unwrap(), b"a picture");
+    let (off,): (bool,) =
+        sqlx::query_as("SELECT disabled_at IS NOT NULL FROM platform.staff_user WHERE email = 'gone@example.com'").fetch_one(&now.pool).await.unwrap();
+    assert!(off, "somebody who was sent away does not come back with an old copy");
+    for (team, (name, rows)) in kept.iter().zip(&others) {
+        assert_eq!((&name_of(&s, team).await, &words(&s.app(team).await.pool).await), (name, rows), "{team}");
+    }
+    // Everybody signs in again, in this team only. The way it guards itself is back too.
+    assert_eq!(a.at("tidewater").get("/v1/people").await.status, 401);
+    assert_eq!(b.at("saltmarsh").get("/v1/people").await.status, 200);
+    let (id,): (String,) = sqlx::query_as("SELECT id::text FROM platform.team WHERE address = 'tidewater'").fetch_one(&s.main.pool).await.unwrap();
+    a.go_in(&id).await;
+    let log = a.get("/v1/audit-log").await.body.to_string();
+    assert!(log.contains("team.restored") && log.contains("Robin"), "{log}");
+    assert!(sqlx::query("UPDATE platform.audit_log SET action = 'x'").execute(&now.pool).await.is_err());
+    let guards =
+        "SELECT (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgenabled = 'O'), (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal),
+         (SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND convalidated)";
+    let of_it: (i64, i64, i64) = sqlx::query_as(guards).fetch_one(&now.pool).await.unwrap();
+    assert_eq!(of_it, sqlx::query_as(guards).fetch_one(&s.app("saltmarsh").await.pool).await.unwrap());
+    assert_eq!(of_it.0, of_it.1);
+
+    // It can be taken back, which brings the later state again.
+    let back = put_back(&s, "tidewater", "before").await;
+    assert_eq!((back.state.as_str(), &back.problem), ("done", &None));
+    assert_eq!(last_names(&s.app("tidewater").await).await, ["Wrong"]);
+    // What was replaced is thrown away after a month.
+    sqlx::query("UPDATE platform.team_database SET ends_at = now() - interval '1 second' WHERE state = 'kept'").execute(&s.main.pool).await.unwrap();
+    s.teams.keep().await.unwrap();
+    let (left,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM platform.team_database WHERE state IN ('kept', 'loading', 'ending')").fetch_one(&s.main.pool).await.unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(last_names(&s.app("tidewater").await).await, ["Wrong"]);
+    s.end().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_that_is_not_whole_changes_nothing(pool: PgPool) {
+    let s = Server::new(pool).await;
+    s.team("tidewater", "ada@example.com").await;
+    s.team("saltmarsh", "ben@example.com").await;
+    bring(&s.app("tidewater").await, "Alderton").await;
+    s.teams.copy_all(None).await.unwrap();
+    let copy = copies_of(&s, "tidewater").await.0[0].id.to_string();
+    let before = words(&s.app("tidewater").await.pool).await;
+    // A copy of one team is unknown to another.
+    for (team, from) in [("saltmarsh", copy.as_str()), ("tidewater", "before"), ("tidewater", "harbor_team_0000000000000000")] {
+        assert!(s.teams.operate(Ask::Restore { team: team.into(), by: "Robin".into(), from: from.into() }).await.is_err(), "{team} {from}");
+    }
+    assert!(s.teams.operate(Ask::Restore { team: "tidewater".into(), by: " ".into(), from: copy.clone() }).await.is_err());
+
+    let (id,): (Uuid,) = sqlx::query_as("SELECT id FROM platform.team WHERE address = 'tidewater'").fetch_one(&s.main.pool).await.unwrap();
+    let place = format!("copies/data/{id}/{copy}");
+    let part = format!("{place}/people.person.0.zip");
+    let good = s.main.files.get(&part).await.unwrap().unwrap();
+    // A row that is missing, a part that is missing, a part of something else, and a copy that was cut off.
+    let empty = s.main.files.get(&format!("{place}/platform.role.0.zip")).await.unwrap().unwrap();
+    for broken in [Some(good[..good.len() / 2].to_vec()), None, Some(empty)] {
+        match broken {
+            Some(bytes) => s.main.files.put(&part, bytes).await.unwrap(),
+            None => s.main.files.remove(&part).await.unwrap(),
+        }
+        let done = put_back(&s, "tidewater", &copy).await;
+        assert!(done.state == "failed" && done.problem.is_some());
+    }
+    s.main.files.put(&part, good).await.unwrap();
+    let list = format!("{place}/manifest.json");
+    let manifest = s.main.files.get(&list).await.unwrap().unwrap();
+    let mut wrong: Value = serde_json::from_slice(&manifest).unwrap();
+    wrong["tables"].as_array_mut().unwrap().iter_mut().find(|t| t["name"] == "people.person").unwrap()["sha256"] = json!("0");
+    s.main.files.put(&list, wrong.to_string().into_bytes()).await.unwrap();
+    assert!(put_back(&s, "tidewater", &copy).await.problem.unwrap().contains("people.person"));
+    s.main.files.remove(&list).await.unwrap();
+    assert!(put_back(&s, "tidewater", &copy).await.problem.unwrap().contains("cut off"));
+    // The team worked on all the while.
+    assert_eq!(words(&s.app("tidewater").await.pool).await, before);
+
+    // The program stopped in the middle of one: nobody could get in, and a database was half full.
+    s.main.files.put(&list, manifest).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("ALTER ROLE {} NOLOGIN", name_of(&s, "tidewater").await))).execute(&s.main.pool).await.unwrap();
+    s.teams.operate(Ask::Restore { team: "tidewater".into(), by: "Robin".into(), from: copy.clone() }).await.unwrap();
+    assert!(s.teams.operate(Ask::Restore { team: "tidewater".into(), by: "Robin".into(), from: copy }).await.is_err(), "one at a time");
+    sqlx::query("UPDATE platform.team_restore SET state = 'loading', tries = 3 WHERE state = 'asked' AND NOT practice").execute(&s.main.pool).await.unwrap();
+    s.teams.copy_all(None).await.unwrap();
+    let last = copies_of(&s, "tidewater").await.1.into_iter().find(|r| !r.practice).unwrap();
+    assert!(last.state == "failed" && last.problem.unwrap().contains("cut off 3 times"));
+    assert_eq!(words(&s.app("tidewater").await.pool).await, before);
+    s.end().await;
+}
+
+async fn name_of(s: &Server, address: &str) -> String {
+    sqlx::query_scalar("SELECT database FROM platform.team WHERE address = $1").bind(address).fetch_one(&s.main.pool).await.unwrap()
 }

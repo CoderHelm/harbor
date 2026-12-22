@@ -120,7 +120,7 @@ impl Files {
                 Ok(out)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket } => {
+            Files::Bucket { client, bucket, .. } => {
                 let mut out = Vec::new();
                 let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{prefix}/")).into_paginator().send();
                 while let Some(page) = pages.next().await {

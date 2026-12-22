@@ -6,12 +6,14 @@
 -- The databases. A team's database user has the same name, and can enter no other.
 CREATE TABLE platform.team_database (
   name        text PRIMARY KEY CHECK (name ~ '^harbor_team_[0-9a-f]{16}$'),
-  state       text NOT NULL CHECK (state IN ('making', 'template', 'ready', 'taken', 'ending')),
+  state       text NOT NULL CHECK (state IN ('making', 'template', 'ready', 'taken', 'loading', 'kept', 'ending')),
   -- the last database change in it
   version     bigint NOT NULL DEFAULT 0,
   -- why the last update of it stopped
   problem     text,
   bytes       bigint,
+  -- when one that a restore replaced is thrown away
+  ends_at     timestamptz CHECK ((state = 'kept') = (ends_at IS NOT NULL) OR state = 'ending'),
   measured_at timestamptz,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
@@ -36,6 +38,8 @@ CREATE TABLE platform.team (
   asked_at      timestamptz,
   problem       text,
   try_after     timestamptz NOT NULL DEFAULT now(),
+  -- when the next copy of it is due
+  copy_after    timestamptz NOT NULL DEFAULT now(),
   last_used_at  timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now(),
   opened_at     timestamptz,
@@ -82,6 +86,40 @@ CREATE TABLE platform.team_job (
   CHECK ((state = 'running') = (until IS NOT NULL))
 );
 CREATE INDEX team_job_team ON platform.team_job (team_id, state, created_at);
+
+-- Whole copies of a team's database in the file store, and which pictures they need.
+CREATE TABLE platform.team_copy (
+  id              uuid PRIMARY KEY,
+  team_id         uuid NOT NULL REFERENCES platform.team (id),
+  version         bigint NOT NULL,
+  made_at         timestamptz NOT NULL,
+  rows            bigint NOT NULL,
+  bytes           bigint NOT NULL,
+  photos          text[] NOT NULL,
+  -- when it was last put back into an empty database and found whole
+  proved_at       timestamptz,
+  proved_seconds  int
+);
+CREATE INDEX team_copy_team ON platform.team_copy (team_id, made_at);
+
+-- Putting one team back, or trying whether that would work.
+CREATE TABLE platform.team_restore (
+  id        uuid PRIMARY KEY,
+  team_id   uuid NOT NULL REFERENCES platform.team (id),
+  -- a copy, a database that was replaced, or the address of another server
+  source    text NOT NULL,
+  practice  boolean NOT NULL,
+  by        text NOT NULL,
+  state     text NOT NULL DEFAULT 'asked' CHECK (state IN ('asked', 'loading', 'done', 'failed')),
+  tries     int NOT NULL DEFAULT 0,
+  -- the database the team had before
+  replaced  text,
+  problem   text,
+  asked_at  timestamptz NOT NULL DEFAULT now(),
+  ended_at  timestamptz
+);
+CREATE INDEX team_restore_team ON platform.team_restore (team_id, asked_at);
+CREATE UNIQUE INDEX team_restore_one_open ON platform.team_restore (team_id) WHERE state IN ('asked', 'loading') AND NOT practice;
 
 -- What whoever runs the server did to a team.
 CREATE TABLE platform.team_log (

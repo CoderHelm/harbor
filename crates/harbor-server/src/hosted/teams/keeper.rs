@@ -93,20 +93,20 @@ impl Teams {
     }
 
     /// The main database's own connection options, for another database of the same owner.
-    fn owner(&self, name: &str) -> PgConnectOptions {
+    pub(super) fn owner(&self, name: &str) -> PgConnectOptions {
         self.main().connect_options().as_ref().clone().database(name)
     }
 
     /// Written down before the database is made, so one is never left behind unknown.
-    async fn begin_database(&self) -> anyhow::Result<String> {
+    pub(super) async fn begin_database(&self, state: &str) -> anyhow::Result<String> {
         let name = format!("harbor_team_{:016x}", rand::random::<u64>());
-        sqlx::query("INSERT INTO platform.team_database (name, state) VALUES ($1, 'making')").bind(&name).execute(self.main()).await?;
+        sqlx::query("INSERT INTO platform.team_database (name, state) VALUES ($1, $2)").bind(&name).bind(state).execute(self.main()).await?;
         Ok(name)
     }
 
     /// The empty database every team begins with.
     async fn template(&self) -> anyhow::Result<String> {
-        let name = self.begin_database().await?;
+        let name = self.begin_database("making").await?;
         sqlx::query(db::fixed(format!("CREATE DATABASE {name}"))).execute(self.main()).await?;
         let pool = db::connect(self.owner(&name), 1).await?;
         let filled = async {
@@ -129,18 +129,29 @@ impl Teams {
 
     /// One more database, with a user of its own that can enter it and no other.
     async fn make(&self, template: &str) -> anyhow::Result<()> {
-        let name = self.begin_database().await?;
+        let name = self.begin_database("making").await?;
+        self.set_up(&name, Some(template)).await?;
+        let pool = db::connect(self.owner(&name), 1).await?;
+        let granted = db::grant_to(&pool, &name).await;
+        pool.close().await;
+        granted?;
+        sqlx::query("UPDATE platform.team_database SET state = 'ready', version = $2 WHERE name = $1").bind(&name).bind(newest()).execute(self.main()).await?;
+        Ok(())
+    }
+
+    /// The user and the database of this name, closed to everybody else.
+    pub(super) async fn set_up(&self, name: &str, template: Option<&str>) -> anyhow::Result<()> {
         let allowance = allowance::at_first();
         let proof = match &self.parts.login {
             // Hex letters only, so it cannot end the quotes.
-            Login::Secret(secret) => format!("PASSWORD '{}'", Login::password(secret, &name)),
+            Login::Secret(secret) => format!("PASSWORD '{}'", Login::password(secret, name)),
             Login::Pass(_) => String::new(),
         };
         let mut all = vec![
             format!("CREATE ROLE {name} LOGIN NOINHERIT CONNECTION LIMIT {} {proof}", allowance.connections),
             // To end its connections when the database is thrown away.
             format!("GRANT {name} TO CURRENT_USER"),
-            format!("CREATE DATABASE {name} TEMPLATE {template}"),
+            format!("CREATE DATABASE {name}{}", template.map(|t| format!(" TEMPLATE {t}")).unwrap_or_default()),
             format!("REVOKE ALL ON DATABASE {name} FROM PUBLIC"),
             format!("GRANT CONNECT ON DATABASE {name} TO {name}"),
             format!("ALTER ROLE {name} IN DATABASE {name} SET statement_timeout = '{}s'", allowance.job_seconds),
@@ -153,18 +164,15 @@ impl Teams {
         for sql in all {
             sqlx::query(db::fixed(sql)).execute(self.main()).await?;
         }
-        let pool = db::connect(self.owner(&name), 1).await?;
-        let granted = db::grant_to(&pool, &name).await;
-        pool.close().await;
-        granted?;
-        sqlx::query("UPDATE platform.team_database SET state = 'ready', version = $2 WHERE name = $1").bind(&name).bind(newest()).execute(self.main()).await?;
         Ok(())
     }
 
     /// Removes the database and the user of everything that has ended.
     async fn clear(&self) -> anyhow::Result<()> {
         let ended: Vec<String> =
-            sqlx::query_scalar("SELECT name FROM platform.team_database WHERE state = 'ending' ORDER BY created_at").fetch_all(self.main()).await?;
+            sqlx::query_scalar("SELECT name FROM platform.team_database WHERE state = 'ending' OR (state = 'kept' AND ends_at < now()) ORDER BY created_at")
+                .fetch_all(self.main())
+                .await?;
         for name in ended {
             // Anyone still connected is cut off.
             sqlx::query(db::fixed(format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))).execute(self.main()).await?;

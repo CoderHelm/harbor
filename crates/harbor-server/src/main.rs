@@ -127,6 +127,15 @@ enum OfTeams {
     Open { team: String, by: String },
     /// A link into a team that lets support in now.
     Help { team: String, by: String },
+    /// The copies of a team, and the restores there were.
+    Copies { team: String },
+    /// Put one team back as it was. The others are not touched.
+    Restore {
+        team: String,
+        by: String,
+        /// The id of a copy, `before` to take back the last restore, or the address of a server AWS brought back.
+        from: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -249,6 +258,8 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 OfTeams::Close { team, by } => Ask::Close { team, by },
                 OfTeams::Open { team, by } => Ask::Open { team, by },
                 OfTeams::Help { team, by } => Ask::Help { team, by },
+                OfTeams::Copies { team } => Ask::Copies { team },
+                OfTeams::Restore { team, by, from } => Ask::Restore { team, by, from },
             };
             let told = teams_of(open(&store, Work::Caller).await?, &store, &base)?.operate(ask).await?;
             println!("{}", serde_json::to_string_pretty(&told)?);
@@ -336,7 +347,7 @@ fn teams_of(app: App, store: &Store, base: &str) -> anyhow::Result<Arc<Teams>> {
     let login = Login::Secret(std::fs::read_to_string(&kept)?);
     let directory = app.directory.clone();
     let files_of = teams::one_store(app.files.clone());
-    Ok(Teams::new(Parts { main: app, base: Base::new(base)?, login, files_of, directory, connections: 4, most: 20, jobs: true }))
+    Ok(Teams::new(Parts { main: app, base: Base::new(base)?, login, files_of, directory, connections: 4, most: 20, other_server: None, jobs: true }))
 }
 
 async fn serve_teams(app: App, store: &Store, base: &str, listen: &str) -> anyhow::Result<()> {
@@ -348,6 +359,7 @@ async fn serve_teams(app: App, store: &Store, base: &str, listen: &str) -> anyho
         for minute in 0u64.. {
             let done = async {
                 keeper.keep().await?;
+                keeper.copy_all(None).await?;
                 if minute % 60 == 0 { keeper.tidy_all().await } else { Ok(()) }
             };
             if let Err(e) = done.await {

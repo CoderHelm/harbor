@@ -11,6 +11,7 @@
 
 pub mod address;
 pub mod allowance;
+pub mod copies;
 pub mod front;
 pub mod help;
 pub mod jobs;
@@ -92,6 +93,8 @@ pub fn one_store(files: Files) -> FilesOf {
     })
 }
 
+pub type OtherServer = Arc<dyn Fn(String, String) -> Later<PgConnectOptions> + Send + Sync>;
+
 /// What `Teams` is made of. The parts that differ between AWS and a person's own machine are here.
 #[derive(Clone)]
 pub struct Parts {
@@ -105,12 +108,15 @@ pub struct Parts {
     /// Connections to each team, and how many teams stay open.
     pub connections: u32,
     pub most: usize,
+    /// The way into a database on another server of the same account, given its address. None where there is no such thing.
+    pub other_server: Option<OtherServer>,
     /// Whether it runs jobs, which may take longer than a page.
     pub jobs: bool,
 }
 
 struct Open {
     team: Uuid,
+    database: String,
     pool: PgPool,
     files: Files,
     renewed: Instant,
@@ -213,6 +219,8 @@ impl Teams {
 
     async fn pool(&self, team: &Team) -> Result<(PgPool, Files)> {
         let mut open = self.open.lock().await;
+        // A team that was put back has another database than before.
+        open.retain(|o| o.team != team.id || o.database == team.database);
         if let Some(n) = open.iter().position(|o| o.team == team.id) {
             let mut found = open.remove(n);
             if found.renewed.elapsed() > PASS_LASTS {
@@ -229,7 +237,7 @@ impl Teams {
         }
         let pool = checked(db::options(self.parts.connections), &team.database).connect_lazy_with(self.options(team).await?);
         let files = Files::Within { files: Box::new((self.parts.files_of)(team.id).await?), place: team.id.to_string(), kinds: TEAM_KINDS };
-        open.push(Open { team: team.id, pool: pool.clone(), files: files.clone(), renewed: Instant::now() });
+        open.push(Open { team: team.id, database: team.database.clone(), pool: pool.clone(), files: files.clone(), renewed: Instant::now() });
         Ok((pool, files))
     }
 

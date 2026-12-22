@@ -10,6 +10,7 @@ use serde_json::json;
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use super::copies::{Copied, Restored};
 use super::{Teams, help};
 use crate::change::audit;
 use crate::error::{Error, Result};
@@ -31,6 +32,16 @@ pub enum Ask {
     Help {
         team: String,
         by: String,
+    },
+    Copies {
+        team: String,
+    },
+    /// Put one team back. `from` is the id of a copy, `before` to take back the last restore, or the
+    /// address of another server that AWS brought back as it was at some second.
+    Restore {
+        team: String,
+        by: String,
+        from: String,
     },
 }
 
@@ -57,6 +68,8 @@ pub enum Told {
     Teams { newest: i64, teams: Vec<Listed> },
     Done { team: String, state: &'static str },
     Link { url: String, until: DateTime<Utc> },
+    Copies { copies: Vec<Copied>, restores: Vec<Restored> },
+    Asked { restore: Uuid },
 }
 
 impl Teams {
@@ -74,7 +87,69 @@ impl Teams {
             Ask::Close { team, by } => self.turn_to(team, by, "open", "closed").await,
             Ask::Open { team, by } => self.turn_to(team, by, "closed", "open").await,
             Ask::Help { team, by } => self.help_link(&team, &by).await,
+            Ask::Copies { team } => {
+                let id = self.named(&team).await?;
+                let copies = sqlx::query_as(
+                    "SELECT id, made_at, rows, bytes, proved_at, proved_seconds FROM platform.team_copy WHERE team_id = $1 ORDER BY made_at DESC",
+                )
+                .bind(id)
+                .fetch_all(self.main())
+                .await?;
+                let restores = sqlx::query_as(
+                    "SELECT id, source, practice, by, state, asked_at, ended_at, problem FROM platform.team_restore WHERE team_id = $1 ORDER BY asked_at DESC LIMIT 50",
+                )
+                .bind(id)
+                .fetch_all(self.main())
+                .await?;
+                Ok(Told::Copies { copies, restores })
+            }
+            Ask::Restore { team, by, from } => self.ask_restore(&team, &by, from.trim()).await,
         }
+    }
+
+    async fn named(&self, address: &str) -> Result<Uuid> {
+        let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM platform.team WHERE address = $1").bind(address).fetch_optional(self.main()).await?;
+        id.ok_or_else(|| Error::not_found("team"))
+    }
+
+    async fn ask_restore(self: &Arc<Self>, address: &str, by: &str, from: &str) -> Result<Told> {
+        let team = self.named(address).await?;
+        let mut tx = self.main().begin().await?;
+        let source = if from == "before" {
+            let kept: Option<String> = sqlx::query_scalar(
+                "SELECT d.name FROM platform.team_restore r JOIN platform.team_database d ON d.name = r.replaced AND d.state = 'kept'
+                 WHERE r.team_id = $1 ORDER BY r.ended_at DESC LIMIT 1",
+            )
+            .bind(team)
+            .fetch_optional(&mut *tx)
+            .await?;
+            kept.ok_or_else(|| Error::conflict("There is no restore of that team to take back."))?
+        } else if let Ok(copy) = Uuid::parse_str(from) {
+            let theirs: Option<bool> =
+                sqlx::query_scalar("SELECT true FROM platform.team_copy WHERE id = $1 AND team_id = $2").bind(copy).bind(team).fetch_optional(&mut *tx).await?;
+            theirs.ok_or_else(|| Error::not_found("copy"))?;
+            copy.to_string()
+        } else if from.contains('.') {
+            from.to_string()
+        } else {
+            return Err(Error::invalid("from", "Give the id of a copy, the word before, or the address of a server that was brought back."));
+        };
+        let restore = Uuid::now_v7();
+        sqlx::query("INSERT INTO platform.team_restore (id, team_id, source, practice, by) VALUES ($1, $2, $3, false, $4)")
+            .bind(restore)
+            .bind(team)
+            .bind(&source)
+            .bind(by)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| match e.as_database_error() {
+                Some(d) if d.is_unique_violation() => Error::conflict("That team is being put back already."),
+                _ => e.into(),
+            })?;
+        write_down(&mut tx, team, by, &format!("asked to put it back from {source}")).await?;
+        tx.commit().await?;
+        self.ask_keeper().await?;
+        Ok(Told::Asked { restore })
     }
 
     async fn turn_to(&self, team: String, by: String, from: &str, to: &'static str) -> Result<Told> {

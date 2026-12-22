@@ -63,14 +63,44 @@ Changes to the tables always work with the release before. So teams are updated 
 
 A change is applied whole or not at all. A team where one fails stays on its old tables, stops the release, is named in the reason, and rings an alarm. The ones already updated keep working with the program before.
 
-## Backups for each team
+## Copies of each team
 
-- **The server** can go back to any second of the last 35 days. That brings back every team at once, so it is done into a second server, and the one team's database is copied from there.
+- **Every day** each team is copied whole: every row of every table, as it was at one moment, and its pictures. The copies are kept for 30 days, where only the program that looks after teams can reach.
+- **The server** can also go back to any second of the last 35 days. That brings back every team at once, so AWS does it into a second server, and one team is taken from there.
+- **A copy nobody has put back is only a hope.** Once a month one of each team is put back into an empty database, compared and thrown away. The list of copies says when, and how long it took. One that fails rings an alarm.
 
-The rest is a plan:
+A copy is no export: it is for this server alone. [Taking everything out](#taking-everything-out) is for the team.
 
-- **Each team** also gets its own copy every night, in the [import format](../import-format-v1.md), in its own part of the bucket, kept for 30 days. An administrator can download it. It holds only what the format holds, so it is a second line and not the first.
-- **Restoring is practiced** each month on an invented team, and the time it took is written down.
+### Putting one team back
+
+`teams copies tidewater` lists what there is, and `teams restore tidewater --by "Your name" --from <copy>` puts one back.
+
+1. A new database is made. The team works on in the old one.
+2. The copy is loaded into it. Every link between tables is checked, everything is read out again and compared with the hash in the copy, and later changes to the tables are applied.
+3. The old database is shut, so that nothing is written to it and lost. From here the team cannot use Harbor, for seconds.
+4. What must not go back in time is taken from the old one: staff, roles, keys, how they sign in, the list of who did what, and the events that were sent.
+5. The team's address leads to the new database, in one step. Everybody in the team signs in again.
+
+If anything is not right before the last step, the team keeps what it had. No other team's database is opened at any point.
+
+The old database is kept for 30 days. `--from before` takes the last restore back.
+
+**Staff, roles and keys never go back**, or somebody who was sent away would be let in again by an old copy. It also means that this does not repair them.
+
+**To a second between two copies:**
+
+```sh
+aws rds restore-db-cluster-to-point-in-time --source-db-cluster-identifier harbor-hosted \
+  --db-cluster-identifier harbor-hosted-back --restore-to-time 2030-01-02T03:04:05Z \
+  --serverless-v2-scaling-configuration MinCapacity=0.5,MaxCapacity=8 --enable-iam-database-authentication \
+  --db-subnet-group-name <the group of harbor-hosted> --vpc-security-group-ids <the group of harbor-hosted>
+aws rds create-db-instance --db-cluster-identifier harbor-hosted-back \
+  --db-instance-identifier harbor-hosted-back --db-instance-class db.serverless --engine aurora-postgresql
+```
+
+Then use the address of the new cluster in `--from`, and delete the cluster afterwards. A server whose name does not begin like this one's is refused. The team must have had the same database at that second, so this reaches back to its last restore and not further.
+
+A copy has to be made and put back within the 15 minutes a function has. How large a team that allows has not been measured. Before payments are switched on, a restore also needs a way to compare what was charged since with the provider.
 
 ## Taking everything out
 
@@ -82,7 +112,7 @@ Closing and opening again work, by a command of whoever runs the server. The res
 
 1. An administrator types the team's name. They are offered a copy first.
 2. The team is closed at once: nobody signs in, no job runs, no bill is made. For 30 days an administrator can open it again.
-3. Then its database, its files, its nightly copies, its host name, its accounts and its keys are removed. The keeper repeats this until all of it is gone.
+3. Then its database, its files, its daily copies, its host name, its accounts and its keys are removed. The keeper repeats this until all of it is gone.
 4. The server's own backups forget it 35 days later. We say so, and do not claim it was sooner.
 
 What is left is the team's name, the dates and who asked.
@@ -112,7 +142,7 @@ Whoever runs the server sees names, versions, sizes and when a team was last use
 
 | | |
 | --- | --- |
-| **Built** | Making a team, the first page, staff and sign in for each team, updates one after another, limits, closing and opening, letting support in, and tests that try to cross over |
-| **Missing** | A nightly copy of each team, restoring one, their own host name, deletion after a waiting time, and leaving with everything |
+| **Built** | Making a team, the first page, staff and sign in for each team, updates one after another, limits, closing and opening, letting support in, a copy of each team every day and putting one back, and tests that try to cross over |
+| **Missing** | Their own host name, deletion after a waiting time, and leaving with everything |
 | **Switched off** | Payments and member sign in, until each has had its own review |
 | **Before a first team** | A run on AWS, an outside review of the walls, and a restore of one team that was timed |

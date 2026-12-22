@@ -69,6 +69,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       ifMany(expire("mail", "mail/", 1)),
+      // The program throws copies of teams away after 30 days. This is for what it lost sight of.
+      ifMany(expire("copies", "copies/data/", 60)),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
     ] },
@@ -302,7 +304,11 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
   fn("Keeper", "keeper", {
     ...rust("keeper", database("harbor_owner")), ...makesDatabases, Timeout: 900, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_owner"), inQueue("Hosted")], inDemo: keeps, forMany: [...asATeam, ...looksAfter],
+    statements: [connect("harbor_owner"), inQueue("Hosted")], inDemo: keeps,
+    // The only program that reaches the copies of teams.
+    forMany: [...asATeam, ...looksAfter, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/copies/*")),
+      // A server that AWS brought back as it was at some second. It has another id, and only this network can reach it.
+      allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_owner"))],
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],

@@ -77,7 +77,19 @@ fn teams(database: &Database, main: App, base: Base, connections: u32, most: usi
         let (config, bucket, role) = (config.clone(), bucket.clone(), role.clone());
         Box::pin(async move { Ok(files_of(&config, &bucket, &role, team).await) })
     });
-    Ok(Teams::new(Parts { main, base, login, files_of, directory: None, connections, most, jobs }))
+    let config = database.config.clone();
+    let other_server: OtherServer = Arc::new(move |host, database| {
+        let config = config.clone();
+        Box::pin(async move {
+            // The rest of the address is the same for every server of this account in this region, and for no other.
+            let own = var("HARBOR_DB_HOST")?;
+            let split = |h: &str| h.split_once('.').map(|(name, rest)| (name.to_string(), rest.to_string()));
+            let good = split(&host).zip(split(&own)).is_some_and(|(there, here)| there.1 == here.1 && there.0.starts_with(&format!("{}-", here.0)));
+            anyhow::ensure!(good, "{host} is not a server that was brought back beside this one, with a name that begins like its own");
+            Ok(Database::options_at(&config, &host, &var("HARBOR_DB_USER")?).await?.database(&database))
+        })
+    });
+    Ok(Teams::new(Parts { main, base, login, files_of, directory: None, connections, most, other_server: Some(other_server), jobs }))
 }
 
 /// The files of one team, with credentials that reach no others.
@@ -119,8 +131,11 @@ impl Database {
     }
 
     async fn options_of(config: &aws_config::SdkConfig, user: &str) -> anyhow::Result<PgConnectOptions> {
-        let host = var("HARBOR_DB_HOST")?;
-        let request = aws_sdk_rds::auth_token::Config::builder().hostname(&host).port(5432).username(user).build().map_err(|e| anyhow::anyhow!("{e}"))?;
+        Self::options_at(config, &var("HARBOR_DB_HOST")?, user).await
+    }
+
+    async fn options_at(config: &aws_config::SdkConfig, host: &str, user: &str) -> anyhow::Result<PgConnectOptions> {
+        let request = aws_sdk_rds::auth_token::Config::builder().hostname(host).port(5432).username(user).build().map_err(|e| anyhow::anyhow!("{e}"))?;
         let pass = aws_sdk_rds::auth_token::AuthTokenGenerator::new(request).auth_token(config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
         // A function put to sleep between requests cannot close its connections, and one left open
         // keeps the database awake. The demo's database closes them itself. A worker may be quiet
@@ -132,7 +147,7 @@ impl Database {
         };
         Ok(PgConnectOptions::new()
             .options([("idle_session_timeout", quiet)])
-            .host(&host)
+            .host(host)
             .username(user)
             .password(pass.as_str())
             .database("harbor")
@@ -310,7 +325,11 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
         let database = Database::open(config, 4).await?;
         let app = app_of(&database, files)?;
         if let Some(base) = base()? {
-            teams(&database, app, base, 1, 4, true)?.keep().await?;
+            let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
+            let end = Instant::now() + time;
+            let teams = teams(&database, app, base, 1, 4, true)?;
+            teams.keep().await?;
+            teams.copy_all(Some(end)).await?;
             database.pool.close().await;
             return Ok(json!({}));
         }

@@ -163,4 +163,17 @@ test("teams are listed, closed and helped only by saying who does it", async () 
   await assert.rejects(main(["teams", "help", "tidewater", "--by", "Robin", ...on], answering({ problem: "Nobody in that team lets support in now." }).io), /lets support in/);
   assert.equal(asked.length, 3);
   assert.throws(() => options(["status", "tidewater"]), /not expected/);
+  asked.length = 0;
+
+  const copy = { id: "c1", made_at: "2030-01-02T03:04:05Z", bytes: 3 * 1024 * 1024, proved_at: "2030-01-03T03:04:05Z", proved_seconds: 12 };
+  const copies = answering({ copies: [copy], restores: [{ asked_at: "2030-01-04T05:06:07Z", practice: false, source: "c1", by: "Robin", state: "failed", problem: "a part is missing" }] });
+  await main(["teams", "copies", "tidewater", ...on], copies.io);
+  assert.match(copies.io.said.join("\n"), /c1 +2030-01-02 03:04 +3 MB +put back to try it on 2030-01-03, in 12 seconds[^]*by Robin: failed, a part is missing/);
+
+  const restore = ["teams", "restore", "tidewater", "--by", "Robin", ...on];
+  await assert.rejects(main([...restore, "--yes"], answering({}).io), /Say where from/);
+  const back = answering({ restore: "r1" });
+  await main([...restore, "--from", "c1", "--yes"], back.io);
+  assert.match(back.io.said.at(-1), /works on until/);
+  assert.deepEqual(asked.map((a) => a[1]), [{ do: "copies", team: "tidewater" }, { do: "restore", team: "tidewater", by: "Robin", from: "c1" }]);
 });

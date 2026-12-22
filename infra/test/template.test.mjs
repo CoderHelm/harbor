@@ -204,6 +204,11 @@ test("only the directory function can read a client secret, and only it can answ
   assert.equal(t.Resources.Directory.Properties.VpcConfig, undefined);
 });
 
+test("only the program that looks after teams reaches the copies of them", () => {
+  const reach = Object.entries(t.Resources).filter(([, r]) => r.Type === "AWS::IAM::Role").filter(([, r]) => text(statements(r)).includes("/copies/*")).map(([id]) => id);
+  assert.deepEqual(reach, ["KeeperRole"]);
+});
+
 test("whatever a role is given, the boundary allows", () => {
   const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany").Action].flat());
   for (const [id, role] of of("AWS::IAM::Role")) {
