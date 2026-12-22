@@ -60,9 +60,9 @@ impl World {
         for n in 0..w.told.len() {
             w.only_the_old_system_charges(n)?;
         }
-        w.old_run().await?;
-        w.deliver().await?;
-        w.follow().await?;
+        w.old_run().await.context("the first run of the old system")?;
+        w.deliver().await.context("the notices of that run")?;
+        w.follow().await.context("bringing the files of that run")?;
         let start = json!({ "name": "Tidewater North", "club_id": w.club, "source": "old", "size": "small", "switch_on": w.today()?, "billing_day": 1, "lead": "Rowan" });
         let started = w.post("/v1/moves", start).await?.done()?;
         w.old_mut()?.the_move = string(&started, "/id");
@@ -209,7 +209,7 @@ impl World {
 
     /// Hands some payers over, or the whole club, and can be begun again after it was cut off.
     pub async fn hand_over(&mut self, who: Option<&[usize]>, stop: Stop) -> Result<()> {
-        self.cards_are_looked_up().await?;
+        self.cards_are_looked_up().await.context("looking the cards up")?;
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
         if who.is_none() {
             for gate in ["data", "billing", "payments", "staff", "back"] {
@@ -217,14 +217,14 @@ impl World {
                 self.send(0, "PUT", &format!("{the_move}/gates/{gate}/pass"), &[], Some(why)).await?.went()?;
             }
         }
-        let turn = self.turned(who).await?;
+        let turn = self.turned(who).await.context("switching")?;
         let theirs: Vec<usize> = who.map_or_else(|| (0..self.told.len()).filter(|n| !self.told[*n].with_harbor).collect(), <[usize]>::to_vec);
         if stop == Stop::Really {
             for n in &theirs {
                 self.old_mut()?.accounts[*n].on = false;
             }
         }
-        self.say_who_billed(&format!("{the_move}/turns/{turn}/unbilled")).await?;
+        self.say_who_billed(&format!("{the_move}/turns/{turn}/unbilled")).await.context("saying who billed the last days")?;
         self.take_on_what_is_open(who.map(|_| turn.as_str())).await?;
         let off = self.get(&format!("{the_move}/turns/{turn}/payers")).await?;
         let confirm = json!({ "payers": list(&off).len() });

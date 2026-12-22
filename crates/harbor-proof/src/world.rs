@@ -53,7 +53,7 @@ impl Clock {
 
     fn shift(&self) -> Result<i64> {
         let mut bytes = [0; 8];
-        self.file.read_exact_at(&mut bytes, 0)?;
+        self.file.read_exact_at(&mut bytes, 0).context("reading the clock file")?;
         Ok(i64::from_le_bytes(bytes))
     }
 
@@ -145,13 +145,15 @@ pub struct World {
 
 #[derive(Debug)]
 pub struct Reply {
+    /// What was asked.
+    pub to: String,
     pub status: u16,
     pub body: Value,
 }
 
 impl Reply {
     pub fn done(self) -> Result<Value> {
-        ensure!((200..300).contains(&self.status), "Harbor answered {}: {}", self.status, self.body);
+        ensure!((200..300).contains(&self.status), "{} was answered {}: {}", self.to, self.status, self.body);
         Ok(self.body)
     }
 
@@ -160,7 +162,7 @@ impl Reply {
         match self.status {
             200..300 => Ok(true),
             400..500 => Ok(false),
-            _ => bail!("Harbor answered {}: {}", self.status, self.body),
+            _ => bail!("{} was answered {}: {}", self.to, self.status, self.body),
         }
     }
 }
@@ -211,13 +213,13 @@ impl World {
     pub(crate) async fn begin(members: Vec<Member>, old: Option<Before>) -> Result<Self> {
         let lane = LANE.lock().await;
         let clock = Clock::open()?;
-        let begins: DateTime<Utc> = BEGINS.parse()?;
-        clock.set((begins - Utc::now()).num_seconds())?;
+        let begins: DateTime<Utc> = BEGINS.parse().context("the day the story begins")?;
+        clock.set((begins - Utc::now()).num_seconds()).context("moving the clock")?;
 
         let server = setting("PROOF_DATABASE")?;
         let name = format!("proof_{}", uuid::Uuid::new_v4().simple());
         let admin = PgPool::connect(&format!("{server}/postgres")).await.context("the database cannot be reached")?;
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.context("making a database")?;
         admin.close().await;
         let database = format!("{server}/{name}");
         let (who, place) = server.rsplit_once('@').context("PROOF_DATABASE has no user")?;
@@ -252,10 +254,10 @@ impl World {
             notice_times: 1,
             _lane: lane,
         };
-        w.move_in().await?;
-        w.start().await?;
-        w.same_time().await?;
-        w.connect().await?;
+        w.move_in().await.context("bringing the club in")?;
+        w.start().await.context("starting Harbor")?;
+        w.same_time().await.context("comparing the clocks")?;
+        w.connect().await.context("connecting the provider")?;
         Ok(w)
     }
 
@@ -291,9 +293,9 @@ impl World {
     /// Loads a folder with the command line tool.
     pub(crate) async fn bring(&self, files: Vec<(&'static str, String)>) -> Result<()> {
         let folder = self.files.path().join(format!("bring-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir(&folder)?;
+        std::fs::create_dir(&folder).with_context(|| format!("making {}", folder.display()))?;
         for (file, text) in files {
-            std::fs::write(folder.join(file), text)?;
+            std::fs::write(folder.join(file), text).with_context(|| format!("writing {file}"))?;
         }
         self.command(&["import", "run", &folder.to_string_lossy()]).await.map(drop)
     }
@@ -305,7 +307,7 @@ impl World {
             Some(old) => self.bring(old.files(self.today()?)).await?,
             None => {
                 self.bring(self.own_files()).await?;
-                sqlx::query("DELETE FROM platform.run_by").execute(&self.pool).await?;
+                sqlx::query("DELETE FROM platform.run_by").execute(&self.pool).await.context("making the club Harbor's own")?;
             }
         }
         for n in 0..2 {
@@ -324,14 +326,15 @@ impl World {
             let said = self.command(&[&["api-key", name.as_str()][..], &given[..]].concat()).await?;
             self.keys[n] = said.lines().last().context("no key was made")?.trim().to_string();
         }
-        let (club,): (String,) = sqlx::query_as("SELECT id::text FROM platform.club").fetch_one(&self.pool).await?;
+        let (club,): (String,) = sqlx::query_as("SELECT id::text FROM platform.club").fetch_one(&self.pool).await.context("looking the club up")?;
         self.club = club;
         for n in 0..self.members.len() {
             let row: (String, String) =
                 sqlx::query_as("SELECT a.id::text, p.id::text FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE p.first_name = $1")
                     .bind(format!("Ada{n}"))
                     .fetch_one(&self.pool)
-                    .await?;
+                    .await
+                    .with_context(|| format!("looking up the account of Ada{n}"))?;
             (self.told[n].account, self.told[n].person) = row;
         }
         Ok(())
@@ -345,7 +348,7 @@ impl World {
 
     /// Runs a Harbor command to its end and gives what it printed.
     pub async fn command(&self, arguments: &[&str]) -> Result<String> {
-        let out = self.harbor()?.args(arguments).output().await?;
+        let out = self.harbor()?.args(arguments).output().await.with_context(|| format!("running harbor {}", arguments[0]))?;
         let said = String::from_utf8_lossy(&out.stderr);
         ensure!(out.status.success(), "harbor {} ended with {}: {said}", arguments[0], out.status);
         // A job that fails is only logged, and then the story would go on without it.
@@ -440,12 +443,12 @@ impl World {
             ensure!(off < 60, "{who} is {off} seconds away from the story's clock, so nothing here can be believed");
             Ok(())
         };
-        let (at,): (DateTime<Utc>,) = sqlx::query_as("SELECT clock_timestamp()").fetch_one(&self.pool).await?;
+        let (at,): (DateTime<Utc>,) = sqlx::query_as("SELECT clock_timestamp()").fetch_one(&self.pool).await.context("asking the database for the time")?;
         near("the database", at)?;
         for (who, url) in
             self.harbor.iter().map(|h| ("Harbor", format!("{}/v1/health", h.url))).chain([("the provider", format!("{}/bank/book", self.provider.url))])
         {
-            let said = self.http.get(url).send().await?;
+            let said = self.http.get(url).send().await.with_context(|| format!("asking {who} for the time"))?;
             let date = said.headers().get("date").and_then(|d| d.to_str().ok()).with_context(|| format!("{who} does not say the time"))?;
             near(who, DateTime::parse_from_rfc2822(date)?.into())?;
         }
@@ -454,12 +457,12 @@ impl World {
         self.command(&["import", "example", &example.to_string_lossy()]).await?;
         let (mut dated, mut folders) = (String::new(), vec![example]);
         while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(folder)? {
+            for entry in std::fs::read_dir(&folder).with_context(|| format!("listing {}", folder.display()))? {
                 let path = entry?.path();
                 if path.is_dir() {
                     folders.push(path);
                 } else {
-                    dated += &String::from_utf8_lossy(&std::fs::read(path)?);
+                    dated += &String::from_utf8_lossy(&std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?);
                 }
             }
         }
@@ -503,7 +506,7 @@ impl World {
         }
         let said = r.send().await.with_context(|| format!("{method} {path}"))?;
         let status = said.status().as_u16();
-        Ok(Reply { status, body: serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null) })
+        Ok(Reply { to: format!("{method} {path}"), status, body: serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null) })
     }
 
     pub async fn get(&self, path: &str) -> Result<Value> {
