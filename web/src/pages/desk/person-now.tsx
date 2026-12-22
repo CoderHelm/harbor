@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { clock, date, dayOf, local, many, month } from "../../format";
+import { clock, date, dayOf, local, many, month, today } from "../../format";
 import { Area, Button, Dialog, Failed, Field, PersonField, type Someone, TextButton, Tick } from "../../ui";
 import { Face, useChange } from "./common";
 import { DeskPayment } from "./pay";
@@ -61,7 +61,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
           </ul>
         </section>
       )}
-      <p className="quiet desk-last">{[card.last_in ? `Last here ${date(dayOf(card.last_in))}` : "First visit", many(card.visits_this_month, "visit") + " this month", card.guests_left > 0 && `${many(card.guests_left, "guest")} left`, card.joined_on && `Member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ")}</p>
+      <p className="quiet desk-last">{[card.last_in ? `Last here ${dayOf(card.last_in) === today() ? "today" : date(dayOf(card.last_in))}` : "First visit", many(card.visits_this_month, "visit") + " this month", card.guests_left > 0 && `${many(card.guests_left, "guest")} left`, card.joined_on && `Member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ")}</p>
       {asking && (
         <Reason title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} busy={write.busy} error={write.error} onClose={() => { setAsking(undefined); write.clear(); }} onDo={(note) => write.go({ let_in: asking === "in", note })}>
           {asking === "in" && <p>{local(words)}</p>}

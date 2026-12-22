@@ -111,6 +111,8 @@ pub async fn place(pool: PgPool) -> Place {
     let desk = staff.send("POST", "/v1/access/points", Some(json!({ "club_id": club, "name": "Front desk", "kind": "desk" }))).await;
     assert_eq!(desk.status, 201, "{}", desk.body);
     let desk = id(&desk.body);
+    let ways = staff.send("PUT", "/v1/desk/pay-methods", Some(json!({ "club_id": club, "methods": ["cash", "on_account", "check"] }))).await;
+    assert_eq!(ways.status, 200, "{}", ways.body);
     Place { app, staff, club, other_club, desk, plan, ada, leo }
 }
 

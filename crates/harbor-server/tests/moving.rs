@@ -29,9 +29,9 @@ async fn an_export_loaded_elsewhere_exports_the_same(pool: PgPool) {
 
     // An empty install: every table cleared, by an owner who may.
     sqlx::raw_sql(
-        "ALTER TABLE billing.ledger_entry DISABLE TRIGGER USER; ALTER TABLE platform.audit_log DISABLE TRIGGER USER;
+        "SET session_replication_role = replica;
          TRUNCATE platform.club, people.person, catalog.plan, platform.import_batch, platform.audit_log CASCADE;
-         ALTER TABLE billing.ledger_entry ENABLE TRIGGER USER; ALTER TABLE platform.audit_log ENABLE TRIGGER USER;",
+         SET session_replication_role = origin;",
     )
     .execute(&pool)
     .await
@@ -136,8 +136,9 @@ async fn a_stopped_load_carries_on_with_the_same_counts(pool: PgPool) {
     let files = demo::tidewater(80, false, day());
     let whole = run_folder(&app, &files, "whole", false, &actor()).await.unwrap();
     sqlx::raw_sql(
-        "ALTER TABLE billing.ledger_entry DISABLE TRIGGER USER; ALTER TABLE platform.audit_log DISABLE TRIGGER USER;
-        TRUNCATE platform.club, people.person, catalog.plan, platform.import_record, platform.audit_log CASCADE;",
+        "SET session_replication_role = replica;
+         TRUNCATE platform.club, people.person, catalog.plan, platform.import_record, platform.audit_log CASCADE;
+         SET session_replication_role = origin;",
     )
     .execute(&pool)
     .await

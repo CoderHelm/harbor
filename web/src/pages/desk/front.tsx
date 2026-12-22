@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, once, type Schemas } from "../../api";
-import { clock, count, date, dayOf, money } from "../../format";
+import { age, clock, count, date, dayOf, money } from "../../format";
 import { applyTheme, theme } from "../../theme";
 import { Button, Failed, LinkButton, Loading, Logo, Menu, TextButton } from "../../ui";
 import { type Once, useChange, useOneClub, usePoints } from "./common";
@@ -81,7 +81,7 @@ function Desk({ club }: { club: Schemas["Club"] }) {
   // What was found for the letters before is shown, but Enter never opens it.
   const ready = Boolean(found.data) && !found.isPlaceholderData && typed === text.trim();
   const results = typed.length > 1 && found.data ? [
-    ...found.data.people.map((p) => ({ id: p.person_id, name: p.name, note: [p.plan ?? "No membership", p.home_club].filter(Boolean).join(", "), do: () => read(p.person_id) })),
+    ...found.data.people.map((p, _, all) => ({ id: p.person_id, name: p.name, note: [p.birth_date && (age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : all.some((o) => o !== p && o.name === p.name) && `Born ${date(p.birth_date)}`), p.plan ?? "No membership", p.home_club].filter(Boolean).join(", "), do: () => read(p.person_id) })),
     ...found.data.guests.map((g) => ({ id: g.id, name: g.name, note: g.host ? `Guest of ${g.host}` : "Guest", do: () => { setText(""); setNow({ kind: "guest", guest: g, again: false }); } })),
     ...found.data.items.map((i) => ({ id: i.id, name: i.name, note: money(i.price_minor, i.currency), do: () => { add(i); setText(""); } })),
   ] : [];

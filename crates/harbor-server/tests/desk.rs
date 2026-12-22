@@ -65,7 +65,7 @@ async fn a_scan_lets_in_or_says_why_not(pool: PgPool) {
 async fn owe(db: &PgPool, account: Uuid, amount: i64) {
     let mut tx = db.begin().await.unwrap();
     let txn = Uuid::now_v7();
-    for (code, a, n) in [("receivable", Some(account), amount), ("opening_balance", None, -amount)] {
+    for (code, a, n) in [("receivable", Some(account), amount), ("opening", None, -amount)] {
         sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
             .bind(Uuid::now_v7())
             .bind(txn)
@@ -209,7 +209,7 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     let cash = |n: i64| json!([{ "method": "cash", "amount_minor": n }]);
     assert_eq!(p.post("/v1/desk/sales", sale(400, cash(864))).await.status, 409, "the price changed since");
     assert_eq!(p.post("/v1/desk/sales", sale(500, cash(1000))).await.status, 422);
-    assert_eq!(p.post("/v1/desk/sales", sale(500, json!([{ "method": "gift_card", "amount_minor": 1080 }]))).await.status, 409);
+    assert_eq!(p.post("/v1/desk/sales", sale(500, json!([{ "method": "gift_card", "amount_minor": 1080 }]))).await.status, 422, "not a way this club takes");
     assert_eq!(p.scan("BC-Balls").await["item"]["on_hand"], 10, "a refused sale leaves nothing behind");
     let sold = p
         .made(
@@ -255,7 +255,7 @@ async fn a_repeated_sale_is_one_sale(pool: PgPool) {
     let till = till.with("idempotency-key", "receipt 1");
     let body = json!({ "club_id": p.club, "lines": [{ "item_id": water, "quantity": 1, "unit_minor": 200 }], "payments": [{ "method": "check", "amount_minor": 216, "reference": "1042" }] });
     let all = futures((0..6).map(|_| till.send("POST", "/v1/desk/sales", Some(body.clone()))).collect()).await;
-    assert!(all.iter().all(|r| r.status == 201 && r.body["id"] == all[0].body["id"]));
+    assert!(all.iter().all(|r| r.status == 201 && r.body["id"] == all[0].body["id"]), "{:?}", all.iter().map(|r| (r.status, &r.body)).collect::<Vec<_>>());
     assert_eq!((p.one::<i64>("SELECT count(*) FROM desk.sale").await, p.one::<i32>("SELECT on_hand FROM desk.item_club").await), (1, 4));
     balanced(&p).await;
 }

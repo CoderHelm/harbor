@@ -52,7 +52,7 @@ async function start(browser: Browser) {
 test.describe.configure({ timeout: 90_000 });
 test.beforeAll(async ({ browser }) => {
   await start(browser);
-  club = (await get<{ id: string }[]>("/v1/clubs"))[0]!.id;
+  club = (await get<{ id: string; name: string }[]>("/v1/clubs")).find((c) => c.name === "Tidewater Foundry")!.id;
   await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
   const seen = new Set<string>();
   for (const e of (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`)).entries) {
@@ -63,9 +63,10 @@ test.beforeAll(async ({ browser }) => {
   }
   for (const p of (await get<{ people: { person_id: string }[] }>(`/v1/documents/unsigned?club_id=${club}`)).people) {
     const card = await get<Card>(`/v1/desk/people/${p.person_id}?club_id=${club}`);
-    if (card.decision.reason === "unsigned") { child = card; break; }
+    const alike = await get<{ people: unknown[] }>(`/v1/desk/find?club_id=${club}&text=${encodeURIComponent(nameOf(card))}`);
+    if (card.decision.reason === "unsigned" && alike.people.length === 1) { child = card; break; }
   }
-  expect(member && child, "the demo has a member who may come in and a child without a waiver").toBeTruthy();
+  expect(member, "the demo has a member who may come in").toBeTruthy();
 });
 test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
 
@@ -74,7 +75,7 @@ test("a desk says which club it is in, once", async () => {
   await page.goto("/desk");
   await expect(page.getByRole("heading", { name: "Which club is this desk in?" })).toBeVisible();
   await axe();
-  await page.getByRole("list").getByRole("button").first().click();
+  await page.getByRole("list").getByRole("button", { name: "Tidewater Foundry" }).click();
   await expect(field()).toBeFocused();
   await expect(page.getByText("Ready to scan")).toBeVisible();
   await pictures("desk-ready");
@@ -107,6 +108,7 @@ test("a visit written by mistake is taken back", async () => {
 });
 
 test("somebody without a card is found by name and let in with the keyboard alone", async () => {
+  expect(child, "the demo has a child without a waiver").toBeTruthy();
   await openDesk();
   await page.keyboard.type(nameOf(child));
   await expect(page.getByRole("option").first()).toContainText(nameOf(child));
@@ -190,6 +192,7 @@ test("a drawer that does not add up asks what happened", async () => {
 });
 
 test("a parent signs for a child on a phone, with nobody to help", async ({ browser }) => {
+  expect(child, "the demo has a child without a waiver").toBeTruthy();
   const made = await page.request.post(`/v1/people/${child.person_id}/sign-links`, { headers: { "Idempotency-Key": crypto.randomUUID() }, data: { address: new URL(page.url()).origin, club_id: club } });
   const { url } = (await made.json()) as { url: string };
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
