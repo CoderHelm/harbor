@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use axum::Json;
@@ -643,8 +643,13 @@ pub async fn load(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
     }
 }
 
+/// How long a turn waits for another that holds the source before it hands the job back.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Loads while holding the source, so two loads from one source never run together.
 async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<bool> {
-    let row = sqlx::query("SELECT source, state, overwrite, rows_done, counts, started_by FROM platform.import_batch WHERE id = $1")
+    use sqlx::Connection;
+    let row = sqlx::query("SELECT source, state FROM platform.import_batch WHERE id = $1")
         .bind(batch)
         .fetch_optional(&app.pool)
         .await?
@@ -653,19 +658,40 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
         return Ok(true);
     }
     let source: String = row.get("source");
+    let key = crate::db::lock_key(&format!("import {source}"));
+    // Held by this connection, so it is freed even when this program is stopped half way.
+    let mut lock = app.pool.acquire().await?.detach();
+    let asked = Instant::now();
+    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut lock).await? {
+        // The holder may have been stopped and its connection not cleared yet. That is not the
+        // same as done, so the job goes back in the queue. With no deadline there is no queue.
+        if deadline.is_some() && asked.elapsed() >= LOCK_WAIT {
+            tracing::warn!(%batch, "another load from this source is still running");
+            lock.close().await?;
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let ended = load_held(app, batch, &source, deadline).await;
+    // Freed before this turn ends, because the next one may start at once.
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut lock).await?;
+    lock.close().await?;
+    ended
+}
+
+async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instant>) -> Result<bool> {
+    // Read only now that nobody else is loading. It may have been finished in the meantime.
+    let Some(row) = sqlx::query("SELECT overwrite, rows_done, counts, started_by FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
+        .bind(batch)
+        .fetch_optional(&app.pool)
+        .await?
+    else {
+        return Ok(true);
+    };
     let overwrite: bool = row.get("overwrite");
     let actor: Value = row.get("started_by");
-    // Held by this connection and freed when it closes, whatever happens to this program.
-    let mut lock = app.pool.acquire().await?.detach();
-    let (mine,): (bool,) =
-        sqlx::query_as("SELECT pg_try_advisory_lock($1)").bind(crate::db::lock_key(&format!("import {source}"))).fetch_one(&mut lock).await?;
-    if !mine {
-        tracing::warn!(%batch, "this import is already being loaded");
-        return Ok(true);
-    }
-    // Read again now that nobody else is loading.
-    let (done, counts): (i32, Value) =
-        sqlx::query_as("SELECT rows_done, counts FROM platform.import_batch WHERE id = $1 AND state = 'loading'").bind(batch).fetch_one(&app.pool).await?;
+    let done: i32 = row.get("rows_done");
+    let counts: Value = row.get("counts");
     let mut done = done as usize;
     let mut all: Vec<Counts> = serde_json::from_value(counts)?;
 
@@ -689,7 +715,7 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
             moved = true;
             let from = done - start;
             let chunk = &file.rows[from..(from + CHUNK).min(file.rows.len())];
-            let writing = Writing { batch, source: &source, spec: file.spec, actor: &actor };
+            let writing = Writing { batch, source, spec: file.spec, actor: &actor };
             let mut tx = app.pool.begin().await?;
             let refused = load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite).await?;
             let refused: Vec<Value> = refused

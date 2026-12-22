@@ -159,6 +159,33 @@ async fn a_stopped_load_carries_on_with_the_same_counts(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_held_up_by_another_is_handed_back_and_never_called_done(pool: PgPool) {
+    let app = app(pool.clone());
+    let done = run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
+    let state = "SELECT state FROM platform.import_batch";
+    sqlx::query("UPDATE platform.import_batch SET state = 'loading'").execute(&pool).await.unwrap();
+    let source: String = sqlx::query_scalar("SELECT source FROM platform.import_batch").fetch_one(&pool).await.unwrap();
+    let key = harbor::db::lock_key(&format!("import {source}"));
+    let mut other = pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)").bind(key).execute(&mut *other).await.unwrap();
+
+    assert!(!harbor::imports::load(&app, done.id, Some(std::time::Instant::now())).await.unwrap());
+    assert_eq!(sqlx::query_scalar::<_, String>(state).fetch_one(&pool).await.unwrap(), "loading");
+
+    // The other one finishes while this one waits. What it finished stays finished.
+    let waiting = tokio::spawn({
+        let app = app.clone();
+        async move { harbor::imports::load(&app, done.id, None).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished());
+    sqlx::query("UPDATE platform.import_batch SET state = 'done'").execute(&pool).await.unwrap();
+    sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *other).await.unwrap();
+    assert!(waiting.await.unwrap().unwrap());
+    assert_eq!(sqlx::query_scalar::<_, String>(state).fetch_one(&pool).await.unwrap(), "done");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_new_primary_takes_over_and_events_go_out_once(pool: PgPool) {
     let app = app(pool.clone());
     let mail = |a: &str, b: &str| {
