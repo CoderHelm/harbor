@@ -16,6 +16,10 @@ use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
 
+// The amounts below are worked out by hand from the rule in `harbor_core::membership`: some days cost the
+// running share at the last of them less the running share before the first, each rounded down to a cent.
+// Ten days of 129.00 in a month of 31 are 12900 * 10 / 31 = 4161, and the other 21 days are 12900 - 4161 = 8739.
+
 /// The n-th day of this month.
 fn on(n: u64) -> NaiveDate {
     month().0 + Days::new(n - 1)
@@ -124,14 +128,14 @@ async fn a_freeze_a_new_price_an_extra_and_free_days(pool: PgPool) {
     change(&w, 2, on(1), locker).await;
     change(&w, 3, on(8), What::FreeDays { until: on(14) }).await;
 
-    let billed = agree(&w).await;
-    let of = |amount: i64, days: i64| amount * days / days_in_month();
-    let near = |a: i64, b: i64| (a - b).abs() <= 3;
-    assert!(near(billed[0], PRICE - of(PRICE, 10) + of(1_000, 10)), "{billed:?}");
-    assert!(near(billed[1], of(PRICE, 14) + 15_900 - of(15_900, 14)), "{billed:?}");
-    assert_eq!(billed[2], PRICE + 1_500);
-    assert!(near(billed[3], PRICE - of(PRICE, 7)), "{billed:?}");
-    assert_eq!(billed[4], PRICE);
+    // Ten days, ten frozen ones and the rest. 14 days and the rest at the new price. Seven days, and the rest after seven free ones.
+    let (frozen, raised, free) = match days_in_month() {
+        28 => (4_607 + 357 + 3_686, 6_450 + 7_950, 3_225 + 6_450),
+        29 => (4_448 + 345 + 4_004, 6_227 + 8_225, 3_113 + 6_673),
+        30 => (4_300 + 333 + 4_300, 6_020 + 8_480, 3_010 + 6_880),
+        _ => (4_161 + 323 + 4_578, 5_825 + 8_720, 2_912 + 7_075),
+    };
+    assert_eq!(agree(&w).await, [frozen, raised, 12_900 + 1_500, free, 12_900]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -206,10 +210,14 @@ async fn prices_and_freezes_that_were_brought_along_count(pool: PgPool) {
         .execute(&w.pool)
         .await
         .unwrap();
-    let billed = agree(&w).await;
-    let of = |amount: i64, days: i64| amount * days / days_in_month();
-    let wanted = [0, of(9_900, 10) + PRICE - of(PRICE, 10), of(PRICE, 15) + 15_000 - of(15_000, 15), PRICE - of(PRICE, 10), PRICE];
-    assert!(billed.iter().zip(wanted).all(|(b, w)| (b - w).abs() <= 3), "{billed:?} and not {wanted:?}");
+    // The first ten days and the rest. The first 15 days and the rest. Only the days after the freeze.
+    let (lower, later, frozen) = match days_in_month() {
+        28 => (3_535 + 8_293, 6_910 + 6_965, 12_900 - 4_607),
+        29 => (3_413 + 8_452, 6_672 + 7_242, 12_900 - 4_448),
+        30 => (3_300 + 8_600, 6_450 + 7_500, 12_900 - 4_300),
+        _ => (3_193 + 8_739, 6_241 + 7_742, 12_900 - 4_161),
+    };
+    assert_eq!(agree(&w).await, [0, lower, later, frozen, 12_900]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
