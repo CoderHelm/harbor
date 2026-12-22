@@ -88,11 +88,15 @@ test("the whole way by keyboard, from a class to a new member's booking", async 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(day!);
   const again = page.getByRole("button", { name: /^Book / }).first();
   await expect(again).toBeEnabled();
+  const row = page.getByRole("row", { name: (await again.getAttribute("aria-label"))!.replace(/^Book (.*),.*$/, "$1") });
+  const [, left, of] = (await row.textContent())!.match(/(\d+) of (\d+) left/)!;
   await again.click();
   await expect(page.getByText(/ is booked, /)).toBeVisible();
   await expect(page.getByText("Booked: Noor")).toBeVisible();
+  await expect(row).toContainText(left === "1" ? "Full" : `${Number(left) - 1} of ${of} left`);
   await look(page, "schedule-booked");
   await page.getByRole("button", { name: /^Cancel / }).first().click();
+  await expect(page.getByText(/ is booked, /)).toHaveCount(0);
   await look(page, "schedule-cancel");
   await page.getByRole("button", { name: "Keep it" }).click();
   await page.reload();
@@ -215,5 +219,6 @@ test("the reference of the API reads well", async ({ page }) => {
   await page.goto(`${harbor}/v1/reference`);
   await expect(page.getByRole("heading", { name: "Harbor API" })).toBeVisible();
   await page.getByText("Book a class").first().click();
+  await page.evaluate(() => window.scrollTo(0, 0));
   await look(page, "reference");
 });

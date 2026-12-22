@@ -15,8 +15,12 @@ export function useBooking(item: Class, timeZone: string) {
   const mine = (useBookings().data ?? []).filter((b) => b.class_id === item.id && (b.state === "booked" || b.state === "waiting"));
   const book = useBook();
   const cancel = useCancelBooking();
-  const [open, setOpen] = useState<"who" | "cancel" | null>(null);
+  const [open, show] = useState<"who" | "cancel" | null>(null);
   const [said, say] = useState("");
+  const setOpen = (what: typeof open) => {
+    if (what) say("");
+    show(what);
+  };
 
   const people = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name }] : []), ...children.map((c) => ({ id: c.id, name: c.first_name }))];
   const left = people.filter((who) => !mine.some((b) => b.person_id === who.id));

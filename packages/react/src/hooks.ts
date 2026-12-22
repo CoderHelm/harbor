@@ -51,7 +51,8 @@ function useDoing<A extends unknown[], T>(work: (h: Harbor, ...a: A) => Promise<
 
 const listClubs = (h: Harbor) => ask(h.api.GET("/v1/public/clubs"));
 const listPlans = (h: Harbor, club_id: string) => ask(h.api.GET("/v1/public/plans", { params: { query: { club_id } } }));
-const readSchedule = (h: Harbor, club_id: string, from?: string, to?: string) => ask(h.api.GET("/v1/public/schedule", { params: { query: { club_id, from, to } } }));
+// Not from the browser's own copy, which would still show the places from before a booking.
+const readSchedule = (h: Harbor, club_id: string, from?: string, to?: string) => ask(h.api.GET("/v1/public/schedule", { params: { query: { club_id, from, to } }, cache: "no-cache" }));
 
 export const useClubs = () => useAsked("clubs", listClubs);
 

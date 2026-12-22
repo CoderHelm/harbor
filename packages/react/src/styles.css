@@ -50,6 +50,7 @@
 .hb .hb-section > .hb-link { margin-top: 12px; }
 .hb .hb-links { gap: 4px 24px; }
 .hb .hb-buttons { gap: 10px 20px; }
+.hb .hb-lead + .hb-buttons { margin-top: 20px; }
 
 .hb .hb-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px 24px; margin-bottom: 28px; }
 .hb .hb-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin-bottom: 36px; }
@@ -85,7 +86,7 @@
 .hb label.hb-choice input { width: 20px; height: 20px; accent-color: var(--_accent); }
 
 .hb .hb-columns { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 72px; }
-.hb .hb-panel .hb-columns { grid-template-columns: 1fr 1fr; gap: 16px; }
+.hb .hb-panel .hb-columns { grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .hb .hb-section { margin-bottom: 44px; }
 .hb .hb-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 24px; padding-bottom: 12px; border-bottom: 1px solid var(--_ink); }
 .hb .hb-heading :is(h2, h3) { font-size: 21px; line-height: 28px; font-weight: 700; letter-spacing: -.012em; color: var(--_ink); }
@@ -105,6 +106,8 @@
 /* Seven days have to fit a phone, so their names go short, and a row takes two lines. */
 @container (max-width: 640px) {
   .hb .hb-title { font-size: 28px; line-height: 34px; }
+  .hb .hb-week { width: 100%; }
+  .hb .hb-week .hb-choice { flex: 1 0 100%; }
   .hb .hb-days { gap: 6px; margin-bottom: 20px; }
   .hb .hb-day { height: 68px; }
   .hb .hb-day-name > span { display: none; }
