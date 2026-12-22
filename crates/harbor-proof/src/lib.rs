@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 pub struct Deliver {
     /// How often each notice is sent.
     pub times: u32,
+    /// The newest first.
+    pub backwards: bool,
     pub url: String,
     pub key: String,
 }

@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::bank::{Back, Book, Event, Next, State, Stored};
 use crate::beside::Before;
-use crate::checks::{Bar, Books, Broken, GivenBack, Paid, Payer, Shown};
+use crate::checks::{Bar, Books, Broken, GivenBack, Paid, PaidOut, Payer, Shown};
 use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
 
@@ -452,9 +452,16 @@ impl World {
         // The nightly work is another start of the program. Its example files are dated by its own clock.
         let example = self.files.path().join("example");
         self.command(&["import", "example", &example.to_string_lossy()]).await?;
-        let mut dated = String::new();
-        for file in std::fs::read_dir(&example)? {
-            dated += &String::from_utf8_lossy(&std::fs::read(file?.path())?);
+        let (mut dated, mut folders) = (String::new(), vec![example]);
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    dated += &String::from_utf8_lossy(&std::fs::read(path)?);
+                }
+            }
         }
         ensure!(dated.contains(&expected.format("%Y").to_string()), "the Harbor command does not follow the story's clock");
         Ok(())
@@ -697,15 +704,30 @@ impl World {
 
     /// The provider sends the notices that wait.
     pub async fn deliver(&self) -> Result<Vec<Delivered>> {
+        self.deliver_in_order(false).await
+    }
+
+    /// The same, the newest first.
+    pub async fn deliver_backwards(&self) -> Result<Vec<Delivered>> {
+        self.deliver_in_order(true).await
+    }
+
+    async fn deliver_in_order(&self, backwards: bool) -> Result<Vec<Delivered>> {
         let url = format!("{}/v1/payments/notices/{}", self.harbor[0].url, self.provider_account);
         let said = self
             .http
             .post(format!("{}/bank/deliver", self.provider.url))
-            .json(&Deliver { times: self.notice_times, url, key: NOTICE_KEY.into() })
+            .json(&Deliver { times: self.notice_times, backwards, url, key: NOTICE_KEY.into() })
             .send()
             .await?;
         ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
         Ok(said.json().await?)
+    }
+
+    /// The provider pays out what has moved, and says that its report is ready.
+    pub async fn payout(&self) -> Result<()> {
+        self.bank(Event::Payout).await?;
+        self.deliver().await.map(drop)
     }
 
     /// The money the provider last took from a member.
@@ -905,6 +927,17 @@ impl World {
                 p.taken_wrongly += t.taken_wrongly;
             }
             b.payers.push(p);
+        }
+        let matching = self.get(&format!("/v1/billing/matching?club_id={}", self.club)).await?;
+        for payout in list(&matching["payouts"]) {
+            for l in list(&self.get(&format!("/v1/billing/payouts/{}", string(payout, "/id"))).await?) {
+                b.paid_out.push(PaidOut {
+                    provider_ref: string(l, "/provider_ref"),
+                    amount: number(l, "/gross_minor"),
+                    fee: number(l, "/fee_minor"),
+                    problem: l["problem"].as_str().map(Into::into),
+                });
+            }
         }
         for n in 0..self.told.len() {
             for p in self.payments(n).await?.iter().filter(|p| matches!(string(p, "/how").as_str(), "card" | "bank") && p["cause"] != "history") {

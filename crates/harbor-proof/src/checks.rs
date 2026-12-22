@@ -32,6 +32,8 @@ pub struct Payer {
     pub open_elsewhere: i64,
     /// What another system took after it was no longer allowed to. Harbor cannot prevent it, and has to show it.
     pub taken_wrongly: i64,
+    /// The lists on which a person sees today that this payer paid twice.
+    pub double_on: Vec<String>,
     pub harbor_credit: i64,
     /// Why Harbor shows them to somebody, in every list a person works through.
     pub listed: Vec<String>,
@@ -81,8 +83,19 @@ pub struct Bar {
     pub why: String,
 }
 
+/// A line of a payout as Harbor has it.
+#[derive(Clone, Debug)]
+pub struct PaidOut {
+    pub provider_ref: String,
+    pub amount: i64,
+    pub fee: i64,
+    /// Why Harbor asks somebody about it.
+    pub problem: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Books {
+    pub paid_out: Vec<PaidOut>,
     pub provider: Book,
     /// The key Harbor asks with. Other charges belong to another system.
     pub harbor_key: String,
@@ -122,8 +135,20 @@ impl Books {
         for p in &self.payers {
             let (taken, returned) = (self.taken(p), self.returned(p));
             let paid = taken - returned + p.hand_in - p.hand_out + p.gifts_used;
-            let noticed = p.taken_wrongly > 0 && paid - p.owed <= p.taken_wrongly && !p.listed.is_empty();
-            if paid > p.owed && !noticed {
+            let theirs = p.taken_wrongly > 0 && paid - p.owed <= p.taken_wrongly;
+            if paid > p.owed && theirs && p.double_on.is_empty() {
+                say(
+                    1,
+                    format!(
+                        "{} paid {} and owed {}, because another system took {} as well, and no list says so today. They are on {:?}",
+                        p.name,
+                        money(paid),
+                        money(p.owed),
+                        money(p.taken_wrongly),
+                        p.listed
+                    ),
+                );
+            } else if paid > p.owed && !theirs {
                 say(1, format!("{} paid {} and owed {}", p.name, money(paid), money(p.owed)));
             }
             let short = p.owed - p.forgiven - p.goodwill - paid;
@@ -196,6 +221,21 @@ impl Books {
         for p in self.payments.iter().filter(|p| p.state == "paid") {
             if !ours.iter().any(|c| c.reference == p.id) {
                 say(6, format!("Harbor says {} was paid, and the provider never heard of it", p.id));
+            }
+        }
+        for m in self.provider.moves.iter().filter(|m| m.batch.is_some()) {
+            let lines: Vec<&PaidOut> =
+                self.paid_out.iter().filter(|l| l.amount == m.amount && (l.provider_ref == m.psp || (!m.by.is_empty() && l.provider_ref == m.by))).collect();
+            let [line] = lines.as_slice() else {
+                say(6, format!("{} {} of {} was paid out, and Harbor has it {} times", m.kind, m.psp, money(m.amount), lines.len()));
+                continue;
+            };
+            if line.fee != m.fee {
+                say(6, format!("the fee for {} was {}, and Harbor says {}", m.psp, money(m.fee), money(line.fee)));
+            }
+            let plain = m.kind == "Settled" && self.payments.iter().any(|p| p.psp.as_ref() == Some(&m.psp) && p.state == "paid" && p.taken == Some(m.amount));
+            if let (true, Some(why)) = (plain, &line.problem) {
+                say(6, format!("Harbor cannot place its own payment {} in a payout: {why}", m.psp));
             }
         }
         for r in &self.provider.refunds {
@@ -286,8 +326,9 @@ mod tests {
         let mut b = good();
         b.provider.charges.push(Charge { asked_by: "old".into(), ..charge(2, 12_900) });
         b.payers[0].taken_wrongly = 12_900;
-        assert_eq!(rules(&b), [1], "nobody is shown it");
-        b.payers[0].listed = vec!["the check of a run".into()];
+        b.payers[0].listed = vec!["a bill that is not late".into()];
+        assert_eq!(rules(&b), [1], "a list about something else");
+        b.payers[0].double_on = vec!["the check of a run".into()];
         assert_eq!(b.broken(), []);
         b.payers[0].hand_in = 100;
         assert_eq!(rules(&b), [1], "more is too much than that system took");
@@ -365,6 +406,22 @@ mod tests {
         assert_eq!(b.broken(), [], "after they were handed over");
         b.bars[0] = Bar { asked_by: Some("old".into()), ..whole };
         assert_eq!(b.broken(), [], "it is the other system that may not");
+    }
+
+    #[test]
+    fn a_payout_that_harbor_has_differently_is_found() {
+        let mut b = good();
+        let at = b.provider.charges[0].at;
+        b.provider.moves.push(crate::bank::Move { psp: "PSP1".into(), by: String::new(), kind: "Settled".into(), amount: 12_900, fee: 30, at, batch: Some(1) });
+        assert_eq!(rules(&b), [6], "Harbor does not have it");
+        b.paid_out.push(PaidOut { provider_ref: "PSP1".into(), amount: 12_900, fee: 30, problem: None });
+        assert_eq!(b.broken(), []);
+        b.paid_out[0].problem = Some("unknown".into());
+        assert_eq!(rules(&b), [6], "it does not know its own payment");
+        b.paid_out[0] = PaidOut { fee: 0, problem: None, ..b.paid_out[0].clone() };
+        assert_eq!(rules(&b), [6], "another fee");
+        b.paid_out = vec![PaidOut { fee: 30, ..b.paid_out[0].clone() }; 2];
+        assert_eq!(rules(&b), [6], "it has it twice");
     }
 
     #[test]

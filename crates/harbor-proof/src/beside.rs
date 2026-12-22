@@ -25,6 +25,10 @@ impl Before {
     }
 }
 
+/// What may be open when somebody confirms a handover in these stories. Anything else stops the
+/// story, because it could be the very thing that charges somebody twice or not at all.
+const AGREED: &[&str] = &[];
+
 /// How a handover went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -257,7 +261,9 @@ impl World {
         if left.is_empty() {
             return Ok(());
         }
-        eprintln!("taken on by name before the handover: {left:?}");
+        eprintln!("open before the handover: {left:#?}");
+        let strange: Vec<String> = left.iter().map(|o| string(o, "/problem")).filter(|p| !AGREED.contains(&p.as_str())).collect();
+        ensure!(strange.is_empty(), "nobody agreed that these may be open before a handover: {strange:?}");
         let accept: Vec<Value> =
             left.iter().map(|o| json!({ "account_id": o["account_id"], "membership_id": o["membership_id"], "problem": o["problem"] })).collect();
         self.post(&format!("{club}/exceptions"), json!({ "accept": accept, "note": "Looked at with the member", "turn": turn })).await?.done().map(drop)
@@ -391,6 +397,10 @@ impl World {
             p.open_elsewhere += old.accounts[n].open;
             p.listed.push("the debts in the old system".into());
         }
+        if self.told[n].taken_wrongly > 0 {
+            p.double_on = self.shown_as_double(n).await?;
+            eprintln!("{} paid the old system too, and is on {:?}", p.name, p.double_on);
+        }
         for (turn, _) in &old.turns {
             for u in list(&self.get(&format!("/v1/moves/{}/turns/{turn}/unbilled", old.the_move)).await?) {
                 if u["person_id"] == self.told[n].person && u["reason"].is_null() {
@@ -400,5 +410,19 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// The lists that say a payer paid twice: the check of a run, and payments Harbor wants looked at.
+    async fn shown_as_double(&self, n: usize) -> Result<Vec<String>> {
+        let mut on = Vec::new();
+        for run in list(&self.get(&format!("/v1/billing/runs?club_id={}&kind=bill", self.club)).await?).iter().filter(|r| r["state"] == "done") {
+            let check = self.get(&format!("/v1/billing/runs/{}/check", string(run, "/id"))).await?;
+            let about = |l: &&Value| l["account_id"] == self.account(n) && !matches!(string(l, "/reason").as_str(), "not_billed" | "not_paid" | "unknown");
+            on.extend(list(&check["listed"]).iter().filter(about).map(|l| format!("the check of a run: {}", string(l, "/reason"))));
+        }
+        for p in self.payments(n).await?.iter().filter(|p| !p["look"].is_null()) {
+            on.push(format!("a payment to look at: {}", string(p, "/look")));
+        }
+        Ok(on)
     }
 }

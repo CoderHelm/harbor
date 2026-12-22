@@ -265,3 +265,35 @@ async fn a_run_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
     ensure!(cut_off * 10 >= tried * 8, "the power went only {cut_off} times of {tried}");
     Ok(())
 }
+
+/// Payments, a refund, a disputed charge and a second payout. The report is announced twice.
+#[tokio::test]
+async fn every_payout_is_matched_line_by_line() -> Result<()> {
+    let mut w = World::open(members(3)).await?;
+    w.notices_come(2);
+    w.bill().await?;
+    w.days(1).await?;
+    w.payout().await?;
+    let payment = id(&w.payment(0).await?);
+    w.refund(0, &payment, false).await?;
+    let disputed = w.last_taken(1).await?;
+    w.bank(Event::Chargeback { payment: disputed.clone(), reason: "13.1 Not provided".into() }).await?;
+    w.deliver().await?;
+    w.bank(Event::DisputeWon { payment: disputed }).await?;
+    w.days(1).await?;
+    w.payout().await?;
+    w.proven().await
+}
+
+/// A charge has no answer, and the report of the payout it is in comes before the notice about it.
+#[tokio::test]
+async fn a_payout_can_be_reported_before_its_payments_are_known() -> Result<()> {
+    let mut w = World::open(members(2)).await?;
+    w.next(0, silence()).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.finished_without_word(&run).await?;
+    w.bank(Event::Payout).await?;
+    w.deliver_backwards().await?;
+    w.proven().await
+}

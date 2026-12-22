@@ -116,6 +116,7 @@ async fn somebody_there_presses_the_button_before_harbor_bills() -> Result<()> {
     w.proven().await
 }
 
+/// Both payments stand, so a person has to see it on the same day.
 #[tokio::test]
 async fn somebody_there_presses_the_button_after_harbor_billed() -> Result<()> {
     let mut w = World::open_beside(members(2)).await?;
@@ -124,7 +125,6 @@ async fn somebody_there_presses_the_button_after_harbor_billed() -> Result<()> {
     w.harbor_run().await?;
     w.old_staff_press(0).await?;
     w.deliver().await?;
-    w.days(1).await?;
     w.proven().await
 }
 
@@ -139,7 +139,6 @@ async fn both_charge_at_the_same_moment() -> Result<()> {
     here?;
     w.old_books(0, there?)?;
     w.go_on(&run).await?;
-    w.days(1).await?;
     w.proven().await
 }
 

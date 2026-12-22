@@ -76,8 +76,25 @@ pub struct Book {
     pub charges: Vec<Charge>,
     pub refunds: Vec<Refund>,
     pub disputes: Vec<Dispute>,
+    pub moves: Vec<Move>,
     /// Requests nobody who uses a key rightly would send.
     pub misuse: Vec<String>,
+}
+
+/// Money that moved, as a settlement report has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Move {
+    /// The payment it is about.
+    pub psp: String,
+    /// The refund or dispute that moved it, or empty for the payment itself.
+    pub by: String,
+    pub kind: String,
+    /// Below zero when it left the merchant.
+    pub amount: i64,
+    pub fee: i64,
+    pub at: DateTime<Utc>,
+    /// The payout it was part of, once there was one.
+    pub batch: Option<u32>,
 }
 
 /// What happens to the next request about a stored method.
@@ -139,6 +156,8 @@ pub enum Event {
     /// Whether notices about a dispute name the payment in `originalReference`, which a
     /// merchant has to switch on for some of them.
     NameOriginals(bool),
+    /// Pays out all that moved since the last time, and announces the report.
+    Payout,
 }
 
 struct Answered {
@@ -158,6 +177,9 @@ pub struct Bank {
     /// Notices that were not taken yet, in the order they were made.
     pub outbox: Vec<Notice>,
     made: u64,
+    batches: u32,
+    /// Where the reports are fetched, as this program knows its own address.
+    pub address: String,
 }
 
 impl Default for Bank {
@@ -171,6 +193,8 @@ impl Default for Bank {
             name_originals: true,
             outbox: Vec::new(),
             made: 0,
+            batches: 0,
+            address: String::new(),
         }
     }
 }
@@ -239,6 +263,45 @@ impl Bank {
     fn keep(&mut self, key: &str, request: &Value, now: DateTime<Utc>, (status, body): (u16, Value)) -> (u16, Value) {
         self.keys.insert(key.into(), Answered { at: now, request: request.clone(), status, body: body.clone() });
         (status, body)
+    }
+
+    /// A fee is taken from what comes in, and not given back with a refund.
+    fn moved(&mut self, c: &Charge, by: &str, kind: &str, amount: i64, now: DateTime<Utc>) {
+        let fee = if kind == "Settled" { 30 } else { 0 };
+        self.book.moves.push(Move { psp: c.psp.clone(), by: by.into(), kind: kind.into(), amount, fee, at: now, batch: None });
+    }
+
+    /// The settlement details report of one payout.
+    pub fn report(&self, merchant: &str, batch: u32) -> Option<String> {
+        let rows: Vec<&Move> = self.book.moves.iter().filter(|m| m.batch == Some(batch)).collect();
+        let day = rows.last()?.at.format("%Y-%m-%d %H:%M:%S");
+        let money = |minor: i64| format!("{}.{:02}", minor / 100, minor % 100);
+        // A column holds either what left or what came.
+        let sides = |minor: i64| if minor < 0 { (money(-minor), String::new()) } else { (String::new(), money(minor)) };
+        let mut out = String::from(
+            "Company Account,Merchant Account,Psp Reference,Merchant Reference,Payment Method,Creation Date,TimeZone,Type,Modification Reference,Gross Currency,Gross Debit (GC),Gross Credit (GC),Exchange Rate,Net Currency,Net Debit (NC),Net Credit (NC),Commission (NC),Batch Number\n",
+        );
+        let mut whole = 0;
+        for m in rows {
+            let c = self.book.charges.iter().find(|c| c.psp == m.psp)?;
+            let ((debit, credit), (net_debit, net_credit)) = (sides(m.amount), sides(m.amount - m.fee));
+            let commission = if m.fee > 0 { money(m.fee) } else { String::new() };
+            whole += m.amount - m.fee;
+            out += &format!(
+                "Tidewater,{merchant},{},{},{},{},UTC,{},{},{},{debit},{credit},1,{},{net_debit},{net_credit},{commission},{batch}\n",
+                m.psp,
+                c.reference,
+                c.method,
+                m.at.format("%Y-%m-%d %H:%M:%S"),
+                m.kind,
+                m.by,
+                c.currency,
+                c.currency
+            );
+        }
+        let (net_debit, net_credit) = sides(-whole);
+        out += &format!("Tidewater,{merchant},,,,{day},UTC,MerchantPayout,\"TX{batch} batch {batch}\",,,,,USD,{net_debit},{net_credit},,{batch}\n");
+        Some(out)
     }
 
     /// Puts a notice about a payment in the outbox. It says success, unless told otherwise.
@@ -321,6 +384,7 @@ impl Bank {
             }
             (State::Pending, _) => json!({ "pspReference": psp, "resultCode": "Received", "merchantReference": reference }),
             _ => {
+                self.moved(&c, "", "Settled", amount, now);
                 self.tell(&c, "AUTHORISATION", &psp, About { original: "", reference: &reference, amount, success: true, reason: "" }, now);
                 json!({ "pspReference": psp, "resultCode": "Authorised", "merchantReference": reference, "amount": request["amount"] })
             }
@@ -351,6 +415,9 @@ impl Bank {
         };
         let state = if why.is_empty() { Back::Given } else { Back::Refused };
         self.book.refunds.push(Refund { psp: psp.clone(), payment: payment.into(), reference: reference.clone(), amount, state, at: now });
+        if state == Back::Given {
+            self.moved(&c, &psp, "Refunded", -amount, now);
+        }
         self.tell(&c, "REFUND", &psp, About { original: payment, reference: &reference, amount, success: why.is_empty(), reason: why }, now);
         let body = json!({ "merchantAccount": c.merchant, "paymentPspReference": payment, "pspReference": psp, "reference": reference, "status": "received", "amount": request["amount"] });
         self.keep(key, request, now, (201, body))
@@ -368,6 +435,7 @@ impl Bank {
         if let Some(n) = self.book.charges.iter().position(|c| c.reference == about && c.state == State::Taken) {
             self.book.charges[n].state = State::Cancelled;
             let c = self.book.charges[n].clone();
+            self.never_came(&c);
             self.tell(&c, "TECHNICAL_CANCEL", &psp, About { original: &c.psp, reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
         }
         let body = json!({ "paymentReference": about, "pspReference": psp, "reference": request["reference"], "status": "received" });
@@ -409,7 +477,45 @@ impl Bank {
         self.book.disputes[d].withdrawn = withdrawn;
         let d = self.book.disputes[d].clone();
         let original = if self.name_originals || event == "CHARGEBACK" { payment } else { "" };
+        match event {
+            "CHARGEBACK" => self.moved(&c, &d.psp, "Chargeback", -d.amount, now),
+            "SECOND_CHARGEBACK" => self.moved(&c, &d.psp, "SecondChargeback", -d.amount, now),
+            "CHARGEBACK_REVERSED" => self.moved(&c, &d.psp, "ChargebackReversed", d.amount, now),
+            _ => {}
+        }
         self.tell(&c, event, &d.psp, About { original, reference: &c.reference, amount: d.amount, success: true, reason }, now);
+        Ok(())
+    }
+
+    /// Money that was authorised and not taken is in no payout. One that was paid out is out of reach here.
+    fn never_came(&mut self, c: &Charge) {
+        self.book.moves.retain(|m| m.psp != c.psp || m.batch.is_some());
+    }
+
+    fn pay_out(&mut self, now: DateTime<Utc>) -> Result<(), String> {
+        let mut open: Vec<&mut Move> = self.book.moves.iter_mut().filter(|m| m.batch.is_none()).collect();
+        let Some(first) = open.first().map(|m| m.psp.clone()) else { return Err("nothing moved since the last payout".into()) };
+        self.batches += 1;
+        for m in &mut open {
+            m.batch = Some(self.batches);
+        }
+        let c = self.book.charges[self.charge_at(&first)?].clone();
+        let file = format!("settlement_detail_report_batch_{}.csv", self.batches);
+        let url = format!("{}/reports/download/MerchantAccount/{}/{file}", self.address, c.merchant);
+        self.outbox.push(Notice {
+            merchant: c.merchant,
+            event: "REPORT_AVAILABLE".into(),
+            psp: file,
+            original: String::new(),
+            reference: String::new(),
+            amount: 0,
+            currency: c.currency,
+            success: true,
+            method: String::new(),
+            reason: url,
+            shopper: String::new(),
+            at: now,
+        });
         Ok(())
     }
 
@@ -419,6 +525,7 @@ impl Bank {
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
             Event::KeysRefused(refused) => self.keys_refused = refused,
             Event::NameOriginals(named) => self.name_originals = named,
+            Event::Payout => self.pay_out(now)?,
             Event::Settle { payment } => {
                 let n = self.charge_at(&payment)?;
                 if self.book.charges[n].state != State::Pending {
@@ -426,6 +533,7 @@ impl Bank {
                 }
                 self.book.charges[n].state = State::Taken;
                 let c = self.book.charges[n].clone();
+                self.moved(&c, "", "Settled", c.amount, now);
                 self.tell(&c, "AUTHORISATION", &c.psp, About { original: "", reference: &c.reference, amount: c.amount, success: true, reason: "" }, now);
             }
             Event::Chargeback { payment, reason } => {
@@ -444,6 +552,7 @@ impl Bank {
                 let n = self.charge_at(&payment)?;
                 self.book.charges[n].state = State::CaptureFailed;
                 let (c, psp) = (self.book.charges[n].clone(), self.number());
+                self.never_came(&c);
                 self.tell(
                     &c,
                     "CAPTURE_FAILED",
@@ -457,6 +566,7 @@ impl Bank {
                 self.book.refunds[n].state = Back::Returned;
                 let r = self.book.refunds[n].clone();
                 let c = self.book.charges[self.charge_at(&r.payment)?].clone();
+                self.moved(&c, &r.psp, "RefundedReversed", r.amount, now);
                 self.tell(
                     &c,
                     "REFUND_FAILED",
@@ -560,6 +670,23 @@ mod tests {
         }
         assert_eq!(b.book.refunds.iter().map(|r| r.state).collect::<Vec<_>>(), [Back::Given, Back::Refused]);
         assert_eq!(b.outbox.iter().filter(|n| n.event == "REFUND").map(|n| n.success).collect::<Vec<_>>(), [true, false]);
+    }
+
+    #[test]
+    fn a_payout_holds_all_that_moved_once() {
+        let (mut b, now) = (bank(), Utc::now());
+        b.pay("k", "a", &ask("CARD", "R1"), now);
+        let psp = b.book.charges[0].psp.clone();
+        b.refund(&psp, "f1", &json!({ "amount": { "value": 900, "currency": "USD" }, "reference": "f1" }), now);
+        b.happen(Event::Payout, now).unwrap();
+        let report = b.report("Shop", 1).unwrap();
+        let rows: Vec<Vec<&str>> = report.lines().map(|l| l.split(',').collect()).collect();
+        assert!(rows.iter().all(|r| r.len() == rows[0].len()), "{report}");
+        // Type, what left and came before the fee, and what left and came of it.
+        let said: Vec<[&str; 5]> = rows[1..].iter().map(|r| [r[7], r[10], r[11], r[14], r[15]]).collect();
+        assert_eq!(said, [["Settled", "", "129.00", "", "128.70"], ["Refunded", "9.00", "", "9.00", ""], ["MerchantPayout", "", "", "119.70", ""]]);
+        assert!(b.happen(Event::Payout, now).is_err(), "nothing is paid out twice");
+        assert_eq!(b.report("Shop", 2), None);
     }
 
     #[test]

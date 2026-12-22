@@ -72,6 +72,17 @@ async fn book(State(s): State<Shared>) -> Response {
     Json(s.bank().book.clone()).into_response()
 }
 
+async fn report(State(s): State<Shared>, headers: HeaderMap, Path((merchant, file)): Path<(String, String)>) -> Response {
+    if head(&headers, "x-api-key").is_empty() {
+        return signed_out();
+    }
+    let batch = file.strip_prefix("settlement_detail_report_batch_").and_then(|f| f.strip_suffix(".csv")).and_then(|n| n.parse().ok());
+    match batch.and_then(|b| s.bank().report(&merchant, b)) {
+        Some(text) => ([("content-type", "text/csv")], text).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn happen(State(s): State<Shared>, Json(event): Json<Event>) -> Response {
     match s.bank().happen(event, Utc::now()) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -82,7 +93,10 @@ async fn happen(State(s): State<Shared>, Json(event): Json<Event>) -> Response {
 /// Sends the notices that wait. One that is not taken stays, as it would at the provider.
 async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
     let Ok(key) = hex::decode(&to.key) else { return (StatusCode::BAD_REQUEST, "the key is not hex").into_response() };
-    let waiting: Vec<Notice> = std::mem::take(&mut s.bank().outbox);
+    let mut waiting: Vec<Notice> = std::mem::take(&mut s.bank().outbox);
+    if to.backwards {
+        waiting.reverse();
+    }
     let http = reqwest::Client::new();
     let (mut out, mut left) = (Vec::new(), Vec::new());
     for notice in waiting {
@@ -104,17 +118,21 @@ async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = format!("http://{}", listener.local_addr()?);
+    let shared = Shared::default();
+    shared.bank().address.clone_from(&address);
     let app = Router::new()
         .route("/checkout/v72/payments", post(pay))
         .route("/checkout/v72/payments/{psp}/refunds", post(refund))
         .route("/checkout/v72/cancels", post(cancel))
         .route("/checkout/v72/storedPaymentMethods", get(stored))
+        .route("/reports/download/MerchantAccount/{merchant}/{file}", get(report))
         .route("/bank/book", get(book))
         .route("/bank/happen", post(happen))
         .route("/bank/deliver", post(deliver))
-        .with_state(Shared::default());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    println!("http://{}", listener.local_addr()?);
+        .with_state(shared);
+    println!("{address}");
     std::io::stdout().flush()?;
     axum::serve(listener, app).await?;
     Ok(())
