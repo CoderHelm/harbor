@@ -212,6 +212,13 @@ impl World {
             Step::NightsWithoutNotices(nights) => self.live_on(nights, false).await?,
             Step::Bill(_) if !self.month_is_open()? => {}
             Step::Bill(None) => drop(self.bill().await?),
+            // The functions are not behind the relay, so the one that bills is stopped after some time.
+            Step::Bill(Some(at)) if self.rented.is_some() => {
+                if let Some(cloud) = self.cloud() {
+                    cloud.stop(if at % 2 == 0 { "worker" } else { "payments" }, Duration::from_millis(at * 5));
+                }
+                self.bill().await?;
+            }
             Step::Bill(Some(at)) => {
                 let cut = if at % 2 == 0 { Cut::Before(at) } else { Cut::After(at) };
                 self.bill_through_a_power_cut(cut).await?;

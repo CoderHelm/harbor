@@ -3,6 +3,7 @@
 #   crates/harbor-proof/run.sh [name of a story]
 # CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor, and
 # PROOF_FEATURES=stories leaves out the stories with the old system.
+# PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -19,7 +20,11 @@ trap 'exit 130' INT TERM
 
 "$cargo" build --locked -p harbor-proof --bin proof-provider
 if [ -z "${PROOF_HARBOR:-}" ]; then
-  "$cargo" build --locked -p harbor-server --bin harbor
+  if [ "${PROOF_PATH:-}" = aws ]; then
+    "$cargo" build --locked -p harbor-server --features aws --bin harbor
+  else
+    "$cargo" build --locked -p harbor-server --bin harbor
+  fi
   PROOF_HARBOR=$target/debug/harbor
 fi
 
@@ -33,6 +38,16 @@ head -c 8 /dev/zero > "$work/clock/shift"
 chmod 755 "$work" "$work/clock"
 chmod 644 "$work/clock/shift"
 
+# The functions only talk to a database that proves who it is. The clock runs years ahead.
+(
+  cd "$work/clock"
+  openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -subj "/CN=proof" -keyout "$work/ca.key" -out ca.pem
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout server.key -out "$work/server.csr"
+  printf 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n' > "$work/names"
+  openssl x509 -req -in "$work/server.csr" -CA ca.pem -CAkey "$work/ca.key" -CAcreateserial -CAserial "$work/serial" -days 7300 -extfile "$work/names" -out server.crt
+) 2> "$work/openssl.log" || { cat "$work/openssl.log"; exit 1; }
+chmod 644 "$work/clock/server.key"
+
 docker build -q -t harbor-proof-clock "$here/clock" > /dev/null
 docker run -d --name "$name" -p 127.0.0.1::5432 -v "$work/clock:/clock:ro" harbor-proof-clock > /dev/null
 port=$(docker port "$name" 5432 | head -1 | sed 's/.*://')
@@ -43,7 +58,7 @@ until docker exec "$name" pg_isready -q -h 127.0.0.1 -U harbor; do
   sleep 1
 done
 
-export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift"
+export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift" PROOF_CA="$work/clock/ca.pem"
 export PROOF_DATABASE="postgres://harbor:harbor@127.0.0.1:$port"
 
 # Each file is built and run by itself, so that one that does not compile hides no other.
@@ -57,11 +72,17 @@ prove() {
 prove "the proof itself" --lib -- "$story"
 case ",$features," in
   *,stories,*)
-    prove stories --test stories -- "$story"
+    # The power goes at a statement by way of the relay, and the functions are not behind it.
+    if [ "${PROOF_PATH:-}" = aws ]; then
+      prove functions --test functions -- "$story"
+      prove stories --test stories -- "$story" --skip power_was_cut
+    else
+      prove stories --test stories -- "$story"
+    fi
     prove readers --test readers -- "$story"
     prove worlds --test worlds -- "$story"
     ;;
 esac
-case ",$features," in *,beside,*) prove beside --test beside -- "$story" ;; esac
+case ",$features," in *,beside,*) prove beside --test beside -- "$story" ${PROOF_PATH:+--skip power_was_cut} ;; esac
 echo "==$said"
 case "$said" in *FAILED*) exit 1 ;; esac

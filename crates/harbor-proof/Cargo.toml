@@ -43,6 +43,10 @@ name = "readers"
 required-features = ["stories"]
 
 [[test]]
+name = "functions"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 

@@ -4,6 +4,10 @@ set -e
 data=/tmp/data
 echo harbor > /tmp/password
 initdb -D "$data" -U harbor --pwfile=/tmp/password -A scram-sha-256 > /dev/null
+# The functions sign in with a pass that only AWS can check.
+echo "hostssl all harbor_app,harbor_owner all trust" >> "$data/pg_hba.conf"
 echo "host all all all scram-sha-256" >> "$data/pg_hba.conf"
+cp /clock/server.key /clock/server.crt "$data/"
+chmod 600 "$data/server.key"
 exec env LD_PRELOAD=/shift.so PROOF_CLOCK=/clock/shift \
-  postgres -D "$data" -c "listen_addresses=*" -c fsync=off -c max_connections=300
+  postgres -D "$data" -c "listen_addresses=*" -c ssl=on -c fsync=off -c max_connections=300

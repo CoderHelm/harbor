@@ -20,6 +20,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use crate::bank::{Back, Book, Event, Next, State, Stored};
 use crate::beside::Before;
 use crate::checks::{Bar, Books, Broken, GivenBack, Paid, PaidOut, Payer, Shown};
+use crate::cloud::{Cloud, Rented};
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
@@ -33,20 +34,29 @@ const BEGINS: &str = "2031-03-03T15:00:00Z";
 /// The club's days of grace, and one for the night they are looked at in.
 const GRACE: i64 = 4;
 
+/// As the install makes them. What Harbor changes tables with is not what it runs with.
+const DATABASE_USERS: &str = "
+    DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'harbor_owner') THEN CREATE ROLE harbor_owner LOGIN; END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'harbor_app') THEN CREATE ROLE harbor_app LOGIN; END IF;
+    END $$;
+    GRANT ALL ON DATABASE harbor TO harbor_owner;
+";
+
 /// The clock belongs to the database server, so one story runs at a time.
 static LANE: Mutex<()> = Mutex::const_new(());
 
-fn setting(name: &str) -> Result<String> {
+pub(crate) fn setting(name: &str) -> Result<String> {
     std::env::var(name).with_context(|| format!("{name} is not set. Start these tests with crates/harbor-proof/run.sh"))
 }
 
 pub(crate) struct Clock {
     file: std::fs::File,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 impl Clock {
-    fn open() -> Result<Self> {
+    pub(crate) fn open() -> Result<Self> {
         let path = PathBuf::from(setting("PROOF_CLOCK")?);
         let file = std::fs::File::options().read(true).write(true).open(&path).context("the clock file cannot be written")?;
         Ok(Self { file, path })
@@ -126,6 +136,10 @@ pub struct World {
     pub(crate) files: tempfile::TempDir,
     pub(crate) provider: Program,
     pub(crate) harbor: Vec<Program>,
+    /// Where Harbor is reached, one after the other.
+    pub(crate) doors: Vec<String>,
+    /// Harbor's functions, when the stories run on the path it takes on AWS.
+    pub(crate) rented: Option<Rented>,
     pub(crate) turn: AtomicUsize,
     pub(crate) http: reqwest::Client,
     pub(crate) keys: [String; 2],
@@ -199,7 +213,7 @@ pub fn shopper(n: usize) -> String {
 }
 
 /// A program that takes the time from the shared clock.
-fn program(path: &Path, clock: &Path) -> Result<Command> {
+pub(crate) fn program(path: &Path, clock: &Path) -> Result<Command> {
     let mut c = Command::new(path);
     let load = if cfg!(target_os = "macos") { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" };
     c.env(load, setting("PROOF_SHIFT")?).env("PROOF_CLOCK", clock).stdin(Stdio::null()).kill_on_drop(true);
@@ -218,16 +232,29 @@ impl World {
         clock.set((begins - Utc::now()).num_seconds()).context("moving the clock")?;
 
         let server = setting("PROOF_DATABASE")?;
-        let name = format!("proof_{}", uuid::Uuid::new_v4().simple());
+        // On AWS the name of the database is part of the program.
+        let on_aws = std::env::var("PROOF_PATH").is_ok_and(|p| p == "aws");
+        let name = if on_aws { "harbor".to_string() } else { format!("proof_{}", uuid::Uuid::new_v4().simple()) };
         let admin = PgPool::connect(&format!("{server}/postgres")).await.context("the database cannot be reached")?;
         // Whatever ended before this has no use for its own any more, and a night makes hundreds.
-        let left: Vec<(String,)> = sqlx::query_as("SELECT datname::text FROM pg_database WHERE datname LIKE 'proof%'").fetch_all(&admin).await?;
+        let left: Vec<(String,)> =
+            sqlx::query_as("SELECT datname::text FROM pg_database WHERE datname LIKE 'proof%' OR datname = 'harbor'").fetch_all(&admin).await?;
         for (gone,) in left {
             sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {gone} WITH (FORCE)"))).execute(&admin).await.context("dropping a database")?;
         }
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.context("making a database")?;
+        if on_aws {
+            sqlx::raw_sql(DATABASE_USERS).execute(&admin).await.context("making the functions' users")?;
+        }
         admin.close().await;
         let database = format!("{server}/{name}");
+        let rented = if on_aws {
+            let port = server.rsplit(':').next().context("PROOF_DATABASE has no port")?;
+            sqlx::raw_sql("GRANT CREATE ON SCHEMA public TO harbor_owner").execute(&PgPool::connect(&database).await?).await?;
+            Some(Rented(Cloud::open(port, &json!({ "proof": { "api_key": KEY, "notice_secret": NOTICE_KEY } })).await?))
+        } else {
+            None
+        };
         let (who, place) = server.rsplit_once('@').context("PROOF_DATABASE has no user")?;
         let relay = Arc::new(Relay::open(place.to_string()).await?);
         let relayed = format!("{who}@{}/{name}?sslmode=disable", relay.address);
@@ -246,6 +273,8 @@ impl World {
             files: tempfile::tempdir()?,
             provider: Program { child, url },
             harbor: Vec::new(),
+            doors: Vec::new(),
+            rented,
             turn: AtomicUsize::new(0),
             http: reqwest::Client::builder().timeout(Duration::from_secs(90)).build()?,
             keys: Default::default(),
@@ -308,7 +337,10 @@ impl World {
 
     /// Brings the club in, as somebody would at the start.
     async fn move_in(&mut self) -> Result<()> {
-        self.command(&["migrate"]).await?;
+        match self.cloud() {
+            Some(cloud) => drop(cloud.invoke("migrate", &json!({})).await?),
+            None => drop(self.command(&["migrate"]).await?),
+        }
         match &self.old {
             Some(old) => self.bring(old.files(self.today()?)).await?,
             None => {
@@ -352,6 +384,36 @@ impl World {
         Ok(c)
     }
 
+    pub fn cloud(&self) -> Option<Arc<Cloud>> {
+        self.rented.as_ref().map(|r| r.0.clone())
+    }
+
+    /// Lets the queues between Harbor's functions run empty, when there are any.
+    pub async fn quiet(&self) -> Result<()> {
+        match self.cloud() {
+            Some(cloud) => cloud.quiet().await,
+            None => Ok(()),
+        }
+    }
+
+    /// Lets the work go as far as it can without the message that was lost, and calls the month billed.
+    pub async fn until_quiet(&mut self, at_least: Duration) -> Result<()> {
+        tokio::time::sleep(at_least).await;
+        self.quiet().await?;
+        self.month_is_billed()
+    }
+
+    /// The work of a night, as a clock starts it.
+    async fn nightly(&self) -> Result<()> {
+        match self.cloud() {
+            Some(cloud) => {
+                cloud.invoke("worker", &json!({ "source": "aws.events" })).await?;
+                cloud.quiet().await
+            }
+            None => self.command(&["tidy"]).await.map(drop),
+        }
+    }
+
     /// Runs a Harbor command to its end and gives what it printed.
     pub async fn command(&self, arguments: &[&str]) -> Result<String> {
         let out = self.harbor()?.args(arguments).output().await.with_context(|| format!("running harbor {}", arguments[0]))?;
@@ -364,6 +426,12 @@ impl World {
 
     /// Two of them on one database, as behind a load balancer.
     pub async fn start(&mut self) -> Result<()> {
+        if let Some(Rented(cloud)) = &self.rented {
+            cloud.on();
+            self.doors = vec![cloud.door.clone()];
+            return Ok(());
+        }
+        self.doors.clear();
         for _ in 0..2 {
             let mut child = self
                 .harbor()?
@@ -389,6 +457,7 @@ impl World {
                     eprintln!("{line}");
                 }
             });
+            self.doors.push(url.clone());
             self.harbor.push(Program { child, url });
         }
         Ok(())
@@ -396,6 +465,9 @@ impl World {
 
     /// Ends every Harbor at once, as a power cut would.
     pub async fn power_cut(&mut self) -> Result<()> {
+        if let Some(cloud) = self.cloud() {
+            cloud.off().await;
+        }
         for mut h in self.harbor.drain(..) {
             h.child.kill().await?;
         }
@@ -491,7 +563,11 @@ impl World {
                 .await?;
             }
         }
-        let settings = json!({ "merchant_account": MERCHANT, "environment": "test", "test_host": self.provider.url, "test_keys": { "api_key": KEY, "notice_secret": NOTICE_KEY } });
+        let mut settings = json!({ "merchant_account": MERCHANT, "environment": "test", "test_host": self.provider.url });
+        // On AWS they are in the secret.
+        if self.rented.is_none() {
+            settings["test_keys"] = json!({ "api_key": KEY, "notice_secret": NOTICE_KEY });
+        }
         let part = json!({ "provider": { "provider": "adyen", "key_name": "proof", "settings": settings, "on": true } });
         let set = self.post(&format!("/v1/clubs/{}/billing", self.club), part).await?.done()?;
         self.provider_account = list(&set["providers"]).iter().find(|p| p["state"] == "on").map(|p| string(p, "/id")).context("no provider is on")?;
@@ -502,8 +578,8 @@ impl World {
 
     /// Sends a request to one Harbor and then the other.
     pub(crate) async fn send(&self, who: usize, method: &str, path: &str, headers: &[(&str, String)], body: Option<Value>) -> Result<Reply> {
-        let at = self.turn.fetch_add(1, Ordering::Relaxed) % self.harbor.len();
-        let mut r = self.http.request(method.parse()?, format!("{}{path}", self.harbor[at].url)).header("x-api-key", &self.keys[who]);
+        let at = self.turn.fetch_add(1, Ordering::Relaxed) % self.doors.len();
+        let mut r = self.http.request(method.parse()?, format!("{}{path}", self.doors[at])).header("x-api-key", &self.keys[who]);
         for (name, value) in headers {
             r = r.header(*name, value);
         }
@@ -524,7 +600,9 @@ impl World {
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Result<Reply> {
-        self.send(0, "POST", path, &[Self::fresh_key()], Some(body)).await
+        let said = self.send(0, "POST", path, &[Self::fresh_key()], Some(body)).await?;
+        self.quiet().await?;
+        Ok(said)
     }
 
     /// The same from a program that never sends a key.
@@ -742,7 +820,7 @@ impl World {
     }
 
     async fn deliver_in_order(&self, backwards: bool) -> Result<Vec<Delivered>> {
-        let url = format!("{}/v1/payments/notices/{}", self.harbor[0].url, self.provider_account);
+        let url = format!("{}/v1/payments/notices/{}", self.doors[0], self.provider_account);
         let said = self
             .http
             .post(format!("{}/bank/deliver", self.provider.url))
@@ -750,7 +828,9 @@ impl World {
             .send()
             .await?;
         ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
-        Ok(said.json().await?)
+        let sent = said.json().await?;
+        self.quiet().await?;
+        Ok(sent)
     }
 
     /// The provider pays out what has moved, and says that its report is ready.
@@ -801,7 +881,7 @@ impl World {
     pub async fn nights_without_word(&mut self, nights: u32) -> Result<()> {
         for _ in 0..nights {
             self.clock.set(self.clock.shift()? + 86_400)?;
-            self.command(&["tidy"]).await?;
+            self.nightly().await?;
         }
         Ok(())
     }
@@ -890,6 +970,10 @@ impl World {
             ensure!(waited < 600 && state["state"] != "failed", "the run did not finish: {state}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        self.month_is_billed()
+    }
+
+    fn month_is_billed(&mut self) -> Result<()> {
         let first = self.today()?.format("%Y-%m-01").to_string().parse::<NaiveDate>()?;
         self.billed = Some(first + chrono::Months::new(1) - Days::new(1));
         Ok(())
@@ -1019,13 +1103,21 @@ impl World {
         let before = (charges(&books.provider), books.provider.refunds.len());
         self.power_cut().await?;
         self.start().await?;
-        self.command(&["tidy"]).await?;
+        self.nightly().await?;
         self.deliver().await?;
         let after = self.books().await?;
         if before != (charges(&after.provider), after.provider.refunds.len()) {
             broken.push(Broken { rule: 7, what: format!("starting again moved money: {before:?} became {:?}", charges(&after.provider)) });
         }
         broken.extend(after.broken().into_iter().filter(|b| !broken.contains(b)).collect::<Vec<_>>());
+        if let Some(cloud) = self.cloud() {
+            let (holding, off_by) = cloud.trouble();
+            ensure!(off_by < 60, "a function's clock was {off_by} seconds away from the story's, so nothing here can be believed");
+            // In a real install an alarm goes off, and the work is kept. It counts when no list shows what is missing.
+            for why in &holding {
+                eprintln!("a queue gave up on {why}");
+            }
+        }
         ensure!(broken.is_empty(), "{}", broken.iter().map(|b| format!("\nrule {}: {}", b.rule, b.what)).collect::<String>());
         Ok(())
     }

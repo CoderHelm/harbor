@@ -5,6 +5,7 @@
 pub mod bank;
 pub mod beside;
 pub mod checks;
+pub mod cloud;
 pub mod old;
 pub mod plain;
 pub mod random;

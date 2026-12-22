@@ -1,0 +1,145 @@
+//! Stories of the path Harbor takes on AWS: files that wake functions, queues that hand things over
+//! twice, late or not at all, and functions that are stopped where they are. `PROOF_PATH=aws` runs them.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use harbor_proof::bank::{Event, Next, State};
+use harbor_proof::cloud::{Cloud, Post};
+use harbor_proof::world::{Member, PRICE, World};
+use serde_json::json;
+
+async fn club(n: usize) -> Result<Option<(World, Arc<Cloud>)>> {
+    if std::env::var("PROOF_PATH").is_err() {
+        eprintln!("this story is about the functions, and is run with PROOF_PATH=aws");
+        return Ok(None);
+    }
+    let w = World::open(vec![Member::card(); n]).await?;
+    let cloud = w.cloud().context("the functions were not started")?;
+    Ok(Some((w, cloud)))
+}
+
+async fn taken(w: &World) -> Result<usize> {
+    Ok(w.book().await?.charges.iter().filter(|c| c.state == State::Taken).count())
+}
+
+#[tokio::test]
+async fn every_message_comes_twice() -> Result<()> {
+    let Some((mut w, cloud)) = club(3).await? else { return Ok(()) };
+    cloud.post("payments", &[Post::Twice, Post::Repeated, Post::Twice, Post::Repeated]);
+    cloud.post("jobs", &[Post::Repeated, Post::Twice, Post::Repeated, Post::Twice, Post::Repeated, Post::Twice]);
+    w.bill().await?;
+    w.days(2).await?;
+    assert_eq!(taken(&w).await?, 3);
+    w.proven().await
+}
+
+#[tokio::test]
+async fn messages_come_late_and_in_another_order() -> Result<()> {
+    let Some((mut w, cloud)) = club(4).await? else { return Ok(()) };
+    let late = |s| Post::Late(Duration::from_secs(s));
+    cloud.post("payments", &[late(9), late(1), late(5)]);
+    cloud.post("jobs", &[late(3), late(0), late(6), late(1), late(4)]);
+    w.bill().await?;
+    w.days(2).await?;
+    assert_eq!(taken(&w).await?, 4);
+    w.proven().await
+}
+
+/// The provider took the money, and the function was stopped before it could write that down.
+#[tokio::test]
+async fn the_function_that_charges_is_stopped_anywhere() -> Result<()> {
+    for after in [1, 5, 10, 20, 40, 80, 160, 320] {
+        let Some((mut w, cloud)) = club(2).await? else { return Ok(()) };
+        cloud.stop("payments", Duration::from_millis(after));
+        cloud.stop("payments", Duration::from_millis(after * 2));
+        w.bill().await?;
+        w.days(2).await?;
+        ensure!(taken(&w).await? == 2, "stopped after {after} ms, the provider took {} payments", taken(&w).await?);
+        w.proven().await.with_context(|| format!("stopped after {after} ms"))?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_function_that_bills_is_stopped_anywhere() -> Result<()> {
+    for after in [5, 20, 60, 120, 250, 500, 1000] {
+        let Some((mut w, cloud)) = club(3).await? else { return Ok(()) };
+        let run = w.preview().await?;
+        for _ in 0..2 {
+            cloud.stop("worker", Duration::from_millis(after));
+        }
+        w.act(&run, json!({ "action": "start" })).await?;
+        w.finished(&run).await?;
+        w.days(2).await?;
+        w.proven().await.with_context(|| format!("stopped after {after} ms"))?;
+    }
+    Ok(())
+}
+
+/// A file nobody was told of. The charge was never made, or its answer never read, and either way
+/// a person sees it or Harbor asks again.
+#[tokio::test]
+async fn a_message_is_lost() -> Result<()> {
+    for queue in ["payments", "jobs"] {
+        let Some((mut w, cloud)) = club(2).await? else { return Ok(()) };
+        let run = w.preview().await?;
+        if queue == "payments" {
+            cloud.post(queue, &[Post::Lost]);
+        }
+        w.act(&run, json!({ "action": "start" })).await?;
+        if queue == "jobs" {
+            // The job that runs the bills is on its way by now, and the next one is an answer.
+            cloud.post(queue, &[Post::Lost]);
+        }
+        w.until_quiet(Duration::from_secs(20)).await?;
+        w.days(3).await?;
+        w.proven().await.with_context(|| format!("a message in {queue} was lost"))?;
+    }
+    Ok(())
+}
+
+/// Staff press twice while the first press is still in a queue.
+#[tokio::test]
+async fn staff_press_again_while_a_charge_waits_in_a_queue() -> Result<()> {
+    let Some((mut w, cloud)) = club(1).await? else { return Ok(()) };
+    w.next(0, vec![Next::Refuse("12".into())]).await?;
+    w.bill().await?;
+    cloud.post("payments", &[Post::Late(Duration::from_secs(4))]);
+    let (a, b) = tokio::join!(w.charge(0, PRICE, None), w.charge(0, PRICE, None));
+    a?.went()?;
+    b?.went()?;
+    w.days(2).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_refund_comes_twice_and_its_function_is_stopped() -> Result<()> {
+    let Some((mut w, cloud)) = club(1).await? else { return Ok(()) };
+    w.bill().await?;
+    let payment = w.payment(0).await?["id"].as_str().unwrap_or_default().to_string();
+    cloud.post("payments", &[Post::Twice, Post::Repeated]);
+    cloud.stop("payments", Duration::from_millis(30));
+    w.refund(0, &payment, false).await?;
+    w.days(2).await?;
+    w.bank(Event::Payout).await?;
+    w.deliver().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn everything_stops_in_the_middle_of_a_run() -> Result<()> {
+    for after in [50, 300, 900] {
+        let Some((mut w, _)) = club(3).await? else { return Ok(()) };
+        let run = w.preview().await?;
+        w.act(&run, json!({ "action": "start" })).await?;
+        tokio::time::sleep(Duration::from_millis(after)).await;
+        w.power_cut().await?;
+        w.start().await?;
+        w.finished(&run).await?;
+        w.days(2).await?;
+        w.proven().await.with_context(|| format!("everything stopped after {after} ms"))?;
+    }
+    Ok(())
+}
