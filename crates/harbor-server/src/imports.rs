@@ -351,9 +351,10 @@ fn statements(file: &str) -> &'static [&'static str] {
              JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, plan_id = excluded.plan_id, club_id = excluded.club_id, state = excluded.state, starts_on = excluded.starts_on,
                ends_on = excluded.ends_on, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, next_on = NULL, version = t.version + 1, updated_at = now()",
+            "DELETE FROM memberships.membership_price_line l USING jsonb_to_recordset($1) r(id uuid) WHERE l.membership_id = r.id AND l.reason <> 'imported'",
             "INSERT INTO memberships.membership_price_line AS t (id, membership_id, amount_minor, currency, reason, starts_on)
              SELECT gen_random_uuid(), id, amount, currency, 'imported', starts_on FROM jsonb_to_recordset($1) r(id uuid, amount bigint, currency text, starts_on date)
-             ON CONFLICT (membership_id) WHERE reason = 'imported' DO UPDATE SET amount_minor = excluded.amount_minor, currency = excluded.currency, starts_on = excluded.starts_on",
+             ON CONFLICT (membership_id) WHERE reason = 'imported' DO UPDATE SET amount_minor = excluded.amount_minor, currency = excluded.currency, starts_on = excluded.starts_on, ends_on = NULL",
             "SELECT m.id, m.version FROM memberships.membership m JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = m.id",
         ],
         "membership_people" => &["INSERT INTO memberships.membership_person AS t (id, membership_id, person_id, role, starts_on, ends_on)
@@ -363,7 +364,8 @@ fn statements(file: &str) -> &'static [&'static str] {
             ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, person_id = excluded.person_id, role = excluded.role, starts_on = excluded.starts_on,
               ends_on = excluded.ends_on, version = t.version + 1, updated_at = now() RETURNING id, version"],
         "freezes" => &[
-            "UPDATE memberships.membership m SET next_on = NULL FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, current_date) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "DELETE FROM memberships.membership_freeze f USING jsonb_to_recordset($1) r(membership_id uuid) WHERE f.membership_id = r.membership_id AND f.undated",
             "INSERT INTO memberships.membership_freeze AS t (id, membership_id, starts_on, ends_on, reason)
             SELECT id, membership_id, starts_on, ends_on, reason FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, starts_on date, ends_on date, reason text)
             ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, starts_on = excluded.starts_on, ends_on = excluded.ends_on, reason = excluded.reason,

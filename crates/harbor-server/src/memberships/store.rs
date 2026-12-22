@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, State, Term, What, build};
+use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, State, Term, What, build, within};
 use serde_json::{Value, json};
 use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
@@ -61,6 +61,8 @@ pub struct Record {
     pub today: NaiveDate,
     pub start: Life,
     pub changes: Vec<Stored>,
+    /// The first day of a freeze that came without dates.
+    undated: Option<NaiveDate>,
     /// Records of people and accounts that were made one with another. What was written
     /// before keeps its old id, and is read as the new one.
     now_known_as: HashMap<Uuid, Uuid>,
@@ -125,11 +127,11 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
         .into_iter()
         .map(|mut row| {
             let today = today_in(&row.time_zone, now);
-            let start = match row.life.take() {
-                Some(life) => life.0,
+            let (start, undated) = match row.life.take() {
+                Some(life) => (life.0, None),
                 None => first_life(&row, brought.remove(&row.id).unwrap_or_default(), today),
             };
-            Record { now, today, start, changes: changes.remove(&row.id).unwrap_or_default(), now_known_as: now_known_as.clone(), row }
+            Record { now, today, start, undated, changes: changes.remove(&row.id).unwrap_or_default(), now_known_as: now_known_as.clone(), row }
         })
         .collect())
 }
@@ -137,7 +139,9 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
 #[derive(Default)]
 struct Brought {
     prices: Vec<Price>,
+    dated: Vec<Price>,
     freezes: Vec<Freeze>,
+    undated: Option<NaiveDate>,
     people: Vec<Cover>,
 }
 
@@ -157,21 +161,35 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     if ids.is_empty() {
         return Ok(out);
     }
-    type PriceRow = (Uuid, NaiveDate, Option<NaiveDate>, i64, String, Option<String>);
+    type PriceRow = (Uuid, NaiveDate, Option<NaiveDate>, i64, bool);
+    type FreezeRow = (Uuid, NaiveDate, Option<NaiveDate>, Option<String>, bool);
     type CoverRow = (Uuid, NaiveDate, Option<NaiveDate>, Uuid, String);
     let prices: Vec<PriceRow> = sqlx::query_as(
-        "SELECT membership_id, starts_on, ends_on, amount_minor, reason, note FROM memberships.membership_price_line WHERE membership_id = ANY($1) AND NOT for_a_while ORDER BY starts_on",
-    ).bind(ids).fetch_all(&mut *db).await?;
-    for (id, from, to, amount_minor, reason, note) in prices {
-        out.entry(id).or_default().prices.push(Price { from, to, amount_minor, reason, note, approved_by: None });
+        "SELECT membership_id, starts_on, NULL::date, amount_minor, false FROM memberships.membership_price_line WHERE membership_id = ANY($1) AND reason = 'imported'
+         UNION ALL SELECT membership_id, starts_on, ends_on, amount_minor, true FROM memberships.brought_price WHERE membership_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, from, to, amount_minor, dated) in prices {
+        let brought = out.entry(id).or_default();
+        let reason = if dated { "set_before" } else { "imported" }.into();
+        let price = Price { from, to, amount_minor, reason, note: None, approved_by: None };
+        if dated { &mut brought.dated } else { &mut brought.prices }.push(price);
     }
-    let freezes: Vec<(Uuid, NaiveDate, Option<NaiveDate>, Option<String>)> =
-        sqlx::query_as("SELECT membership_id, starts_on, ends_on, reason FROM memberships.membership_freeze WHERE membership_id = ANY($1) ORDER BY starts_on")
-            .bind(ids)
-            .fetch_all(&mut *db)
-            .await?;
-    for (id, from, to, note) in freezes {
-        out.entry(id).or_default().freezes.push(Freeze { from, to, code: None, fee_minor: 0, extends: false, note });
+    let freezes: Vec<FreezeRow> = sqlx::query_as(
+        "SELECT membership_id, starts_on, ends_on, reason, undated FROM memberships.membership_freeze WHERE membership_id = ANY($1) ORDER BY starts_on",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, from, to, note, undated) in freezes {
+        let brought = out.entry(id).or_default();
+        if undated {
+            brought.undated = Some(from);
+        } else {
+            brought.freezes.push(Freeze { from, to, code: None, fee_minor: 0, extends: false, note });
+        }
     }
     let people: Vec<CoverRow> = sqlx::query_as(
         "SELECT membership_id, starts_on, ends_on, person_id, role FROM memberships.membership_person WHERE membership_id = ANY($1) ORDER BY starts_on, id",
@@ -185,14 +203,24 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     Ok(out)
 }
 
-fn first_life(row: &Row, mut b: Brought, today: NaiveDate) -> Life {
-    // The old system said it is frozen and gave no dates for it, so it is, until somebody ends it.
-    let from = today.max(row.starts_on);
-    if row.state == "frozen" && !b.freezes.iter().any(|f| f.from <= today && f.to.is_none_or(|t| t >= today)) {
-        b.freezes.retain(|f| f.to.is_some_and(|t| t < from));
-        b.freezes.push(Freeze { from, to: None, code: None, fee_minor: 0, extends: false, note: None });
+/// How it was moved in, and the first day of a freeze that came without dates.
+fn first_life(row: &Row, mut b: Brought, today: NaiveDate) -> (Life, Option<NaiveDate>) {
+    let day = today.max(row.starts_on);
+    let covered = b.freezes.iter().any(|f| within(f.from, f.to, day));
+    // The state is what the file said until Harbor worked out the next day. After that only the dates count.
+    let undated = match row.next_on {
+        _ if covered => None,
+        None if row.state == "frozen" => Some(b.undated.unwrap_or(day)),
+        None => None,
+        Some(_) => b.undated,
+    };
+    let undated = undated.map(|from| b.freezes.iter().filter_map(|f| f.to?.succ_opt()).filter(|d| *d <= day).fold(from, NaiveDate::max));
+    if let Some(from) = undated {
+        let to = b.freezes.iter().filter(|f| f.from > from).filter_map(|f| f.from.pred_opt()).min();
+        b.freezes.push(Freeze { from, to, code: None, fee_minor: 0, extends: false, note: None });
+        b.freezes.sort_by_key(|f| f.from);
     }
-    Life {
+    let life = Life {
         starts_on: row.starts_on,
         ends_on: row.ends_on,
         void_from: None,
@@ -216,7 +244,8 @@ fn first_life(row: &Row, mut b: Brought, today: NaiveDate) -> Life {
         shares: vec![],
         charges: vec![],
         free: vec![],
-    }
+    };
+    (life.with_dated_prices(b.dated), undated)
 }
 
 impl Record {
@@ -288,9 +317,58 @@ pub async fn keep_start(db: &mut PgConnection, r: &Record, actor: &Value) -> Res
         .bind(r.row.id)
         .bind(Json(&r.start))
         .bind(actor)
-        .execute(db)
+        .execute(&mut *db)
         .await?;
+    sqlx::query("UPDATE memberships.membership_freeze SET undated = false WHERE membership_id = $1 AND undated").bind(r.row.id).execute(db).await?;
     Ok(())
+}
+
+/// The same for one that nobody changed in Harbor. The rows it was moved in with stay as they are,
+/// because they say what is still ahead and the next file may correct them. Its version stays too:
+/// nobody edited it.
+pub async fn write_brought(db: &mut PgConnection, r: &Record, life: &Life) -> Result<i32> {
+    let life = life.trimmed();
+    let id = r.row.id;
+    sqlx::query("DELETE FROM memberships.membership_freeze WHERE membership_id = $1 AND undated").bind(id).execute(&mut *db).await?;
+    if let Some(f) = r.undated.and_then(|day| life.freezes.iter().find(|f| f.from == day)) {
+        sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on, undated) VALUES ($1, $2, $3, $4, true)")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(f.from)
+            .bind(f.to)
+            .execute(&mut *db)
+            .await?;
+    }
+    put(db, id, prices(&life, r.today.max(life.starts_on)), PRICES).await?;
+    let (version,): (i32,) = sqlx::query_as(
+        "UPDATE memberships.membership SET state = $2, next_on = coalesce($3, '9999-12-31'::date), updated_at = now() WHERE id = $1 RETURNING version",
+    )
+    .bind(id)
+    .bind(life.state_on(r.today).text())
+    .bind(life.next_turn(r.today))
+    .fetch_one(db)
+    .await?;
+    Ok(version)
+}
+
+/// First what is gone, then what ends sooner or later, then what is new, so no two ever meet.
+async fn put(db: &mut PgConnection, id: Uuid, rows: Vec<Value>, statements: &[&'static str]) -> Result<()> {
+    let rows = Value::Array(rows);
+    for sql in statements {
+        sqlx::query(*sql).bind(id).bind(&rows).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+
+/// The prices that hold or held by this day.
+fn prices(life: &Life, by: NaiveDate) -> Vec<Value> {
+    let all = life.prices.iter().map(|p| (p, false)).chain(life.extras.iter().map(|p| (p, true)));
+    all.filter(|(p, _)| p.from <= by)
+        .map(|(p, for_a_while)| {
+            json!({ "id": Uuid::now_v7(), "amount_minor": p.amount_minor, "currency": life.term_on(p.from).currency, "reason": p.reason, "note": p.note,
+                "approved_by": p.approved_by, "for_a_while": for_a_while, "starts_on": p.from, "ends_on": p.to })
+        })
+        .collect()
 }
 
 /// Writes what holds now to the rows everything else reads. Anything still ahead stays in the
@@ -319,19 +397,6 @@ pub async fn write(db: &mut PgConnection, id: Uuid, life: &Life, changes_ahead: 
     .fetch_one(&mut *db)
     .await?;
 
-    let line = |p: &Price, for_a_while: bool| {
-        json!({ "id": Uuid::now_v7(), "amount_minor": p.amount_minor, "currency": life.term_on(p.from).currency, "reason": p.reason, "note": p.note,
-            "approved_by": p.approved_by, "for_a_while": for_a_while, "starts_on": p.from, "ends_on": p.to })
-    };
-    let prices: Vec<Value> = life
-        .prices
-        .iter()
-        .map(|p| line(p, false))
-        .chain(life.extras.iter().map(|p| line(p, true)))
-        .zip(life.prices.iter().chain(&life.extras))
-        .filter(|(_, p)| p.from <= shown)
-        .map(|(v, _)| v)
-        .collect();
     let people: Vec<Value> = life
         .people
         .iter()
@@ -356,12 +421,8 @@ pub async fn write(db: &mut PgConnection, id: Uuid, life: &Life, changes_ahead: 
         .iter()
         .map(|s| json!({ "agreement_id": s.agreement_id, "company_id": s.company_id, "basis_points": s.basis_points, "starts_on": s.from, "ends_on": s.to }))
         .collect();
-    let tables: [(Vec<Value>, &[&'static str]); 5] = [(prices, PRICES), (people, PEOPLE), (freezes, FREEZES), (addons, ADDONS), (shares, SHARES)];
-    for (rows, statements) in tables {
-        // First what is gone, then what ends sooner or later, then what is new, so no two ever meet.
-        for sql in statements {
-            sqlx::query(*sql).bind(id).bind(Value::Array(rows.clone())).execute(&mut *db).await?;
-        }
+    for (rows, statements) in [(prices(&life, shown), PRICES), (people, PEOPLE), (freezes, FREEZES), (addons, ADDONS), (shares, SHARES)] {
+        put(db, id, rows, statements).await?;
     }
     Ok(version)
 }

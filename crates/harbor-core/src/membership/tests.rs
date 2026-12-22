@@ -171,6 +171,32 @@ fn a_price_for_a_while_rides_on_the_one_under_it() {
 }
 
 #[test]
+fn prices_set_before_it_was_moved_in_hold_on_their_days() {
+    let set = |from: &str, to: Option<&str>, amount_minor| Price {
+        from: d(from),
+        to: to.map(d),
+        amount_minor,
+        reason: "set_before".into(),
+        note: None,
+        approved_by: None,
+    };
+    // Free for two weeks, dearer from May, and a cheaper month and a half that lies over that day.
+    let dated = vec![set("2030-05-01", None, 12_000), set("2030-02-15", Some("2030-02-28"), 0), set("2030-04-15", Some("2030-05-31"), 9_000)];
+    let l = life("2030-01-01", 10_000).with_dated_prices(dated);
+    let at = |day: &str| l.price_on(d(day));
+    assert_eq!([at("2030-02-14"), at("2030-02-15"), at("2030-02-28"), at("2030-03-01")], [10_000, 0, 0, 10_000]);
+    assert_eq!(
+        [at("2030-04-14"), at("2030-04-15"), at("2030-04-30"), at("2030-05-01"), at("2030-05-31"), at("2030-06-01")],
+        [10_000, 9_000, 9_000, 9_000, 9_000, 12_000]
+    );
+    assert_eq!([total(&l, "2030-02-01", "2030-02-28"), total(&l, "2030-05-01", "2030-05-31")], [5_000, 9_000]);
+    assert_eq!(l.next_turn(d("2030-02-01")), Some(d("2030-02-15")));
+    // A price from the first day on takes the place of the one it was moved in with.
+    let l = life("2030-01-01", 10_000).with_dated_prices(vec![set("2029-06-01", None, 8_000)]);
+    assert_eq!((l.prices.len(), l.price_on(d("2030-01-01"))), (1, 8_000));
+}
+
+#[test]
 fn a_company_and_the_member_split_every_cent() {
     let start = life("2030-01-01", 9_999);
     let share = What::StartShare { agreement_id: id(7), company_id: id(8), company: "Quayworks".into(), basis_points: 3_333, until: Some(d("2030-01-20")) };

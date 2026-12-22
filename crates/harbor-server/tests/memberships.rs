@@ -561,3 +561,63 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     let people = done.counts.iter().find(|c| c.file == "membership_people").unwrap();
     assert_eq!(people.refused, 1, "said, never lost in silence");
 }
+
+#[sqlx::test]
+async fn what_was_moved_in_stays_until_somebody_changes_it(pool: PgPool) {
+    let c = open(pool).await;
+    let id = c.old(FAMILY, ADA, 12000, -30, None).await;
+    let sql = format!(
+        "INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on) VALUES (gen_random_uuid(), '{id}', '{BEN}', 'covered', '{}');
+         INSERT INTO memberships.brought_price (id, membership_id, starts_on, ends_on, amount_minor) VALUES
+           (gen_random_uuid(), '{id}', '{}', '{}', 0), (gen_random_uuid(), '{id}', '{}', NULL, 15000);",
+        day(20),
+        day(10),
+        day(14),
+        day(40)
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.pool).await.unwrap();
+    let price = async |on: i64| -> i64 {
+        let sql = "SELECT sum(amount_minor)::bigint FROM memberships.membership_price_line WHERE membership_id = $1::uuid AND $2::date BETWEEN starts_on AND coalesce(ends_on, 'infinity')";
+        sqlx::query_as::<_, (i64,)>(sql).bind(&id).bind(day(on)).fetch_one(&c.pool).await.unwrap().0
+    };
+    c.settle(0).await;
+    let (_, _, version) = c.row(&id).await;
+    assert_eq!(price(0).await, 12000);
+    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_person WHERE role = 'covered'").await, 1, "somebody who joins later is not lost");
+    c.settle(10).await;
+    assert_eq!(price(10).await, 0, "free for five days");
+    c.settle(15).await;
+    assert_eq!(price(15).await, 12000);
+    c.settle(40).await;
+    assert_eq!(price(40).await, 15000);
+    assert_eq!(c.row(&id).await.2, version, "nobody edited it, so a file may still correct it");
+
+    // The first change made here starts from those prices and keeps them.
+    c.made(&id, json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(50), "until": day(55) })).await;
+    let start = "SELECT 10 * jsonb_array_length(life->'prices')::bigint + jsonb_array_length(life->'extras') FROM memberships.membership_start WHERE how = 'brought_in'";
+    assert_eq!(c.count(start).await, 21, "two usual prices and one for a while");
+}
+
+#[sqlx::test]
+async fn a_freeze_that_was_moved_in_ends_on_its_day(pool: PgPool) {
+    let c = open(pool).await;
+    let (dated, undated) = (c.old(FAMILY, ADA, 12900, -30, None).await, c.old(FAMILY, BEN, 12900, -30, None).await);
+    let freeze = format!(
+        "INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) VALUES (gen_random_uuid(), '{dated}', '{}', '{}')",
+        day(-5),
+        day(5)
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(freeze)).execute(&c.pool).await.unwrap();
+    let frozen = format!("UPDATE memberships.membership SET state = 'frozen' WHERE id IN ('{dated}', '{undated}')");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(frozen)).execute(&c.pool).await.unwrap();
+    for days in [0, 6, 7] {
+        c.settle(days).await;
+    }
+    assert_eq!(c.row(&dated).await.0, "active", "it has a last day, so it is over");
+    assert_eq!(c.row(&undated).await.0, "frozen", "nobody knows when it ends, so nobody is charged");
+    // The next file says it goes on.
+    sqlx::query("UPDATE memberships.membership SET state = 'active', next_on = NULL WHERE id = $1::uuid").bind(&undated).execute(&c.pool).await.unwrap();
+    c.settle(8).await;
+    assert_eq!(c.row(&undated).await.0, "active");
+    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_freeze").await, 1);
+}
