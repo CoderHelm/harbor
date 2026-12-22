@@ -56,7 +56,7 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 
-**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, not paid, no answer from the provider, paid too much). It counts the days from the memberships and not from what the run worked out. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
+**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, still charged by the other system, not paid, no answer from the provider, paid too much). It counts the days from the memberships and not from what the run worked out. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
 
 Payers who share a membership are billed in one step, so there is never one half of a shared bill.
 
@@ -66,7 +66,7 @@ When a club moves in the middle of a month, the periods its old system billed ar
 
 ### Who charges a club
 
-Who charges is kept in one place, by payer and club, and the guided move is the only way to change it. Memberships or stored cards that come from another system put that system on record. Until somebody confirms that it has stopped, for the whole club or for some of its people, the database refuses to save a charge or a billed day of Harbor's. The confirmation looks at how every one of these payers will be charged, in the same transaction, and refuses while something open is not accepted by name. The first run after it has to be approved by somebody else and begins with a small group. How a club gets there is in [Moving payments](../moving/payments.md).
+Who charges is kept in one place, by payer and club, and the guided move is the only way to change it. Memberships or stored cards that come from another system put that system on record. Until somebody confirms that it has stopped, for the whole club or for some of its people, the database refuses to save a charge or a billed day of Harbor's. The confirmation looks at how every one of these payers will be charged, in the same transaction, and refuses while something open is not accepted by name. The first run after it has to be approved by somebody else and begins with a small group. Until then every billing page says in one line that the other system charges the members of this club. How a club gets there is in [Moving payments](../moving/payments.md).
 
 ### Proving a move
 

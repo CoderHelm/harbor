@@ -87,13 +87,14 @@ struct Member {
     invoice: bool,
     pays: bool,
     proof: Option<String>,
+    expired: bool,
     merchant_differs: bool,
     provider_on: bool,
 }
 
 const MEMBERS: &str = "SELECT m.id, m.account_id, w.method_id, w.rule, a.collect = 'invoice' AS invoice,
     coalesce((SELECT bool_or(l.amount_minor > 0) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= $2)), false) AS pays,
-    x.proof, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
+    x.proof, coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
   FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id CROSS JOIN LATERAL billing.pays_with(m.id) w
     LEFT JOIN billing.payment_method x ON x.id = w.method_id
     LEFT JOIN billing.provider_account v ON v.club_id = m.club_id AND v.state = 'on' AND v.provider = x.provider AND x.kind = ANY(v.kinds)
@@ -144,6 +145,8 @@ async fn look(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Res
             Some("other_payer") => Some("other_payer"),
             _ if !m.provider_on => Some("no_provider"),
             _ if m.merchant_differs => Some("wrong_account"),
+            // It may have run out since it was looked up.
+            _ if m.expired => Some("expired"),
             _ => proof_problem(m.proof.as_deref()),
         };
         found.extend(problem.map(|p| Found::new(p, Some(m.account_id), Some(m.id))));

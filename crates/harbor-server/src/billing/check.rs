@@ -24,8 +24,7 @@ pub struct RunCheck {
     pub memberships: i64,
     /// Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later.
     pub billed: Vec<Tally>,
-    /// Nothing to bill, for a reason: `frozen`, `free`, `paid_ahead`, `billed_before` by another system, or
-    /// `other_system` for somebody that one still charges.
+    /// Nothing to bill, for a reason: `frozen`, `free`, `paid_ahead`, or `billed_before` by another system.
     pub excused: Vec<Tally>,
     /// Somebody has to look at these.
     pub listed: Vec<LeftOver>,
@@ -38,7 +37,7 @@ pub struct LeftOver {
     pub person_id: Option<Uuid>,
     pub payer: Option<String>,
     pub plan: String,
-    /// `not_billed`, `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`.
+    /// `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`.
     pub reason: String,
     /// The days of the month nobody was billed for.
     pub days: i64,
@@ -133,6 +132,8 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         }
     }
     let listed = |all: BTreeMap<&str, (i64, i64)>| all.into_iter().map(|(key, (count, amount_minor))| Tally { key: key.into(), count, amount_minor }).collect();
+    // A whole club may wait for its move, and must not hide whoever was really missed.
+    out.listed.sort_by_key(|l| l.reason == "other_system");
     out.billed = listed(billed);
     out.excused = listed(excused);
     Ok(out)
@@ -157,11 +158,8 @@ fn place(m: &Member, known: &[Stretch], first: NaiveDate, last: NaiveDate) -> Pl
     let ahead = |day: NaiveDate| m.billed_through.is_some_and(|b| day <= b) && known.first().is_none_or(|s| day < s.first_day);
     let covered = |day: NaiveDate| known.iter().any(|s| s.first_day <= day && day <= s.last_day) || ahead(day);
     let missing = from.iter_days().take_while(|d| *d <= to).filter(|d| !covered(*d)).count() as i64;
-    if m.there && !known.iter().any(|s| s.billed_by == "harbor" && s.first_day <= to && s.last_day >= from) {
-        return Place::Excused("other_system");
-    }
     if missing > 0 {
-        return Place::Listed("not_billed", missing, 0);
+        return Place::Listed(if m.there { "other_system" } else { "not_billed" }, missing, 0);
     }
     let here: Vec<&Stretch> = known.iter().filter(|s| s.first_day <= to && s.last_day >= from).collect();
     let ours = || here.iter().filter(|s| s.billed_by == "harbor");

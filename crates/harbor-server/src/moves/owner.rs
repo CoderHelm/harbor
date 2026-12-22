@@ -352,6 +352,8 @@ pub struct RunBy {
     pub late: bool,
     /// Harbor runs payments, and still waits for the club to confirm that the current system bills nobody.
     pub waits_to_charge: bool,
+    /// The move of the club, once somebody started one.
+    pub move_id: Option<Uuid>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -363,7 +365,7 @@ pub struct RunByFind {
 /// Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.
 #[utoipa::path(get, path = "/v1/run-by", operation_id = "listRunBy", tag = "Moving data", params(RunByFind), responses((status = 200, body = [RunBy]), (status = 403, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByFind>) -> Result<Json<Vec<RunBy>>> {
-    let clubs = caller.clubs("people.read")?;
+    let clubs = caller.clubs("people.read").or_else(|_| caller.clubs("billing.read"))?;
     #[derive(FromRow)]
     struct Line {
         club_id: Uuid,
@@ -374,10 +376,11 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByF
         charge_from: Option<DateTime<Utc>>,
         data_from: Option<DateTime<Utc>>,
         late: bool,
+        move_id: Option<Uuid>,
     }
     let lines: Vec<Line> = sqlx::query_as(
         "SELECT r.club_id, r.area, r.runner, r.activity_id, r.since, r.charge_from, last.taken AS data_from,
-           coalesce(f.stopped_at IS NULL AND last.taken < now() - make_interval(mins => f.every_minutes * 2), false) AS late
+           coalesce(f.stopped_at IS NULL AND last.taken < now() - make_interval(mins => f.every_minutes * 2), false) AS late, m.id AS move_id
          FROM platform.run_by r
          LEFT JOIN platform.move m ON m.club_id = r.club_id AND m.state IN ('preparing', 'switched')
          LEFT JOIN platform.feed f ON f.source = m.source
@@ -395,6 +398,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByF
             data_from: l.data_from.filter(|_| follows),
             late: l.late && follows,
             waits_to_charge: l.area == "payments" && !follows && l.charge_from.is_none(),
+            move_id: l.move_id,
             club_id: l.club_id,
             area: l.area,
             runner: l.runner,

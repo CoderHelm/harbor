@@ -135,7 +135,7 @@ A lost connection, a restart, a second press or two people at once do not charge
 
 ## The day after
 
-Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Work through the last one. It has to be empty, or explained, before you call the move done.
+Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Whoever the old system still charges is in the last one, under that reason. Work through the last one. It has to be empty, or explained, before you call the move done.
 
 ## Going back
 

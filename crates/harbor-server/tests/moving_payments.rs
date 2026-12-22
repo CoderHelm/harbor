@@ -137,7 +137,8 @@ async fn somebody_who_comes_early_is_charged_here_once_and_nobody_else_is(pool: 
     let taken = |m: &adyen_help::Mover| m.fake.taken().into_iter().map(|t| t.payer).collect::<Vec<_>>();
     assert_eq!(taken(&m), ["SHOP1"]);
     let check = m.get(&format!("/v1/billing/runs/{run}/check")).await;
-    assert_eq!((&check["excused"][0]["key"], &check["excused"][0]["count"], &check["listed"]), (&json!("other_system"), &json!(2), &json!([])), "{check}");
+    let listed: Vec<_> = check["listed"].as_array().unwrap().iter().map(|l| (l["payer"].as_str().unwrap(), l["reason"].as_str().unwrap())).collect();
+    assert_eq!(listed, [("Ada2 Moss", "other_system"), ("Ada3 Moss", "other_system")]);
     let there = m.done("POST", "/v1/billing/runs", json!({ "club_id": south, "month": first })).await["id"].as_str().unwrap().parse().unwrap();
     runs::preview(&m.app, there).await.unwrap();
     assert_eq!(m.act(&m.desk, there, json!({ "action": "start" })).await.status, StatusCode::OK);
@@ -176,6 +177,47 @@ async fn somebody_who_came_early_and_goes_back_is_not_charged_here(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_refuses_a_day_of_the_old_system_by_itself(pool: PgPool) {
+    let (first, _) = month();
+    let mut f = files(1);
+    // Paid through long ago, and no payments came along: nothing else in the database knows of last month.
+    f[2].1 = f[2].1.replace(&(first - Days::new(1)).to_string(), &(first - Months::new(2)).to_string());
+    f.retain(|file| file.0 != "payments");
+    let m = moved(app(pool), f, 1).await;
+    assert_eq!(m.number("SELECT count(*) FROM billing.billed_days").await, 0);
+    let bills = async |day: chrono::NaiveDate| {
+        let mut tx = m.pool.begin().await.unwrap();
+        let days = "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by) SELECT gen_random_uuid(), id, $1, $1, 'harbor' FROM memberships.membership";
+        sqlx::query(days).bind(day).execute(&mut *tx).await.map(|_| ()).map_err(|e| e.to_string())
+    };
+    let theirs = |said: Result<(), String>| said.is_err_and(|e| e.contains("belong to the old system"));
+    assert!(theirs(bills(first).await), "nobody confirmed that the old system stopped");
+    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = $1::date::timestamp AT TIME ZONE 'America/New_York'")
+        .bind(first)
+        .execute(&m.pool)
+        .await
+        .unwrap();
+    assert!(theirs(bills(first - Days::new(1)).await));
+    assert_eq!(bills(first).await, Ok(()));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_usual_card_that_cannot_be_charged_is_named_before_the_switch(pool: PgPool) {
+    let m = moved(app(pool), files(3), 3).await;
+    m.proved().await;
+    assert_eq!(m.blockers().await, []);
+    // The first ran out after it was looked up, and the second is gone at the provider.
+    for (label, change) in [("1001", "expires_on = current_date - 40"), ("1002", "proof = 'not_found'")] {
+        let sql = format!("UPDATE billing.payment_method SET {change} WHERE last_four = '{label}'");
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&m.pool).await.unwrap();
+    }
+    assert_eq!(m.texts("SELECT DISTINCT w.rule FROM memberships.membership x CROSS JOIN LATERAL billing.pays_with(x.id) w").await, ["usual"]);
+    assert_eq!(m.blockers().await, [("expired".to_string(), 1, 0), ("not_found".to_string(), 1, 0)]);
+    assert_eq!(m.take_over().await.status, StatusCode::CONFLICT);
+    assert_eq!(m.chargeable().await, [""; 0]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_import_without_a_move_charges_nobody(pool: PgPool) {
     let m = moved(app(pool), files(2), 2).await;
     m.proved().await;
@@ -185,6 +227,15 @@ async fn an_import_without_a_move_charges_nobody(pool: PgPool) {
     assert_eq!(m.act(&m.desk, run, json!({ "action": "start" })).await.status, StatusCode::OK);
     m.bill(run).await;
     assert_eq!((m.fake.taken().len(), m.number("SELECT count(*) FROM billing.invoice").await), (0, 0));
+    // Nobody can take that for a month in which all is well.
+    let check = m.get(&format!("/v1/billing/runs/{run}/check")).await;
+    assert_eq!(
+        (check["listed"].as_array().unwrap().len(), &check["listed"][0]["reason"], &check["excused"]),
+        (2, &json!("other_system"), &json!([])),
+        "{check}"
+    );
+    let said = m.get(&format!("/v1/run-by?club_id={}", m.club)).await;
+    assert_eq!((&said[0]["area"], &said[0]["runner"], &said[0]["move_id"]), (&json!("payments"), &json!("there"), &json!(null)));
     // A club that Harbor bills already goes on being billed by it.
     sqlx::query("DELETE FROM platform.run_by").execute(&m.pool).await.unwrap();
     let mut more = files(3);
