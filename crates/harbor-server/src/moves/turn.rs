@@ -238,7 +238,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             let short: Vec<String> = joins::payers(tx, club, id)
                 .await?
                 .into_iter()
-                .filter(|p| ids.contains(&p.person_id) && p.state != "matched" && p.reason.is_none())
+                .filter(|p| p.person_id.is_some_and(|p| ids.contains(&p)) && p.state != "matched" && p.reason.is_none())
                 .map(|p| p.name)
                 .collect();
             if !body.rehearsal && !short.is_empty() {
@@ -564,7 +564,10 @@ pub async fn back(
 /// A payer to take out of the billing of the previous system.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct OffPayer {
-    pub person_id: Uuid,
+    /// The person or the company.
+    pub id: Uuid,
+    /// Nothing for a company.
+    pub person_id: Option<Uuid>,
     pub old_id: Option<String>,
     pub name: String,
     /// What they pay for at this club.
@@ -575,14 +578,15 @@ pub struct OffPayer {
 
 async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<Vec<OffPayer>> {
     Ok(sqlx::query_as(
-        "SELECT p.id AS person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
-           p.first_name || ' ' || p.last_name AS name, string_agg(DISTINCT c.name, ', ' ORDER BY c.name) AS plans,
+        "SELECT coalesce(p.id, co.id, a.id) AS id, p.id AS person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
+           coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS name, string_agg(DISTINCT c.name, ', ' ORDER BY c.name) AS plans,
            (SELECT string_agg(DISTINCT oc.name || ' at ' || ob.name, ', ') FROM billing.account oa JOIN memberships.membership om ON om.account_id = oa.id JOIN catalog.plan oc ON oc.id = om.plan_id
-              JOIN platform.club ob ON ob.id = om.club_id WHERE oa.person_id = p.id AND om.club_id <> $2 AND om.state <> 'ended' AND platform.runner(om.club_id, 'payments', p.id) = 'there') AS stays
-         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
+              JOIN platform.club ob ON ob.id = om.club_id WHERE (oa.person_id = p.id OR oa.company_id = co.id) AND om.club_id <> $2 AND om.state <> 'ended' AND platform.runner(om.club_id, 'payments', p.id) = 'there') AS stays
+         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          WHERE m.state <> 'ended' AND m.club_id = $2 AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = p.id)
            ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL) END
-         GROUP BY p.id ORDER BY lower(p.last_name), lower(p.first_name), p.id",
+         GROUP BY p.id, co.id, coalesce(p.id, co.id, a.id) ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), coalesce(p.id, co.id, a.id)",
     )
     .bind(turn.id)
     .bind(about.club_id)
@@ -695,7 +699,8 @@ pub struct Unbilled {
 async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<Vec<Unbilled>> {
     let club = about.club()?;
     let held: Vec<(Uuid, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT m.id, p.id, p.first_name || ' ' || p.last_name FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id
+        "SELECT m.id, p.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          JOIN catalog.plan c ON c.id = m.plan_id WHERE m.club_id = $1 AND c.billing_cadence <> 'once'
            AND EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $1 AND h.ended_at IS NULL AND ($2 <> 'people' OR h.turn_id = $3)) = ($2 = 'people')",
     )

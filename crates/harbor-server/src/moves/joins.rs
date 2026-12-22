@@ -16,7 +16,9 @@ use crate::error::Result;
 
 /// What Harbor would bill one payer for a month, and what may explain another amount.
 pub struct Expected {
-    pub person: Uuid,
+    /// The person, or the company.
+    pub payer: Uuid,
+    pub person: Option<Uuid>,
     pub name: String,
     pub minor: i64,
     pub facts: Facts,
@@ -25,7 +27,8 @@ pub struct Expected {
 #[derive(FromRow)]
 struct Held {
     membership: Uuid,
-    person: Uuid,
+    payer: Uuid,
+    person: Option<Uuid>,
     name: String,
     state: String,
     starts_on: NaiveDate,
@@ -41,10 +44,11 @@ struct Held {
 pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<HashMap<Uuid, Expected>> {
     let end = month + Months::new(1);
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT m.id AS membership, a.person_id AS person, p.first_name || ' ' || p.last_name AS name, m.state, m.starts_on, m.ends_on, c.billing_cadence AS cadence, c.name AS plan,
+        "SELECT m.id AS membership, coalesce(p.id, co.id, a.id) AS payer, a.person_id AS person, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS name, m.state, m.starts_on, m.ends_on, c.billing_cadence AS cadence, c.name AS plan,
            coalesce((SELECT sum(e.amount_minor) FROM billing.ledger_entry e WHERE e.account_id = a.id AND e.ledger_code = 'receivable'), 0)::bigint AS owed,
            f.starts_on AS frozen_from, f.ends_on AS frozen_to
-         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
+         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id AND starts_on < $3 AND (ends_on IS NULL OR ends_on >= $2) ORDER BY starts_on LIMIT 1) f ON true
          WHERE m.club_id = $1",
     )
@@ -60,7 +64,8 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
     let mut out: HashMap<Uuid, Expected> = HashMap::new();
     let mut plans: HashMap<Uuid, Vec<String>> = HashMap::new();
     for h in held {
-        let e = out.entry(h.person).or_insert_with(|| Expected {
+        let e = out.entry(h.payer).or_insert_with(|| Expected {
+            payer: h.payer,
             person: h.person,
             name: h.name.clone(),
             minor: 0,
@@ -79,7 +84,7 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
             f.frozen = true;
             continue;
         }
-        plans.entry(h.person).or_default().push(h.plan);
+        plans.entry(h.payer).or_default().push(h.plan);
         if h.cadence == "yearly" {
             f.yearly = true;
             if h.starts_on.month() != month.month() {
@@ -90,9 +95,9 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
         f.part_of_month =
             f.part_of_month.or(inside(h.starts_on)).or(h.ends_on.and_then(inside)).or(h.frozen_from.and_then(inside)).or(h.frozen_to.and_then(inside));
     }
-    for (person, mut plans) in plans {
+    for (payer, mut plans) in plans {
         plans.dedup();
-        if let ([one], Some(e)) = (plans.as_slice(), out.get_mut(&person)) {
+        if let ([one], Some(e)) = (plans.as_slice(), out.get_mut(&payer)) {
             e.facts.plan = Some(one.clone());
         }
     }
@@ -150,14 +155,15 @@ pub struct BilledHere {
 pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: &Turn) -> Result<Vec<BilledHere>> {
     Ok(sqlx::query_as(
         "SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
-           p.first_name || ' ' || p.last_name AS payer, c.name AS plan, d.first_day, d.last_day, coalesce(d.amount_minor, 0)::bigint AS amount_minor, a.currency::text AS currency,
+           coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS payer, c.name AS plan, d.first_day, d.last_day, coalesce(d.amount_minor, 0)::bigint AS amount_minor, a.currency::text AS currency,
            CASE WHEN bill.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = bill.id) <= 0 THEN 'paid'
              WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = bill.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
          FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account a ON a.id = m.account_id
-         JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
+         JOIN catalog.plan c ON c.id = m.plan_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          LEFT JOIN LATERAL (SELECT i.id FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = m.id AND l.period_start = d.first_day ORDER BY i.id DESC LIMIT 1) bill ON true
          WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3 AND ($4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = p.id))
-         ORDER BY lower(p.last_name), lower(p.first_name), d.first_day",
+         ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), d.first_day",
     )
     .bind(club)
     .bind(source)
@@ -171,7 +177,8 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
 /// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment.
 pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT DISTINCT p.first_name || ' ' || p.last_name FROM billing.payment y JOIN billing.account a ON a.id = y.account_id JOIN people.person p ON p.id = a.person_id
+        "SELECT DISTINCT coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.payment y JOIN billing.account a ON a.id = y.account_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $2 AND h.person_id = p.id)) ORDER BY 1",
     )
     .bind(club)
@@ -183,7 +190,10 @@ pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>)
 /// Whether Harbor can collect from one payer after the switch.
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
 pub struct PayerReady {
-    pub person_id: Uuid,
+    /// The person or the company. A reason names the payer by it.
+    pub id: Uuid,
+    /// Nothing for a company.
+    pub person_id: Option<Uuid>,
     pub name: String,
     /// `matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference
     /// nobody has checked with the provider. `missing`: there is none.
@@ -197,14 +207,14 @@ pub struct PayerReady {
 /// Every active payer of a club. Nothing here asks the payment provider, so nobody is `matched` yet.
 pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<PayerReady>> {
     Ok(sqlx::query_as(
-        "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, CASE WHEN t.id IS NULL THEN 'missing' ELSE 'unproven' END AS state, t.label,
+        "SELECT coalesce(p.id, co.id, a.id) AS id, a.person_id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS name, CASE WHEN t.id IS NULL THEN 'missing' ELSE 'unproven' END AS state, t.label,
            r.reason, r.actor ->> 'name' AS reason_by
-         FROM billing.account a JOIN people.person p ON p.id = a.person_id
+         FROM billing.account a LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          LEFT JOIN LATERAL (SELECT id, label FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL ORDER BY is_default DESC, id LIMIT 1) t ON true
-         LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = p.id::text AND r.ended_at IS NULL
+         LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = coalesce(p.id, co.id, a.id)::text AND r.ended_at IS NULL
          WHERE a.club_id = $1 AND EXISTS (SELECT 1 FROM memberships.membership m JOIN catalog.plan c ON c.id = m.plan_id WHERE m.account_id = a.id AND m.state <> 'ended'
            AND c.billing_cadence <> 'once' AND (SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0)
-         ORDER BY t.id IS NOT NULL, lower(p.last_name), lower(p.first_name), p.id",
+         ORDER BY t.id IS NOT NULL, lower(coalesce(p.last_name, co.name)), lower(p.first_name), a.id",
     )
     .bind(club)
     .bind(move_id)

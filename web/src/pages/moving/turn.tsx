@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton } from "../../ui";
@@ -58,7 +58,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <>
           <p>In your current system, stop the billing of each of these {many(q.data.length, "payer")}. Take out planned runs, retries and payment links too. Then say so here.</p>
-          <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.person_id} name={(p) => p.name} to={(p) => `/members/${p.person_id}`} sub={(p) => p.old_id && `Number ${p.old_id}`} columns={[
+          <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.old_id && `Number ${p.old_id}`} columns={[
             { name: "Pays for", phone: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
@@ -94,7 +94,7 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!q.data.length ? <p className="quiet">None. Every day is billed by one system.</p> : (
         <>
           <p>These days fell due, and Harbor knows of no bill for them. Look each up in your current system.</p>
-          <List label="Days nobody has billed" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => d.payer} sub={(d) => d.plan} to={(d) => `/members/${d.person_id}`} columns={[
+          <List label="Days nobody has billed" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => d.plan} columns={[
             { name: "Days", cell: (d) => <>{date(d.from)} to {date(d.to)}{d.gap && <small><Problem>Too old for a run. Bill the older days by hand.</Problem></small>}</> },
             { name: "Amount", right: true, cell: (d) => money(d.amount_minor, d.currency) },
             { name: "Who bills it", phone: true, right: true, cell: (d) => (d.reason ? <>Harbor<small>{d.reason}, {d.reason_by}</small></> : <Menu words="Say who" look="link" label={`Say who bills ${d.payer}`} items={[{ name: "Our current system did", do: () => start([d], true) }, { name: "Harbor should", do: () => start([d], false) }]} />) },

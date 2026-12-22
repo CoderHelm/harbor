@@ -1303,6 +1303,150 @@ async fn going_back_waits_for_every_payment_on_its_way(pool: PgPool) {
     assert_eq!(charge(&pool, "card", n, fay).await, Err("HB014".into()));
 }
 
+/// Pays with a company in place of the person, or with an account that says nobody at all.
+async fn pays_instead(pool: &PgPool, club: Uuid, person: Uuid, company: Option<Uuid>) -> Uuid {
+    let new = Uuid::now_v7();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL harbor.follows = 'on'").execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO billing.account (id, company_id, club_id, currency, collect) VALUES ($1, $2, $3, 'USD', 'charge')")
+        .bind(new)
+        .bind(company)
+        .bind(club)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let moved = sqlx::query(
+        "UPDATE memberships.membership m SET account_id = $1 FROM memberships.membership_person p WHERE p.membership_id = m.id AND p.person_id = $2 AND m.club_id = $3",
+    )
+    .bind(new)
+    .bind(person)
+    .bind(club)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(moved.rows_affected(), 1);
+    tx.commit().await.unwrap();
+    new
+}
+
+async fn company(pool: &PgPool, name: &str) -> Uuid {
+    sqlx::query_scalar("INSERT INTO people.company (id, name) VALUES (gen_random_uuid(), $1) RETURNING id").bind(name).fetch_one(pool).await.unwrap()
+}
+
+/// The database refuses such an account. No list may count on that alone when money hangs on it.
+async fn allow_no_payer(pool: &PgPool) {
+    let refused =
+        sqlx::query("INSERT INTO billing.account (id, club_id, currency) SELECT gen_random_uuid(), id, 'USD' FROM platform.club LIMIT 1").execute(pool).await;
+    assert_eq!(refused.unwrap_err().into_database_error().unwrap().constraint(), Some("account_check1"));
+    sqlx::query("ALTER TABLE billing.account DROP CONSTRAINT account_check1").execute(pool).await.unwrap();
+}
+
+async fn charge_account(pool: &PgPool, club: Uuid, account: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO billing.payment (id, club_id, account_id, how, amount_minor, currency, state, cause, actor)
+         VALUES (gen_random_uuid(), $1, $2, 'card', 100, 'USD', 'unknown', 'staff', '{}') RETURNING id",
+    )
+    .bind(club)
+    .bind(account)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn going_back_waits_for_a_payer_who_is_no_person(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    stopped(&boss, &north, &switched, 2).await;
+    allow_no_payer(&pool).await;
+    let n = id(&pool, "clubs", "N").await;
+    let path = format!("/v1/moves/{north}/turns/{}/back", switched["id"].as_str().unwrap());
+    let ask = async || boss.send("POST", &path, Some(json!({ "reason": "The desk is not ready" }))).await;
+    for (company, name) in [(Some(company(&pool, "Tidewater Foods").await), "Tidewater Foods"), (None, "A payer without a name")] {
+        let account: Uuid =
+            sqlx::query_scalar("INSERT INTO billing.account (id, company_id, club_id, currency) VALUES (gen_random_uuid(), $1, $2, 'USD') RETURNING id")
+                .bind(company)
+                .bind(n)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let payment = charge_account(&pool, n, account).await;
+        for state in ["unknown", "pending", "sent"] {
+            sqlx::query("UPDATE billing.payment SET state = $2 WHERE id = $1").bind(payment).bind(state).execute(&pool).await.unwrap();
+            let refused = ask().await;
+            assert_eq!(refused.status, 409, "{name}, {state}");
+            assert!(refused.body["detail"].as_str().unwrap().contains(&format!("on their way for {name}.")), "{}", refused.body);
+        }
+        sqlx::query("UPDATE billing.payment SET state = 'declined' WHERE id = $1").bind(payment).execute(&pool).await.unwrap();
+    }
+    assert_eq!(ask().await.status, 202);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_list_of_payers_leaves_out_one_who_is_no_person(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    allow_no_payer(&pool).await;
+    let (n, foods) = (id(&pool, "clubs", "N").await, company(&pool, "Tidewater Foods").await);
+    let (fay, ben) = (id(&pool, "people", "fay").await, id(&pool, "people", "ben").await);
+    pays_instead(&pool, n, fay, Some(foods)).await;
+    let nobody = pays_instead(&pool, n, ben, None).await;
+    let names = |list: &Value, field: &str| {
+        let mut all: Vec<String> = list.as_array().unwrap().iter().map(|p| p[field].as_str().unwrap().to_string()).collect();
+        all.sort_unstable();
+        all
+    };
+    let everyone = ["A payer without a name", "Ada Moss", "Tidewater Foods"];
+
+    // Whether Harbor can charge them, and the excuse that stands for a company.
+    let payers = format!("/v1/moves/{north}/payers");
+    let ready = boss.get(&payers).await.body;
+    assert_eq!(names(&ready, "name"), everyone, "{ready}");
+    let of = |list: &Value, name: &str| list.as_array().unwrap().iter().find(|p| p["name"] == name).unwrap().clone();
+    let (company_row, nobody_row) = (of(&ready, "Tidewater Foods"), of(&ready, "A payer without a name"));
+    assert_eq!((&company_row["id"], &company_row["person_id"], &company_row["state"]), (&json!(foods), &Value::Null, &json!("missing")));
+    assert_eq!((&nobody_row["id"], &nobody_row["person_id"]), (&json!(nobody), &Value::Null));
+    let excuse = json!({ "about": "payer", "key": foods, "reason": "Pays by invoice" });
+    assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/reasons"), Some(excuse)).await.status, 201);
+    assert_eq!(of(&boss.get(&payers).await.body, "Tidewater Foods")["reason"], "Pays by invoice");
+
+    // The month compared: a company is found by its name, and what only Harbor would bill is named.
+    let proof = json!({ "month": "2030-05-01", "file_name": "run.csv", "csv": "Payer,Amount\nada,80.00\ntidewater foods,85.00\n" });
+    let proof = boss.send("POST", &format!("/v1/moves/{north}/proofs"), Some(proof)).await;
+    assert_eq!((proof.status.as_u16(), &proof.body["sums"]["same"], &proof.body["sums"]["differ"]), (201, &json!(1), &json!(2)), "{}", proof.body);
+    let mut differ: Vec<_> = proof.body["causes"].as_array().unwrap().iter().flat_map(|c| c["payers"].as_array().unwrap().clone()).collect();
+    differ.sort_by_key(|d| d["payer"].as_str().unwrap().to_string());
+    let told: Vec<_> = differ.iter().map(|d| (d["payer"].as_str().unwrap(), d["there_minor"].as_i64().unwrap(), d["here_minor"].as_i64().unwrap())).collect();
+    assert_eq!(told, [("A payer without a name", 0, 5_000), ("Tidewater Foods", 8_500, 8_000)]);
+    assert!(differ.iter().all(|d| d["person_id"].is_null()), "{differ:?}");
+
+    // After the switch: whom the other system has to stop billing, and the days nobody has billed.
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
+    assert_eq!(names(&boss.get(&format!("{path}/payers")).await.body, "name"), everyone);
+    assert_eq!(names(&boss.get(&format!("{path}/unbilled")).await.body, "payer"), everyone);
+    stopped(&boss, &north, &switched, 3).await;
+
+    // What Harbor billed, which the other system must not bill again.
+    let billed = sqlx::query(
+        "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of)
+         SELECT gen_random_uuid(), id, current_date + 400, current_date + 430, 'harbor', 8000, club_id, '[]', false, '[]' FROM memberships.membership WHERE club_id = $1",
+    )
+    .bind(n)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(billed.rows_affected(), 3);
+    assert_eq!(names(&boss.get(&format!("{path}/billed")).await.body, "payer"), everyone);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn bills_that_fall_due_around_the_switch_are_named_one_by_one(pool: PgPool) {
     let app = app(pool.clone());

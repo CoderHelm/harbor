@@ -21076,11 +21076,16 @@
         "type": "object",
         "description": "A payer to take out of the billing of the previous system.",
         "required": [
-          "person_id",
+          "id",
           "name",
           "plans"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person or the company."
+          },
           "name": {
             "type": "string"
           },
@@ -21091,8 +21096,12 @@
             ]
           },
           "person_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
           },
           "plans": {
             "type": "string",
@@ -21995,11 +22004,16 @@
         "type": "object",
         "description": "Whether Harbor can collect from one payer after the switch.",
         "required": [
-          "person_id",
+          "id",
           "name",
           "state"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person or the company. A reason names the payer by it."
+          },
           "label": {
             "type": [
               "string",
@@ -22010,8 +22024,12 @@
             "type": "string"
           },
           "person_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
           },
           "reason": {
             "type": [

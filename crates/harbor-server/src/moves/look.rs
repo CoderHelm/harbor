@@ -103,8 +103,8 @@ async fn sample(db: &mut PgConnection, move_id: Uuid, only: Option<Uuid>) -> Res
              jsonb_build_array('Family', (SELECT string_agg(o.first_name || ' ' || o.last_name, '; ' ORDER BY o.birth_date, o.id) FROM people.household_member h JOIN people.household_member x USING (household_id)
                JOIN people.person o ON o.id = x.person_id WHERE h.person_id = p.id AND x.person_id <> p.id AND h.left_on IS NULL AND x.left_on IS NULL)),
              jsonb_build_array('Memberships', (SELECT string_agg(c.name || ', ' || s.state || ', from ' || s.starts_on || coalesce(' to ' || s.ends_on, '') || ', ' || '[' || coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line WHERE membership_id = s.id AND ends_on IS NULL), 0) || ' ' || a.currency || '] ' || c.billing_cadence
-                 || CASE WHEN a.person_id <> p.id THEN ', paid by ' || y.first_name || ' ' || y.last_name ELSE '' END, '; ' ORDER BY s.starts_on, s.id)
-               FROM memberships.membership s JOIN catalog.plan c ON c.id = s.plan_id JOIN billing.account a ON a.id = s.account_id JOIN people.person y ON y.id = a.person_id
+                 || CASE WHEN a.person_id IS DISTINCT FROM p.id THEN ', paid by ' || coalesce(y.first_name || ' ' || y.last_name, (SELECT name FROM people.company WHERE id = a.company_id), 'nobody') ELSE '' END, '; ' ORDER BY s.starts_on, s.id)
+               FROM memberships.membership s JOIN catalog.plan c ON c.id = s.plan_id JOIN billing.account a ON a.id = s.account_id LEFT JOIN people.person y ON y.id = a.person_id
                WHERE s.club_id = m.club_id AND (a.person_id = p.id OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = s.id AND mp.person_id = p.id)))),
              jsonb_build_array('Frozen', (SELECT string_agg(f.starts_on || coalesce(' to ' || f.ends_on, ''), '; ' ORDER BY f.starts_on) FROM memberships.membership_freeze f
                JOIN memberships.membership_person mp ON mp.membership_id = f.membership_id WHERE mp.person_id = p.id AND (f.ends_on IS NULL OR f.ends_on >= current_date))),

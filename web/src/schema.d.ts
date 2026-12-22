@@ -6802,10 +6802,18 @@ export interface components {
         };
         /** @description A payer to take out of the billing of the previous system. */
         OffPayer: {
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            id: string;
             name: string;
             old_id?: string | null;
-            /** Format: uuid */
-            person_id: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
             /** @description What they pay for at this club. */
             plans: string;
             /** @description What the previous system must go on billing them, because it is at another club. */
@@ -7076,10 +7084,18 @@ export interface components {
         };
         /** @description Whether Harbor can collect from one payer after the switch. */
         PayerReady: {
+            /**
+             * Format: uuid
+             * @description The person or the company. A reason names the payer by it.
+             */
+            id: string;
             label?: string | null;
             name: string;
-            /** Format: uuid */
-            person_id: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
             /** @description Why this payer needs none, and who said so. */
             reason?: string | null;
             reason_by?: string | null;
