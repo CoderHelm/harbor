@@ -70,8 +70,8 @@ export function template({ version, files, source, helper, updater }) {
         return queue === "Hosted" ? when("IsDemo", { ...one, Queue: { "Fn::Select": [0, [att(queue), ref("HostedPolicy")]] } }) : one;
       }),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
-  add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // ------------------------------------------------------------------- queues
   const queue = (id, name, visible, tries, rest = {}) => {

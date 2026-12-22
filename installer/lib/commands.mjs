@@ -9,7 +9,8 @@ export const HELP = `Harbor in your own AWS account.
   npx -y github:CoderHelm/harbor update       Update to the newest release
   npx -y github:CoderHelm/harbor uninstall    Delete it. A last copy of the database is always kept
 
-Options: --name prod  --region us-east-1  --version v1.2.3  --email you@example.com  --yes`;
+Options: --name prod  --region us-east-1  --version v1.2.3  --email you@example.com  --yes
+         --restore <snapshot>  Install with the database kept from an earlier install`;
 
 const STAGE = /^[a-z][a-z0-9]{0,14}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -18,7 +19,7 @@ export const missing = (error) => /does not exist/.test(error.message);
 
 export function options(args) {
   const out = { command: "install", yes: false };
-  const names = new Set(["name", "region", "version", "email"]);
+  const names = new Set(["name", "region", "version", "email", "restore"]);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--yes") out.yes = true;
@@ -74,7 +75,14 @@ export async function settle(io, name, region) {
 export async function why(io, name, region) {
   const { StackEvents: events } = await io.aws(["cloudformation", "describe-stack-events", "--stack-name", name, "--max-items", "200"], { region });
   const failed = events.filter((e) => e.ResourceStatus.endsWith("_FAILED") && !/cancelled/i.test(e.ResourceStatusReason ?? "")).reverse().slice(0, 3);
-  return failed.map((e) => `  ${e.LogicalResourceId}: ${e.ResourceStatusReason}`).join("\n");
+  const said = failed.map((e) => `  ${e.LogicalResourceId}: ${e.ResourceStatusReason}`);
+  // What AWS finds before it starts is listed only here. An older AWS CLI does not know the command.
+  if (failed.some((e) => /DescribeEvents/.test(e.ResourceStatusReason ?? ""))) {
+    const found = await io.aws(["cloudformation", "describe-events", "--stack-name", name, "--filter", "FailedEvents=true"], { region }).catch(() => ({}));
+    const reasons = (found.OperationEvents ?? []).filter((e) => e.ValidationStatusReason).map((e) => `  ${e.LogicalResourceId}: ${e.ValidationStatusReason}`);
+    if (reasons.length) return [...new Set(reasons)].slice(0, 5).join("\n");
+  }
+  return said.join("\n");
 }
 
 /**
@@ -119,7 +127,7 @@ async function install(io, o) {
   if (o.email && !good(o.email)) throw new Error(`"${o.email}" is not an email address.`);
   if (o.yes && !o.email) throw new Error("--yes needs --email too.");
   const email = o.email ?? await until(io, "Your email. You become the first admin and get alarms there", "", good, "That is not an email address.");
-  const parameters = { AdminEmail: email, Stage: at.stage };
+  const parameters = { AdminEmail: email, Stage: at.stage, ...(o.restore && { RestoreFromSnapshot: o.restore }) };
   if (!o.yes) {
     parameters.DatabaseMin = await yes(io, o, "Is this for a club that is open? If not, the database sleeps when nobody uses it", "no") ? "0.5" : "0";
     parameters.AutoUpdate = await yes(io, o, "Update by itself, Sundays at 03:00 in your time zone", "no") ? "on" : "off";
@@ -127,7 +135,7 @@ async function install(io, o) {
   }
 
   const release = await io.fetchRelease(o.version ?? "latest");
-  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}\n  Database   ${parameters.DatabaseMin === "0.5" ? "always awake" : "sleeps when idle"}`);
+  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}\n  Database   ${parameters.DatabaseMin === "0.5" ? "always awake" : "sleeps when idle"}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
   io.say("  AWS charges your account for what Harbor uses. Prices: https://aws.amazon.com/rds/aurora/pricing/");
   if (!await yes(io, o, "Install")) { io.say("Nothing was made."); return 1; }
   return withTemplate(io, { ...at, template: release.template }, async (url) => {
@@ -214,7 +222,10 @@ async function uninstall(io, o) {
   } catch (error) {
     io.say(`  The update role ${role} and its limit ${boundary} are left over and harmless. Delete them in the IAM console. AWS said: ${error.message}`);
   }
-  io.say("Deleted. To start again from the kept database, install with RestoreFromSnapshot set to the snapshot's name.");
+  const kept = await io.aws(["rds", "describe-db-cluster-snapshots", "--db-cluster-identifier", id("Database") ?? at.name, "--snapshot-type", "manual"], { region: at.region }).catch(() => ({}));
+  const last = (kept.DBClusterSnapshots ?? []).toSorted((a, b) => String(a.SnapshotCreateTime).localeCompare(String(b.SnapshotCreateTime))).at(-1)?.DBClusterSnapshotIdentifier;
+  io.say(last ? `Deleted. Your database is kept as ${last}.\nTo start again from it: npx -y github:CoderHelm/harbor install --name ${at.stage} --region ${at.region} --restore ${last}`
+    : "Deleted. The last snapshot of the database is listed in the RDS console, under Snapshots.");
   return 0;
 }
 

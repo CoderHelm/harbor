@@ -111,7 +111,9 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
   const missing = needs.filter((n) => n.must && n.field !== "dates");
   const advice = needs.filter((n) => !n.must && n.field !== "dates");
   const rest = sketch.columns.filter((c) => !first.has(c.heading));
-  const several = kind.fields.some((f) => f.kind === "date" && Object.values(columns).includes(f.name));
+  const dated = sketch.columns.filter((c) => kind.fields.some((f) => f.kind === "date" && f.name === columns[c.heading]));
+  // Asked only when no date in the file settles it, such as 02/13.
+  const unsure = dated.length > 0 && !dated.some((c) => c.dates);
   return (
     <Panel className="file">
       <header>
@@ -133,7 +135,7 @@ function File({ table, mapping, needs, onChange }: { table: Table; mapping: Mapp
           {advice.map((n) => <p key={n.field} className="notice warn"><Icon name="info" /><span>{n.message}</span></p>)}
           <ul className="columns" aria-label={`Columns of ${table.name}`}>{sketch.columns.filter((c) => first.has(c.heading)).map(row)}</ul>
           {rest.length > 0 && <details open={first.size === 0}><summary>{many(rest.length, "column")} Harbor did not match</summary><ul className="columns">{rest.map(row)}</ul></details>}
-          {several && (
+          {unsure && (
             <div className="dates">
               <Pick label="Dates like 03/04/2030 mean" value={table.dates ?? "month_first"} onChange={(v) => onChange({ ...table, dates: v as Table["dates"] })} hint={needs.find((n) => n.field === "dates")?.message}>
                 <option value="month_first">March 4 (month first)</option>
