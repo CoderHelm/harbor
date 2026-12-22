@@ -474,7 +474,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a way to pay the usual one, or remove it. */
+        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. */
         post: operations["changePaymentMethod"];
         delete?: never;
         options?: never;
@@ -4028,9 +4028,12 @@ export interface components {
              * @description What is owed. Negative when there is credit.
              */
             owes_minor: number;
+            /** @description What is charged by itself. */
             pays_with?: string | null;
             /** Format: date */
             pays_with_expires_on?: string | null;
+            /** @description `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`. */
+            way_to_pay: string;
         };
         /** @description Every field is replaced. */
         AccountChange: {
@@ -4357,6 +4360,8 @@ export interface components {
             terms_days?: number | null;
             /** Format: int32 */
             version: number;
+            /** @description `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`. */
+            way_to_pay: string;
         };
         BillingOverview: components["schemas"]["Waits"] & {
             currency: string;
@@ -5644,6 +5649,8 @@ export interface components {
         };
         HeldPrice: {
             approved_by?: string | null;
+            /** @description The code of the reason, such as `list_price`. */
+            code: string;
             for_a_while: boolean;
             /** Format: date */
             from: string;
@@ -6203,9 +6210,9 @@ export interface components {
             person_id?: string | null;
             plan: string;
             /**
-             * @description `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `not_paid`, `unknown` when the provider
-             *     never said what became of a charge, `paid_too_much`, or `cost_changed` when something changed after the days were billed.
-             *     The amount is then what is still owed, or below zero what is to be given back.
+             * @description `not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a
+             *     charge, `paid_too_much`, or `cost_changed` when something changed after the days were billed. The amount is then what is still
+             *     owed, or below zero what is to be given back.
              */
             reason: string;
         };
@@ -6479,6 +6486,11 @@ export interface components {
         MethodAction: {
             /** @description `use` to make it the usual one, or `remove`. */
             action: string;
+            /**
+             * Format: uuid
+             * @description With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
+             */
+            instead?: string | null;
         };
         MethodLinkMade: {
             /** Format: uuid */

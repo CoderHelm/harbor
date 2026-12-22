@@ -1530,7 +1530,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Make a way to pay the usual one, or remove it.",
+        "summary": "Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.",
         "operationId": "changePaymentMethod",
         "parameters": [
           {
@@ -13209,7 +13209,8 @@
           "id",
           "club",
           "currency",
-          "owes_minor"
+          "owes_minor",
+          "way_to_pay"
         ],
         "properties": {
           "club": {
@@ -13231,7 +13232,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "What is charged by itself."
           },
           "pays_with_expires_on": {
             "type": [
@@ -13239,6 +13241,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "way_to_pay": {
+            "type": "string",
+            "description": "`chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`."
           }
         }
       },
@@ -14078,6 +14084,7 @@
           "owes_minor",
           "credit_minor",
           "methods",
+          "way_to_pay",
           "splits",
           "entries",
           "version"
@@ -14189,6 +14196,10 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "way_to_pay": {
+            "type": "string",
+            "description": "`chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`."
           }
         }
       },
@@ -17964,6 +17975,7 @@
         "required": [
           "from",
           "price_minor",
+          "code",
           "reason",
           "for_a_while"
         ],
@@ -17973,6 +17985,10 @@
               "string",
               "null"
             ]
+          },
+          "code": {
+            "type": "string",
+            "description": "The code of the reason, such as `list_price`."
           },
           "for_a_while": {
             "type": "boolean"
@@ -19757,7 +19773,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `not_paid`, `unknown` when the provider\nnever said what became of a charge, `paid_too_much`, or `cost_changed` when something changed after the days were billed.\nThe amount is then what is still owed, or below zero what is to be given back."
+            "description": "`not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a\ncharge, `paid_too_much`, or `cost_changed` when something changed after the days were billed. The amount is then what is still\nowed, or below zero what is to be given back."
           }
         }
       },
@@ -20616,6 +20632,14 @@
           "action": {
             "type": "string",
             "description": "`use` to make it the usual one, or `remove`."
+          },
+          "instead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself."
           }
         }
       },

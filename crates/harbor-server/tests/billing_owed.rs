@@ -189,6 +189,22 @@ async fn a_year_that_began_long_ago_with_nothing_recorded_is_named(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_price_is_not_a_price_of_nothing(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let set = |sql: &'static str, n: usize| sqlx::query(sql).bind(w.accounts[n]).execute(&w.pool);
+    set("UPDATE memberships.membership_price_line SET amount_minor = 0 WHERE membership_id = (SELECT id FROM memberships.membership WHERE account_id = $1)", 0)
+        .await
+        .unwrap();
+    set("DELETE FROM memberships.membership_price_line WHERE membership_id = (SELECT id FROM memberships.membership WHERE account_id = $1)", 1).await.unwrap();
+    let run = w.billed().await;
+    assert_eq!(w.provider_took().await, PRICE);
+    let found = check::check(&mut w.pool.acquire().await.unwrap(), run).await.unwrap();
+    let listed: Vec<(Uuid, &str, i64)> = found.listed.iter().map(|l| (l.account_id, l.reason.as_str(), l.days)).collect();
+    assert_eq!(listed, [(w.accounts[1], "no_price", days_in_month())]);
+    assert_eq!(found.excused.iter().map(|t| (t.key.as_str(), t.count)).collect::<Vec<_>>(), [("free", 1)]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn prices_and_freezes_that_were_brought_along_count(pool: PgPool) {
     let w = world(app(pool), &["good"; 5]).await;
     let (first, last) = month();

@@ -1,10 +1,10 @@
 .links .menu-of { align-items: baseline; }
 fieldset { min-width: 0; padding: 0; border: 0; } legend { margin-bottom: 6px; padding: 0; color: var(--ink); font-weight: 600; } fieldset .field { margin-top: 10px; }
 .outcome { min-height: 200px; } .outcome[aria-busy="true"] { opacity: .6; } .outcome > p { padding-top: 16px; } .outcome dt, .outcome dd { padding: 10px 0; }
-.planned li { display: flex; justify-content: space-between; gap: 16px; } .planned li + li { margin-top: 12px; }
+.planned li { display: flex; justify-content: space-between; gap: 16px; } .planned li + li { margin-top: 12px; } .planned button { flex: none; align-self: start; }
 .plain-rows li { padding: 14px 0; border-bottom: 1px solid var(--line); }
-.log s { color: var(--mute); }
-.narrow { max-width: 480px; }
+.log s { color: var(--mute); } .log.headed tbody th { overflow-wrap: break-word; } .log.headed tbody th small { overflow-wrap: anywhere; }
+.narrow { max-width: 480px; } .why { margin-top: 24px; }
 .join { display: grid; gap: 28px; max-width: 640px; }
 .plans label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); cursor: pointer; } .plans legend + label { border-top: 1px solid var(--ink); }
 .quote { position: sticky; top: 24px; display: grid; gap: 16px; } .quote .facts > div { grid-template-columns: minmax(0, 1fr); } .quote dt { padding: 12px 0 0; } .quote dd { padding: 0 0 12px; }
@@ -13,5 +13,12 @@ fieldset { min-width: 0; padding: 0; border: 0; } legend { margin-bottom: 6px; p
 .list .phone .only-small { display: none; }
 @media (max-width: 820px) {
   .list .phone .only-small { display: block; } .columns:has(> aside > .quote) { grid-template-columns: minmax(0, 1fr); } .quote { position: static; padding-top: 28px; margin-top: 28px; border-top: 1px solid var(--ink); }
-  .compare th[scope="row"] { width: 90px; } .log td.right { white-space: nowrap; }
+  .log td.right { white-space: nowrap; }
+}
+@media (max-width: 600px) {
+  .log.headed thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .log.headed tbody tr { position: relative; display: block; padding: 14px 0; border-bottom: 1px solid var(--line); } .log.headed tbody :is(th, td) { display: block; padding: 0; border: 0; }
+  .log.headed tbody :is(th, td) + td { margin-top: 4px; } .log.headed tbody tr > :first-child { padding-right: 88px; } .log.headed tbody td.right { position: absolute; top: 14px; right: 0; margin: 0; }
+  .compare tr { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); } .compare thead tr { border-color: var(--ink); }
+  .compare :is(th, td) { width: auto; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; } .compare tr > :first-child { grid-column: 1 / -1; width: auto; } .compare thead tr > :first-child { display: none; }
 }

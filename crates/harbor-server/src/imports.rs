@@ -297,8 +297,8 @@ impl Counts {
     }
 }
 
-/// People who were made one from two records, and memberships with changes of their own. For the
-/// people, freezes and prices of a membership, that membership counts.
+/// People who were made one from two records, ways to pay that were removed, and memberships with
+/// changes of their own. For the people, freezes and prices of a membership, that membership counts.
 async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
@@ -308,6 +308,7 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
         }
         "freezes" => "SELECT f.id FROM memberships.membership_freeze f JOIN memberships.membership_start s USING (membership_id) WHERE f.id = ANY($1)",
         "price_changes" => "SELECT b.id FROM memberships.brought_price b JOIN memberships.membership_start s USING (membership_id) WHERE b.id = ANY($1)",
+        "payment_methods" => "SELECT id FROM billing.payment_method WHERE id = ANY($1) AND ended_at IS NOT NULL",
         _ => return Ok(()),
     };
     let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();

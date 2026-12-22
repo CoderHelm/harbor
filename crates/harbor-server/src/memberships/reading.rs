@@ -55,6 +55,8 @@ pub struct HeldPrice {
     pub to: Option<NaiveDate>,
     /// The whole price while this holds. For a price for a while, with the one under it.
     pub price_minor: i64,
+    /// The code of the reason, such as `list_price`.
+    pub code: String,
     pub reason: String,
     pub for_a_while: bool,
     pub note: Option<String>,
@@ -287,6 +289,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             from: p.from,
             to: p.to,
             price_minor: if for_a_while { life.price_on(p.from) } else { p.amount_minor },
+            code: p.reason.clone(),
             reason: names.code(&p.reason).into(),
             for_a_while,
             note: p.note.clone(),
@@ -427,10 +430,11 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         occurred_at: DateTime<Utc>,
         actor: Value,
         action: String,
+        before: Option<Value>,
         after: Option<Value>,
     }
     let logged: Vec<Logged> = sqlx::query_as(
-        "SELECT l.id, l.occurred_at, l.actor, l.action, l.after FROM platform.audit_log l
+        "SELECT l.id, l.occurred_at, l.actor, l.action, l.before, l.after FROM platform.audit_log l
          WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
            AND split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
     )
@@ -442,7 +446,10 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         let (title, text) = match l.action.as_str() {
             "person.created" => ("Added", String::new()),
             "person.updated" => {
-                ("Details changed", after.as_object().map(|o| o.keys().map(|k| k.replace('_', " ")).collect::<Vec<_>>().join(", ")).unwrap_or_default())
+                let was = l.before.unwrap_or_default();
+                let word = |v: &Value| v.as_str().filter(|s| !s.is_empty()).unwrap_or("empty").to_string();
+                let said = after.as_object().into_iter().flatten().map(|(k, v)| format!("{}: {}, now {}", k.replace('_', " "), word(&was[k]), word(v)));
+                ("Details changed", said.collect::<Vec<_>>().join(". "))
             }
             _ => (after["title"].as_str().unwrap_or("Changed"), after["says"].as_str().unwrap_or_default().to_string()),
         };

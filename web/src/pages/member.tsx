@@ -104,7 +104,7 @@ function Beside({ person: p }: { person: Person }) {
           <ul>
             {p.accounts.map((a) => (
               <li key={a.id}>
-                {a.pays_with ?? "Nothing stored"}
+                {a.pays_with ?? (a.way_to_pay === "none_chosen" ? "No way to pay is chosen" : "Nothing stored")}
                 {a.pays_with_expires_on && <small>Expires {date(a.pays_with_expires_on)}</small>}
                 <small>{a.owes_minor > 0 ? <Problem>Owes {money(a.owes_minor, a.currency)}</Problem> : a.owes_minor < 0 ? `${money(-a.owes_minor, a.currency)} credit` : "Nothing due"}{p.accounts.length > 1 && ` at ${a.club}`}</small>
               </li>

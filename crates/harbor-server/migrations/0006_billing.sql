@@ -106,7 +106,10 @@ ALTER TABLE billing.account
 CREATE UNIQUE INDEX account_company ON billing.account (company_id, club_id, currency) WHERE company_id IS NOT NULL;
 CREATE INDEX account_club ON billing.account (club_id);
 
-ALTER TABLE billing.payment_method ADD COLUMN ended_at timestamptz;
+ALTER TABLE billing.payment_method
+  -- set when it was removed: kept for the payments made with it, and never charged again
+  ADD COLUMN ended_at timestamptz,
+  ADD CONSTRAINT removed_is_not_the_default CHECK (ended_at IS NULL OR NOT is_default);
 
 -- Part of a membership paid by another person, or a fixed amount by anybody. A company that pays a share
 -- does so by an agreement. What is left stays with the membership's own payer.

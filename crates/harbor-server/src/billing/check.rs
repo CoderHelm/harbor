@@ -43,9 +43,9 @@ pub struct LeftOver {
     pub person_id: Option<Uuid>,
     pub payer: Option<String>,
     pub plan: String,
-    /// `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `not_paid`, `unknown` when the provider
-    /// never said what became of a charge, `paid_too_much`, or `cost_changed` when something changed after the days were billed.
-    /// The amount is then what is still owed, or below zero what is to be given back.
+    /// `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
+    /// `not_paid`, `unknown` when the provider never said what became of a charge, `paid_too_much`, or `cost_changed` when something
+    /// changed after the days were billed. The amount is then what is still owed, or below zero what is to be given back.
     pub reason: String,
     /// The days of the month nobody was billed for.
     pub days: i64,
@@ -269,6 +269,11 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     let missing = m.days.iter().filter(|d| !plan_covered(**d) || !extras_covered(**d)).count() as i64;
     if missing > 0 || m.open_fees > 0 {
         return Some(Place::Listed(if m.harbor_from > last { "other_system" } else { "not_billed" }, missing, m.open_fees));
+    }
+    // No price is not the same as a price of nothing.
+    let unpriced = m.days.iter().filter(|d| m.life.freeze_on(**d).is_none() && m.life.base_on(**d).is_none()).count() as i64;
+    if unpriced > 0 {
+        return Some(Place::Listed("no_price", unpriced, 0));
     }
     let here: Vec<&Stretch> = known.iter().filter(|s| s.once_key.is_some() || (s.first_day <= last && s.last_day >= first)).collect();
     let ours = || here.iter().filter(|s| s.billed_by == "harbor");

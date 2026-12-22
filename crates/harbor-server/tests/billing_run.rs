@@ -397,7 +397,9 @@ async fn the_check_names_everybody_who_was_missed(pool: PgPool) {
     let w = world(app.clone(), &["good", "declined", "", "good", "good", "good"]).await;
     let (first, last) = month();
     let set = |sql: &'static str, n: usize| sqlx::query(sql).bind(w.accounts[n]).execute(&w.pool);
-    set("UPDATE memberships.membership_price_line SET amount_minor = 0, reason = 'complimentary', note = 'Staff family' WHERE membership_id = (SELECT id FROM memberships.membership WHERE account_id = $1)", 3).await.unwrap();
+    set("UPDATE memberships.membership_price_line SET amount_minor = 0 WHERE membership_id = (SELECT id FROM memberships.membership WHERE account_id = $1)", 3)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on) SELECT gen_random_uuid(), id, $2 FROM memberships.membership WHERE account_id = $1")
         .bind(w.accounts[4])
         .bind(first)
@@ -449,7 +451,7 @@ async fn a_payer_with_several_memberships_pays_each_once_in_one_charge(pool: PgP
 
     sqlx::query(
         "WITH m AS (INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT gen_random_uuid(), account_id, plan_id, club_id, 'active', $1 FROM memberships.membership LIMIT 1 RETURNING id)
-         INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, starts_on, reason) SELECT gen_random_uuid(), id, 5000, 'USD', $1, 'list_price' FROM m",
+         INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, starts_on, reason) SELECT gen_random_uuid(), id, 5000, 'USD', $1, 'imported' FROM m",
     )
     .bind(first)
     .execute(&w.pool)

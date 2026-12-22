@@ -161,13 +161,26 @@ pub fn build(start: &Life, changes: &[Change]) -> Result<Built, Refused> {
     order.sort_by_key(|c| (c.on, !c.what.ends_it(), c.number));
     let mut built = Built { life: start.clone(), idle: Vec::new() };
     for c in order {
-        match built.life.apply(c) {
+        // A last day that was planned, and then changed before it came, never happens.
+        if matches!(c.what, What::Cancel { .. }) && changes.iter().any(|e| replaces(e, c)) {
+            built.idle.push((c.id, "The last day was changed after this.".into()));
+            continue;
+        }
+        // Only the first one to move it starts from the planned day. The next starts from where that left it.
+        let first = |end: &&Change| !changes.iter().any(|e| replaces(e, end) && (e.on, e.number) < (c.on, c.number));
+        let planned = changes.iter().filter(|end| replaces(c, end)).filter(first).map(|end| before(end.on)).min();
+        match built.life.apply(c, planned) {
             Ok(Outcome::Done) => {}
             Ok(Outcome::Idle(why)) => built.idle.push((c.id, why)),
             Err(why) => return Err(Refused { change: c.id, why }),
         }
     }
     Ok(built)
+}
+
+/// Whether this moves the last day the other one set, made after it and before it came.
+fn replaces(this: &Change, other: &Change) -> bool {
+    matches!(this.what, What::Extend { .. }) && matches!(other.what, What::Cancel { .. }) && this.number > other.number && this.on < other.on
 }
 
 fn range(from: Day, to: Option<Day>) -> String {
@@ -189,7 +202,8 @@ macro_rules! stop {
 }
 
 impl Life {
-    fn apply(&mut self, c: &Change) -> Result<Outcome, String> {
+    /// `planned` is the last day an earlier change set, when this one moves it.
+    fn apply(&mut self, c: &Change, planned: Option<Day>) -> Result<Outcome, String> {
         let on = c.on;
         if let Some(day) = self.void_from.filter(|v| on >= *v) {
             return Ok(Outcome::Idle(format!("It was called off on {day}.")));
@@ -278,13 +292,17 @@ impl Life {
                 self.set_payer(on, *account_id);
             }
             What::Extend { ends_on } => {
-                let Some(end) = self.ends_on else { return Err("It has no last day, so there is nothing to extend.".into()) };
+                let Some(end) = self.ends_on.into_iter().chain(planned).min() else {
+                    return Err("It has no last day, so there is nothing to extend.".into());
+                };
                 if ends_on.is_some_and(|e| e <= end) {
                     return Err(format!("It already runs until {end}. Choose a later day."));
                 }
-                self.ends_on = *ends_on;
                 // What was only stopped by the old last day goes on with it.
-                self.reopen(end, *ends_on);
+                if let Some(old) = self.ends_on.filter(|old| ends_on.is_none_or(|e| e > *old)) {
+                    self.reopen(old, *ends_on);
+                }
+                self.ends_on = *ends_on;
             }
             What::FreeDays { until } => {
                 if *until < on {
