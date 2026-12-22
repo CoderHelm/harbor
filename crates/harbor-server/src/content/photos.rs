@@ -1,5 +1,7 @@
 //! Photographs for the demo. All of them are CC0: free for anybody to publish and to change.
 
+use uuid::Uuid;
+
 pub struct Photo {
     /// The word for it in the demo.
     pub word: &'static str,
@@ -8,8 +10,20 @@ pub struct Photo {
     pub bytes: &'static [u8],
 }
 
+/// The id of each photograph is always the same, and no image that somebody adds gets one like it. So they are read
+/// from the program wherever the demo's data is, and nobody has to store them.
+const FIRST: u128 = 0x71de_0000_0000_8000_8000_0000_0000_0000;
+
+pub fn all() -> impl Iterator<Item = (Uuid, &'static Photo)> {
+    PHOTOS.iter().enumerate().map(|(n, photo)| (Uuid::from_u128(FIRST + n as u128), photo))
+}
+
+pub fn read(id: Uuid) -> Option<&'static [u8]> {
+    all().find(|p| p.0 == id).map(|p| p.1.bytes)
+}
+
 /// Who took each one, and where it comes from, stands above it.
-pub const PHOTOS: &[Photo] = &[
+const PHOTOS: &[Photo] = &[
     // Chrissie Kremer, CC0, https://commons.wikimedia.org/?curid=59694164
     Photo { word: "pool", file: "lane-swimmer.jpg", shows: "A swimmer stretched out just under the water", bytes: include_bytes!("photos/pool.jpg") },
     // Marco Sartori, CC0, https://commons.wikimedia.org/?curid=59817288

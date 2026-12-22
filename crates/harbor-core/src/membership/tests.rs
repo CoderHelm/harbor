@@ -485,6 +485,16 @@ fn random_change(dice: &mut Dice, number: i64, start: &Life) -> Change {
     Change { id: id(1_000 + number as u128), number, on, what }
 }
 
+/// Says how to run a seed again when it fails, wherever in it that was.
+struct Said(u64);
+impl Drop for Said {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("run it again: PROOF_SEED={} PROOF_WORLDS=1 cargo test --locked --release -p harbor-core any_sequence", self.0);
+        }
+    }
+}
+
 /// No two ranges of one kind on the same day.
 fn never_two(name: &str, seed: u64, mut ranges: Vec<(Day, Option<Day>)>) {
     ranges.sort();
@@ -499,9 +509,11 @@ fn never_two(name: &str, seed: u64, mut ranges: Vec<(Day, Option<Day>)>) {
 #[test]
 fn any_sequence_of_changes_keeps_its_promises() {
     let (mut kept, mut refused, mut idle) = (0, 0, 0);
-    let seeds = std::env::var("SEEDS").map_or(1_000, |s| s.parse::<u64>().unwrap());
-    for seed in 0..seeds {
-        let mut dice = Dice(seed * 7_919);
+    let read = |name: &str, or: u64| std::env::var(name).map_or(or, |s| s.parse().unwrap());
+    let (first, seeds) = (read("PROOF_SEED", 0), read("PROOF_WORLDS", 1_000));
+    for seed in first..first + seeds {
+        let _said = Said(seed);
+        let mut dice = Dice(seed.wrapping_mul(7_919));
         let start = life("2030-01-15", 10_000);
         let mut made: Vec<Change> = Vec::new();
         for number in 0..14 {
@@ -591,5 +603,5 @@ fn any_sequence_of_changes_keeps_its_promises() {
         }
     }
     // The dice really did try every road.
-    assert!(kept > seeds * 5 / 2 && refused > seeds * 6 / 5 && idle > seeds * 3 / 25, "{kept} kept, {refused} refused, {idle} idle");
+    assert!(seeds < 1_000 || kept > seeds * 5 / 2 && refused > seeds * 6 / 5 && idle > seeds * 3 / 25, "{kept} kept, {refused} refused, {idle} idle");
 }

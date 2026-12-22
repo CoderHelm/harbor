@@ -102,7 +102,7 @@ export function Grid({ columns, timetable: t, rooms, may, open, onOpen, onMove, 
 /** What a block says in its second line, worst first. */
 export function trouble(s: Session): string | null {
   if (s.state === "cancelled") return "Cancelled";
-  if (!s.staff.length) return "No coach";
+  if (s.needs_coach && !s.staff.length) return "No coach";
   if (s.staff.some((x) => x.cover_id)) return "Needs cover";
   return null;
 }
@@ -125,7 +125,7 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
       {sessions.map((s) => {
         const wrong = trouble(s);
         const past = endOf(s) <= minutesOf(now);
-        const last = wrong ? <span className="problem">{wrong}</span> : <span>{rooms ? (s.space ?? "No room") : s.staff[0]!.name}</span>;
+        const last = wrong ? <span className="problem">{wrong}</span> : rooms ? <span>{s.space ?? "No room"}</span> : s.staff[0] && <span>{s.staff[0].name}</span>;
         const at = clockOf(s.starts_local);
         return (
           <div key={s.id} data-session={s.id} style={box(s)} className={`tt-block ${s.state} ${past ? "past" : ""} ${s.minutes < 30 ? "tiny" : s.minutes < 35 ? "short" : ""} ${lifted === s.id ? "lifted" : ""} ${clashing === s.id ? "clashing" : ""} ${open === s.id ? "open" : ""}`}>

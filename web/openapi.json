@@ -10323,6 +10323,7 @@
           "taken",
           "waiting",
           "state",
+          "needs_coach",
           "staff",
           "version"
         ],
@@ -10394,6 +10395,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           },
           "note": {
             "type": [
@@ -11458,7 +11463,8 @@
       "ContentImagePage": {
         "type": "object",
         "required": [
-          "images"
+          "images",
+          "largest"
         ],
         "properties": {
           "images": {
@@ -11473,6 +11479,11 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "largest": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most bytes an image can have when it is added."
           }
         }
       },
@@ -15445,6 +15456,32 @@
           }
         }
       },
+      "MergeStop": {
+        "type": "object",
+        "description": "Something that has to be put right first, and the record where that is done.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "program_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "Merged": {
         "type": "object",
         "required": [
@@ -17445,6 +17482,7 @@
           "keep",
           "other",
           "stops",
+          "settles",
           "doubts"
         ],
         "properties": {
@@ -17462,10 +17500,17 @@
           "other": {
             "$ref": "#/components/schemas/Side"
           },
-          "stops": {
+          "settles": {
             "type": "array",
             "items": {
               "type": "string"
+            },
+            "description": "What both have, and how it becomes once."
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergeStop"
             },
             "description": "What has to be put right first. Empty when they can be made one."
           }
@@ -17549,6 +17594,7 @@
           "weeks_ahead",
           "publishes",
           "makes",
+          "needs_coach",
           "staff",
           "gaps",
           "version"
@@ -17609,6 +17655,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           },
           "offering_id": {
             "type": [

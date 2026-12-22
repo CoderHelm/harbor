@@ -8,8 +8,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::photos::PHOTOS;
-use super::{Kinds, arrive, by_code, hold, ids_in, image, kind_of, names, title};
+use super::{Kinds, arrive, by_code, hold, ids_in, image, kind_of, names, photos, title};
 use crate::app::App;
 use crate::auth::ensure_staff;
 use crate::error::{Error, Result};
@@ -160,15 +159,25 @@ impl Demo<'_> {
     }
 }
 
-/// Fills an empty content area. Does nothing when there is anything in it beyond what an import brought.
-pub async fn tidewater(app: &App) -> Result<()> {
-    let mut tx = app.pool.begin().await?;
-    let kofi = json!({ "id": ensure_staff(&mut tx, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
-    let petra = json!({ "id": ensure_staff(&mut tx, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
-    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.item WHERE kind <> 'plan')").fetch_one(&mut *tx).await?;
-    if begun {
-        return Ok(());
-    }
+/// What the plans cost, by the word for the price and the one for the plan.
+const PLAN_PRICES: [(&str, &str, i64); 6] = [
+    ("p_all", "all", 18_900),
+    ("p_one", "one", 12_900),
+    ("p_family", "family", 28_900),
+    ("p_offpeak", "offpeak", 7_900),
+    ("p_annual", "annual", 189_000),
+    ("p_swim", "swim", 14_500),
+];
+
+/// The two who write and approve.
+async fn staff(db: &mut PgConnection) -> Result<(Value, Value)> {
+    let kofi = json!({ "id": ensure_staff(db, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
+    let petra = json!({ "id": ensure_staff(db, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
+    Ok((kofi, petra))
+}
+
+/// The clubs and plans that an import brought.
+async fn brought(tx: &mut PgConnection) -> Result<HashMap<&'static str, Uuid>> {
     let mut ids = HashMap::new();
     for (word, name) in [("harbour", "Harbour"), ("north", "North Shore"), ("lakeside", "Lakeside"), ("foundry", "Foundry")] {
         let id = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater ' || $1").bind(name).fetch_one(&mut *tx).await?;
@@ -179,9 +188,43 @@ pub async fn tidewater(app: &App) -> Result<()> {
     {
         ids.insert(word, sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = $1").bind(name).fetch_one(&mut *tx).await?);
     }
-    for photo in PHOTOS {
-        let id = Uuid::now_v7();
-        let (width, height, sizes) = image::keep(app, id, photo.bytes).await?;
+    Ok(ids)
+}
+
+/// Publishes what the plans cost. Does nothing when any price is published.
+pub async fn prices(app: &App) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.standing_version WHERE kind = 'price')").fetch_one(&mut *tx).await?;
+    if begun {
+        return Ok(());
+    }
+    let (writer, second) = staff(&mut tx).await?;
+    let ids = brought(&mut tx).await?;
+    let kinds = by_code(&mut tx).await?;
+    let mut d = Demo { db: &mut tx, kinds, ids, writer, second, today: Utc::now().date_naive() };
+    for (word, plan, minor) in PLAN_PRICES {
+        d.live(word, "price", 139, json!({ "product": d.id(plan), "amount": usd(minor) })).await?;
+    }
+    d.live("p_one_foundry", "price", 60, json!({ "product": d.id("one"), "amount": usd(9_900), "clubs": [d.id("foundry")] })).await?;
+    Ok(tx.commit().await?)
+}
+
+/// Fills an empty content area. Does nothing when there is more in it than an import brought and the plans cost.
+pub async fn tidewater(app: &App) -> Result<()> {
+    prices(app).await?;
+    let mut tx = app.pool.begin().await?;
+    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.item WHERE kind NOT IN ('plan', 'price'))").fetch_one(&mut *tx).await?;
+    if begun {
+        return Ok(());
+    }
+    let (kofi, petra) = staff(&mut tx).await?;
+    let mut ids = brought(&mut tx).await?;
+    for (word, plan, _) in PLAN_PRICES {
+        let price = "SELECT item_id FROM catalog.standing_version WHERE kind = 'price' AND body ->> 'product' = $1 AND clubs = '{}' LIMIT 1";
+        ids.insert(word, sqlx::query_scalar(price).bind(ids[plan].to_string()).fetch_one(&mut *tx).await?);
+    }
+    for (id, photo) in photos::all() {
+        let size = image::whole(photo.bytes)?;
         sqlx::query(
             "INSERT INTO catalog.image (id, name, alt, state, size_bytes, width, height, sizes, added_by) VALUES ($1, $2, $3, 'ready', $4, $5, $6, $7, $8)",
         )
@@ -189,9 +232,9 @@ pub async fn tidewater(app: &App) -> Result<()> {
         .bind(photo.file)
         .bind(photo.shows)
         .bind(photo.bytes.len() as i64)
-        .bind(width)
-        .bind(height)
-        .bind(json!(sizes))
+        .bind(size.width as i32)
+        .bind(size.height as i32)
+        .bind(json!([size]))
         .bind(&kofi)
         .execute(&mut *tx)
         .await?;
@@ -278,12 +321,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     d.live("goggles", "retail", 140, json!({ "name": "Swim goggles", "description": "Clear or smoked.", "code": "0400000004608", "stock_kept": true })).await?;
     d.live("towel", "retail", 140, json!({ "name": "Towel to take home", "code": "0400000004615", "stock_kept": true })).await?;
     for (word, product, minor) in [
-        ("p_all", "all", 18_900),
-        ("p_one", "one", 12_900),
-        ("p_family", "family", 28_900),
-        ("p_offpeak", "offpeak", 7_900),
-        ("p_annual", "annual", 189_000),
-        ("p_swim", "swim", 14_500),
         ("p_lesson", "lesson", 4_500),
         ("p_training", "training", 9_500),
         ("p_court", "court", 4_000),
@@ -297,7 +334,6 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     ] {
         d.live(word, "price", 139, json!({ "product": d.id(product), "amount": usd(minor) })).await?;
     }
-    d.live("p_one_foundry", "price", 60, json!({ "product": d.id("one"), "amount": usd(9_900), "clubs": [d.id("foundry")] })).await?;
     d.live(
         "senior",
         "offer",

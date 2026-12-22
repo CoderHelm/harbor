@@ -49,14 +49,15 @@ function Send({ file, onClose, onDone }: { file: File; onClose: () => void; onDo
 }
 
 const types = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-const refuse = (file: File) => (!types.includes(file.type) ? "Harbor takes JPEG, PNG, WebP and GIF images." : file.size > 15_000_000 ? "This image is larger than 15 MB. Make it smaller and try again." : undefined);
+const megabytes = (bytes: number) => `${Math.floor(bytes / 1_000_000)} MB`;
+const refuse = (file: File, largest?: number) => (!types.includes(file.type) ? "Harbor takes JPEG, PNG, WebP and GIF images." : largest && file.size > largest ? `This image is larger than ${megabytes(largest)}. Make it smaller and try again.` : undefined);
 
-function useSending(onDone: (image: Image) => void) {
+function useSending(largest: number | undefined, onDone: (image: Image) => void) {
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File>();
   const [error, setError] = useState<string>();
   const [over, setOver] = useState(false);
-  const take = (f: File | undefined) => { if (!f) return; const no = refuse(f); setError(no); if (!no) setFile(f); };
+  const take = (f: File | undefined) => { if (!f) return; const no = refuse(f, largest); setError(no); if (!no) setFile(f); };
   return {
     error, over, open: Boolean(file), choose: () => input.current?.click(),
     drop: { onDragOver: (e: DragEvent) => { e.preventDefault(); setOver(true); }, onDragLeave: () => setOver(false), onDrop: (e: DragEvent) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]); } },
@@ -71,7 +72,7 @@ function useSending(onDone: (image: Image) => void) {
 export function ImagePicker({ onClose, onPick }: { onClose: () => void; onPick: (id: string) => void }) {
   const [search, setSearch] = useState("");
   const q = useImages(search);
-  const sending = useSending((i) => onPick(i.id));
+  const sending = useSending(q.data?.pages[0]?.largest, (i) => onPick(i.id));
   const all = q.data?.pages.flatMap((p) => p.images) ?? [];
   // Sending takes the place of this window, so there is never one on top of another.
   if (sending.open) return sending.parts;
@@ -97,13 +98,14 @@ export function Images() {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<Image>();
   const q = useImages(search);
-  const sending = useSending((i) => { setOpen(i); toast("Image added."); });
+  const largest = q.data?.pages[0]?.largest;
+  const sending = useSending(largest, (i) => { setOpen(i); toast("Image added."); });
   const all = q.data?.pages.flatMap((p) => p.images) ?? [];
   const writes = useMay("content.write");
   const add = writes && <Button kind="main" onClick={sending.choose}>Add an image</Button>;
   const none = q.data && !all.length && !search;
   return (
-    <Page title="Images" about={writes ? "JPEG, PNG, WebP or GIF, up to 15 MB. Drop one anywhere on this page." : "What your pages and plans show."} actions={!none && add}>
+    <Page title="Images" about={writes ? `JPEG, PNG, WebP or GIF${largest ? `, up to ${megabytes(largest)}` : ""}. Drop one anywhere on this page.` : "What your pages and plans show."} actions={!none && add}>
       <div {...(writes ? sending.drop : {})} className={sending.over ? "library aimed" : "library"}>
         {!none && <Search label="Search images" hint="What does it show?" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}

@@ -487,7 +487,8 @@ async fn an_image_is_looked_at_and_shown_only_once_published(pool: PgPool) {
     ok(c.publish(&news, None).await);
     let seen = guest.get(&open).await;
     assert_eq!((seen.status.as_u16(), seen.headers["content-type"].to_str().unwrap()), (200, "image/jpeg"));
-    assert_eq!(ok(c.ada.get("/v1/content/images").await)["images"][0]["used"], 1);
+    let library = ok(c.ada.get("/v1/content/images").await);
+    assert_eq!((&library["images"][0]["used"], &library["largest"]), (&json!(1), &json!(15_000_000)));
     // An image that never arrived cannot be published.
     let odd = c.write("news", json!({ "title": "Cat", "summary": "Meow.", "image": bad["id"] })).await;
     refused(&c.publish(&odd, None).await, 409, "This image did not arrive");

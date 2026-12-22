@@ -47,7 +47,7 @@ Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 | `release` | Drafts that go out together | built |
 | `image` | An image, what it shows, and its web sizes | built |
 
-The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages, club details, pages and news. [Content](09-content.md) says how they are changed.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages, club details, pages and news. [Content](15-content.md) says how they are changed.
 
 A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 

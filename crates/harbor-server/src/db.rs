@@ -18,6 +18,15 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     MIGRATIONS.run(pool).await.context("the database changes could not be applied")
 }
 
+/// Lets the program's own user work in this database. On a developer's machine there is no such user.
+pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
+    let known: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM pg_roles WHERE rolname = 'harbor_app'").fetch_optional(pool).await?;
+    if known.is_some() {
+        sqlx::raw_sql(include_str!("grants.sql")).execute(pool).await.context("the program's user could not be let in")?;
+    }
+    Ok(())
+}
+
 /// The advisory lock that keeps two loads from one source apart.
 pub fn lock_key(name: &str) -> i64 {
     use sha2::{Digest, Sha256};

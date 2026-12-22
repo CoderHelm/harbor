@@ -1,4 +1,4 @@
-# 9. Content
+# 15. Content
 
 Harbor has its own content system. Everything a club sells, the rules for selling it and what it says are records of the same sort, written on the same screens and changed in the same way. No outside content service is needed, and none is used.
 

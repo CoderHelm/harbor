@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { date, local, many, phone } from "../../format";
 import { Button, Empty, Failed, Field, Finish, Loading, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
@@ -39,8 +39,8 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
   );
   if (q.error) return <><Failed error={q.error} /><Button onClick={onOther}>Choose another</Button></>;
   if (!q.data) return <Loading rows={8} />;
-  const { keep, other: gone, stops, doubts } = q.data;
-  if (stops.length) return <Empty title="These cannot be made one yet" action={<Button onClick={onOther}>Choose another</Button>}>{stops.join(" ")}</Empty>;
+  const { keep, other: gone, stops, settles, doubts } = q.data;
+  if (stops.length) return <Empty title="These cannot be made one yet" action={<Button onClick={onOther}>Choose another</Button>}>{stops.map((s) => <span className="stop" key={s.text}>{s.text} {s.program_id ? <Link className="link" to={`/programs/${s.program_id}`}>Open the program</Link> : s.person_id && <Link className="link" to={`/members/${s.person_id}`}>Open the membership</Link>}</span>)}</Empty>;
   const wrong = wrongIn(save);
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
@@ -64,7 +64,8 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
       </div>
       <p><TextButton onClick={() => go(`/members/${other}/merge?with=${person}`)}>Keep the other record instead</TextButton></p>
       <Section title="What happens">
-        <p>Memberships, balances, ways to pay, notes, household and old numbers of both come together. Links and numbers of either record keep working.</p>
+        <p>Memberships, balances, ways to pay, bookings, notes, household and old numbers of both come together. Links and numbers of either record keep working.</p>
+        {settles.length > 0 && <ul className="settles">{settles.map((s) => <li key={s}>{local(s)}</li>)}</ul>}
         <div className="pick why"><Field label="How do you know it is one person?" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" /></div>
         {save.error && !wrong("reason") && <Failed error={save.error} />}
       </Section>
