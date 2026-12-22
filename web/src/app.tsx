@@ -6,7 +6,7 @@ import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { frontDoor, HOSTED, HOSTING } from "./hosting";
 import { Palette } from "./palette";
-import { Asleep, DEMO, DemoBar, OnlyToSee, Welcome } from "./pages/demo";
+import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
 import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
@@ -77,7 +77,6 @@ function Shell({ session, above }: { session: Session; above?: ReactNode }) {
       {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
-        {DEMO && <OnlyToSee path={pathname} />}
         <Routes>
           {places.flatMap((p) => [
             <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,

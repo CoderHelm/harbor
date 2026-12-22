@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { ask, Failure } from "../api";
 import { clock, count } from "../format";
 import { Button, Facts, Failed, Logo, Menu, TextButton } from "../ui";
@@ -26,6 +26,8 @@ const read = async (path: string, body?: object) => ask(call(path, body).then(({
 export function DemoBar({ name }: { name: string }) {
   const client = useQueryClient();
   const go = useNavigate();
+  // Who may come in is the same in every copy, and the server refuses to change it.
+  const looking = /^\/(settings|updates)(\/|$)/.test(useLocation().pathname);
   const visit = useQuery({ queryKey: ["visit"], queryFn: () => read("/v1/demo") as Promise<Visit>, staleTime: Infinity });
   const [problem, setProblem] = useState<string>();
   const ends = visit.data?.ends_at;
@@ -48,17 +50,13 @@ export function DemoBar({ name }: { name: string }) {
   return (
     <div className="demo-bar" role="region" aria-label="About this demo">
       <div className="wide">
-        <p><strong>Demo.</strong> Everyone here is invented.{ends && <> Your copy is deleted at {clock(ends)}.</>}{problem && <span role="alert" className="problem"> {problem}</span>}</p>
+        <p><strong>Demo.</strong>{looking ? <> These settings are to look at only.</> : <span className="if-room"> Everyone here is invented.</span>}{ends && <> Your copy is deleted at {clock(ends)}.</>}{problem && <span role="alert" className="problem"> {problem}</span>}</p>
         {staff.length > 1 && <span>Signed in as <Menu look="link" label={`Signed in as ${name}. Change`} words={name} items={staff.map((s) => ({ name: `${s.name}, ${s.job.toLowerCase()}`, on: s.name === name, do: () => become(s.id) }))} /></span>}
         <a className="link" href={INSTALL}>Install Harbor</a>
       </div>
     </div>
   );
 }
-
-/** Who may come in is the same in every copy, so the pages about it are only for looking. The server refuses the rest. */
-export const OnlyToSee = ({ path }: { path: string }) =>
-  /^\/(settings|updates)(\/|$)/.test(path) ? <p className="demo-look"><strong>To look at only.</strong> Users, roles, sign-in, API keys and updates cannot be changed in the demo.</p> : null;
 
 /** The door of the demo. It wakes nothing until somebody asks to come in. */
 export function Welcome() {
@@ -142,7 +140,7 @@ function Waiting({ since, making, onStop }: { since: number; making?: boolean; o
   const gone = Math.max(0, Math.floor((Date.now() - since) / 1000));
   return (
     <Door title={making ? "Making your copy" : "Starting the demo"}>
-      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "The database stops when nobody uses the demo. Starting it takes about 15 seconds, or up to a minute after a quiet day."}</p>
+      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "Starting. This takes about 15 seconds, and up to a minute the first time."}</p>
       <div className="so-far"><progress aria-label={making ? "Making your copy" : "Starting"} /><span className="quiet">{count(gone)} s</span></div>
       {onStop && <div className="actions"><Button onClick={onStop}>Stop waiting</Button></div>}
     </Door>
