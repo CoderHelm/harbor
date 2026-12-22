@@ -14,6 +14,7 @@ This folder says what Harbor is, how it is built and in what order. When code an
 | [6. The back office](06-back-office.md) | What staff see, and the standard every screen meets |
 | [7. Security and privacy](07-security.md) | Sign-in, permissions, personal data, reporting a problem |
 | [8. Roadmap](08-roadmap.md) | What is built, what is next, and when each part counts as done |
+| [10. Billing](10-billing.md) | The ledger, the monthly run, payments, debts and matching |
 
 The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
 

@@ -71,7 +71,7 @@ enum Command {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write, billing.refund
         #[arg(required = true)]
         permissions: Vec<String>,
     },
@@ -156,6 +156,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            harbor::billing::runs::carry_on(&app).await?;
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
@@ -174,6 +175,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            harbor::billing::demo::fill(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

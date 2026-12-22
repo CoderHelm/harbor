@@ -5,3 +5,4 @@ pub mod check;
 pub mod format;
 pub mod money;
 pub mod paying;
+pub mod tax;

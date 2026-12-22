@@ -20,9 +20,11 @@ flowchart LR
   files -- jobs --> q1[Queue] --> worker
   worker --> files
   files -- events --> q2[Queue] --> relay[Relay function] --> bus[EventBridge]
+  files -- charges --> q3[Queue] --> payments[Payments function] --> provider[Payment provider]
+  payments -- answers --> files
 ```
 
-- **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus and cannot reach the database.
+- **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and neither can reach the database.
 - **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
 - **Nothing is shared.** One install is one account's own stack. There is no service of this project in the path of a request.
 

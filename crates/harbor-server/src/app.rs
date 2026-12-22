@@ -10,14 +10,14 @@ use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use utoipa::OpenApi;
-use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
+use crate::{billing, events, export, imports, mapping, overview, people, plans, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -48,6 +48,12 @@ pub enum Job {
     Load(Uuid),
     Export(Uuid),
     Tidy,
+    /// Work out a billing run.
+    Preview(Uuid),
+    /// Bill and charge what is left of one.
+    Bill(Uuid),
+    /// An answer from a payment provider.
+    Heard(Uuid),
 }
 
 impl App {
@@ -91,7 +97,17 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
-            Job::Tidy => tidy(self).await?,
+            Job::Tidy => {
+                tidy(self).await?;
+                billing::daily(self).await;
+            }
+            Job::Preview(id) => billing::runs::preview(self, id).await?,
+            Job::Bill(id) => {
+                if !billing::runs::bill(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
+            Job::Heard(id) => billing::payments::heard_file(self, id).await?,
         }
         self.publish().await;
         Ok(())
@@ -167,6 +183,47 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(billing::overview::read))
+        .routes(routes!(billing::runs::list, billing::runs::create))
+        .routes(routes!(billing::runs::read, billing::runs::act))
+        .routes(routes!(billing::runs::items))
+        .routes(routes!(billing::check::read))
+        .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
+        .routes(routes!(billing::debts::find))
+        .routes(routes!(billing::debts::promise))
+        .routes(routes!(billing::debts::charge))
+        .routes(routes!(billing::debts::write_off))
+        .routes(routes!(billing::debts::decide))
+        .routes(routes!(billing::invoices::find, billing::invoices::create))
+        .routes(routes!(billing::invoices::read))
+        .routes(routes!(billing::invoices::credit))
+        .routes(routes!(billing::invoices::installments))
+        .routes(routes!(billing::payments::find, billing::payments::take))
+        .routes(routes!(billing::payments::read))
+        .routes(routes!(billing::payments::ask_again))
+        .routes(routes!(billing::payments::looked))
+        .routes(routes!(billing::payments::refund))
+        .routes(routes!(billing::accounts::find, billing::accounts::create))
+        .routes(routes!(billing::accounts::read, billing::accounts::update))
+        .routes(routes!(billing::accounts::store))
+        .routes(routes!(billing::accounts::setup))
+        .routes(routes!(billing::accounts::pretend))
+        .routes(routes!(billing::accounts::method))
+        .routes(routes!(billing::accounts::credit))
+        .routes(routes!(billing::accounts::use_gift_card))
+        .routes(routes!(billing::accounts::sell_gift_card))
+        .routes(routes!(billing::accounts::companies, billing::accounts::add_company))
+        .routes(routes!(billing::accounts::split))
+        .routes(routes!(billing::accounts::end_split))
+        .routes(routes!(billing::matching::read))
+        .routes(routes!(billing::matching::payout))
+        .routes(routes!(billing::matching::settle_line))
+        .routes(routes!(billing::matching::deposit))
+        .routes(routes!(billing::matching::whose))
+        .routes(routes!(billing::ledger::read))
+        .routes(routes!(billing::ledger::journal))
+        .routes(routes!(billing::ledger::journal_file))
+        .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
@@ -197,6 +254,8 @@ pub fn router(app: App) -> Router {
     routes
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
+        // Called by payment providers, who sign what they send.
+        .route("/v1/payments/notices/{id}", axum::routing::post(billing::payments::notice).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
