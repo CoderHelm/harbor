@@ -2223,7 +2223,8 @@ export interface paths {
         /** Companies with what they pay for and what they owe. */
         get: operations["listPayingCompanies"];
         put?: never;
-        post?: never;
+        /** Add a company. */
+        post: operations["addCompany"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2852,23 +2853,785 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The systems Harbor follows, how old their data is, and what waits. */
+        get: operations["listFeeds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Follow a system, or change how. Send If-Match once it exists. */
+        put: operations["saveFeed"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The deliveries of a source, newest first, with what each changed. */
+        get: operations["listDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every club's move and where it stands. Clubs move on their own dates. */
+        get: operations["listMoves"];
+        put?: never;
+        /** Start a club's move. */
+        post: operations["startMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/example.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Invented exports of an old system, dated today, to try a whole move with. */
+        get: operations["moveExample"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readMove"];
+        /** Change the dates or who leads. Lines of the run sheet move with the day of the switch. */
+        put: operations["changeMove"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/asks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What to ask the present provider for, what came, and a letter that asks for the rest. */
+        get: operations["readAsks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/asks/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["saveAsk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/changes/{change}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Deal with a change. Harbor marks it entered by itself once an export from the current system has it. */
+        put: operations["settleChangeBack"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who runs each type of class, and what comes along when Harbor takes it over. */
+        get: operations["listMoveClasses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a move once everything after the switch is done. With something left it needs a reason, and there is no going back after it. */
+        post: operations["closeMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The days since the switch, for the daily check. */
+        get: operations["listMoveDays"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/days/{day}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say that you looked at a day. */
+        put: operations["lookAtDay"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/drop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give up a move that has not switched. What was loaded stays as it is, and the current system goes on running the club. */
+        post: operations["dropMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/freeze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Stop the regular imports from changing this club, so that only its last import can, or let them again. */
+        put: operations["freezeMove"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/gates/{gate}/pass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Let a club switch although this gate is not passed. */
+        put: operations["passGateOver"];
+        post?: never;
+        /** Ask for this gate again after all. */
+        delete: operations["keepGate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/incoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changes that came from the previous system for what Harbor runs. They were not applied. */
+        get: operations["listIncomingChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/incoming/{change}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say that you read a change and did in Harbor what was needed. */
+        post: operations["settleIncomingChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/payers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every active payer of the club, and whether Harbor can charge them after the switch. */
+        get: operations["listMovePayers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Who comes along when these people move, and why. Changes nothing. */
+        post: operations["whoComesAlong"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/plan.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The plan of a move as a spreadsheet: every step with its dates, who does it and what proves it. */
+        get: operations["movePlanFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/proofs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The months compared so far, newest first, with what is behind the differences. */
+        get: operations["listBillingProofs"];
+        put?: never;
+        /** Compare a month the current system billed with what Harbor works out. Nobody is billed. */
+        post: operations["addBillingProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/reasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say why something may stay as it is. It counts from then on, with your name under it. */
+        post: operations["addMoveReason"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/refused": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was refused in the last complete import, grouped by reason. */
+        get: operations["listRefused"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The members staff compare by eye, with what Harbor holds on each. */
+        get: operations["readSample"];
+        put?: never;
+        /**
+         * Pick the members to compare: two of every awkward kind, then others up to the number chosen.
+         *     Asking again fills up the list and never drops anyone.
+         */
+        post: operations["pickSample"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sample/{person}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say whether a member is the same here as in the current system. */
+        put: operations["markSample"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run sheet. */
+        get: operations["readRunSheet"];
+        put?: never;
+        /** Add a line of your own. */
+        post: operations["addSheetLine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sheet.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The run sheet as a spreadsheet, to print. */
+        get: operations["runSheetFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/sheet/{line}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Give a line its owner and time, or tick it. */
+        put: operations["changeSheetLine"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who works the desk on the first day, whether they are trained, and whether they have signed in. */
+        get: operations["listDeskStaff"];
+        /** Say who works the desk on the first day. Whoever is not in the list is taken off it. */
+        put: operations["saveDeskStaff"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch, or rehearse it. Read the move again until this is `switched`. */
+        post: operations["switchToHarbor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch. */
+        post: operations["switchBack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/billed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Days Harbor billed, which the other system must not bill again after going back. */
+        get: operations["listBilledByHarbor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/billed.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same as a spreadsheet, for whoever bills there. */
+        get: operations["billedByHarborFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What changed in Harbor between the switch and going back. */
+        get: operations["listChangesBack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/changes.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One line for each changed value, to type into the current system by hand. */
+        get: operations["changesBackList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/changes.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The changed rows in the import format, for a system that can load it. */
+        get: operations["changesBackFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them. */
+        post: operations["confirmOffBilling"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/payers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same list. */
+        get: operations["listPayersToTakeOff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/payers.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone the previous system must stop billing, as a spreadsheet for whoever does it there. */
+        get: operations["payersToTakeOffFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a switch that has not happened yet. Nothing has changed then. */
+        post: operations["stopSwitch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/unbilled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bills that fell due around the switch, which neither system is known to have made. */
+        get: operations["listUnbilled"];
+        /** Say who billed days that have fallen due. What the previous system billed, Harbor never bills again. */
+        put: operations["sayWhoBilled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/run-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor. */
+        get: operations["listRunBy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Account: {
+            /** Format: date */
+            blocked_since?: string | null;
             club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description `charge` takes the money at once, `invoice` sends a bill with terms. */
+            collect: string;
+            /** Format: uuid */
+            company_id?: string | null;
+            /** Format: int64 */
+            credit_minor: number;
             currency: string;
+            debt?: components["schemas"]["Debt"] | null;
+            /** @description The latest first. */
+            entries: components["schemas"]["Entry"][];
             /** Format: uuid */
             id: string;
+            methods: components["schemas"]["Method"][];
             /**
              * Format: int64
-             * @description What is owed. Negative when there is credit.
+             * @description What they owe. Below zero when they have paid ahead.
              */
             owes_minor: number;
-            pays_with?: string | null;
-            /** Format: date */
-            pays_with_expires_on?: string | null;
+            payer?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            po_number?: string | null;
+            /** @description The provider that new ways to pay are stored with. Empty when none is switched on. */
+            provider?: string | null;
+            splits: components["schemas"]["SplitRow"][];
+            /** Format: int32 */
+            terms_days?: number | null;
+            /** Format: int32 */
+            version: number;
         };
         Activity: {
             /** Format: int32 */
@@ -3163,9 +3926,19 @@ export interface components {
             file: string;
             /**
              * Format: int64
+             * @description Harbor runs these now, or the club waits for its last import. Left alone.
+             */
+            held?: number;
+            /**
+             * Format: int64
              * @description Changed in Harbor since, so left alone.
              */
             kept: number;
+            /**
+             * Format: int64
+             * @description Not about anyone who was chosen.
+             */
+            left?: number;
             /**
              * Format: int64
              * @description Loaded before and not in this file. Nothing is done about them.
@@ -3329,6 +4102,11 @@ export interface components {
             kept: number;
             /**
              * Format: int64
+             * @description Not this import's to write: Harbor runs them, or nobody chose them.
+             */
+            left?: number;
+            /**
+             * Format: int64
              * @description In Harbor with exactly this content.
              */
             loaded: number;
@@ -3435,14 +4213,19 @@ export interface components {
             role: string;
         };
         Import: {
+            chosen?: components["schemas"]["Chosen"] | null;
             counts: components["schemas"]["Counts"][];
             /** Format: date-time */
             created_at: string;
             failure?: string | null;
             /** Format: date-time */
             finished_at?: string | null;
+            /** @description Why this delivery waits for a person. Nothing of it was loaded. */
+            held_why: string[];
             /** Format: uuid */
             id: string;
+            /** Format: uuid */
+            last_for?: string | null;
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
@@ -3458,8 +4241,15 @@ export interface components {
             started_by: string;
             /** @description `receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`. */
             state: string;
+            /**
+             * Format: date-time
+             * @description When the export was made in the other system.
+             */
+            taken_at?: string | null;
             /** Format: int64 */
             warnings: number;
+            /** @description Everything there was, or only what changed since the delivery before. */
+            whole: boolean;
         };
         ImportProblem: {
             column?: string | null;
@@ -3557,6 +4347,12 @@ export interface components {
             token: string;
         };
         LoadChoice: {
+            chosen?: components["schemas"]["Chosen"] | null;
+            /**
+             * Format: uuid
+             * @description The move for which this is the last import before the switch.
+             */
+            last_for?: string | null;
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
         };
@@ -3752,6 +4548,7 @@ export interface components {
             qualification_id: string;
         };
         NewImport: {
+            delivery?: components["schemas"]["FeedDelivery"] | null;
             /** @description Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either. */
             files: components["schemas"]["NewImportFile"][];
         };
@@ -4930,10 +5727,27 @@ export interface components {
             freeze_kinds: components["schemas"]["FreezeKind"][];
             price_reasons: components["schemas"]["PriceReason"][];
         };
-        Company: components["schemas"]["CompanyRow"] & {
+        Company: {
+            address?: string | null;
+            currency?: string | null;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Memberships it pays a part of today.
+             */
+            members: number;
+            name: string;
+            /** Format: int64 */
+            owes_minor: number;
+            tax_number?: string | null;
+            /** Format: int32 */
+            version: number;
+        } & (WithRequired<components["schemas"]["CompanyRow"], "id" | "name" | "members" | "version"> & {
             agreements_list: components["schemas"]["Agreement"][];
             people: components["schemas"]["Employee"][];
-        };
+        });
         CompanyRow: {
             /**
              * Format: int64
@@ -7241,6 +8055,759 @@ export interface components {
             owes_after_minor: number;
             /** Format: uuid */
             source_id?: string | null;
+        };
+        AskChoice: {
+            note?: string | null;
+            /** @description `asked`, `here`, or `none` with a note that says why you do without. */
+            state: string;
+        };
+        AskNow: {
+            /** @description What the report is usually called. */
+            called: string;
+            /** @description Comes from the payment provider, not from the club system. */
+            from_payments: boolean;
+            holds: string;
+            key: string;
+            label: string;
+            /** @description Harbor cannot load this yet. Ask for it while you can, and keep the file. */
+            later: boolean;
+            /** @description Harbor saw it in an import. */
+            measured: boolean;
+            needed: boolean;
+            note?: string | null;
+            /** @description `wanted`, `asked`, `here` or `none`. */
+            state: string;
+            why: string;
+        };
+        Asks: {
+            asks: components["schemas"]["AskNow"][];
+            /** @description What no provider can hand over, and why. */
+            cannot_move: [
+                string,
+                string
+            ][];
+            /** @description A letter to the present provider with what is still wanted. */
+            letter: string;
+        };
+        /** @description Days Harbor billed one membership for. */
+        BilledHere: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** Format: date */
+            from: string;
+            old_id?: string | null;
+            payer: string;
+            plan: string;
+            /** @description `paid`, `open`, or `on its way` for a bank payment that is not settled. */
+            state: string;
+            /** Format: date */
+            to: string;
+        };
+        BillingProof: {
+            by: string;
+            /** @description The few reasons behind the differences, the largest first. */
+            causes: components["schemas"]["Cause"][];
+            /** Format: date-time */
+            created_at: string;
+            /** @description Nothing is left that nobody explained. */
+            explained: boolean;
+            file_name: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            month: string;
+            sums: components["schemas"]["Sums"];
+        };
+        Cause: {
+            /** @description What it usually is, and what to do about it. */
+            advice: string;
+            /** Format: int64 */
+            here_minor: number;
+            key: string;
+            payers: components["schemas"]["Differs"][];
+            /** @description Why this is right as it is, and who said so. */
+            reason?: string | null;
+            reason_by?: string | null;
+            /** Format: int64 */
+            there_minor: number;
+            title: string;
+        };
+        ChangeBack: {
+            after: unknown;
+            /** @description What it was at the switch: the changed columns only. */
+            before: unknown;
+            file: string;
+            /** Format: uuid */
+            harbor_id: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `added`, `changed` or `removed`. */
+            kind: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            settled_by?: string | null;
+            /** @description Its number in the current system. Empty while only Harbor has it. */
+            source_key?: string | null;
+            /** @description `open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts). */
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description Who to bring, by their keys in the current system. Several kinds add up. */
+        Chosen: {
+            /** @default [] */
+            clubs: string[];
+            /**
+             * @description Family of the ones chosen who stay behind. Never somebody who pays for them.
+             * @default []
+             */
+            leave_out: string[];
+            /** @default [] */
+            people: string[];
+            /** @default [] */
+            plans: string[];
+        };
+        /** @description One type of class at a club, and what comes along when Harbor takes it over. */
+        ClassKind: {
+            /** Format: uuid */
+            activity_id: string;
+            /** Format: int64 */
+            booked: number;
+            /**
+             * Format: int64
+             * @description Changes that came from the current system since, and were not applied.
+             */
+            incoming: number;
+            name: string;
+            /** @description `there`, `here`, or empty for a club that never followed another system. */
+            runner?: string | null;
+            /**
+             * Format: int64
+             * @description Weekly times.
+             */
+            series: number;
+            /** Format: int64 */
+            sessions: number;
+            /** Format: date-time */
+            since?: string | null;
+            /** Format: int64 */
+            waiting: number;
+            /**
+             * Format: int64
+             * @description Sessions ahead with nobody to teach them.
+             */
+            without_coach: number;
+            /**
+             * Format: int64
+             * @description Sessions ahead with no room.
+             */
+            without_room: number;
+        };
+        ClassPart: {
+            after: string;
+            before: string;
+            part: string;
+        };
+        Classes: {
+            /** @description Every type of class with a time ahead, and who runs it. */
+            kinds: components["schemas"]["ClassKind"][];
+            /** @description Who writes each part of a class, before Harbor takes over and after. */
+            parts: components["schemas"]["ClassPart"][];
+        };
+        Coming: {
+            /** @description They pay, so whoever brings them cannot come without them. */
+            must: boolean;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description Why they come along. Empty for the ones that were chosen. */
+            why?: string | null;
+        };
+        Confirm: {
+            /**
+             * Format: int64
+             * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
+             */
+            payers: number;
+        };
+        DayNote: {
+            note?: string;
+        };
+        /** @description What Harbor saw on one day after the switch. */
+        DayNow: {
+            /**
+             * Format: int64
+             * @description Changes made to members of this club.
+             */
+            changes: number;
+            /** Format: date */
+            day: string;
+            /**
+             * Format: int64
+             * @description Changes that still arrived from the previous system and were not applied.
+             */
+            incoming: number;
+            looked_by?: string | null;
+            note?: string | null;
+            /**
+             * Format: int64
+             * @description Staff who signed in at least once.
+             */
+            staff: number;
+        };
+        Decision: {
+            approve: boolean;
+        };
+        DeskStaff: {
+            email: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Harbor saw them sign in. */
+            signed_in: boolean;
+            trained: boolean;
+            trained_by?: string | null;
+        };
+        DeskStaffChoice: {
+            email: string;
+            name: string;
+            trained: boolean;
+        };
+        Difference: {
+            /** Format: uuid */
+            account_id?: string | null;
+            /** Format: int64 */
+            here_minor: number;
+            /** @description `different`, `only_here`, `only_there` or `not_found`. */
+            kind: string;
+            lines: number[];
+            /** @description What Harbor counted, in words. */
+            made_of: string[];
+            payer?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: int64 */
+            there_minor: number;
+            why?: string | null;
+            /** @description The payer as the file writes it. */
+            written?: string | null;
+        };
+        /** @description A payer whose two bills differ, with what Harbor knows that may explain it. */
+        Differs: {
+            facts: components["schemas"]["Facts"];
+            /** Format: int64 */
+            here_minor: number;
+            /** @description Stays the same from month to month, so that a reason given once is remembered. */
+            key: string;
+            lines: number[];
+            /** @description The payer as the file writes it, or their name in Harbor. */
+            payer: string;
+            person_id?: string | null;
+            /** Format: int64 */
+            there_minor: number;
+        };
+        /** @description One thing that changed what an account owes or holds. */
+        Entry: {
+            /**
+             * Format: int64
+             * @description Above zero is owed, below zero is paid.
+             */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description What it did to account credit.
+             */
+            credit_minor: number;
+            /** @description `opening`, `invoice`, `payment`, `refund`, `credit_note` and so on. */
+            kind: string;
+            /** @description An invoice number, or how something was paid. */
+            label?: string | null;
+            memo?: string | null;
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description What was owed after it.
+             */
+            owes_after_minor: number;
+            /** Format: uuid */
+            source_id?: string | null;
+        };
+        Fact: {
+            label: string;
+            value: string;
+        };
+        Facts: {
+            ended: boolean;
+            frozen: boolean;
+            /** Format: int64 */
+            owed_minor: number;
+            /** @description Somebody else pays for this person in Harbor. */
+            paid_by_other: boolean;
+            /**
+             * Format: date
+             * @description A membership starts, ends, or is frozen for part of the month.
+             */
+            part_of_month?: string | null;
+            /** @description The plan, when the payer has only one. */
+            plan?: string | null;
+            /** @description Harbor knows nobody by what the file says. */
+            unknown: boolean;
+            unreadable: boolean;
+            yearly: boolean;
+        };
+        Feed: {
+            chosen?: components["schemas"]["Chosen"] | null;
+            /**
+             * Format: date-time
+             * @description When the newest data in Harbor was taken from the other system.
+             */
+            data_from?: string | null;
+            /** Format: int32 */
+            every_minutes: number;
+            /** Format: int32 */
+            full_every_days: number;
+            /** @description A full comparison is overdue, so a deleted member may still be shown. */
+            full_late: boolean;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description The last delivery that held everything.
+             */
+            last_whole?: string | null;
+            /** @description No delivery was loaded for more than twice the expected time. */
+            late: boolean;
+            /** Format: int32 */
+            shrink_percent: number;
+            source: string;
+            /** Format: date-time */
+            stopped_at?: string | null;
+            /** Format: int32 */
+            version: number;
+            /**
+             * Format: int64
+             * @description Deliveries that wait for a person.
+             */
+            waiting: number;
+        };
+        FeedChoice: {
+            chosen?: components["schemas"]["Chosen"] | null;
+            /**
+             * Format: int32
+             * @description How often a delivery is expected. Harbor warns after twice this time without one.
+             */
+            every_minutes: number;
+            /**
+             * Format: int32
+             * @description How often one of them holds everything, which is the only way to see what was deleted there.
+             */
+            full_every_days: number;
+            /**
+             * Format: int32
+             * @description Hold a delivery when more than this share of any file is gone.
+             */
+            shrink_percent: number;
+            stopped: boolean;
+        };
+        FeedDelivery: {
+            /** @description The short name of the system, as in its earlier imports. */
+            source: string;
+            /**
+             * Format: date-time
+             * @description When the export was made. An older one than the last is never loaded.
+             */
+            taken_at?: string | null;
+            /** @description False when the files hold only what changed since the delivery before. */
+            whole?: boolean;
+        };
+        Gate: {
+            evidence: string;
+            /** @description `data`, `billing`, `payments`, `staff` or `back`. */
+            key: string;
+            passed: boolean;
+            /** @description Somebody with the right let the club switch without it, and why. */
+            passed_over?: string | null;
+            passed_over_by?: string | null;
+            title: string;
+        };
+        InTheWay: {
+            message: string;
+            /** @description Where to deal with it: the key of a step. */
+            step: string;
+        };
+        Incoming: {
+            file: string;
+            /** Format: date-time */
+            first_at: string;
+            /** Format: uuid */
+            id: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            source_key: string;
+            values: unknown;
+        };
+        LineChoice: {
+            /** Format: date */
+            day: string;
+            detail?: string;
+            done?: boolean;
+            /** Format: int32 */
+            minutes: number;
+            owner?: string;
+            /** @description Take a line you added off the sheet. */
+            remove?: boolean;
+            /** @description On the club's own clock, such as 06:30. */
+            starts_at: string;
+            title: string;
+        };
+        Move: components["schemas"]["MoveRow"] & {
+            dates: components["schemas"]["Planned"][];
+            gates: components["schemas"]["Gate"][];
+            /** @description The first step that is not done. */
+            next?: string | null;
+            notes: string[];
+            steps: components["schemas"]["StepNow"][];
+            /** @description Every time Harbor took over something of this club, newest first. */
+            turns: components["schemas"]["Turn"][];
+        };
+        MoveChoice: {
+            /**
+             * Format: int32
+             * @description The day of the month on which this club bills.
+             */
+            billing_day: number;
+            /** Format: uuid */
+            club_id?: string | null;
+            /** @description Keep the files of the last import after the move. */
+            keep_files?: boolean;
+            lead?: string;
+            /** @description What the club is called. A club that arrives in an import under this name is tied to it. */
+            name: string;
+            /**
+             * Format: int32
+             * @description How many members staff compare by eye.
+             */
+            sample?: number | null;
+            size: components["schemas"]["Size"];
+            source?: string | null;
+            /** Format: date */
+            switch_on: string;
+        };
+        MoveFreeze: {
+            frozen: boolean;
+        };
+        MoveRow: {
+            /** Format: int32 */
+            billing_day: number;
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /** Format: date-time */
+            frozen_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            keep_files: boolean;
+            /** Format: uuid */
+            last_import_id?: string | null;
+            lead: string;
+            name: string;
+            /** Format: int32 */
+            sample: number;
+            size: string;
+            /** @description The short name of the current system, as in its imports. */
+            source?: string | null;
+            /** @description `preparing`, `switched`, `closed` or `dropped`. */
+            state: string;
+            /** Format: date */
+            switch_on: string;
+            /** Format: date-time */
+            switched_at?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
+        NewProof: {
+            amount_column?: string | null;
+            /** @description A CSV with one column that names the payer (number in the current system, Harbor id or email) and one with the amount. */
+            csv: string;
+            file_name: string;
+            /**
+             * Format: date
+             * @description Any day of the month that was billed.
+             */
+            month: string;
+            payer_column?: string | null;
+        };
+        NewReason: {
+            /**
+             * @description `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
+             *     needs no payment method, `gone` for a record that is missing from a complete export.
+             */
+            about: string;
+            key: string;
+            reason: string;
+        };
+        NewTurn: {
+            activities?: string[];
+            /** @description Do everything and then go back. Nobody can be charged. */
+            rehearsal?: boolean;
+            /** @description `club` for all of it, `people` for some members first, `classes` for some types of class. */
+            what: string;
+            who?: components["schemas"]["WhichPeople"];
+        };
+        /** @description A payer to take out of the billing of the previous system. */
+        OffPayer: {
+            name: string;
+            old_id?: string | null;
+            /** Format: uuid */
+            person_id: string;
+            /** @description What they pay for at this club. */
+            plans: string;
+            /** @description What the previous system must go on billing them, because it is at another club. */
+            stays?: string | null;
+        };
+        PassOver: {
+            /** @description At least ten letters. It stays in the activity log with your name. */
+            reason: string;
+        };
+        /** @description Whether Harbor can collect from one payer after the switch. */
+        PayerReady: {
+            label?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description Why this payer needs none, and who said so. */
+            reason?: string | null;
+            reason_by?: string | null;
+            /**
+             * @description `matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference
+             *     nobody has checked with the provider. `missing`: there is none.
+             */
+            state: string;
+        };
+        Planned: {
+            /** Format: date */
+            from: string;
+            /** @description The step, as in the list of steps. */
+            key: string;
+            /** Format: date */
+            to: string;
+        };
+        /** @description Rows refused for the same reason. */
+        Refused: {
+            column?: string | null;
+            file: string;
+            /** @description Stays the same from one import to the next. */
+            key: string;
+            /** @description Some of the lines, to find them in the file. */
+            lines: number[];
+            message: string;
+            reason?: string | null;
+            reason_by?: string | null;
+            /** Format: int64 */
+            rows: number;
+        };
+        RunBy: {
+            /**
+             * Format: uuid
+             * @description The type of class, when it differs from the club's other classes.
+             */
+            activity_id?: string | null;
+            /** @description `people`, `memberships`, `payments`, `classes`, `documents` or `access`. */
+            area: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date-time
+             * @description When the newest data from the current system was taken.
+             */
+            data_from?: string | null;
+            /** @description The next update is overdue, so what is shown may be old. */
+            late: boolean;
+            name: string;
+            /** @description `there` is the club's current system, which Harbor follows. `here` is Harbor. */
+            runner: string;
+            /** Format: date-time */
+            since: string;
+            /** @description Harbor runs payments, and still waits for the club to confirm that the current system bills nobody. */
+            waits_to_charge: boolean;
+        };
+        SampleMember: {
+            /** @description Harbor's data on them changed after they were marked right. */
+            changed_since: boolean;
+            /** @description What to hold beside the current system, in the order a desk screen has it. */
+            facts: components["schemas"]["Fact"][];
+            looked_by?: string | null;
+            name: string;
+            note?: string | null;
+            /** @description Their number in the current system. */
+            old_id?: string | null;
+            /** Format: uuid */
+            person_id: string;
+            /** @description `waiting`, `right` or `wrong`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+            /** @description Why this member was picked. */
+            why: string[];
+        };
+        SettleBack: {
+            /** @description The number the current system gave to something that was added in Harbor. */
+            source_key?: string | null;
+            /** @description `open`, `harbor`, `theirs`, or `entered` for a class or booking, which few systems export. */
+            state: string;
+        };
+        SheetLine: {
+            /** Format: date */
+            day: string;
+            detail: string;
+            /** Format: date-time */
+            done_at?: string | null;
+            done_by?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Empty for a line the club added. */
+            key?: string | null;
+            /** @description Harbor ticks this line itself. */
+            measured: boolean;
+            /** Format: int32 */
+            minutes: number;
+            owner: string;
+            /**
+             * @description On the club's own clock.
+             * @example 06:30:00
+             */
+            starts_at: string;
+            title: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @enum {string} */
+        Size: "small" | "large";
+        StepNow: {
+            /** @description What Harbor sees now. */
+            evidence: string;
+            in_the_way: components["schemas"]["InTheWay"][];
+            key: string;
+            /** @description What shows that it is done. */
+            proof: string;
+            /** @description `done`, `doing` or `waiting`. */
+            state: string;
+            title: string;
+            todo: string;
+            who: string;
+        };
+        Sums: {
+            amount_column: string;
+            currency: string;
+            /** Format: int64 */
+            differ: number;
+            /** Format: int64 */
+            here_minor: number;
+            payer_column: string;
+            /**
+             * Format: int64
+             * @description Payers whose bill is the same to the last cent.
+             */
+            same: number;
+            /** Format: int64 */
+            there_minor: number;
+        };
+        Turn: {
+            activities: string[];
+            /** Format: date-time */
+            confirmed_at?: string | null;
+            /** @description Who confirmed that the previous system bills none of them any more. Harbor charges nobody before that. */
+            confirmed_by?: string | null;
+            failure?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Changes made in Harbor that the other system does not have yet.
+             */
+            open_changes: number;
+            /**
+             * Format: int64
+             * @description People moved by name, for a turn of people.
+             */
+            people: number;
+            rehearsal: boolean;
+            /** Format: date-time */
+            returned_at?: string | null;
+            /** Format: date-time */
+            started_at: string;
+            started_by?: string | null;
+            /** @description `switching`, `switched`, `returning`, `back`, `stopped` or `closed`. */
+            state: string;
+            /** Format: date-time */
+            switched_at?: string | null;
+            /** @description `club`, `people` or `classes`. */
+            what: string;
+            why_back?: string | null;
+        };
+        /** @description A bill that has fallen due and that neither system is known to have made. */
+        Unbilled: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /**
+             * Format: date
+             * @description The first and last day nobody has billed.
+             */
+            from: string;
+            /** @description It reaches back further than Harbor bills by itself, so somebody has to bill the older days by hand. */
+            gap: boolean;
+            /** Format: uuid */
+            membership_id: string;
+            payer: string;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why Harbor bills it, once somebody has said so. */
+            reason?: string | null;
+            reason_by?: string | null;
+            /** Format: date */
+            to: string;
+        };
+        Verdict: {
+            /** @description What is wrong. Needed for `wrong`. */
+            note?: string | null;
+            /** @description `right` or `wrong`. */
+            state: string;
+        };
+        /** @description Which people to move before the rest of their club. */
+        WhichPeople: {
+            /**
+             * @description Family who stay behind. Never somebody who pays for one who comes.
+             * @default []
+             */
+            leave_out: string[];
+            /** @default [] */
+            people: string[];
+            /**
+             * @description Everyone who pays for one of these plans at this club.
+             * @default []
+             */
+            plans: string[];
+        };
+        WhoBilled: {
+            memberships: string[];
+            /** @description What this answer rests on, such as the number of a report. */
+            reason: string;
+            /**
+             * Format: date
+             * @description The last day the previous system billed. Left out when it did not bill these days and Harbor should.
+             */
+            through?: string | null;
+        };
+        Why: {
+            reason: string;
         };
     };
     responses: never;
@@ -12202,6 +13769,37 @@ export interface operations {
             };
         };
     };
+    addCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCompany"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     findDebts: {
         parameters: {
             query?: {
@@ -13680,4 +15278,1502 @@ export interface operations {
             };
         };
     };
+    listFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feed"][];
+                };
+            };
+        };
+    };
+    saveFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feed"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listDeliveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"][];
+                };
+            };
+        };
+    };
+    listMoves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"][];
+                };
+            };
+        };
+    };
+    startMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveChoice"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    moveExample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+        };
+    };
+    readMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readAsks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asks"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveAsk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskChoice"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    settleChangeBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                change: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleBack"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeBack"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMoveClasses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Classes"];
+                };
+            };
+        };
+    };
+    closeMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Why"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMoveDays: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayNow"][];
+                };
+            };
+        };
+    };
+    lookAtDay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DayNote"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayNote"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dropMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Why"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Move"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    freezeMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveFreeze"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveFreeze"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    passGateOver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                gate: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PassOver"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassOver"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keepGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                gate: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listIncomingChanges: {
+        parameters: {
+            query?: {
+                /** @description Up to 500. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Incoming"][];
+                };
+            };
+        };
+    };
+    settleIncomingChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                change: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMovePayers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayerReady"][];
+                };
+            };
+        };
+    };
+    whoComesAlong: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhichPeople"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Coming"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    movePlanFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    listBillingProofs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProof"][];
+                };
+            };
+        };
+    };
+    addBillingProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProof"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProof"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addMoveReason: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReason"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewReason"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRefused: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Refused"][];
+                };
+            };
+        };
+    };
+    readSample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleMember"][];
+                };
+            };
+        };
+    };
+    pickSample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleMember"][];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markSample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Verdict"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleMember"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readRunSheet: {
+        parameters: {
+            query?: {
+                /** @description The sheet of the rehearsal instead of the switch. */
+                rehearsal?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetLine"][];
+                };
+            };
+        };
+    };
+    addSheetLine: {
+        parameters: {
+            query?: {
+                /** @description The sheet of the rehearsal instead of the switch. */
+                rehearsal?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineChoice"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetLine"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    runSheetFile: {
+        parameters: {
+            query?: {
+                /** @description The sheet of the rehearsal instead of the switch. */
+                rehearsal?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    changeSheetLine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                line: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetLine"];
+                };
+            };
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listDeskStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskStaff"][];
+                };
+            };
+        };
+    };
+    saveDeskStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskStaffChoice"][];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskStaff"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchToHarbor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTurn"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Why"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBilledByHarbor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BilledHere"][];
+                };
+            };
+        };
+    };
+    billedByHarborFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    listChangesBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeBack"][];
+                };
+            };
+        };
+    };
+    changesBackList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    changesBackFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
+            };
+        };
+    };
+    confirmOffBilling: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Confirm"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPayersToTakeOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffPayer"][];
+                };
+            };
+        };
+    };
+    payersToTakeOffFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    stopSwitch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUnbilled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unbilled"][];
+                };
+            };
+        };
+    };
+    sayWhoBilled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhoBilled"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unbilled"][];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRunBy: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Who runs this person, who may have moved before the club. */
+                person_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunBy"][];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
 }
+type WithRequired<T, K extends keyof T> = T & {
+    [P in K]-?: T[P];
+};

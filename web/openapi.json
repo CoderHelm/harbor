@@ -7147,6 +7147,43 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Add a company.",
+        "operationId": "addCompany",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCompany"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Company"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/billing/debts": {
@@ -9484,6 +9521,2365 @@
           }
         }
       }
+    },
+    "/v1/feeds": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The systems Harbor follows, how old their data is, and what waits.",
+        "operationId": "listFeeds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Feed"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feeds/{source}": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Follow a system, or change how. Send If-Match once it exists.",
+        "operationId": "saveFeed",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Feed"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feeds/{source}/deliveries": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The deliveries of a source, newest first, with what each changed.",
+        "operationId": "listDeliveries",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Import"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Every club's move and where it stands. Clubs move on their own dates.",
+        "operationId": "listMoves",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Move"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Start a club's move.",
+        "operationId": "startMove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Move"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/example.zip": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Invented exports of an old system, dated today, to try a whole move with.",
+        "operationId": "moveExample",
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "operationId": "readMove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Move"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Change the dates or who leads. Lines of the run sheet move with the day of the switch.",
+        "operationId": "changeMove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Move"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/asks": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "What to ask the present provider for, what came, and a letter that asks for the rest.",
+        "operationId": "readAsks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asks"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/asks/{kind}": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "operationId": "saveAsk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskChoice"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/changes/{change}": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Deal with a change. Harbor marks it entered by itself once an export from the current system has it.",
+        "operationId": "settleChangeBack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "change",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeBack"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/classes": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Who runs each type of class, and what comes along when Harbor takes it over.",
+        "operationId": "listMoveClasses",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Classes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/close": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Close a move once everything after the switch is done. With something left it needs a reason, and there is no going back after it.",
+        "operationId": "closeMove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Why"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Move"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/days": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The days since the switch, for the daily check.",
+        "operationId": "listMoveDays",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DayNow"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/days/{day}": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that you looked at a day.",
+        "operationId": "lookAtDay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DayNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayNote"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/drop": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Give up a move that has not switched. What was loaded stays as it is, and the current system goes on running the club.",
+        "operationId": "dropMove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Why"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Move"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/freeze": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Stop the regular imports from changing this club, so that only its last import can, or let them again.",
+        "operationId": "freezeMove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveFreeze"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveFreeze"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/gates/{gate}/pass": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Let a club switch although this gate is not passed.",
+        "operationId": "passGateOver",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "gate",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassOver"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassOver"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Ask for this gate again after all.",
+        "operationId": "keepGate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "gate",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/v1/moves/{id}/incoming": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Changes that came from the previous system for what Harbor runs. They were not applied.",
+        "operationId": "listIncomingChanges",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Up to 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Incoming"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/incoming/{change}/settle": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that you read a change and did in Harbor what was needed.",
+        "operationId": "settleIncomingChange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "change",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/payers": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Every active payer of the club, and whether Harbor can charge them after the switch.",
+        "operationId": "listMovePayers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PayerReady"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/people": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Who comes along when these people move, and why. Changes nothing.",
+        "operationId": "whoComesAlong",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhichPeople"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Coming"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/plan.csv": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The plan of a move as a spreadsheet: every step with its dates, who does it and what proves it.",
+        "operationId": "movePlanFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/proofs": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The months compared so far, newest first, with what is behind the differences.",
+        "operationId": "listBillingProofs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BillingProof"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Compare a month the current system billed with what Harbor works out. Nobody is billed.",
+        "operationId": "addBillingProof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProof"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingProof"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/reasons": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say why something may stay as it is. It counts from then on, with your name under it.",
+        "operationId": "addMoveReason",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewReason"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewReason"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/refused": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "What was refused in the last complete import, grouped by reason.",
+        "operationId": "listRefused",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Refused"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/sample": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The members staff compare by eye, with what Harbor holds on each.",
+        "operationId": "readSample",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SampleMember"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Pick the members to compare: two of every awkward kind, then others up to the number chosen.\nAsking again fills up the list and never drops anyone.",
+        "operationId": "pickSample",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SampleMember"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/sample/{person}": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say whether a member is the same here as in the current system.",
+        "operationId": "markSample",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "person",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Verdict"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SampleMember"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/sheet": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The run sheet.",
+        "operationId": "readRunSheet",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rehearsal",
+            "in": "query",
+            "description": "The sheet of the rehearsal instead of the switch.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SheetLine"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Add a line of your own.",
+        "operationId": "addSheetLine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rehearsal",
+            "in": "query",
+            "description": "The sheet of the rehearsal instead of the switch.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LineChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetLine"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/sheet.csv": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The run sheet as a spreadsheet, to print.",
+        "operationId": "runSheetFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rehearsal",
+            "in": "query",
+            "description": "The sheet of the rehearsal instead of the switch.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/sheet/{line}": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Give a line its owner and time, or tick it.",
+        "operationId": "changeSheetLine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "line",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LineChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetLine"
+                }
+              }
+            }
+          },
+          "204": {},
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/staff": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Who works the desk on the first day, whether they are trained, and whether they have signed in.",
+        "operationId": "listDeskStaff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeskStaff"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say who works the desk on the first day. Whoever is not in the list is taken off it.",
+        "operationId": "saveDeskStaff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DeskStaffChoice"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeskStaff"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Switch, or rehearse it. Read the move again until this is `switched`.",
+        "operationId": "switchToHarbor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTurn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/back": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch.",
+        "operationId": "switchBack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Why"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/billed": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Days Harbor billed, which the other system must not bill again after going back.",
+        "operationId": "listBilledByHarbor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BilledHere"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/billed.csv": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The same as a spreadsheet, for whoever bills there.",
+        "operationId": "billedByHarborFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/changes": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "What changed in Harbor between the switch and going back.",
+        "operationId": "listChangesBack",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChangeBack"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/changes.csv": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "One line for each changed value, to type into the current system by hand.",
+        "operationId": "changesBackList",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/changes.zip": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The changed rows in the import format, for a system that can load it.",
+        "operationId": "changesBackFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/confirm": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.",
+        "operationId": "confirmOffBilling",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/payers": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The same list.",
+        "operationId": "listPayersToTakeOff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OffPayer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/payers.csv": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Everyone the previous system must stop billing, as a spreadsheet for whoever does it there.",
+        "operationId": "payersToTakeOffFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/stop": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Stop a switch that has not happened yet. Nothing has changed then.",
+        "operationId": "stopSwitch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/unbilled": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Bills that fell due around the switch, which neither system is known to have made.",
+        "operationId": "listUnbilled",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Unbilled"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say who billed days that have fallen due. What the previous system billed, Harbor never bills again.",
+        "operationId": "sayWhoBilled",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhoBilled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Unbilled"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/run-by": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.",
+        "operationId": "listRunBy",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "Who runs this person, who may have moved before the club.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunBy"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9492,38 +11888,124 @@
         "type": "object",
         "required": [
           "id",
+          "club_id",
           "club",
           "currency",
-          "owes_minor"
+          "collect",
+          "owes_minor",
+          "credit_minor",
+          "methods",
+          "splits",
+          "entries",
+          "version"
         ],
         "properties": {
-          "club": {
-            "type": "string"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "owes_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What is owed. Negative when there is credit."
-          },
-          "pays_with": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "pays_with_expires_on": {
+          "blocked_since": {
             "type": [
               "string",
               "null"
             ],
             "format": "date"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "collect": {
+            "type": "string",
+            "description": "`charge` takes the money at once, `invoice` sends a bill with terms."
+          },
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "debt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Debt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "description": "The latest first."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Method"
+            }
+          },
+          "owes_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What they owe. Below zero when they have paid ahead."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "po_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider that new ways to pay are stored with. Empty when none is switched on."
+          },
+          "splits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SplitRow"
+            }
+          },
+          "terms_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -10450,10 +12932,20 @@
           "file": {
             "type": "string"
           },
+          "held": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harbor runs these now, or the club waits for its last import. Left alone."
+          },
           "kept": {
             "type": "integer",
             "format": "int64",
             "description": "Changed in Harbor since, so left alone."
+          },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Not about anyone who was chosen."
           },
           "missing": {
             "type": "integer",
@@ -10917,6 +13409,11 @@
             "format": "int64",
             "description": "In Harbor with a change made there since."
           },
+          "left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Not this import's to write: Harbor runs them, or nobody chose them."
+          },
           "loaded": {
             "type": "integer",
             "format": "int64",
@@ -11225,9 +13722,21 @@
           "rows_done",
           "warnings",
           "mapped",
+          "whole",
+          "held_why",
           "created_at"
         ],
         "properties": {
+          "chosen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Chosen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "counts": {
             "type": "array",
             "items": {
@@ -11251,8 +13760,22 @@
             ],
             "format": "date-time"
           },
+          "held_why": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Why this delivery waits for a person. Nothing of it was loaded."
+          },
           "id": {
             "type": "string",
+            "format": "uuid"
+          },
+          "last_for": {
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "uuid"
           },
           "mapped": {
@@ -11306,9 +13829,21 @@
             "type": "string",
             "description": "`receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`."
           },
+          "taken_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the export was made in the other system."
+          },
           "warnings": {
             "type": "integer",
             "format": "int64"
+          },
+          "whole": {
+            "type": "boolean",
+            "description": "Everything there was, or only what changed since the delivery before."
           }
         }
       },
@@ -11655,6 +14190,25 @@
       "LoadChoice": {
         "type": "object",
         "properties": {
+          "chosen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Chosen",
+                "description": "Bring only these people, with everyone who has to come with them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The move for which this is the last import before the switch."
+          },
           "overwrite": {
             "type": "boolean",
             "description": "Replace records that were changed in Harbor since they were loaded."
@@ -12280,6 +14834,17 @@
           "files"
         ],
         "properties": {
+          "delivery": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FeedDelivery",
+                "description": "For exports that come again and again. Harbor then loads them by itself when nothing is odd about them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "files": {
             "type": "array",
             "items": {
@@ -16232,7 +18797,61 @@
               }
             }
           }
-        ]
+        ],
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "members",
+          "owes_minor",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "members": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memberships it pays a part of today."
+          },
+          "name": {
+            "type": "string"
+          },
+          "owes_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tax_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "CompanyRow": {
         "type": "object",
@@ -23189,6 +25808,2180 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "AskChoice": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`asked`, `here`, or `none` with a note that says why you do without."
+          }
+        }
+      },
+      "AskNow": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "holds",
+          "why",
+          "called",
+          "needed",
+          "later",
+          "from_payments",
+          "state",
+          "measured"
+        ],
+        "properties": {
+          "called": {
+            "type": "string",
+            "description": "What the report is usually called."
+          },
+          "from_payments": {
+            "type": "boolean",
+            "description": "Comes from the payment provider, not from the club system."
+          },
+          "holds": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "later": {
+            "type": "boolean",
+            "description": "Harbor cannot load this yet. Ask for it while you can, and keep the file."
+          },
+          "measured": {
+            "type": "boolean",
+            "description": "Harbor saw it in an import."
+          },
+          "needed": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`wanted`, `asked`, `here` or `none`."
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "Asks": {
+        "type": "object",
+        "required": [
+          "asks",
+          "letter",
+          "cannot_move"
+        ],
+        "properties": {
+          "asks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AskNow"
+            }
+          },
+          "cannot_move": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "What no provider can hand over, and why."
+          },
+          "letter": {
+            "type": "string",
+            "description": "A letter to the present provider with what is still wanted."
+          }
+        }
+      },
+      "BilledHere": {
+        "type": "object",
+        "description": "Days Harbor billed one membership for.",
+        "required": [
+          "payer",
+          "plan",
+          "from",
+          "to",
+          "amount_minor",
+          "currency",
+          "state"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "old_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payer": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`paid`, `open`, or `on its way` for a bank payment that is not settled."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "BillingProof": {
+        "type": "object",
+        "required": [
+          "id",
+          "month",
+          "file_name",
+          "by",
+          "created_at",
+          "sums",
+          "causes",
+          "explained"
+        ],
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "causes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Cause"
+            },
+            "description": "The few reasons behind the differences, the largest first."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "explained": {
+            "type": "boolean",
+            "description": "Nothing is left that nobody explained."
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "month": {
+            "type": "string",
+            "format": "date"
+          },
+          "sums": {
+            "$ref": "#/components/schemas/Sums"
+          }
+        }
+      },
+      "Cause": {
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "advice",
+          "payers",
+          "here_minor",
+          "there_minor"
+        ],
+        "properties": {
+          "advice": {
+            "type": "string",
+            "description": "What it usually is, and what to do about it."
+          },
+          "here_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "key": {
+            "type": "string"
+          },
+          "payers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Differs"
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this is right as it is, and who said so."
+          },
+          "reason_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "there_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangeBack": {
+        "type": "object",
+        "required": [
+          "id",
+          "file",
+          "harbor_id",
+          "kind",
+          "before",
+          "after",
+          "state",
+          "version"
+        ],
+        "properties": {
+          "after": {},
+          "before": {
+            "description": "What it was at the switch: the changed columns only."
+          },
+          "file": {
+            "type": "string"
+          },
+          "harbor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`added`, `changed` or `removed`."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "settled_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its number in the current system. Empty while only Harbor has it."
+          },
+          "state": {
+            "type": "string",
+            "description": "`open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts)."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "Chosen": {
+        "type": "object",
+        "description": "Who to bring, by their keys in the current system. Several kinds add up.",
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "leave_out": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Family of the ones chosen who stay behind. Never somebody who pays for them.",
+            "default": []
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClassKind": {
+        "type": "object",
+        "description": "One type of class at a club, and what comes along when Harbor takes it over.",
+        "required": [
+          "activity_id",
+          "name",
+          "series",
+          "sessions",
+          "without_coach",
+          "without_room",
+          "booked",
+          "waiting",
+          "incoming"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "booked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "incoming": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Changes that came from the current system since, and were not applied."
+          },
+          "name": {
+            "type": "string"
+          },
+          "runner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`there`, `here`, or empty for a club that never followed another system."
+          },
+          "series": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Weekly times."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "without_coach": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions ahead with nobody to teach them."
+          },
+          "without_room": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions ahead with no room."
+          }
+        }
+      },
+      "ClassPart": {
+        "type": "object",
+        "required": [
+          "part",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "part": {
+            "type": "string"
+          }
+        }
+      },
+      "Classes": {
+        "type": "object",
+        "required": [
+          "kinds",
+          "parts"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassKind"
+            },
+            "description": "Every type of class with a time ahead, and who runs it."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClassPart"
+            },
+            "description": "Who writes each part of a class, before Harbor takes over and after."
+          }
+        }
+      },
+      "Coming": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "must"
+        ],
+        "properties": {
+          "must": {
+            "type": "boolean",
+            "description": "They pay, so whoever brings them cannot come without them."
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why they come along. Empty for the ones that were chosen."
+          }
+        }
+      },
+      "Confirm": {
+        "type": "object",
+        "required": [
+          "payers"
+        ],
+        "properties": {
+          "payers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many payers are on the list you worked through. Harbor refuses when its list has another number."
+          }
+        }
+      },
+      "DayNote": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "DayNow": {
+        "type": "object",
+        "description": "What Harbor saw on one day after the switch.",
+        "required": [
+          "day",
+          "staff",
+          "changes",
+          "incoming"
+        ],
+        "properties": {
+          "changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Changes made to members of this club."
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "incoming": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Changes that still arrived from the previous system and were not applied."
+          },
+          "looked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "staff": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Staff who signed in at least once."
+          }
+        }
+      },
+      "Decision": {
+        "type": "object",
+        "required": [
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeskStaff": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "trained",
+          "signed_in"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "signed_in": {
+            "type": "boolean",
+            "description": "Harbor saw them sign in."
+          },
+          "trained": {
+            "type": "boolean"
+          },
+          "trained_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DeskStaffChoice": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "trained"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "trained": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Difference": {
+        "type": "object",
+        "required": [
+          "kind",
+          "lines",
+          "here_minor",
+          "there_minor",
+          "made_of"
+        ],
+        "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "here_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`different`, `only_here`, `only_there` or `not_found`."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          "made_of": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What Harbor counted, in words."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "there_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "written": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The payer as the file writes it."
+          }
+        }
+      },
+      "Differs": {
+        "type": "object",
+        "description": "A payer whose two bills differ, with what Harbor knows that may explain it.",
+        "required": [
+          "key",
+          "payer",
+          "here_minor",
+          "there_minor",
+          "lines",
+          "facts"
+        ],
+        "properties": {
+          "facts": {
+            "$ref": "#/components/schemas/Facts"
+          },
+          "here_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "key": {
+            "type": "string",
+            "description": "Stays the same from month to month, so that a reason given once is remembered."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          "payer": {
+            "type": "string",
+            "description": "The payer as the file writes it, or their name in Harbor."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "there_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Entry": {
+        "type": "object",
+        "description": "One thing that changed what an account owes or holds.",
+        "required": [
+          "kind",
+          "on",
+          "amount_minor",
+          "credit_minor",
+          "owes_after_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Above zero is owed, below zero is paid."
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it did to account credit."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`opening`, `invoice`, `payment`, `refund`, `credit_note` and so on."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An invoice number, or how something was paid."
+          },
+          "memo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "owes_after_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What was owed after it."
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Fact": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "Facts": {
+        "type": "object",
+        "required": [
+          "unknown",
+          "unreadable",
+          "paid_by_other",
+          "frozen",
+          "ended",
+          "yearly",
+          "owed_minor"
+        ],
+        "properties": {
+          "ended": {
+            "type": "boolean"
+          },
+          "frozen": {
+            "type": "boolean"
+          },
+          "owed_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paid_by_other": {
+            "type": "boolean",
+            "description": "Somebody else pays for this person in Harbor."
+          },
+          "part_of_month": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "A membership starts, ends, or is frozen for part of the month."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan, when the payer has only one."
+          },
+          "unknown": {
+            "type": "boolean",
+            "description": "Harbor knows nobody by what the file says."
+          },
+          "unreadable": {
+            "type": "boolean"
+          },
+          "yearly": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Feed": {
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "every_minutes",
+          "full_every_days",
+          "shrink_percent",
+          "late",
+          "full_late",
+          "waiting",
+          "version"
+        ],
+        "properties": {
+          "chosen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Chosen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the newest data in Harbor was taken from the other system."
+          },
+          "every_minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "full_every_days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "full_late": {
+            "type": "boolean",
+            "description": "A full comparison is overdue, so a deleted member may still be shown."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_whole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The last delivery that held everything."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "No delivery was loaded for more than twice the expected time."
+          },
+          "shrink_percent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "source": {
+            "type": "string"
+          },
+          "stopped_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Deliveries that wait for a person."
+          }
+        }
+      },
+      "FeedChoice": {
+        "type": "object",
+        "required": [
+          "every_minutes",
+          "full_every_days",
+          "shrink_percent",
+          "stopped"
+        ],
+        "properties": {
+          "chosen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Chosen",
+                "description": "Bring only these people, with everyone who has to come with them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "every_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How often a delivery is expected. Harbor warns after twice this time without one."
+          },
+          "full_every_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How often one of them holds everything, which is the only way to see what was deleted there."
+          },
+          "shrink_percent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Hold a delivery when more than this share of any file is gone."
+          },
+          "stopped": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FeedDelivery": {
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "The short name of the system, as in its earlier imports."
+          },
+          "taken_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the export was made. An older one than the last is never loaded."
+          },
+          "whole": {
+            "type": "boolean",
+            "description": "False when the files hold only what changed since the delivery before."
+          }
+        }
+      },
+      "Gate": {
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "passed",
+          "evidence"
+        ],
+        "properties": {
+          "evidence": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "`data`, `billing`, `payments`, `staff` or `back`."
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "passed_over": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Somebody with the right let the club switch without it, and why."
+          },
+          "passed_over_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "InTheWay": {
+        "type": "object",
+        "required": [
+          "message",
+          "step"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string",
+            "description": "Where to deal with it: the key of a step."
+          }
+        }
+      },
+      "Incoming": {
+        "type": "object",
+        "required": [
+          "id",
+          "file",
+          "source_key",
+          "values",
+          "first_at"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "first_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "source_key": {
+            "type": "string"
+          },
+          "values": {}
+        }
+      },
+      "LineChoice": {
+        "type": "object",
+        "required": [
+          "title",
+          "day",
+          "starts_at",
+          "minutes"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "remove": {
+            "type": "boolean",
+            "description": "Take a line you added off the sheet."
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "On the club's own clock, such as 06:30."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "Move": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MoveRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "steps",
+              "gates",
+              "dates",
+              "notes",
+              "turns"
+            ],
+            "properties": {
+              "dates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Planned"
+                }
+              },
+              "gates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Gate"
+                }
+              },
+              "next": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The first step that is not done."
+              },
+              "notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StepNow"
+                }
+              },
+              "turns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Turn"
+                },
+                "description": "Every time Harbor took over something of this club, newest first."
+              }
+            }
+          }
+        ]
+      },
+      "MoveChoice": {
+        "type": "object",
+        "required": [
+          "name",
+          "size",
+          "switch_on",
+          "billing_day"
+        ],
+        "properties": {
+          "billing_day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The day of the month on which this club bills."
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "keep_files": {
+            "type": "boolean",
+            "description": "Keep the files of the last import after the move."
+          },
+          "lead": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "What the club is called. A club that arrives in an import under this name is tied to it."
+          },
+          "sample": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many members staff compare by eye."
+          },
+          "size": {
+            "$ref": "#/components/schemas/Size"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "switch_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "MoveFreeze": {
+        "type": "object",
+        "required": [
+          "frozen"
+        ],
+        "properties": {
+          "frozen": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MoveRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "size",
+          "switch_on",
+          "billing_day",
+          "lead",
+          "state",
+          "sample",
+          "keep_files",
+          "version"
+        ],
+        "properties": {
+          "billing_day": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "keep_files": {
+            "type": "boolean"
+          },
+          "last_import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "lead": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sample": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "size": {
+            "type": "string"
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The short name of the current system, as in its imports."
+          },
+          "state": {
+            "type": "string",
+            "description": "`preparing`, `switched`, `closed` or `dropped`."
+          },
+          "switch_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "switched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "NewProof": {
+        "type": "object",
+        "required": [
+          "month",
+          "file_name",
+          "csv"
+        ],
+        "properties": {
+          "amount_column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "csv": {
+            "type": "string",
+            "description": "A CSV with one column that names the payer (number in the current system, Harbor id or email) and one with the amount."
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "Any day of the month that was billed."
+          },
+          "payer_column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "NewReason": {
+        "type": "object",
+        "required": [
+          "about",
+          "key",
+          "reason"
+        ],
+        "properties": {
+          "about": {
+            "type": "string",
+            "description": "`refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who\nneeds no payment method, `gone` for a record that is missing from a complete export."
+          },
+          "key": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "NewTurn": {
+        "type": "object",
+        "required": [
+          "what"
+        ],
+        "properties": {
+          "activities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "rehearsal": {
+            "type": "boolean",
+            "description": "Do everything and then go back. Nobody can be charged."
+          },
+          "what": {
+            "type": "string",
+            "description": "`club` for all of it, `people` for some members first, `classes` for some types of class."
+          },
+          "who": {
+            "$ref": "#/components/schemas/WhichPeople"
+          }
+        }
+      },
+      "OffPayer": {
+        "type": "object",
+        "description": "A payer to take out of the billing of the previous system.",
+        "required": [
+          "person_id",
+          "name",
+          "plans"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "old_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plans": {
+            "type": "string",
+            "description": "What they pay for at this club."
+          },
+          "stays": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the previous system must go on billing them, because it is at another club."
+          }
+        }
+      },
+      "PassOver": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "At least ten letters. It stays in the activity log with your name."
+          }
+        }
+      },
+      "PayerReady": {
+        "type": "object",
+        "description": "Whether Harbor can collect from one payer after the switch.",
+        "required": [
+          "person_id",
+          "name",
+          "state"
+        ],
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this payer needs none, and who said so."
+          },
+          "reason_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference\nnobody has checked with the provider. `missing`: there is none."
+          }
+        }
+      },
+      "Planned": {
+        "type": "object",
+        "required": [
+          "key",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "key": {
+            "type": "string",
+            "description": "The step, as in the list of steps."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "Refused": {
+        "type": "object",
+        "description": "Rows refused for the same reason.",
+        "required": [
+          "key",
+          "file",
+          "message",
+          "rows",
+          "lines"
+        ],
+        "properties": {
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "Stays the same from one import to the next."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Some of the lines, to find them in the file."
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RunBy": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "area",
+          "name",
+          "runner",
+          "since",
+          "late",
+          "waits_to_charge"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The type of class, when it differs from the club's other classes."
+          },
+          "area": {
+            "type": "string",
+            "description": "`people`, `memberships`, `payments`, `classes`, `documents` or `access`."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "data_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the newest data from the current system was taken."
+          },
+          "late": {
+            "type": "boolean",
+            "description": "The next update is overdue, so what is shown may be old."
+          },
+          "name": {
+            "type": "string"
+          },
+          "runner": {
+            "type": "string",
+            "description": "`there` is the club's current system, which Harbor follows. `here` is Harbor."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "waits_to_charge": {
+            "type": "boolean",
+            "description": "Harbor runs payments, and still waits for the club to confirm that the current system bills nobody."
+          }
+        }
+      },
+      "SampleMember": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "why",
+          "state",
+          "changed_since",
+          "facts",
+          "version"
+        ],
+        "properties": {
+          "changed_since": {
+            "type": "boolean",
+            "description": "Harbor's data on them changed after they were marked right."
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "description": "What to hold beside the current system, in the order a desk screen has it."
+          },
+          "looked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "old_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their number in the current system."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `right` or `wrong`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "why": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Why this member was picked."
+          }
+        }
+      },
+      "SettleBack": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "source_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number the current system gave to something that was added in Harbor."
+          },
+          "state": {
+            "type": "string",
+            "description": "`open`, `harbor`, `theirs`, or `entered` for a class or booking, which few systems export."
+          }
+        }
+      },
+      "SheetLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "detail",
+          "day",
+          "starts_at",
+          "minutes",
+          "owner",
+          "measured",
+          "version"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "done_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "done_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty for a line the club added."
+          },
+          "measured": {
+            "type": "boolean",
+            "description": "Harbor ticks this line itself."
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "On the club's own clock.",
+            "example": "06:30:00"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "Size": {
+        "type": "string",
+        "enum": [
+          "small",
+          "large"
+        ]
+      },
+      "StepNow": {
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "todo",
+          "who",
+          "proof",
+          "state",
+          "evidence",
+          "in_the_way"
+        ],
+        "properties": {
+          "evidence": {
+            "type": "string",
+            "description": "What Harbor sees now."
+          },
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InTheWay"
+            }
+          },
+          "key": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string",
+            "description": "What shows that it is done."
+          },
+          "state": {
+            "type": "string",
+            "description": "`done`, `doing` or `waiting`."
+          },
+          "title": {
+            "type": "string"
+          },
+          "todo": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string"
+          }
+        }
+      },
+      "Sums": {
+        "type": "object",
+        "required": [
+          "same",
+          "differ",
+          "here_minor",
+          "there_minor",
+          "currency",
+          "payer_column",
+          "amount_column"
+        ],
+        "properties": {
+          "amount_column": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "differ": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "here_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payer_column": {
+            "type": "string"
+          },
+          "same": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payers whose bill is the same to the last cent."
+          },
+          "there_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Turn": {
+        "type": "object",
+        "required": [
+          "id",
+          "what",
+          "name",
+          "rehearsal",
+          "activities",
+          "state",
+          "started_at",
+          "people",
+          "open_changes"
+        ],
+        "properties": {
+          "activities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "confirmed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who confirmed that the previous system bills none of them any more. Harbor charges nobody before that."
+          },
+          "failure": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Changes made in Harbor that the other system does not have yet."
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People moved by name, for a turn of people."
+          },
+          "rehearsal": {
+            "type": "boolean"
+          },
+          "returned_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`switching`, `switched`, `returning`, `back`, `stopped` or `closed`."
+          },
+          "switched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "what": {
+            "type": "string",
+            "description": "`club`, `people` or `classes`."
+          },
+          "why_back": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Unbilled": {
+        "type": "object",
+        "description": "A bill that has fallen due and that neither system is known to have made.",
+        "required": [
+          "membership_id",
+          "payer",
+          "plan",
+          "from",
+          "to",
+          "amount_minor",
+          "currency",
+          "gap"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first and last day nobody has billed."
+          },
+          "gap": {
+            "type": "boolean",
+            "description": "It reaches back further than Harbor bills by itself, so somebody has to bill the older days by hand."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor bills it, once somebody has said so."
+          },
+          "reason_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "Verdict": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What is wrong. Needed for `wrong`."
+          },
+          "state": {
+            "type": "string",
+            "description": "`right` or `wrong`."
+          }
+        }
+      },
+      "WhichPeople": {
+        "type": "object",
+        "description": "Which people to move before the rest of their club.",
+        "properties": {
+          "leave_out": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Family who stay behind. Never somebody who pays for one who comes.",
+            "default": []
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "default": []
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Everyone who pays for one of these plans at this club.",
+            "default": []
+          }
+        }
+      },
+      "WhoBilled": {
+        "type": "object",
+        "required": [
+          "memberships",
+          "reason"
+        ],
+        "properties": {
+          "memberships": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "description": "What this answer rests on, such as the number of a report."
+          },
+          "through": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day the previous system billed. Left out when it did not bill these days and Harbor should."
+          }
+        }
+      },
+      "Why": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
           }
         }
       }
