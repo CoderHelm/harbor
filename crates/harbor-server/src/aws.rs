@@ -110,7 +110,7 @@ fn viewer(headers: &axum::http::HeaderMap) -> String {
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
-    let service = router(app).layer(axum::middleware::from_fn(move |request: Request, next: Next| {
+    let service = router(app).layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
         let database = database.clone();
         let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
         async move {
