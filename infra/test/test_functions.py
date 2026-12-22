@@ -82,6 +82,14 @@ class Helper(unittest.TestCase):
         with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=AssertionError("fetched")):
             self.it.release(self.props)
 
+    def test_only_the_demo_may_make_databases(self):
+        for demo, wanted in (("on", "ALTER ROLE harbor_owner CREATEDB"), ("off", "ALTER ROLE harbor_owner NOCREATEDB")):
+            self.aws["rds-data"].reset_mock()
+            self.it.database_users({"Cluster": "c", "Secret": "s", "Demo": demo})
+            sent = [c.kwargs["sql"] for c in self.aws["rds-data"].execute_statement.call_args_list]
+            self.assertIn(wanted, sent)
+            self.assertEqual(sum("ALTER ROLE" in s for s in sent), 1)
+
     def answer(self, event):
         sent = []
         with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=lambda r, **_: sent.append(json.loads(r.data)) or mock.MagicMock()):

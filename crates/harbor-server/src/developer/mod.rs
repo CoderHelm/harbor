@@ -1,5 +1,5 @@
 //! Harbor in somebody else's website or app: public data with a publishable key, members with
-//! their own sign-in, and nothing that staff can do. See docs/spec/09-developers.md.
+//! their own sign-in, and nothing that staff can do. See docs/spec/11-developers.md.
 
 pub mod apps;
 pub mod demo;

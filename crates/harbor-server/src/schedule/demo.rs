@@ -200,6 +200,9 @@ const WEEK: &[Weekly] = &[
     ("Harbour", &[6, 7], "09:00", "Morning Flow", "Studio 1", "Ines Calloway", 90),
     ("Harbour", &[6], "09:00", "Row 45", "Rowing Loft", "Maya Lindqvist", 100),
     ("Harbour", &[6], "10:30", "Boxing Basics", "Boxing Room", "Priya Santoro", 95),
+    // The coach who can sign in teaches twice on every day, so that one class without a coach never leaves a day empty.
+    ("Harbour", &[1, 2, 3, 4, 5, 6, 7], "12:30", "Boxing Basics", "Boxing Room", "Priya Santoro", 75),
+    ("Harbour", &[5, 7], "17:30", "Boxing Basics", "Boxing Room", "Priya Santoro", 60),
     ("Harbour", &[6, 7], "10:30", "Strength Hour", "Studio 2", "Jonas Whitlock", 75),
     ("Harbour", &[7], "17:00", "Slow Yoga", "Studio 1", "Keiko Varga", 60),
     ("North Shore", &[1, 3, 5], "06:30", "Ride 45", "Ride Room", "Silas Quill", 80),
