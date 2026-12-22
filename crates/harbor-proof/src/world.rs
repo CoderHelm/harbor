@@ -18,6 +18,7 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::bank::{Back, Book, Event, Next, State, Stored};
 use crate::checks::{Bar, Books, Broken, GivenBack, Paid, Payer, Shown};
+use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
 
 const MERCHANT: &str = "TidewaterCards";
@@ -112,6 +113,9 @@ pub struct World {
     clock: Clock,
     pub pool: PgPool,
     database: String,
+    /// The way the running Harbors reach the database. Commands and the story go there directly.
+    relay: Relay,
+    relayed: String,
     files: tempfile::TempDir,
     provider: Program,
     harbor: Vec<Program>,
@@ -203,6 +207,9 @@ impl World {
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await?;
         admin.close().await;
         let database = format!("{server}/{name}");
+        let (who, place) = server.rsplit_once('@').context("PROOF_DATABASE has no user")?;
+        let relay = Relay::open(place.to_string()).await?;
+        let relayed = format!("{who}@{}/{name}?sslmode=disable", relay.address);
 
         let mut c = program(Path::new(&setting("PROOF_PROVIDER")?), &clock.path)?;
         let mut child = c.stdout(Stdio::piped()).spawn().context("the stand-in provider did not start")?;
@@ -213,6 +220,8 @@ impl World {
             pool: PgPool::connect_lazy(&database)?,
             clock,
             database,
+            relay,
+            relayed,
             files: tempfile::tempdir()?,
             provider: Program { child, url },
             harbor: Vec::new(),
@@ -309,7 +318,14 @@ impl World {
     /// Two of them on one database, as behind a load balancer.
     pub async fn start(&mut self) -> Result<()> {
         for _ in 0..2 {
-            let mut child = self.harbor()?.arg("serve").stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("Harbor did not start")?;
+            let mut child = self
+                .harbor()?
+                .arg("serve")
+                .env("DATABASE_URL", &self.relayed)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .context("Harbor did not start")?;
             let mut said = BufReader::new(child.stderr.take().context("Harbor says nothing")?).lines();
             let mut before = Vec::new();
             let url = loop {
@@ -336,7 +352,45 @@ impl World {
         for mut h in self.harbor.drain(..) {
             h.child.kill().await?;
         }
+        self.relay.on();
         Ok(())
+    }
+
+    /// Bills this month while the power goes at one of the statements, starts Harbor again and
+    /// lets it go on. Gives false when the work was done before it came to that statement.
+    pub async fn bill_through_a_power_cut(&mut self, cut: Cut) -> Result<bool> {
+        let run = self.preview().await?;
+        let path = format!("/v1/billing/runs/{run}");
+        let version = number(&self.get(&path).await?, "/version");
+        self.relay.cut(Some(cut));
+        let press = async {
+            // The answer may be lost with everything else, and somebody would then look and press again.
+            let _ = self.post_version("POST", &path, version, json!({ "action": "start" })).await;
+            self.run_in(&run, &["done"]).await.map(drop)
+        };
+        let off = tokio::select! {
+            off = self.relay.went_off(Duration::from_secs(90)) => off,
+            done = press => {
+                done?;
+                false
+            }
+        };
+        self.power_cut().await?;
+        self.start().await?;
+        if self.get(&path).await?["state"] == "ready" {
+            self.act(&run, json!({ "action": "start" })).await?;
+        }
+        self.finished(&run).await?;
+        Ok(off)
+    }
+
+    /// How many statements billing this month takes.
+    pub async fn statements_to_bill(&mut self) -> Result<u64> {
+        let run = self.preview().await?;
+        let before = self.relay.statements();
+        self.act(&run, json!({ "action": "start" })).await?;
+        self.finished(&run).await?;
+        Ok(self.relay.statements() - before)
     }
 
     /// Everything that reads the time has to read the same one, or no result means anything.

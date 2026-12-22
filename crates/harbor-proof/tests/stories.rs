@@ -1,7 +1,8 @@
 //! Stories of a club and its members. Each ends with the three books held against each other.
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
+use harbor_proof::relay::Cut;
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::json;
 
@@ -238,4 +239,28 @@ async fn money_that_leaves_in_a_second_dispute_is_not_overlooked() -> Result<()>
     w.bank(Event::SecondChargeback { payment }).await?;
     w.deliver().await?;
     w.proven().await
+}
+
+/// How many places of a run the power is cut at. The nightly job asks for all of them.
+fn places() -> u64 {
+    std::env::var("PROOF_PLACES").ok().and_then(|p| p.parse().ok()).unwrap_or(12)
+}
+
+#[tokio::test]
+async fn a_run_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
+    let mut w = World::open(members(2)).await?;
+    let all = w.statements_to_bill().await?;
+    w.proven().await?;
+    let step = (all / places()).max(1);
+    let mut cut_off = 0;
+    for at in (1..=all).step_by(usize::try_from(step)?) {
+        for cut in [Cut::Before(at), Cut::After(at)] {
+            let mut w = World::open(members(2)).await?;
+            cut_off += u64::from(w.bill_through_a_power_cut(cut).await?);
+            w.proven().await.with_context(|| format!("the power was cut {cut:?} of {all}"))?;
+        }
+    }
+    // Counting differs a little from one run to the next, so the last places can be missed.
+    ensure!(cut_off >= places().min(all), "the power went only {cut_off} times");
+    Ok(())
 }

@@ -5,6 +5,7 @@
 pub mod bank;
 pub mod checks;
 pub mod plain;
+pub mod relay;
 pub mod world;
 
 use serde::{Deserialize, Serialize};
