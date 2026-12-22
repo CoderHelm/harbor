@@ -12,6 +12,7 @@ Everything worth asking your current provider and your payment provider for, and
 | [Emails, phones and addresses](#emails-phones-and-addresses) | Contact details, mailing list, member list | Yes |
 | [Families, and who looks after whom](#families-and-who-looks-after-whom) | Household report, family accounts, linked members | If you have it |
 | [Memberships and contracts](#memberships-and-contracts) | Agreement report, active memberships, contract export, subscriptions | Yes |
+| [Who shares a bill](#who-shares-a-bill) | Split billing, sponsored memberships, company accounts | If you have it |
 | [Freezes, with their dates](#freezes-with-their-dates) | Hold report, freezes, suspended members | If you have it |
 | [Plans and prices](#plans-and-prices) | Product list, membership types, price list | If you have it |
 | [What each member owes or has in credit](#what-each-member-owes-or-has-in-credit) | Aged receivables, account balances, debtors list | Yes |
@@ -50,6 +51,12 @@ A family number for each member, the role of each person in the family, and the 
 Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed.
 
 **Why:** The price each member pays often differs from the price list. The last day already billed is what keeps anybody from being charged twice.
+
+### Who shares a bill
+
+Membership number, the member number or the company of everybody who pays a part, the amount or the percent each pays, and from when to when. If no bill is shared, please say so in writing.
+
+**Why:** Every payer gets a bill for their own part. When this is missing, the whole price goes to one of them. Before a club can switch, a file has to say it, or somebody has to write that nobody shares a bill.
 
 ### Freezes, with their dates
 
@@ -142,17 +149,18 @@ We need:
 2. Emails, phones and addresses. Member number with every email, phone and address, and which one is used first.
 3. Families, and who looks after whom. A family number for each member, the role of each person in the family, and the member number of a child's parent or guardian.
 4. Memberships and contracts. Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed.
-5. Freezes, with their dates. Member number, first day, last day and reason, for current and coming freezes.
-6. Plans and prices. Name, price, how often it is billed, the commitment, the notice, and how many people it covers.
-7. What each member owes or has in credit. Payer's member number, club, amount and the day it was true, with zero balances left in.
-8. What was billed in the last two months. One line for each payer: member number, amount, and whether tax is in it.
-9. Entry cards and barcodes. Member number and card number.
-10. Notes staff wrote. Member number, date, author and text.
-11. The class schedule, and bookings already made. Kinds of class, weekly times, every class ahead with its room and coach, who is booked, who waits, and since when. Add courses, camps, lessons and appointments if you have them.
-12. Signed contracts and waivers. The signed files, named by member number, with a list of member number, document, version, signer and date.
-13. Visits. Member number, club, date and time.
-14. Packs and lessons left. Member number, what was bought, how many are left, and when they expire.
-15. Gift cards. The code, what is left on it, and when it expires.
+5. Who shares a bill. Membership number, the member number or the company of everybody who pays a part, the amount or the percent each pays, and from when to when. If no bill is shared, please say so in writing.
+6. Freezes, with their dates. Member number, first day, last day and reason, for current and coming freezes.
+7. Plans and prices. Name, price, how often it is billed, the commitment, the notice, and how many people it covers.
+8. What each member owes or has in credit. Payer's member number, club, amount and the day it was true, with zero balances left in.
+9. What was billed in the last two months. One line for each payer: member number, amount, and whether tax is in it.
+10. Entry cards and barcodes. Member number and card number.
+11. Notes staff wrote. Member number, date, author and text.
+12. The class schedule, and bookings already made. Kinds of class, weekly times, every class ahead with its room and coach, who is booked, who waits, and since when. Add courses, camps, lessons and appointments if you have them.
+13. Signed contracts and waivers. The signed files, named by member number, with a list of member number, document, version, signer and date.
+14. Visits. Member number, club, date and time.
+15. Packs and lessons left. Member number, what was bought, how many are left, and when they expire.
+16. Gift cards. The code, what is left on it, and when it expires.
 
 Please send spreadsheets, Excel or CSV, and not PDF. Each row should carry the member number, and the numbers should be the same in every export. Please leave out passwords and full card or bank account numbers.
 
@@ -186,7 +194,7 @@ Hello,
 We would like to read our own data directly, from the copy you keep for reports. Please set up a user who can only read, and tell us:
 
 - the address, the port, the name and the kind of the database
-- which tables hold members, contact details, families, memberships, prices, freezes, balances, payment references and classes
+- which tables hold members, contact details, families, memberships, who shares a bill, prices, freezes, balances, payment references and classes
 - the time zone of each date and time, and whether amounts are in whole cents
 - how often the data is refreshed, and where we can see when that last happened
 - whether rows that are deleted disappear, or stay and are marked

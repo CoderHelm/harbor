@@ -45,8 +45,10 @@ A folder, or a zip of it, with a small `harbor.json` and the CSV files you have.
 | `contacts.csv` | Emails, phones, addresses. Several per person, and an address can be shared |
 | `households.csv`, `household_members.csv` | Families |
 | `relationships.csv` | Who may book, pay, view, sign or pick up for whom |
+| `companies.csv` | Companies that pay, and how they get their bills |
 | `plans.csv` | What people hold |
 | `memberships.csv` | Each membership with its payer, state, dates and price |
+| `membership_payers.csv` | Everybody who pays for a membership, when it is more than one or a company |
 | `membership_people.csv` | Everyone a membership covers |
 | `freezes.csv` | Past, current and coming freezes |
 | `payment_methods.csv` | References held by the payment provider |
@@ -156,6 +158,10 @@ flowchart TD
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
 - Two loads from the same source cannot run at once.
+- A membership whose payers do not come to its price is refused, with everything that points at it. So is one that is there twice with two payers. Loaded without them, one payer would get the whole bill.
+- When the payers of a membership change, all its parts are written again, because their order counts. Parts that Harbor billed or somebody changed in Harbor stay, and the import says so.
+- What a payer owes never moves to somebody else through a file. The import asks `billing.days_to_settle` which days Harbor may still correct, as the billing run does.
+- An import that stopped halfway bills nobody. Until it is finished, Harbor makes no run, no preview and no membership invoice at the clubs it is for. In a move, who runs the payments decides instead.
 - A move can be up to 150 MB of files, zipped or not. A larger one can be split: later folders may point at rows loaded earlier.
 - Uploaded files are deleted after seven days.
 - A row is recognized by the source name, the file and the old id. A fingerprint of its content says whether it changed.

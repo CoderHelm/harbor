@@ -99,7 +99,7 @@ async fn place(pool: PgPool) -> Place {
         &pool,
         format!(
             "DROP ROLE IF EXISTS {user}; CREATE ROLE {user} LOGIN PASSWORD '{PASSWORD}'; GRANT USAGE ON SCHEMA desk TO {user};
-             GRANT SELECT ON desk.refreshes, desk.sites, desk.folk, desk.products, desk.agreements, desk.entries TO {user}"
+             GRANT SELECT ON desk.refreshes, desk.sites, desk.folk, desk.products, desk.agreements, desk.entries, desk.firms, desk.sharing TO {user}"
         ),
     )
     .await;
@@ -203,6 +203,7 @@ async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
         ("desk.products", "catalog.plan"),
         ("desk.agreements", "memberships.membership"),
         ("desk.agreements", "memberships.membership_person"),
+        ("desk.firms", "people.company"),
         ("(SELECT folk_no, site_no FROM desk.entries WHERE NOT voided GROUP BY 1, 2 HAVING sum(cents) <> 0) o", "billing.opening_balance"),
     ] {
         assert_eq!(p.count(theirs).await, p.count(ours).await, "{ours}");
@@ -217,6 +218,15 @@ async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
         assert!(!of.is_empty(), "{proof}");
         assert_eq!(of.iter().map(|m| m["harbor_minor"].as_i64().unwrap()).sum::<i64>(), theirs, "{file}: {proof}");
     }
+    let parts: Vec<(String, Option<i64>, Option<i32>)> = sqlx::query_as(
+        "SELECT coalesce(p.last_name, c.name), s.amount_minor, s.share_ppm FROM billing.split s JOIN billing.account a ON a.id = s.account_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company c ON c.id = a.company_id ORDER BY 1",
+    )
+    .fetch_all(&p.pool)
+    .await
+    .unwrap();
+    assert_eq!(parts, [("Moss".into(), None, Some(333_333)), ("Quayside Books".into(), Some(4_000), None)]);
+    assert!(proof["money"].as_array().unwrap().iter().any(|m| m["file"] == "membership_payers"), "{proof}");
     // A day kept as a midnight in New York is still that day.
     let wrong = "people.person p JOIN platform.import_record r ON r.target_id = p.id AND r.file = 'people' WHERE p.birth_date <> date '1970-01-01' + r.source_key::int * 7";
     assert_eq!(p.count(wrong).await, 0);
