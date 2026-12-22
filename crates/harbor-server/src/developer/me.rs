@@ -14,8 +14,8 @@ use uuid::Uuid;
 
 use super::door::Member;
 use super::oauth::{self, SignedIn};
-use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurpose, Receipt, Shared, When};
-use super::public::club_today;
+use super::parts::{Asker, Copied, MemberBooking, MyRequest, NewBookingAsk, Outcome, Page, Paper, Pass, PassAsk, PaymentPurpose, Read, Receipt, Shared, When};
+use super::public::{Dated, club_today};
 use crate::app::App;
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
 use crate::error::{Error, Problem, Result};
@@ -30,6 +30,17 @@ macro_rules! begun {
     };
 }
 pub(super) use begun;
+
+/// The answer to a change: what it came to, or 202 and the request while nobody knows.
+pub(super) async fn answer<T: Serialize>(db: &mut PgConnection, parts: &Shared, me: &Member, good: StatusCode, came: Outcome<T>) -> Result<Answer> {
+    match came {
+        Outcome::Done(made) => Ok(Answer { status: good, version: None, body: serde_json::to_value(&made)? }),
+        Outcome::Checking(id) => {
+            let open = parts.request(db, me.id, id).await?.ok_or_else(|| anyhow::anyhow!("an open request was not kept"))?;
+            Ok(Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(&open)? })
+        }
+    }
+}
 
 // ------------------------------------------------------------ who may act for whom
 
@@ -326,7 +337,7 @@ fn size(limit: Option<i64>) -> usize {
 
 /// Bookings of the member and of the children they may see.
 #[utoipa::path(get, path = "/v1/me/bookings", operation_id = "listMyBookings", tag = "Me", params(BookingFind), responses((status = 200, body = BookingPage), (status = 404, body = Problem)))]
-pub async fn bookings(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Query(q): Query<BookingFind>) -> Result<Json<BookingPage>> {
+pub async fn bookings(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Query(q): Query<BookingFind>) -> Result<Dated<BookingPage>> {
     me.asks("bookings")?;
     let mut db = app.pool.acquire().await?;
     let people = match q.person_id {
@@ -337,15 +348,15 @@ pub async fn bookings(State(app): State<App>, Extension(parts): Extension<Shared
         None => acts_for(&mut db, &me, "view").await?,
     };
     let size = size(q.limit);
-    let mut bookings = parts.bookings(&mut db, &people, q.when.unwrap_or(When::Upcoming), q.after, size as i64 + 1).await?;
+    let Read { data: mut bookings, as_of } = parts.bookings(&mut db, &people, q.when.unwrap_or(When::Upcoming), q.after, size as i64 + 1).await?;
     let next = (bookings.len() > size).then(|| bookings[size - 1].id);
     bookings.truncate(size);
-    Ok(Json(BookingPage { bookings, next }))
+    Ok(Dated(Read { data: BookingPage { bookings, next }, as_of }))
 }
 
 /// Book a class, for the member or for a child they may book for.
 #[utoipa::path(post, path = "/v1/me/bookings", operation_id = "bookClass", tag = "Me", request_body = NewBookingAsk,
-    responses((status = 201, body = MemberBooking), (status = 404, body = Problem), (status = 409, description = "Full, or booked already", body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = MemberBooking), (status = 202, body = MyRequest), (status = 404, body = Problem), (status = 409, description = "Full, or booked already", body = Problem), (status = 422, body = Problem)))]
 pub async fn book(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -364,7 +375,8 @@ pub async fn book(
     me.site.shows(club)?;
     let actor = me.actor();
     let made = parts.book(tx, Asker { person: me.id, actor: &actor }, person, body.class_id, body.or_wait).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
+    let said = answer(tx, &parts, &me, StatusCode::CREATED, made).await?;
+    change.finish(&app, said).await
 }
 
 /// Whether the member may change this booking. When not, there is no such booking.
@@ -376,7 +388,7 @@ async fn may_change(db: &mut PgConnection, parts: &Shared, me: &Member, booking:
 
 /// Cancel a booking, or leave the waitlist. The booking says beforehand what a late one costs.
 #[utoipa::path(delete, path = "/v1/me/bookings/{id}", operation_id = "cancelMyBooking", tag = "Me", params(("id" = Uuid, Path)),
-    responses((status = 200, body = MemberBooking), (status = 404, body = Problem), (status = 409, body = Problem)))]
+    responses((status = 200, body = MemberBooking), (status = 202, body = MyRequest), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn cancel_booking(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -391,18 +403,78 @@ pub async fn cancel_booking(
     may_change(tx, &parts, &me, id).await?;
     let actor = me.actor();
     let after = parts.cancel_booking(tx, Asker { person: me.id, actor: &actor }, id).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&after)? }).await
+    let said = answer(tx, &parts, &me, StatusCode::OK, after).await?;
+    change.finish(&app, said).await
+}
+
+// ----------------------------------------------------------------- requests
+
+/// The changes the member asked for that nobody has decided yet. Show them, so that nobody asks twice.
+#[utoipa::path(get, path = "/v1/me/requests", operation_id = "listMyRequests", tag = "Me", responses((status = 200, body = [MyRequest]), (status = 401, body = Problem)))]
+pub async fn requests(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member) -> Result<Json<Vec<MyRequest>>> {
+    let mut all = parts.requests(&mut *app.pool.acquire().await?, me.id).await?;
+    all.retain(|r| me.asks(r.what.scope()).is_ok());
+    Ok(Json(all))
+}
+
+/// How one change stands that was answered with 202. Ask again until it is `done` or `refused`.
+#[utoipa::path(get, path = "/v1/me/requests/{id}", operation_id = "readMyRequest", tag = "Me", params(("id" = Uuid, Path)),
+    responses((status = 200, body = MyRequest), (status = 404, body = Problem)))]
+pub async fn request(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Path(id): Path<Uuid>) -> Result<Json<MyRequest>> {
+    let found = parts.request(&mut *app.pool.acquire().await?, me.id, id).await?.ok_or_else(|| Error::not_found("request"))?;
+    me.asks(found.what.scope())?;
+    Ok(Json(found))
+}
+
+// -------------------------------------------------------------- entry codes
+
+/// Give this phone the member's pass, or renew it. The phone then makes entry codes by itself, for the member and
+/// the children they may act for, also without a network. One phone at a time: `pass_elsewhere` until `move` is true.
+#[utoipa::path(put, path = "/v1/me/pass", operation_id = "keepMyPass", tag = "Me", request_body = PassAsk,
+    responses((status = 200, body = Pass), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn pass(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Json(body): Json<PassAsk>) -> Result<Json<Pass>> {
+    me.asks("entry")?;
+    if body.phone_key.as_deref().is_some_and(|k| !is_phone_key(k)) {
+        return Err(Error::invalid("phone_key", "Send the 65 bytes of a P-256 public key as base64url without padding."));
+    }
+    if body.device.as_ref().is_some_and(|d| d.chars().count() > 100) {
+        return Err(Error::invalid("device", "This is longer than 100 characters."));
+    }
+    let mut tx = app.pool.begin().await?;
+    let people = acts_for(&mut tx, &me, "book_for").await?;
+    let actor = me.actor();
+    let made = parts.pass(&mut tx, Asker { person: me.id, actor: &actor }, me.session, &people, &body).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(Json(made))
+}
+
+/// 65 bytes that begin with 4. Whether the point is on the curve shows when a code is checked with it.
+fn is_phone_key(key: &str) -> bool {
+    key.len() == 87 && key.starts_with('B') && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+/// End the pass of this phone. Signing out does it too.
+#[utoipa::path(delete, path = "/v1/me/pass", operation_id = "endMyPass", tag = "Me", responses((status = 204), (status = 401, body = Problem)))]
+pub async fn end_pass(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member) -> Result<StatusCode> {
+    me.asks("entry")?;
+    let mut tx = app.pool.begin().await?;
+    let actor = me.actor();
+    parts.end_pass(&mut tx, Asker { person: me.id, actor: &actor }, me.session).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------- documents
 
 /// Documents that still have to be signed, for the member and the children they may sign for.
 #[utoipa::path(get, path = "/v1/me/documents", operation_id = "listMyDocuments", tag = "Me", responses((status = 200, body = [Paper]), (status = 401, body = Problem)))]
-pub async fn documents(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member) -> Result<Json<Vec<Paper>>> {
+pub async fn documents(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member) -> Result<Dated<Vec<Paper>>> {
     me.asks("documents")?;
     let mut db = app.pool.acquire().await?;
     let people = acts_for(&mut db, &me, "sign_for").await?;
-    Ok(Json(parts.papers(&mut db, me.id, &people).await?))
+    Ok(Dated(parts.papers(&mut db, me.id, &people).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -444,21 +516,22 @@ pub struct Balance {
 
 /// What the member owes, at each club where they pay. Only their own accounts.
 #[utoipa::path(get, path = "/v1/me/balance", operation_id = "readMyBalance", tag = "Me", responses((status = 200, body = [Balance]), (status = 401, body = Problem)))]
-pub async fn balance(State(app): State<App>, me: Member) -> Result<Json<Vec<Balance>>> {
+pub async fn balance(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member) -> Result<Dated<Vec<Balance>>> {
     me.asks("billing")?;
-    Ok(Json(
-        sqlx::query_as(
-            "SELECT a.club_id, c.name AS club, a.currency::text AS currency,
-               coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint AS owes_minor,
-               pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
-             FROM billing.account a JOIN platform.club c ON c.id = a.club_id
-             LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default LIMIT 1) pm ON true
-             WHERE a.person_id = $1 ORDER BY c.name, a.id",
-        )
-        .bind(me.id)
-        .fetch_all(&app.pool)
-        .await?,
-    ))
+    let mut db = app.pool.acquire().await?;
+    let as_of = parts.as_of(&mut db, Copied::Balance, &[me.id]).await?;
+    let data = sqlx::query_as(
+        "SELECT a.club_id, c.name AS club, a.currency::text AS currency,
+           coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint AS owes_minor,
+           pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
+         FROM billing.account a JOIN platform.club c ON c.id = a.club_id
+         LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default LIMIT 1) pm ON true
+         WHERE a.person_id = $1 ORDER BY c.name, a.id",
+    )
+    .bind(me.id)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(Dated(Read { data, as_of }))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -479,13 +552,13 @@ pub struct ReceiptPage {
 
 /// The member's own bills and receipts, newest first.
 #[utoipa::path(get, path = "/v1/me/receipts", operation_id = "listMyReceipts", tag = "Me", params(ReceiptFind), responses((status = 200, body = ReceiptPage), (status = 401, body = Problem)))]
-pub async fn receipts(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Query(q): Query<ReceiptFind>) -> Result<Json<ReceiptPage>> {
+pub async fn receipts(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Query(q): Query<ReceiptFind>) -> Result<Dated<ReceiptPage>> {
     me.asks("billing")?;
     let size = size(q.limit);
-    let mut receipts = parts.receipts(&mut *app.pool.acquire().await?, me.id, q.after, size as i64 + 1).await?;
+    let Read { data: mut receipts, as_of } = parts.receipts(&mut *app.pool.acquire().await?, me.id, q.after, size as i64 + 1).await?;
     let next = (receipts.len() > size).then(|| receipts[size - 1].id);
     receipts.truncate(size);
-    Ok(Json(ReceiptPage { receipts, next }))
+    Ok(Dated(Read { data: ReceiptPage { receipts, next }, as_of }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -499,7 +572,7 @@ pub struct PaymentAsk {
 
 /// A page of the payment provider's own, to pay or to store a card. Send the member there. Card details never reach the app or Harbor.
 #[utoipa::path(post, path = "/v1/me/payment-pages", operation_id = "makeMyPaymentPage", tag = "Me", request_body = PaymentAsk,
-    responses((status = 201, body = Page), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Page), (status = 202, body = MyRequest), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn payment_page(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -514,7 +587,8 @@ pub async fn payment_page(
     club_today(tx, &me.site, body.club_id).await?;
     let actor = me.actor();
     let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor }, body.club_id, body.purpose, &body.return_url).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&page)? }).await
+    let said = answer(tx, &parts, &me, StatusCode::CREATED, page).await?;
+    change.finish(&app, said).await
 }
 
 /// Refuses to send a member anywhere the app does not own.

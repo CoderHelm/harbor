@@ -14,7 +14,7 @@ pub async fn add(pool: &PgPool) -> Result<()> {
     let back: Vec<String> = sites.iter().map(|s| format!("{s}/account.html")).collect();
     sqlx::query(
         "INSERT INTO members.app (id, name, key, origins, redirects, scopes, may_join, made_by)
-         VALUES ($1, 'Tidewater website', $2, $3, $4, ARRAY['profile', 'bookings', 'membership', 'documents', 'billing'], true, $5) ON CONFLICT (key) DO NOTHING",
+         VALUES ($1, 'Tidewater website', $2, $3, $4, ARRAY['profile', 'bookings', 'membership', 'documents', 'billing', 'entry'], true, $5) ON CONFLICT (key) DO NOTHING",
     )
     .bind(Uuid::now_v7())
     .bind(KEY)

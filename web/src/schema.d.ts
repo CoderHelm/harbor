@@ -1282,6 +1282,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/pass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give this phone the member's pass, or renew it. The phone then makes entry codes by itself, for the member and
+         *     the children they may act for, also without a network. One phone at a time: `pass_elsewhere` until `move` is true.
+         */
+        put: operations["keepMyPass"];
+        post?: never;
+        /** End the pass of this phone. Signing out does it too. */
+        delete: operations["endMyPass"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/payment-pages": {
         parameters: {
             query?: never;
@@ -1308,6 +1329,40 @@ export interface paths {
         };
         /** The member's own bills and receipts, newest first. */
         get: operations["listMyReceipts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The changes the member asked for that nobody has decided yet. Show them, so that nobody asks twice. */
+        get: operations["listMyRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How one change stands that was answered with 202. Ask again until it is `done` or `refused`. */
+        get: operations["readMyRequest"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3635,6 +3690,8 @@ export interface components {
             label: string;
             value: string;
         };
+        /** @enum {string} */
+        Drawn: "qr" | "code128";
         /** @description Exactly what a change would do. */
         Effect: {
             after: components["schemas"]["Outlook"];
@@ -4534,7 +4591,7 @@ export interface components {
             /** Format: date-time */
             starts_at: string;
             /**
-             * @description `booked`, `waiting`, `attended`, `missed` or `cancelled`.
+             * @description `booked`, `waiting`, `attended`, `missed` or `cancelled`, or `checking` while nobody knows yet.
              * @example booked
              */
             state: string;
@@ -4748,6 +4805,31 @@ export interface components {
             starts_on: string;
             /** @description `pending`, `active`, `frozen` or `ended`. */
             state: string;
+        };
+        /** @description A change that was asked for and could not be decided at once. */
+        MyRequest: {
+            /** Format: date-time */
+            asked_at: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            /** @description The same in words for the member. */
+            detail?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description The payment provider's page to send the member to, once there is one. */
+            pay_url?: string | null;
+            /**
+             * @description Why it was refused: a stable name, as in the `type` of a problem.
+             * @example class_full
+             */
+            reason?: string | null;
+            /**
+             * Format: uuid
+             * @description The booking or membership it is about, under the id it keeps.
+             */
+            result_id?: string | null;
+            state: components["schemas"]["RequestState"];
+            what: components["schemas"]["RequestKind"];
         };
         /** @description Something still to be settled. */
         Need: {
@@ -5381,6 +5463,73 @@ export interface components {
             name: string;
             /** Format: date */
             starts_on?: string | null;
+        };
+        /** @description What a phone needs to show entry codes, also without a network. */
+        Pass: {
+            /**
+             * Format: int32
+             * @description How long a code is good for after it was made.
+             */
+            code_seconds: number;
+            /**
+             * Format: date-time
+             * @description The phone has to reach Harbor again before this.
+             */
+            good_until: string;
+            /**
+             * Format: date-time
+             * @description Harbor's time. A phone signs with this time, whatever its own clock says.
+             */
+            now: string;
+            /** @description The member first, then the children they may act for. */
+            people: components["schemas"]["PassPerson"][];
+        };
+        /** @description The phone that is to show entry codes. */
+        PassAsk: {
+            /** @description What to call the phone, such as `iPhone`. */
+            device?: string | null;
+            /** @description Use this phone in place of the one that has the pass now. */
+            move?: boolean;
+            /**
+             * @description The public half of a P-256 key the phone made and keeps: the 65 bytes of the point, as base64url without padding.
+             *     Leave it out when the phone signed in with a key of its own, which is then the one codes are signed with.
+             */
+            phone_key?: string | null;
+        };
+        /** @description How this person's code comes about. */
+        PassCode: {
+            /** @enum {string} */
+            kind: "made";
+            /** Format: uuid */
+            pass_id: string;
+        } | {
+            drawn: components["schemas"]["Drawn"];
+            /**
+             * Format: date-time
+             * @description Null when that is not known. Then ask again while it is shown, at most once a minute.
+             */
+            good_until?: string | null;
+            /** @enum {string} */
+            kind: "given";
+            /**
+             * Format: uuid
+             * @description The pass that takes over the day Harbor's own codes are used.
+             */
+            ready_pass_id?: string | null;
+            text: string;
+        } | {
+            detail: string;
+            /** @enum {string} */
+            kind: "none";
+            /** @description A stable name, as in the `type` of a problem. */
+            reason: string;
+        };
+        PassPerson: {
+            code: components["schemas"]["PassCode"];
+            /** @example Ada Moss */
+            name: string;
+            /** Format: uuid */
+            person_id: string;
         };
         Passed: {
             /** Format: uuid */
@@ -6077,6 +6226,10 @@ export interface components {
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
         };
+        /** @enum {string} */
+        RequestKind: "book" | "cancel_booking" | "join" | "change_membership" | "pay";
+        /** @enum {string} */
+        RequestState: "checking" | "done" | "refused";
         Return: {
             code?: string | null;
             error?: string | null;
@@ -10947,6 +11100,15 @@ export interface operations {
                     "application/json": components["schemas"]["MemberBooking"];
                 };
             };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"];
+                };
+            };
             /** @description Nobody is signed in, or the key or token is not known */
             401: {
                 headers: {
@@ -11021,6 +11183,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberBooking"];
+                };
+            };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -11233,6 +11404,15 @@ export interface operations {
                     "application/json": components["schemas"]["JoinedPlan"];
                 };
             };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"];
+                };
+            };
             /** @description Nobody is signed in, or the key or token is not known */
             401: {
                 headers: {
@@ -11380,6 +11560,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangeEffect"];
+                };
+            };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -11576,6 +11765,120 @@ export interface operations {
             };
         };
     };
+    keepMyPass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PassAsk"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pass"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endMyPass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     makeMyPaymentPage: {
         parameters: {
             query?: never;
@@ -11596,6 +11899,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -11688,6 +12000,111 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMyRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

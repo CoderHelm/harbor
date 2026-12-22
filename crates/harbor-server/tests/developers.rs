@@ -11,6 +11,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use chrono::Datelike;
 use common::{Browser, actor, app, folder, with_key};
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
@@ -97,7 +98,7 @@ impl World {
 
     /// Registers an app, with these fields in place of the usual ones.
     async fn site(&self, with: Value) -> (Uuid, String) {
-        let mut body = json!({ "name": "Tidewater website", "origins": [SITE], "redirects": [BACK], "scopes": ["profile", "bookings", "membership", "documents", "billing"] });
+        let mut body = json!({ "name": "Tidewater website", "origins": [SITE], "redirects": [BACK], "scopes": ["profile", "bookings", "membership", "documents", "billing", "entry"] });
         body.as_object_mut().unwrap().extend(with.as_object().unwrap().clone());
         let made = self.admin().await.post("/v1/apps", body).await;
         assert_eq!(made.status, 201, "{}", made.body);
@@ -1273,6 +1274,100 @@ async fn booking_twice_is_done_once_and_lists_come_in_pages(pool: PgPool) {
     assert_eq!((gone.status, gone.body["state"].as_str()), (200, Some("cancelled")));
     let page = w.me(&ada, "GET", "/v1/me/receipts?limit=2", None).await.body;
     assert_eq!((page["receipts"].as_array().unwrap().len(), page["next"].is_string()), (2, true));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_nobody_has_decided_is_asked_for_once(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (ada, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
+    // A weekday, when the class that answers late is on.
+    let mut day = common::day() + chrono::Days::new(1);
+    while day.weekday().number_from_monday() > 5 {
+        day = day + chrono::Days::new(1);
+    }
+    let table = w.public(&format!("/v1/public/schedule?club_id={}&from={day}&to={day}", w.club)).await.body;
+    let class = table["classes"].as_array().unwrap().iter().find(|c| c["name"] == "Lane swim").unwrap()["id"].clone();
+    let bearer = format!("Bearer {}", ada["access_token"].as_str().unwrap());
+    let book = async || {
+        let headers = [("authorization", bearer.as_str()), ("idempotency-key", "late")];
+        w.call("POST", "/v1/me/bookings", &headers, Some(("application/json", json!({ "class_id": class }).to_string()))).await
+    };
+    let first = book().await;
+    assert_eq!((first.status, first.body["state"].as_str(), first.body["what"].as_str()), (202, Some("checking"), Some("book")), "{}", first.text);
+    assert_eq!(book().await.text, first.text);
+    // Another try with a new key does not book it a second time either.
+    let again = w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": class }))).await;
+    assert_eq!((again.status, again.body["type"].as_str()), (409, Some("already_booked")));
+    let shown = w.me(&ada, "GET", "/v1/me/bookings", None).await.body;
+    assert_eq!((shown["bookings"][0]["state"].as_str(), &shown["bookings"][0]["id"]), (Some("checking"), &first.body["result_id"]));
+    let path = format!("/v1/me/requests/{}", first.body["id"].as_str().unwrap());
+    assert_eq!(w.me(&ada, "GET", "/v1/me/requests", None).await.body[0]["id"], first.body["id"]);
+    assert_eq!(w.me(&eve, "GET", &path, None).await.status, 404);
+    assert_eq!(w.me(&eve, "GET", "/v1/me/requests", None).await.body, json!([]));
+    tokio::time::sleep(std::time::Duration::from_millis(4100)).await;
+    assert_eq!(w.me(&ada, "GET", &path, None).await.body["state"], "done");
+    let after = w.me(&ada, "GET", "/v1/me/bookings", None).await.body;
+    assert_eq!((after["bookings"][0]["state"].as_str(), &after["bookings"][0]["id"]), (Some("booked"), &first.body["result_id"]));
+    assert_eq!(w.me(&ada, "GET", "/v1/me/requests", None).await.body, json!([]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn everything_read_says_when_it_was_true(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let club = w.club;
+    let mut all = vec![
+        w.public("/v1/public/clubs").await,
+        w.public(&format!("/v1/public/plans?club_id={club}")).await,
+        w.public(&format!("/v1/public/schedule?club_id={club}")).await,
+    ];
+    for path in ["memberships", "bookings", "documents", "balance", "receipts"] {
+        all.push(w.me(&ada, "GET", &format!("/v1/me/{path}"), None).await);
+    }
+    for r in all {
+        assert_eq!(r.status, 200, "{}", r.text);
+        let at: chrono::DateTime<chrono::Utc> = r.headers["harbor-as-of"].to_str().unwrap().parse().unwrap();
+        assert!((chrono::Utc::now() - at).num_seconds().abs() < 60);
+    }
+    let r = w.me(&ada, "GET", "/v1/me/balance", None).await;
+    assert!(r.headers["access-control-expose-headers"].to_str().unwrap().contains("harbor-as-of"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_phone_holds_the_pass_for_a_member_and_their_children(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let key = |c: &str| format!("B{}", c.repeat(86));
+    let put = async |body: Value| w.me(&ada, "PUT", "/v1/me/pass", Some(body)).await;
+    for bad in ["", "short", "B!!"] {
+        assert_eq!(put(json!({ "phone_key": bad })).await.body["field"], "phone_key", "{bad}");
+    }
+    let first = put(json!({ "phone_key": key("a"), "device": "iPhone" })).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let mut people: Vec<_> = first.body["people"].as_array().unwrap().iter().map(|p| p["person_id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(people[0], w.person("Ada").await.to_string());
+    let household = w.me(&ada, "GET", "/v1/me/household", None).await.body;
+    let mut theirs: Vec<_> = household
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["rights"].as_array().unwrap().contains(&json!("book_for")))
+        .map(|c| c["id"].as_str().unwrap().to_string())
+        .collect();
+    theirs.push(people[0].clone());
+    theirs.sort();
+    people.sort();
+    assert_eq!(people, theirs);
+    // Renewing keeps the pass, and a second phone has to ask for it.
+    assert_eq!(put(json!({ "phone_key": key("a") })).await.body["people"], first.body["people"]);
+    let other = put(json!({ "phone_key": key("b") })).await;
+    assert_eq!((other.status, other.body["type"].as_str()), (409, Some("pass_elsewhere")));
+    let moved = put(json!({ "phone_key": key("b"), "move": true })).await;
+    assert_eq!(moved.status, 200);
+    assert_ne!(moved.body["people"][0]["code"]["pass_id"], first.body["people"][0]["code"]["pass_id"]);
+    assert_eq!(put(json!({ "phone_key": key("a") })).await.status, 409);
+    assert_eq!(w.me(&ada, "DELETE", "/v1/me/pass", None).await.status, 204);
+    assert_eq!(put(json!({ "phone_key": key("a") })).await.status, 200);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -48,7 +48,7 @@ fn origin(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::ORIGIN).map(|o| o.to_str().unwrap_or("null"))
 }
 
-const EXPOSED: &str = "etag, ratelimit, ratelimit-policy, retry-after, deprecation, sunset";
+const EXPOSED: &str = "etag, harbor-as-of, ratelimit, ratelimit-policy, retry-after, deprecation, sunset";
 
 /// Answers other origins, but only those an app names, and adds what every open route answers with.
 pub async fn stand(State(app): State<App>, mut request: Request, next: Next) -> Response {
@@ -79,7 +79,7 @@ pub async fn stand(State(app): State<App>, mut request: Request, next: Next) -> 
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, from);
         headers.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, HeaderValue::from_static(EXPOSED));
         if asks_first {
-            headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, PATCH, DELETE"));
+            headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE"));
             headers
                 .insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("authorization, content-type, idempotency-key, if-match, x-harbor-key"));
             headers.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));

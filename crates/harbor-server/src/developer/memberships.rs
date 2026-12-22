@@ -10,9 +10,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::door::{Member, refuse};
-use super::me::{acts_for, back_to, begun, may};
-use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
-use super::public::club_today;
+use super::me::{acts_for, answer, back_to, begun, may};
+use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, Copied, JoinAsk, JoinQuote, JoinedPlan, Money, MyRequest, Read, Shared};
+use super::public::{Dated, club_today};
 use crate::app::App;
 use crate::change::{self, Answer, Begin};
 use crate::error::{Error, Problem, Result};
@@ -70,10 +70,11 @@ struct Row {
 
 /// The member's memberships, and those that cover their children.
 #[utoipa::path(get, path = "/v1/me/memberships", operation_id = "listMyMemberships", tag = "Me", responses((status = 200, body = [MyMembership]), (status = 401, body = Problem)))]
-pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembership>>> {
+pub async fn list(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member) -> Result<Dated<Vec<MyMembership>>> {
     me.asks("membership")?;
     let mut db = app.pool.acquire().await?;
     let people = acts_for(&mut db, &me, "view").await?;
+    let as_of = parts.as_of(&mut db, Copied::Memberships, &people).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, a.currency::text AS currency, pl.billing_cadence,
            coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, current_date)
@@ -118,7 +119,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
             notice_days: r.notice_days.filter(|_| r.pays),
         });
     }
-    Ok(Json(all))
+    Ok(Dated(Read { data: all, as_of }))
 }
 
 /// Only the member who pays may change a membership. For anybody else there is no such membership.
@@ -172,7 +173,7 @@ pub async fn quote(State(app): State<App>, Extension(parts): Extension<Shared>, 
 
 /// Join. When there is something to pay, send the member to `pay_url`.
 #[utoipa::path(post, path = "/v1/me/memberships", operation_id = "joinPlan", tag = "Me", request_body = NewJoin,
-    responses((status = 201, body = JoinedPlan), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = JoinedPlan), (status = 202, body = MyRequest), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, headers: HeaderMap, Json(body): Json<NewJoin>) -> Result<Answer> {
     me.asks("membership")?;
     back_to(&me, &body.return_url)?;
@@ -182,7 +183,8 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
     may_join(tx, &me, &body.ask).await?;
     let actor = me.actor();
     let made = parts.join(tx, Asker { person: me.id, actor: &actor }, &body.ask, &body.return_url).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
+    let said = answer(tx, &parts, &me, StatusCode::CREATED, made).await?;
+    change.finish(&app, said).await
 }
 
 // -------------------------------------------------------------------- changing
@@ -190,11 +192,11 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
 /// What the member may change about a membership by themselves. The plan decides.
 #[utoipa::path(get, path = "/v1/me/memberships/{id}/options", operation_id = "readMembershipOptions", tag = "Me", params(("id" = Uuid, Path)),
     responses((status = 200, body = ChangeOptions), (status = 404, body = Problem)))]
-pub async fn options(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Path(id): Path<Uuid>) -> Result<Json<ChangeOptions>> {
+pub async fn options(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Path(id): Path<Uuid>) -> Result<Dated<ChangeOptions>> {
     me.asks("membership")?;
     let mut db = app.pool.acquire().await?;
     mine(&mut db, &me, id).await?;
-    Ok(Json(parts.options(&mut db, id).await?))
+    Ok(Dated(parts.options(&mut db, id).await?))
 }
 
 /// See what a freeze or a cancellation does. Nothing is saved.
@@ -215,7 +217,7 @@ pub async fn preview(
 
 /// Freeze or cancel, where the plan allows it.
 #[utoipa::path(post, path = "/v1/me/memberships/{id}/changes", operation_id = "changeMyMembership", tag = "Me", params(("id" = Uuid, Path)), request_body = ChangeAsk,
-    responses((status = 201, body = ChangeEffect), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = ChangeEffect), (status = 202, body = MyRequest), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn change(
     State(app): State<App>,
     Extension(parts): Extension<Shared>,
@@ -230,5 +232,6 @@ pub async fn change(
     mine(tx, &me, id).await?;
     let actor = me.actor();
     let effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&effect)? }).await
+    let said = answer(tx, &parts, &me, StatusCode::CREATED, effect).await?;
+    change.finish(&app, said).await
 }

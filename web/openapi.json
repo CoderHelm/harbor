@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Harbor",
-    "description": "The API of one Harbor install. Every install is its own: send requests to your club's Harbor address.\n\nThere are three ways in. A server uses a secret key in `X-Api-Key`. A club's own website or app uses its publishable key in `X-Harbor-Key`, which opens only what the club shows everybody. A member signs in on Harbor's page and the app sends their access token as `Authorization: Bearer`, which opens only `/v1/me`.\n\nEvery change takes an `Idempotency-Key` header, so a repeat never does it twice. A problem is always `application/problem+json` with a `type` to branch on and a `detail` to show. Within `/v1` fields and routes are added, never taken away or given another meaning.",
+    "description": "The API of one Harbor install. Every install is its own: send requests to your club's Harbor address.\n\nThere are three ways in. A server uses a secret key in `X-Api-Key`. A club's own website or app uses its publishable key in `X-Harbor-Key`, which opens only what the club shows everybody. A member signs in on Harbor's page and the app sends their access token as `Authorization: Bearer`, which opens only `/v1/me`.\n\nEvery change takes an `Idempotency-Key` header, so a repeat never does it twice. A problem is always `application/problem+json` with a `type` to branch on and a `detail` to show. A change that cannot be decided at once answers 202 with a request to ask about again, and is never to be sent a second time. `Harbor-As-Of` says when what you read was true. Every id is Harbor's own and stays the same, also when Harbor takes over from another system. Within `/v1` fields and routes are added, never taken away or given another meaning.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -5868,6 +5868,16 @@
               }
             }
           },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -5963,6 +5973,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MemberBooking"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
                 }
               }
             }
@@ -6236,6 +6256,16 @@
               }
             }
           },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -6429,6 +6459,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangeEffect"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
                 }
               }
             }
@@ -6691,6 +6731,143 @@
         ]
       }
     },
+    "/v1/me/pass": {
+      "put": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Give this phone the member's pass, or renew it. The phone then makes entry codes by itself, for the member and\nthe children they may act for, also without a network. One phone at a time: `pass_elsewhere` until `move` is true.",
+        "operationId": "keepMyPass",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pass"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "entry"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "End the pass of this phone. Signing out does it too.",
+        "operationId": "endMyPass",
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "entry"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/payment-pages": {
       "post": {
         "tags": [
@@ -6715,6 +6892,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
                 }
               }
             }
@@ -6865,6 +7052,142 @@
             "member": [
               "billing"
             ]
+          }
+        ]
+      }
+    },
+    "/v1/me/requests": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The changes the member asked for that nobody has decided yet. Show them, so that nobody asks twice.",
+        "operationId": "listMyRequests",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MyRequest"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
+          }
+        ]
+      }
+    },
+    "/v1/me/requests/{id}": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "How one change stands that was answered with 202. Ask again until it is `done` or `refused`.",
+        "operationId": "readMyRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
           }
         ]
       }
@@ -17029,6 +17352,13 @@
           }
         }
       },
+      "Drawn": {
+        "type": "string",
+        "enum": [
+          "qr",
+          "code128"
+        ]
+      },
       "Effect": {
         "type": "object",
         "description": "Exactly what a change would do.",
@@ -19794,7 +20124,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`booked`, `waiting`, `attended`, `missed` or `cancelled`.",
+            "description": "`booked`, `waiting`, `attended`, `missed` or `cancelled`, or `checking` while nobody knows yet.",
             "example": "booked"
           },
           "time_zone": {
@@ -20407,6 +20737,69 @@
           "state": {
             "type": "string",
             "description": "`pending`, `active`, `frozen` or `ended`."
+          }
+        }
+      },
+      "MyRequest": {
+        "type": "object",
+        "description": "A change that was asked for and could not be decided at once.",
+        "required": [
+          "id",
+          "what",
+          "state",
+          "asked_at"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same in words for the member."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pay_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The payment provider's page to send the member to, once there is one."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was refused: a stable name, as in the `type` of a problem.",
+            "example": "class_full"
+          },
+          "result_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The booking or membership it is about, under the id it keeps."
+          },
+          "state": {
+            "$ref": "#/components/schemas/RequestState"
+          },
+          "what": {
+            "$ref": "#/components/schemas/RequestKind"
           }
         }
       },
@@ -22335,6 +22728,173 @@
               "null"
             ],
             "format": "date"
+          }
+        }
+      },
+      "Pass": {
+        "type": "object",
+        "description": "What a phone needs to show entry codes, also without a network.",
+        "required": [
+          "now",
+          "good_until",
+          "code_seconds",
+          "people"
+        ],
+        "properties": {
+          "code_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long a code is good for after it was made."
+          },
+          "good_until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The phone has to reach Harbor again before this."
+          },
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Harbor's time. A phone signs with this time, whatever its own clock says."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PassPerson"
+            },
+            "description": "The member first, then the children they may act for."
+          }
+        }
+      },
+      "PassAsk": {
+        "type": "object",
+        "description": "The phone that is to show entry codes.",
+        "properties": {
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to call the phone, such as `iPhone`."
+          },
+          "move": {
+            "type": "boolean",
+            "description": "Use this phone in place of the one that has the pass now."
+          },
+          "phone_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The public half of a P-256 key the phone made and keeps: the 65 bytes of the point, as base64url without padding.\nLeave it out when the phone signed in with a key of its own, which is then the one codes are signed with."
+          }
+        }
+      },
+      "PassCode": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The phone makes a new one every few seconds, with its key and this id.",
+            "required": [
+              "pass_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "made"
+                ]
+              },
+              "pass_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Shown as it is.",
+            "required": [
+              "text",
+              "drawn",
+              "kind"
+            ],
+            "properties": {
+              "drawn": {
+                "$ref": "#/components/schemas/Drawn"
+              },
+              "good_until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Null when that is not known. Then ask again while it is shown, at most once a minute."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "given"
+                ]
+              },
+              "ready_pass_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The pass that takes over the day Harbor's own codes are used."
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "There is no code to show, and why.",
+            "required": [
+              "reason",
+              "detail",
+              "kind"
+            ],
+            "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "none"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "description": "A stable name, as in the `type` of a problem."
+              }
+            }
+          }
+        ],
+        "description": "How this person's code comes about."
+      },
+      "PassPerson": {
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/PassCode"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ada Moss"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -24563,6 +25123,24 @@
             "description": "`approved`, `declined` or `withdrawn`."
           }
         }
+      },
+      "RequestKind": {
+        "type": "string",
+        "enum": [
+          "book",
+          "cancel_booking",
+          "join",
+          "change_membership",
+          "pay"
+        ]
+      },
+      "RequestState": {
+        "type": "string",
+        "enum": [
+          "checking",
+          "done",
+          "refused"
+        ]
       },
       "Return": {
         "type": "object",
@@ -27421,6 +27999,7 @@
               "billing": "Your balance and receipts",
               "bookings": "Your bookings, and booking for you",
               "documents": "Documents you still have to sign",
+              "entry": "Your entry code, to open doors at the club",
               "membership": "Your membership, and changes to it",
               "profile": "Your name, contact details and children"
             }

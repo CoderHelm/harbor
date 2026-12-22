@@ -23,6 +23,7 @@ pub const SCOPES: &[(&str, &str)] = &[
     ("membership", "Your membership, and changes to it"),
     ("documents", "Documents you still have to sign"),
     ("billing", "Your balance and receipts"),
+    ("entry", "Your entry code, to open doors at the club"),
 ];
 
 /// A website or phone app the club lets in.

@@ -2,22 +2,33 @@
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderName, header};
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::{Days, NaiveDate};
+use chrono::{Days, NaiveDate, SecondsFormat};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::door::Site;
-use super::parts::{Class, PublicPlan, Shared};
+use super::parts::{Class, PublicPlan, Read, Shared};
 use crate::app::App;
 use crate::error::{Error, Problem, Result};
 
 /// A minute in the browser, which also keeps a busy page from asking again and again.
 const KEEP: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "public, max-age=60")];
-type Kept<T> = ([(HeaderName, &'static str); 1], Json<T>);
+type Kept<T> = ([(HeaderName, &'static str); 1], Dated<T>);
 const MOST_DAYS: u64 = 31;
+
+/// An answer that says when it was true, in `Harbor-As-Of`.
+pub struct Dated<T>(pub Read<T>);
+
+impl<T: Serialize> IntoResponse for Dated<T> {
+    fn into_response(self) -> Response {
+        let at = self.0.as_of.to_rfc3339_opts(SecondsFormat::Secs, true);
+        ([(HeaderName::from_static("harbor-as-of"), at)], Json(self.0.data)).into_response()
+    }
+}
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct PublicClub {
@@ -42,7 +53,7 @@ pub async fn clubs(State(app): State<App>, site: Site) -> Result<Kept<Vec<Public
     .bind(&site.clubs)
     .fetch_all(&app.pool)
     .await?;
-    Ok((KEEP, Json(clubs)))
+    Ok((KEEP, Dated(Read::now(clubs))))
 }
 
 /// The club's zone and today's date there, for a club this app shows.
@@ -68,10 +79,10 @@ pub async fn plans(State(app): State<App>, Extension(parts): Extension<Shared>, 
     let mut db = app.pool.acquire().await?;
     let (_, today) = club_today(&mut db, &site, q.club_id).await?;
     let mut plans = parts.plans(&mut db, q.club_id, today).await?;
-    for p in &mut plans {
+    for p in &mut plans.data {
         p.can_join &= site.may_join;
     }
-    Ok((KEEP, Json(plans)))
+    Ok((KEEP, Dated(plans)))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -107,6 +118,6 @@ pub async fn schedule(State(app): State<App>, Extension(parts): Extension<Shared
     if to < from || to - from >= chrono::Duration::days(MOST_DAYS as i64) {
         return Err(Error::invalid("to", format!("Choose a last day within {} days of the first.", MOST_DAYS - 1)));
     }
-    let classes = parts.timetable(&mut db, q.club_id, from, to).await?;
-    Ok((KEEP, Json(PublicTimetable { club_id: q.club_id, time_zone, from, to, classes })))
+    let Read { data: classes, as_of } = parts.timetable(&mut db, q.club_id, from, to).await?;
+    Ok((KEEP, Dated(Read { data: PublicTimetable { club_id: q.club_id, time_zone, from, to, classes }, as_of })))
 }

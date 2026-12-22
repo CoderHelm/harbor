@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{Datelike, Days, Duration, Months, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Days, Duration, Months, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -27,7 +27,11 @@ const DAY: &[Slot] = &[
     ("18:00", 45, "Ride 45", "Cycling", "Ana B.", "Studio 1", 20, 20),
     ("18:30", 45, "Row 45", "Strength", "Omar", "Studio 2", 12, 4),
     ("19:30", 60, "Swim technique", "Aquatics", "Ines", "Pool", 10, 9),
+    ("20:30", 45, "Lane swim", "Aquatics", "Lena", "Pool", 12, 3),
 ];
+/// The class whose booking is not decided at once, and how long that takes.
+const SLOW: usize = 8;
+const SLOW_FOR: Duration = Duration::seconds(4);
 const PAPER: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001);
 
 #[derive(Clone)]
@@ -38,10 +42,27 @@ struct Held {
     state: &'static str,
 }
 
+/// One booking that was asked for and not answered at once.
+#[derive(Clone)]
+struct Asked {
+    member: Uuid,
+    booking: Uuid,
+    at: DateTime<Utc>,
+}
+
+struct Phone {
+    pass: Uuid,
+    key: String,
+    session: Uuid,
+}
+
 #[derive(Default)]
 pub struct Sample {
     held: Mutex<HashMap<Uuid, Held>>,
     signed: Mutex<Vec<Uuid>>,
+    asked: Mutex<HashMap<Uuid, Asked>>,
+    /// By the holder and the person it opens for.
+    phones: Mutex<HashMap<(Uuid, Uuid), Phone>>,
 }
 
 fn open<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -91,13 +112,42 @@ async fn club_of(db: &mut PgConnection, class: Uuid) -> Result<Option<Where>> {
     }
 }
 
+impl Asked {
+    fn shown(&self, id: Uuid) -> MyRequest {
+        let decided = self.at + SLOW_FOR;
+        let done = decided <= Utc::now();
+        MyRequest {
+            id,
+            what: RequestKind::Book,
+            state: if done { RequestState::Done } else { RequestState::Checking },
+            asked_at: self.at,
+            decided_at: done.then_some(decided),
+            result_id: Some(self.booking),
+            pay_url: None,
+            reason: None,
+            detail: None,
+        }
+    }
+}
+
 impl Sample {
+    /// Decides every request that has waited long enough.
+    fn settle(&self) {
+        let asked = open(&self.asked);
+        let mut held = open(&self.held);
+        for a in asked.values().filter(|a| a.at + SLOW_FOR <= Utc::now()) {
+            if let Some(h) = held.get_mut(&a.booking).filter(|h| h.state == "checking") {
+                h.state = "booked";
+            }
+        }
+    }
+
     fn class(&self, at: &Where, day: NaiveDate, slot: usize) -> Class {
         let (time, minutes, name, group, coach, room, places, others) = DAY[slot];
         let id = class_id(at.id, day, slot);
         let local = day.and_time(NaiveTime::parse_from_str(time, "%H:%M").unwrap_or_default());
         let starts_at = at.zone.from_local_datetime(&local).earliest().map_or_else(|| local.and_utc(), |t| t.with_timezone(&Utc));
-        let mine = open(&self.held).values().filter(|h| h.class == id && h.state == "booked").count() as i32;
+        let mine = open(&self.held).values().filter(|h| h.class == id && (h.state == "booked" || h.state == "checking")).count() as i32;
         let left = (places - others - mine).max(0);
         let opens = starts_at - Duration::days(14);
         let state = match () {
@@ -142,7 +192,7 @@ impl Sample {
             in_line: (h.state == "waiting").then_some(1),
             free_until: Some(c.starts_at - Duration::hours(12)),
             late_cost: Some("You lose the session.".into()),
-            can_cancel: ahead && h.state != "cancelled",
+            can_cancel: ahead && h.state != "cancelled" && h.state != "checking",
         })
     }
 }
@@ -218,7 +268,7 @@ fn paid(return_url: &str) -> String {
 }
 
 impl Parts for Sample {
-    fn plans<'a>(&'a self, db: &'a mut PgConnection, _club: Uuid, _on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
+    fn plans<'a>(&'a self, db: &'a mut PgConnection, _club: Uuid, _on: NaiveDate) -> Later<'a, Read<Vec<PublicPlan>>> {
         Box::pin(async move {
             let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
                 "SELECT id, description FROM catalog.plan p WHERE EXISTS (SELECT 1 FROM memberships.membership WHERE plan_id = p.id) ORDER BY created_at, id",
@@ -242,7 +292,7 @@ impl Parts for Sample {
                     can_join: true,
                 });
             }
-            Ok(all)
+            Ok(Read::now(all))
         })
     }
 
@@ -268,7 +318,7 @@ impl Parts for Sample {
         })
     }
 
-    fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, JoinedPlan> {
+    fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, Outcome<JoinedPlan>> {
         Box::pin(async move {
             let q = self.quote(&mut *tx, by.person, ask).await?;
             let account: Uuid = sqlx::query_scalar(
@@ -313,20 +363,29 @@ impl Parts for Sample {
             }
             audit(tx, by.actor, "membership.joined", ("membership", id), Some(by.person), None, Some(json!({ "plan": q.plan, "on": q.starts_on }))).await?;
             event(tx, by.actor, "membership.joined", ("membership", id), 1, json!({ "club_id": ask.club_id, "plan_id": ask.plan_id })).await?;
-            Ok(JoinedPlan { membership_id: id, state: state.into(), starts_on: q.starts_on, pay_url: Some(paid(return_url)) })
+            Ok(Outcome::Done(JoinedPlan { membership_id: id, state: state.into(), starts_on: q.starts_on, pay_url: Some(paid(return_url)) }))
         })
     }
 
-    fn timetable<'a>(&'a self, db: &'a mut PgConnection, club_id: Uuid, from: NaiveDate, to: NaiveDate) -> Later<'a, Vec<Class>> {
+    fn timetable<'a>(&'a self, db: &'a mut PgConnection, club_id: Uuid, from: NaiveDate, to: NaiveDate) -> Later<'a, Read<Vec<Class>>> {
         Box::pin(async move {
             let at = club(db, club_id).await?;
             let days = from.iter_days().take_while(|d| *d <= to);
-            Ok(days.flat_map(|d| (0..DAY.len()).filter(move |s| runs(d, *s)).map(move |s| (d, s))).map(|(d, s)| self.class(&at, d, s)).collect())
+            let all = days.flat_map(|d| (0..DAY.len()).filter(move |s| runs(d, *s)).map(move |s| (d, s))).map(|(d, s)| self.class(&at, d, s)).collect();
+            Ok(Read::now(all))
         })
     }
 
-    fn bookings<'a>(&'a self, db: &'a mut PgConnection, people: &'a [Uuid], when: When, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<MemberBooking>> {
+    fn bookings<'a>(
+        &'a self,
+        db: &'a mut PgConnection,
+        people: &'a [Uuid],
+        when: When,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Later<'a, Read<Vec<MemberBooking>>> {
         Box::pin(async move {
+            self.settle();
             let held: Vec<Held> = open(&self.held).values().filter(|h| people.contains(&h.person)).cloned().collect();
             let mut all = Vec::new();
             for h in held {
@@ -340,7 +399,7 @@ impl Parts for Sample {
                 all.reverse();
             }
             let skip = after.and_then(|a| all.iter().position(|b| b.id == a)).map_or(0, |p| p + 1);
-            Ok(all.into_iter().skip(skip).take(limit as usize).collect())
+            Ok(Read::now(all.into_iter().skip(skip).take(limit as usize).collect()))
         })
     }
 
@@ -348,26 +407,32 @@ impl Parts for Sample {
         Box::pin(async move { Ok(club_of(db, class).await?.map(|c| c.id)) })
     }
 
-    fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, MemberBooking> {
+    fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, Outcome<MemberBooking>> {
         Box::pin(async move {
             let at = club_of(tx, class).await?.ok_or_else(|| Error::not_found("class"))?;
             let (day, slot) = read_id(class).ok_or_else(|| Error::not_found("class"))?;
             let c = self.class(&at, day, slot);
             if open(&self.held).values().any(|h| h.class == class && h.person == person && h.state != "cancelled") {
-                return Err(Error::conflict("This is booked already."));
+                return Err(Error::because(409, "already_booked", "This is booked already."));
             }
             let state = match c.state.as_str() {
+                "open" if slot == SLOW => "checking",
                 "open" => "booked",
                 "waitlist" if or_wait => "waiting",
-                "waitlist" => return Err(Error::conflict(format!("{} is full.", c.name))),
-                "not_yet" => return Err(Error::conflict("Booking for this class has not opened yet.")),
-                _ => return Err(Error::conflict("Booking for this class has closed.")),
+                "waitlist" => return Err(Error::because(409, "class_full", format!("{} is full.", c.name))),
+                "not_yet" => return Err(Error::because(409, "booking_not_open", "Booking for this class has not opened yet.")),
+                _ => return Err(Error::because(409, "booking_closed", "Booking for this class has closed.")),
             };
             let h = Held { id: Uuid::now_v7(), person, class, state };
             open(&self.held).insert(h.id, h.clone());
             audit(tx, by.actor, "booking.made", ("booking", h.id), Some(person), None, Some(json!({ "name": c.name, "state": state }))).await?;
             event(tx, by.actor, "booking.made", ("booking", h.id), 1, json!({ "session_id": class, "person_id": person })).await?;
-            self.shown(&at, &h)
+            if state == "checking" {
+                let id = Uuid::now_v7();
+                open(&self.asked).insert(id, Asked { member: by.person, booking: h.id, at: Utc::now() });
+                return Ok(Outcome::Checking(id));
+            }
+            Ok(Outcome::Done(self.shown(&at, &h)?))
         })
     }
 
@@ -375,13 +440,13 @@ impl Parts for Sample {
         Box::pin(async move { Ok(open(&self.held).get(&booking).map(|h| h.person)) })
     }
 
-    fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, MemberBooking> {
+    fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, Outcome<MemberBooking>> {
         Box::pin(async move {
             let h = {
                 let mut all = open(&self.held);
                 let h = all.get_mut(&booking).ok_or_else(|| Error::not_found("booking"))?;
                 if h.state == "cancelled" {
-                    return Err(Error::conflict("This booking was already cancelled."));
+                    return Err(Error::because(409, "already_cancelled", "This booking was already cancelled."));
                 }
                 h.state = "cancelled";
                 h.clone()
@@ -389,17 +454,18 @@ impl Parts for Sample {
             audit(tx, by.actor, "booking.cancelled", ("booking", booking), Some(h.person), None, None).await?;
             event(tx, by.actor, "booking.cancelled", ("booking", booking), 2, json!({ "session_id": h.class, "person_id": h.person })).await?;
             let at = club_of(tx, h.class).await?.ok_or_else(|| Error::not_found("class"))?;
-            self.shown(&at, &h)
+            Ok(Outcome::Done(self.shown(&at, &h)?))
         })
     }
 
-    fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, ChangeOptions> {
+    fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, Read<ChangeOptions>> {
         Box::pin(async move {
             let Ok((_, state, notice_days, now)) = standing(db, membership).await else {
-                return Ok(ChangeOptions { note: Some("Ask the club to change this membership.".into()), ..Default::default() });
+                return Ok(Read::now(ChangeOptions { note: Some("Ask the club to change this membership.".into()), ..Default::default() }));
             };
             let freeze = (state == "active").then(|| FreezeOption { first_day: now + Days::new(1), least_days: 14, most_days: 90, fee: None });
-            Ok(ChangeOptions { freeze, cancel: Some(CancelOption { first_last_day: now + Days::new(notice_days as u64), notice_days }), note: None })
+            let cancel = Some(CancelOption { first_last_day: now + Days::new(notice_days as u64), notice_days });
+            Ok(Read::now(ChangeOptions { freeze, cancel, note: None }))
         })
     }
 
@@ -407,7 +473,7 @@ impl Parts for Sample {
         Box::pin(effect(db, membership, ask))
     }
 
-    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, Outcome<ChangeEffect>> {
         Box::pin(async move {
             let done = effect(tx, membership, ask).await?;
             let version: i32 = match ask {
@@ -434,14 +500,15 @@ impl Parts for Sample {
             };
             audit(tx, by.actor, "membership.changed", ("membership", membership), Some(by.person), None, Some(serde_json::to_value(ask)?)).await?;
             event(tx, by.actor, "membership.changed", ("membership", membership), version, json!({})).await?;
-            Ok(done)
+            Ok(Outcome::Done(done))
         })
     }
 
-    fn papers<'a>(&'a self, _db: &'a mut PgConnection, _signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
+    fn papers<'a>(&'a self, _db: &'a mut PgConnection, _signer: Uuid, people: &'a [Uuid]) -> Later<'a, Read<Vec<Paper>>> {
         Box::pin(async move {
             let signed = open(&self.signed).clone();
-            Ok(people.iter().filter(|p| !signed.contains(p)).map(|p| Paper { id: PAPER, title: "Liability waiver".into(), person_id: *p }).collect())
+            let due = people.iter().filter(|p| !signed.contains(p));
+            Ok(Read::now(due.map(|p| Paper { id: PAPER, title: "Liability waiver".into(), person_id: *p }).collect()))
         })
     }
 
@@ -452,7 +519,7 @@ impl Parts for Sample {
         })
     }
 
-    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {
+    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Read<Vec<Receipt>>> {
         Box::pin(async move {
             type Pays = (Uuid, Uuid, String, i64, String, NaiveDate);
             let row: Option<Pays> = sqlx::query_as(
@@ -463,7 +530,7 @@ impl Parts for Sample {
             .bind(payer)
             .fetch_optional(db)
             .await?;
-            let Some((id, club_id, plan, amount_minor, currency, since)) = row else { return Ok(vec![]) };
+            let Some((id, club_id, plan, amount_minor, currency, since)) = row else { return Ok(Read::now(vec![])) };
             let first = Utc::now().date_naive().with_day(1).unwrap_or(since);
             let all: Vec<Receipt> = (0..24u32)
                 .filter_map(|n| first.checked_sub_months(Months::new(n)))
@@ -479,11 +546,71 @@ impl Parts for Sample {
                 })
                 .collect();
             let skip = after.and_then(|a| all.iter().position(|r| r.id == a)).map_or(0, |p| p + 1);
-            Ok(all.into_iter().skip(skip).take(limit as usize).collect())
+            Ok(Read::now(all.into_iter().skip(skip).take(limit as usize).collect()))
         })
     }
 
-    fn payment_page<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, _club: Uuid, _purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
-        Box::pin(async move { Ok(Page { url: paid(return_url) }) })
+    fn payment_page<'a>(
+        &'a self,
+        _tx: &'a mut PgConnection,
+        _by: Asker<'a>,
+        _club: Uuid,
+        _purpose: PaymentPurpose,
+        return_url: &'a str,
+    ) -> Later<'a, Outcome<Page>> {
+        Box::pin(async move { Ok(Outcome::Done(Page { url: paid(return_url) })) })
+    }
+
+    fn request<'a>(&'a self, _db: &'a mut PgConnection, member: Uuid, id: Uuid) -> Later<'a, Option<MyRequest>> {
+        Box::pin(async move {
+            self.settle();
+            Ok(open(&self.asked).get(&id).filter(|a| a.member == member).map(|a| a.shown(id)))
+        })
+    }
+
+    fn requests<'a>(&'a self, _db: &'a mut PgConnection, member: Uuid) -> Later<'a, Vec<MyRequest>> {
+        Box::pin(async move {
+            self.settle();
+            let mut all: Vec<MyRequest> = open(&self.asked).iter().filter(|a| a.1.member == member).map(|(id, a)| a.shown(*id)).collect();
+            all.retain(|r| r.state == RequestState::Checking);
+            all.sort_by_key(|r| r.asked_at);
+            Ok(all)
+        })
+    }
+
+    fn pass<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, session: Uuid, people: &'a [Uuid], ask: &'a PassAsk) -> Later<'a, Pass> {
+        Box::pin(async move {
+            let names: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT id, coalesce(nullif(preferred_name, ''), first_name) || ' ' || last_name FROM people.person WHERE id = ANY($1) ORDER BY array_position($1, id)",
+            )
+            .bind(people)
+            .fetch_all(tx)
+            .await?;
+            let key = ask.phone_key.clone().unwrap_or_else(|| session.to_string());
+            let mut phones = open(&self.phones);
+            let other = phones.iter().any(|(who, p)| who.0 == by.person && p.key != key);
+            if other && !ask.moves {
+                return Err(Error::because(409, "pass_elsewhere", "Your entry code is on another phone."));
+            }
+            if other {
+                phones.retain(|who, _| who.0 != by.person);
+            }
+            let mut all = Vec::new();
+            for (person_id, name) in names {
+                let new = || Phone { pass: Uuid::now_v7(), key: key.clone(), session };
+                let phone = phones.entry((by.person, person_id)).or_insert_with(new);
+                phone.session = session;
+                all.push(PassPerson { person_id, name, code: PassCode::Made { pass_id: phone.pass } });
+            }
+            let now = Utc::now();
+            Ok(Pass { now, good_until: now + Duration::days(30), code_seconds: 30, people: all })
+        })
+    }
+
+    fn end_pass<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, session: Uuid) -> Later<'a, ()> {
+        Box::pin(async move {
+            open(&self.phones).retain(|_, p| p.session != session);
+            Ok(())
+        })
     }
 }

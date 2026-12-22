@@ -4,6 +4,9 @@
 //! function here is called that is settled: every person id in it is the member, or a child the
 //! member has the right for. What a class or a bill is, and whether a rule of the club allows a
 //! change, is decided behind this trait.
+//!
+//! It is the same whether Harbor decides or another system does. Every id is Harbor's own, before
+//! and after that changes. A change may answer that nobody knows yet, and a copy says how old it is.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -21,6 +24,147 @@ use crate::error::Result;
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 pub type Shared = Arc<dyn Parts>;
+
+/// What a change came to. A clear no is an error with its reason, and never one of these.
+#[derive(Clone, Debug)]
+pub enum Outcome<T> {
+    Done(T),
+    /// Whoever decides has not said. The id is the one of the open request.
+    Checking(Uuid),
+}
+
+/// Something read, and when it was true. That is now, when Harbor decides.
+#[derive(Clone, Debug)]
+pub struct Read<T> {
+    pub data: T,
+    pub as_of: DateTime<Utc>,
+}
+
+impl<T> Read<T> {
+    pub fn now(data: T) -> Self {
+        Self { data, as_of: Utc::now() }
+    }
+}
+
+/// The things Harbor reads from its own tables, which hold copies while another system decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Copied {
+    Memberships,
+    Balance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestKind {
+    Book,
+    CancelBooking,
+    Join,
+    ChangeMembership,
+    Pay,
+}
+
+impl RequestKind {
+    /// What a sign-in must have been given to see it.
+    pub fn scope(self) -> &'static str {
+        match self {
+            Self::Book | Self::CancelBooking => "bookings",
+            Self::Join | Self::ChangeMembership => "membership",
+            Self::Pay => "billing",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestState {
+    /// It was asked for and is not decided. Do not ask for it again.
+    Checking,
+    Done,
+    Refused,
+}
+
+/// A change that was asked for and could not be decided at once.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct MyRequest {
+    pub id: Uuid,
+    pub what: RequestKind,
+    pub state: RequestState,
+    pub asked_at: DateTime<Utc>,
+    pub decided_at: Option<DateTime<Utc>>,
+    /// The booking or membership it is about, under the id it keeps.
+    pub result_id: Option<Uuid>,
+    /// The payment provider's page to send the member to, once there is one.
+    pub pay_url: Option<String>,
+    /// Why it was refused: a stable name, as in the `type` of a problem.
+    #[schema(example = "class_full")]
+    pub reason: Option<String>,
+    /// The same in words for the member.
+    pub detail: Option<String>,
+}
+
+/// The phone that is to show entry codes.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PassAsk {
+    /// The public half of a P-256 key the phone made and keeps: the 65 bytes of the point, as base64url without padding.
+    /// Leave it out when the phone signed in with a key of its own, which is then the one codes are signed with.
+    pub phone_key: Option<String>,
+    /// What to call the phone, such as `iPhone`.
+    pub device: Option<String>,
+    /// Use this phone in place of the one that has the pass now.
+    #[serde(rename = "move", default)]
+    pub moves: bool,
+}
+
+/// What a phone needs to show entry codes, also without a network.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct Pass {
+    /// Harbor's time. A phone signs with this time, whatever its own clock says.
+    pub now: DateTime<Utc>,
+    /// The phone has to reach Harbor again before this.
+    pub good_until: DateTime<Utc>,
+    /// How long a code is good for after it was made.
+    pub code_seconds: i32,
+    /// The member first, then the children they may act for.
+    pub people: Vec<PassPerson>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PassPerson {
+    pub person_id: Uuid,
+    #[schema(example = "Ada Moss")]
+    pub name: String,
+    pub code: PassCode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Drawn {
+    Qr,
+    Code128,
+}
+
+/// How this person's code comes about.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PassCode {
+    /// The phone makes a new one every few seconds, with its key and this id.
+    Made { pass_id: Uuid },
+    /// Shown as it is.
+    Given {
+        text: String,
+        drawn: Drawn,
+        /// Null when that is not known. Then ask again while it is shown, at most once a minute.
+        good_until: Option<DateTime<Utc>>,
+        /// The pass that takes over the day Harbor's own codes are used.
+        ready_pass_id: Option<Uuid>,
+    },
+    /// There is no code to show, and why.
+    None {
+        /// A stable name, as in the `type` of a problem.
+        reason: String,
+        detail: String,
+    },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct Money {
@@ -95,7 +239,7 @@ pub struct MemberBooking {
     pub ends_at: DateTime<Utc>,
     pub coach: Option<String>,
     pub room: Option<String>,
-    /// `booked`, `waiting`, `attended`, `missed` or `cancelled`.
+    /// `booked`, `waiting`, `attended`, `missed` or `cancelled`, or `checking` while nobody knows yet.
     #[schema(example = "booked")]
     pub state: String,
     /// Their place in line, while they wait.
@@ -262,52 +406,59 @@ fn not_ready<'a, T: Send + 'a>(what: &'static str) -> Later<'a, T> {
 #[allow(unused_variables)]
 pub trait Parts: Send + Sync {
     /// The plans a club shows everybody, with what they cost on that day. Never one that is hidden.
-    fn plans<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Vec<PublicPlan>> {
+    fn plans<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, on: NaiveDate) -> Later<'a, Read<Vec<PublicPlan>>> {
         not_ready("plans to show")
     }
     fn quote<'a>(&'a self, db: &'a mut PgConnection, member: Uuid, ask: &'a JoinAsk) -> Later<'a, JoinQuote> {
         not_ready("joining online")
     }
-    fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, JoinedPlan> {
+    fn join<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, ask: &'a JoinAsk, return_url: &'a str) -> Later<'a, Outcome<JoinedPlan>> {
         not_ready("joining online")
     }
 
     /// Published classes from one day to another, both included, in order of time.
-    fn timetable<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, from: NaiveDate, to: NaiveDate) -> Later<'a, Vec<Class>> {
+    fn timetable<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, from: NaiveDate, to: NaiveDate) -> Later<'a, Read<Vec<Class>>> {
         not_ready("a timetable")
     }
     /// The bookings of these people, `limit` of them after the one given.
-    fn bookings<'a>(&'a self, db: &'a mut PgConnection, people: &'a [Uuid], when: When, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<MemberBooking>> {
+    fn bookings<'a>(
+        &'a self,
+        db: &'a mut PgConnection,
+        people: &'a [Uuid],
+        when: When,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> Later<'a, Read<Vec<MemberBooking>>> {
         not_ready("bookings")
     }
     /// Which club a class is at. None when there is no such class to be seen.
     fn class_club<'a>(&'a self, db: &'a mut PgConnection, class: Uuid) -> Later<'a, Option<Uuid>> {
         not_ready("bookings")
     }
-    fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, MemberBooking> {
+    fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, Outcome<MemberBooking>> {
         not_ready("bookings")
     }
     /// Whose booking it is. None when there is none.
     fn booking_of<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, Option<Uuid>> {
         not_ready("bookings")
     }
-    fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, MemberBooking> {
+    fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, Outcome<MemberBooking>> {
         not_ready("bookings")
     }
 
     /// What the plan lets a member change by themselves.
-    fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, ChangeOptions> {
+    fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, Read<ChangeOptions>> {
         not_ready("membership changes")
     }
     fn preview_change<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
         not_ready("membership changes")
     }
-    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, Outcome<ChangeEffect>> {
         not_ready("membership changes")
     }
 
     /// What each of these people still has to have signed, that this member may sign.
-    fn papers<'a>(&'a self, db: &'a mut PgConnection, signer: Uuid, people: &'a [Uuid]) -> Later<'a, Vec<Paper>> {
+    fn papers<'a>(&'a self, db: &'a mut PgConnection, signer: Uuid, people: &'a [Uuid]) -> Later<'a, Read<Vec<Paper>>> {
         not_ready("documents to sign")
     }
     /// Harbor's own page where the member signs everything that is due.
@@ -316,12 +467,43 @@ pub trait Parts: Send + Sync {
     }
 
     /// The bills of this payer, newest first.
-    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Vec<Receipt>> {
+    fn receipts<'a>(&'a self, db: &'a mut PgConnection, payer: Uuid, after: Option<Uuid>, limit: i64) -> Later<'a, Read<Vec<Receipt>>> {
         not_ready("receipts")
     }
     /// The provider's own page. Card details are typed there and nowhere else.
-    fn payment_page<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, club: Uuid, purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
+    fn payment_page<'a>(
+        &'a self,
+        tx: &'a mut PgConnection,
+        by: Asker<'a>,
+        club: Uuid,
+        purpose: PaymentPurpose,
+        return_url: &'a str,
+    ) -> Later<'a, Outcome<Page>> {
         not_ready("online payment")
+    }
+
+    /// When what Harbor's own tables say about these people was true.
+    fn as_of<'a>(&'a self, db: &'a mut PgConnection, what: Copied, people: &'a [Uuid]) -> Later<'a, DateTime<Utc>> {
+        Box::pin(async { Ok(Utc::now()) })
+    }
+
+    /// One request of this member, decided or not. None when there is none of theirs with that id.
+    fn request<'a>(&'a self, db: &'a mut PgConnection, member: Uuid, id: Uuid) -> Later<'a, Option<MyRequest>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// The requests of this member that are not decided, oldest first.
+    fn requests<'a>(&'a self, db: &'a mut PgConnection, member: Uuid) -> Later<'a, Vec<MyRequest>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+
+    /// Gives this phone the pass, or renews the one it has. `people` is the member and the children
+    /// they may act for. `pass_elsewhere` when another phone has it and the member did not ask to move it.
+    fn pass<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, session: Uuid, people: &'a [Uuid], ask: &'a PassAsk) -> Later<'a, Pass> {
+        not_ready("entry codes for phones")
+    }
+    /// Ends the pass this sign-in holds. Nothing happens when it holds none.
+    fn end_pass<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, session: Uuid) -> Later<'a, ()> {
+        not_ready("entry codes for phones")
     }
 }
 

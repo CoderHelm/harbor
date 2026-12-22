@@ -14,6 +14,7 @@ const guide = "https://github.com/CoderHelm/harbor/tree/main/docs/developers";
 const scopes = [
   ["profile", "Name, contact details and children"], ["bookings", "Bookings, and booking a class"], ["membership", "Membership, freezing and cancelling"],
   ["documents", "Documents to sign"], ["billing", "Balance, receipts and paying"],
+  ["entry", "Entry code, to open doors"],
 ] as const;
 
 export function Developers() {
