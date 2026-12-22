@@ -117,7 +117,7 @@ pub(crate) struct Again {
 }
 
 /// What decides from when and until when a row is billed.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(crate) struct Time {
     pub state: String,
     pub starts: String,
@@ -136,9 +136,20 @@ impl Time {
         !(self.starts.is_empty() && self.ends.is_empty() && self.billed.is_empty())
     }
 
+    /// Whether a later row says the same. One without the day it was billed through adds nothing. One without a last day does:
+    /// it goes on.
+    fn agrees(&self, later: &Time) -> bool {
+        let billed = later.billed.is_empty() || later.billed == self.billed;
+        billed && (&self.state, &self.starts, &self.ends) == (&later.state, &later.starts, &later.ends)
+    }
+
     fn in_words(&self) -> String {
         let all = [("", &self.state), ("from ", &self.starts), ("billed through ", &self.billed), ("last day ", &self.ends)];
-        all.iter().filter(|(_, v)| !v.is_empty()).map(|(what, v)| format!("{what}{}", clip(v))).collect::<Vec<_>>().join(", ")
+        let mut said: Vec<String> = all.iter().filter(|(_, v)| !v.is_empty()).map(|(what, v)| format!("{what}{}", clip(v))).collect();
+        if self.ends.is_empty() {
+            said.push("no last day".into());
+        }
+        said.join(", ")
     }
 }
 
@@ -547,7 +558,7 @@ pub(crate) fn settle(
             let paid = is_paid(&about, r) || paid_again.contains(id);
             let mut times = vec![Time::of(r)];
             for a in again.iter().filter(|a| paid && a.time.says_something()) {
-                if !times.contains(&a.time) {
+                if !times.iter().any(|t| t.agrees(&a.time)) {
                     times.push(a.time.clone());
                 }
             }

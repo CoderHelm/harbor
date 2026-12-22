@@ -1,0 +1,104 @@
+name: Website
+
+# Puts the website up after CI is green on main, when the pages people see are not the ones that
+# commit makes. So a merge that touches neither site/ nor docs/ builds the pages and stops there.
+#
+# The job that builds runs the project's packages and holds no permission. The job that deploys
+# runs none of them. See docs/running/from-github.md for the roles and how to turn this on.
+on:
+  # Nothing of the run that started this is used: the commit is the newest one of main that is green.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build
+    if: contains(vars.DEPLOYS, 'website') && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # which commit is green
+    outputs:
+      commit: ${{ steps.newest.outputs.commit }}
+      changed: ${{ steps.look.outputs.changed }}
+    steps:
+      - id: newest
+        name: The newest commit of main that is green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          commit=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha')
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::No commit of main is green"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ steps.newest.outputs.commit }}
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts && npm run build
+        working-directory: site
+      - id: look
+        name: Is it what people see
+        env:
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          changed=true
+          if [ "$BY_HAND" = false ] && git diff --quiet HEAD^ HEAD -- site/infra; then
+            code=0
+            node site/infra/live.mjs || code=$?
+            [ "$code" = 0 ] && changed=false
+            [ "$code" = 0 ] || [ "$code" = 3 ] || exit "$code"
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.look.outputs.changed == 'true'
+        with:
+          name: site
+          path: site/dist
+          retention-days: 7
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: website
+    concurrency:
+      group: deploy-website
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the role in AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.build.outputs.commit }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: site/dist
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - run: node infra/quiet.mjs bash site/infra/deploy.sh --yes --built
+      - name: The pages people see are the new ones
+        run: node site/infra/live.mjs --wait
