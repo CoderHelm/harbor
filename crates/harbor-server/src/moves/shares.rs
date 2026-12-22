@@ -21,7 +21,7 @@ use crate::auth::Caller;
 use crate::billing::invoices::{self, Invoice, Line, New};
 use crate::billing::{payments, settings};
 use crate::change::{Answer, audit, begin_change};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// The shared bills of a switch, and a mark that is another one as soon as anything on the list is.
 #[derive(Debug, Serialize, ToSchema)]
@@ -386,10 +386,11 @@ pub async fn bill(
     caller: Caller,
     Path((id, part)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
-    Json(body): Json<BillOpenPart>,
+    body: Sent<BillOpenPart>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
     decides(&caller)?;
+    let Json(body) = body?;
     if !body.not_billed_elsewhere {
         return Err(Error::invalid("not_billed_elsewhere", "Make sure first that the other system has not billed it."));
     }
@@ -440,9 +441,10 @@ pub async fn bill(
 /// Let a part go that nobody has billed. Your name and the reason stay with it.
 #[utoipa::path(post, path = "/v1/moves/{id}/parts/{part}/waive", operation_id = "waiveOpenPart", tag = "Moving data", params(("id" = Uuid, Path), ("part" = Uuid, Path)), request_body = Why,
     responses((status = 200, body = OpenPart), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
+pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("billing.write")?;
     decides(&caller)?;
+    let Json(body) = body?;
     let why = body.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/parts/{part}/waive"));
     let tx = &mut change.tx;

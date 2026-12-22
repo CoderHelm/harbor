@@ -459,6 +459,10 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             continue;
         }
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
+        // The move in a copy is there to be tried.
+        if path.starts_with("/v1/moves/") {
+            continue;
+        }
         // Things that are there, so that only the demo itself can be what refuses.
         let its = if path.starts_with("/v1/roles") {
             &role
@@ -468,7 +472,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &staff
         };
         let path = path.replace("{id}", its).replace("{rule}", NOBODY);
-        a.extra = vec![("if-match".into(), "\"1\"".into())];
+        a.extra = vec![("if-match".into(), "\"1\"".into()), ("idempotency-key".into(), (*name).into())];
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;

@@ -172,6 +172,8 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
     ("TaxCategory", "code"),
+    // Never kept: every request begins another trip, which only the same browser can finish.
+    ("Trip", "url"),
 ];
 
 fn changes(spec: &Value) -> Vec<(String, String, &Value)> {

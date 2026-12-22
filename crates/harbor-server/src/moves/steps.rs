@@ -15,7 +15,7 @@ use super::{MoveRow, asks_now, decides, feeds, hold, joins, one, payers, proof, 
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::Reconcile;
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -412,15 +412,10 @@ pub struct PassOver {
 
 /// Let a club switch although this gate is not passed.
 #[utoipa::path(put, path = "/v1/moves/{id}/gates/{gate}/pass", operation_id = "passGateOver", tag = "Moving data", params(("id" = Uuid, Path), ("gate" = String, Path)), request_body = PassOver, responses((status = 200, body = PassOver), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn pass(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, gate)): Path<(Uuid, String)>,
-    headers: HeaderMap,
-    Json(body): Json<PassOver>,
-) -> Result<Answer> {
+pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path<(Uuid, String)>, headers: HeaderMap, body: Sent<PassOver>) -> Result<Answer> {
     caller.need("settings.manage")?;
     decides(&caller)?;
+    let Json(body) = body?;
     if !GATES.iter().any(|g| g.0 == gate) {
         return Err(Error::not_found("gate"));
     }
@@ -498,14 +493,9 @@ pub async fn staff(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 
 /// Say who works the desk on the first day. Whoever is not in the list is taken off it.
 #[utoipa::path(put, path = "/v1/moves/{id}/staff", operation_id = "saveDeskStaff", tag = "Moving data", params(("id" = Uuid, Path)), request_body = [DeskStaffChoice], responses((status = 200, body = [DeskStaff]), (status = 422, body = Problem)))]
-pub async fn save_staff(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<Vec<DeskStaffChoice>>,
-) -> Result<Answer> {
+pub async fn save_staff(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Vec<DeskStaffChoice>>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     if let Some(s) = body.iter().find(|s| s.name.trim().is_empty() || !s.email.contains('@')) {
         return Err(Error::invalid("email", format!("{} needs a name and the email they sign in with.", if s.name.is_empty() { "Everyone" } else { &s.name })));
     }

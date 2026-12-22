@@ -32,7 +32,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::{fixed, lock_key};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
@@ -312,8 +312,9 @@ async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveC
 
 /// Start a club's move.
 #[utoipa::path(post, path = "/v1/moves", operation_id = "startMove", tag = "Moving data", request_body = MoveChoice, responses((status = 201, body = Move), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<MoveChoice>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<MoveChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     sound(&body)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/moves");
     let tx = &mut change.tx;
@@ -328,8 +329,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 /// Change the dates or who leads. Lines of the run sheet move with the day of the switch.
 #[utoipa::path(put, path = "/v1/moves/{id}", operation_id = "changeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = MoveChoice,
     responses((status = 200, body = Move), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MoveChoice>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<MoveChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     sound(&body)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}"));
     let tx = &mut change.tx;
@@ -368,8 +370,9 @@ impl Why {
 
 /// Give up a move that has not switched. What was loaded stays as it is, and the current system goes on running the club.
 #[utoipa::path(post, path = "/v1/moves/{id}/drop", operation_id = "dropMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
-pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
+pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let why = body.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/drop"));
     let tx = &mut change.tx;
@@ -477,9 +480,10 @@ pub async fn save_ask(
     caller: Caller,
     Path((id, kind)): Path<(Uuid, String)>,
     headers: HeaderMap,
-    Json(body): Json<AskChoice>,
+    body: Sent<AskChoice>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     if moving::ask(&kind).is_none() {
         return Err(Error::not_found("kind of data"));
     }
@@ -519,8 +523,9 @@ pub struct NewReason {
 
 /// Say why something may stay as it is. It counts from then on, with your name under it.
 #[utoipa::path(post, path = "/v1/moves/{id}/reasons", operation_id = "addMoveReason", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewReason, responses((status = 201, body = NewReason), (status = 422, body = Problem)))]
-pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewReason>) -> Result<Answer> {
+pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewReason>) -> Result<Answer> {
     caller.need_any(&["imports.run", "billing.write"])?;
+    let Json(body) = body?;
     let permission = match body.about.as_str() {
         "refused" | "gone" => "imports.run",
         "billing" | "payer" => "billing.write",

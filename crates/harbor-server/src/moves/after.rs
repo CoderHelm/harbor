@@ -15,7 +15,7 @@ use super::{Move, MoveRow, Why, hold, joins, one, whole};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How long somebody looks every day.
 const DAYS: u64 = 7;
@@ -121,14 +121,9 @@ pub struct DayNote {
 
 /// Say that you looked at a day.
 #[utoipa::path(put, path = "/v1/moves/{id}/days/{day}", operation_id = "lookAtDay", tag = "Moving data", params(("id" = Uuid, Path), ("day" = String, Path)), request_body = DayNote, responses((status = 200, body = DayNote), (status = 409, body = Problem)))]
-pub async fn look(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, day)): Path<(Uuid, NaiveDate)>,
-    headers: HeaderMap,
-    Json(body): Json<DayNote>,
-) -> Result<Answer> {
+pub async fn look(State(app): State<App>, caller: Caller, Path((id, day)): Path<(Uuid, NaiveDate)>, headers: HeaderMap, body: Sent<DayNote>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/days/{day}"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "imports.run", id).await?;
@@ -160,8 +155,9 @@ pub async fn look(
 
 /// Close a move once everything after the switch is done. With something left it needs a reason, and there is no going back after it.
 #[utoipa::path(post, path = "/v1/moves/{id}/close", operation_id = "closeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
-pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
+pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/close"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "settings.manage", id).await?;
