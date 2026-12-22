@@ -1,0 +1,86 @@
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { type FormEvent, type ReactNode, useState } from "react";
+import api, { ask, Failure, once, type Schemas } from "../../api";
+import { date, local } from "../../format";
+import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, Tick, toast } from "../../ui";
+import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
+import { WhatChanges } from "./effect";
+
+export type Wish = { on?: string | null; change: Wanted };
+/** What is wrong with one field, by its name in the API. */
+export type Wrong = (field: string) => string | undefined;
+
+/**
+ * One change to a membership: its fields, what it would do, the reason, and the button that does it.
+ * `wish` is null while something still has to be filled in.
+ */
+export function Change({ held, title, button, wish, said, onClose, children }: {
+  held: Held; title: string; button: string; wish: Wish | null; /** Said once it is saved. */ said?: (effect: Schemas["Effect"]) => string; onClose: () => void; children?: (wrong: Wrong) => ReactNode;
+}) {
+  const [reason, setReason] = useState("");
+  const [waive, setWaive] = useState(false);
+  const [key] = useState(once);
+  const fresh = useFresh();
+  const undo = useUndo();
+  const text = wish && JSON.stringify({ on: wish.on ?? null, ...wish.change });
+  const settled = useSettled(text);
+  const effect = useQuery({
+    queryKey: ["preview", held.id, settled], enabled: settled !== null, placeholderData: keepPreviousData, retry: false, staleTime: 0,
+    queryFn: () => ask(api.POST("/v1/memberships/{id}/changes/preview", { params: { path: { id: held.id } }, body: JSON.parse(settled!) })),
+  });
+  // The button saves what is shown, so it waits until the two are the same.
+  const shown = wish && !effect.error ? effect.data : undefined;
+  const ready = shown && settled === text && !effect.isPlaceholderData;
+  const save = useMutation({
+    mutationFn: () => ask(api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive } })),
+    onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
+    onError: (e) => { Object.assign(key, once()); if (e instanceof Failure && e.status === 412) void effect.refetch(); },
+  });
+  const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
+  const [placed] = useState(() => new Set<string>(["reason", "waive"]));
+  const wrong: Wrong = (field) => { placed.add(field); return failed instanceof Failure && failed.field === field ? local(failed.message) : undefined; };
+  const fields = children?.(wrong);
+  const loose = failed && !(failed instanceof Failure && failed.field && placed.has(failed.field)) ? local(failed.message) : undefined;
+  const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(); };
+  return (
+    <Dialog title={title} wide onClose={onClose}>
+      <form onSubmit={submit} noValidate onChange={() => save.error && save.reset()}>
+        {fields}
+        <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />
+        <div className="outcome" aria-busy={wish !== null && !ready}>
+          {shown ? <WhatChanges effect={shown} /> : wish && !failed ? <p className="quiet">Working it out...</p> : !wish && <p className="quiet">Fill in the rest to see what it does.</p>}
+          {loose && <p role="alert"><Problem>{loose}</Problem></p>}
+        </div>
+        {shown?.needs_waiver && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{button}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+export type Own = { price_minor: number | null; price_reason: string; approved_by: string | null };
+export const noPrice: Own = { price_minor: null, price_reason: "", approved_by: null };
+
+/** A price set by hand. One at no cost needs somebody who approved it. */
+export function OwnPrice({ value, onChange, currency, wrong }: { value: Own; onChange: (own: Own) => void; currency: string; wrong: Wrong }) {
+  const choices = useChoices();
+  const why = choices?.price_reasons.find((r) => r.code === value.price_reason);
+  const pick = (code: string) => { const free = choices?.price_reasons.find((r) => r.code === code)?.is_free; onChange({ ...value, price_reason: code, price_minor: free ? 0 : value.price_minor, approved_by: free ? value.approved_by : null }); };
+  return (
+    <>
+      <div className="two">
+        <Choose label="Kind of price" value={value.price_reason} onChange={(e) => pick(e.target.value)} error={wrong("price_reason")}><option value="">Choose</option>{choices?.price_reasons.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}</Choose>
+        <MoneyField label="Price" currency={currency} value={value.price_minor} onChange={(price_minor) => onChange({ ...value, price_minor })} error={wrong("price_minor")} />
+      </div>
+      {(why?.is_free || value.price_minor === 0) && (
+        <Choose label="Approved by" value={value.approved_by ?? ""} onChange={(e) => onChange({ ...value, approved_by: e.target.value || null })} error={wrong("approved_by")}><option value="">Choose</option>{choices?.approvers.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Choose>
+      )}
+    </>
+  );
+}
+/** Whole enough to ask for. */
+export const priced = (own: Own) => (own.price_minor === null || !own.price_reason ? null : { price_minor: own.price_minor, price_reason: own.price_reason, approved_by: own.approved_by });
+
+/** The first day of a change. Never before today, unless `back` says how far. */
+export const From = ({ held, value, onChange, wrong, back, quick, label = "From" }: { held: Held; value: string | null; onChange: (day: string | null) => void; wrong: Wrong; back?: string; quick?: { name: string; day: string }[]; label?: string }) =>
+  <DateField label={label} value={value} onChange={onChange} from={held.today} min={back ?? held.today} quick={quick} error={wrong("on")} />;

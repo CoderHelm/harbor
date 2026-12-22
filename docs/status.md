@@ -3,7 +3,7 @@
 This is the one page that says how far along Harbor is. Everything else links here.
 
 <!-- short -->
-**Harbor is being built and is not ready to run a club yet.** Moving a club in and out, people, families, plans, memberships, balances and the schedule work today. Billing runs, the front desk and doors do not exist yet, and members cannot book for themselves.
+**Harbor is being built and is not ready to run a club yet.** Moving a club in and out, people, families, memberships with their freezes and plan changes, and the schedule work today. Harbor charges nobody yet. The front desk, doors and booking by members do not exist yet.
 <!-- /short -->
 
 ## The install on AWS
@@ -19,7 +19,9 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
-- **Plans, memberships and balances**, as they were brought in, with who pays and who is covered.
+- **Memberships.** Sell, freeze, end, change the plan, the price or who pays, and raise a price for everyone on a plan. Each change is shown first and can be undone before its day. Payments are worked out and not taken.
+- **Households and companies.** Who may do what for whom, and companies that pay a part for their people.
+- **Balances**, as they were brought in.
 - **The schedule**, for staff: classes and the weekly plan, coaches and cover, rooms and closures, lessons, camps and leagues, bookings, waitlists and check in. A fee or a program is noted and not charged.
 - **The back office** for all of that: today, schedule, members, plans, moving data, activity and updates. Light, dark and on a phone.
 - **The API** behind it, with keys and permissions, an audit log, and events on AWS.
@@ -29,7 +31,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 
 - Your own directory for staff sign-in, such as Microsoft, Okta, Google or any OpenID Connect provider, and roles by club. Today every member of staff who can sign in can do everything.
 - Webhooks, and API keys made on screen.
-- Joining, freezing, cancelling and changing a plan in Harbor.
+- People joining by themselves online.
 - Publishing what you sell and show: draft, preview, a second person approves, publish on a date, go back.
 - Invoices, monthly billing runs, payments and refunds.
 - Booking by members themselves, and messages about a booking.

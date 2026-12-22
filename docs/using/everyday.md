@@ -28,7 +28,7 @@ A page shows one person, whether that person has a membership, only pays for oth
 | Pays with | The card or bank account on file, by its last digits, and what is owed or in credit |
 | Numbers | The card number, and the numbers the person had in your old system |
 | Notes | What staff wrote, with the name and the date |
-| History | What was changed, when and by whom. It is the second view of the page |
+| History | What was changed, when and by whom, and what is planned. It is a view of its own at the top of the page, like Household and Bookings |
 
 ![The page of a member who owes money, with the amount in red above the membership](images/member-light.webp)
 
@@ -48,8 +48,7 @@ To write a note, use **Add a note** on the person's page and press **Save note**
 2. Fill in the first and last name. The rest can wait.
 3. Press **Add member**.
 
-> [!NOTE]
-> Memberships cannot be sold, frozen or ended in Harbor yet. They come in with [your files](../moving-in.md).
+To sell a membership, freeze it or end it, see [memberships](memberships.md).
 
 ## See who changed what
 

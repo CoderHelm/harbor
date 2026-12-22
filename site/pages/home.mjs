@@ -1,6 +1,6 @@
 import { DEMO, REPO } from "../config.mjs";
 import { SECTIONS } from "../lib/pages.mjs";
-import { billing, desk, junia, match, members, proof, schedule } from "./product.mjs";
+import { billing, desk, freeze, junia, match, members, proof, schedule } from "./product.mjs";
 
 const CLONE = "git clone https://github.com/CoderHelm/harbor && cd harbor\n./dev";
 const CALL = `curl -H "X-Api-Key: $HARBOR_KEY" \\\n  "https://harbor.example.com/v1/people?search=okafor"`;
@@ -31,6 +31,8 @@ export function home({ photo, code, status }) {
 <section class="day"><div class="wrap">
   ${at("09:30", "A class needs a coach", "The class starts soon and ten people are booked. Find cover from the same line.")}
   ${schedule}
+  ${at("12:15", "A member will be away for a month", "Set the days of the freeze, and read the next payment before you save it.")}
+  ${freeze}
   ${at("15:40", "A grandparent comes for Junia", "Junia’s page says who may pick up, who pays, and what the staff should know.")}
   ${junia}
 </div></section>
