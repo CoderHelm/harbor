@@ -290,6 +290,9 @@ CREATE TABLE desk.sale_payment (
   account_id    uuid REFERENCES billing.account (id),
   drawer_id     uuid REFERENCES desk.drawer (id),
   reference     text,
+  -- on a return, the very check or wire that came in, when it had not gone to the bank
+  hands_back    uuid UNIQUE REFERENCES desk.sale_payment (id),
+  CHECK (hands_back IS NULL OR method IN ('check', 'wire')),
   CHECK ((method = 'cash') = (drawer_id IS NOT NULL)),
   CHECK (method <> 'on_account' OR account_id IS NOT NULL)
 );
@@ -301,6 +304,24 @@ CREATE TABLE desk.balance_payment (
   sale_payment_id uuid PRIMARY KEY REFERENCES desk.sale_payment (id),
   payment_id      uuid NOT NULL UNIQUE REFERENCES billing.payment (id)
 );
+
+-- Cash given back for a payment, out of the drawer that was open then.
+CREATE TABLE desk.drawer_refund (
+  refund_id     uuid PRIMARY KEY REFERENCES billing.refund (id),
+  drawer_id     uuid NOT NULL REFERENCES desk.drawer (id),
+  amount_minor  bigint NOT NULL CHECK (amount_minor > 0)
+);
+CREATE INDEX drawer_refund_drawer ON desk.drawer_refund (drawer_id);
+
+-- Money from the desk that went to the bank: all the cash of a drawer, or one check or wire. Once each.
+CREATE TABLE desk.deposit_part (
+  id               uuid PRIMARY KEY,
+  deposit_id       uuid NOT NULL REFERENCES billing.deposit (id),
+  drawer_id        uuid UNIQUE REFERENCES desk.drawer (id),
+  sale_payment_id  uuid UNIQUE REFERENCES desk.sale_payment (id),
+  CHECK (num_nonnulls(drawer_id, sale_payment_id) = 1)
+);
+CREATE INDEX deposit_part_deposit ON desk.deposit_part (deposit_id);
 
 CREATE TABLE desk.stock_movement (
   id          uuid PRIMARY KEY,
@@ -356,9 +377,6 @@ END $$;
 CREATE CONSTRAINT TRIGGER sale_paid AFTER INSERT ON desk.sale DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION desk.sale_is_paid();
 
 INSERT INTO billing.ledger_account VALUES
-  ('desk_cash', 'Cash in drawers', 'asset'),
-  ('desk_checks', 'Checks taken at the desk', 'asset'),
-  ('desk_wires', 'Wires to match', 'asset'),
   ('desk_sales', 'Desk sales', 'income'),
   ('sales_tax', 'Sales tax to pay over', 'liability'),
   ('drawer_difference', 'Drawer over and short', 'expense')
@@ -959,7 +977,7 @@ CREATE INDEX outbox_unrouted ON platform.outbox_event (id) WHERE routed_at IS NU
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['access.entry_undone', 'desk.sale_line', 'desk.balance_payment', 'desk.stock_movement', 'platform.webhook_try'] LOOP
+  FOREACH t IN ARRAY ARRAY['access.entry_undone', 'desk.sale_line', 'desk.balance_payment', 'desk.drawer_refund', 'desk.deposit_part', 'desk.stock_movement', 'platform.webhook_try'] LOOP
     EXECUTE format('CREATE TRIGGER only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t);
   END LOOP;
 END $$;

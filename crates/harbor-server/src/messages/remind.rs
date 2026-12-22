@@ -1,6 +1,6 @@
 //! What is coming up: once for each thing and each time, as an event like any other.
 
-use chrono::{Timelike, Utc};
+use chrono::{NaiveDate, Timelike, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -18,6 +18,21 @@ struct Coming {
     /// Finds `id`, the time it is `due` as text, and `data`. `$2` is how far ahead the club wants to know. What was
     /// due before a club began to send is not found.
     find: &'static str,
+}
+
+/// Everybody a run that somebody approved will charge: the day it begins, and what is taken after their credit.
+/// `usual` is what the last run took from them. A run worked out again tells nobody the same twice.
+macro_rules! approved {
+    () => {
+        "SELECT i.id, r.period_start::text AS due, jsonb_build_object('club_id', r.club_id) AS data
+   FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id JOIN sending s ON s.club_id = r.club_id
+   CROSS JOIN LATERAL (SELECT i.total_minor - greatest(0, -coalesce(sum(amount_minor), 0)) AS amount FROM billing.ledger_entry WHERE account_id = i.account_id AND ledger_code = 'credit') t
+   LEFT JOIN LATERAL (SELECT amount_minor AS usual FROM billing.payment WHERE account_id = i.account_id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1) u ON true
+   WHERE r.kind = 'bill' AND r.state = 'ready' AND r.approved_by IS NOT NULL AND i.state = 'new' AND i.how IN ('card', 'bank') AND t.amount > 0
+     AND s.today BETWEEN r.period_start - $2::int AND r.period_start - 1
+             AND NOT EXISTS (SELECT 1 FROM messages.reminded m JOIN billing.run_item o ON o.id = m.subject_id JOIN billing.run q ON q.id = o.run_id WHERE m.kind IN ('payment_coming', 'payment_differs')
+               AND q.club_id = r.club_id AND q.period_start = r.period_start AND o.account_id = i.account_id AND o.id <> i.id AND o.total_minor = i.total_minor)"
+    };
 }
 
 const COMING: &[Coming] = &[
@@ -73,6 +88,18 @@ const COMING: &[Coming] = &[
            WHERE s.today BETWEEN x.first - $2::int AND x.first AND x.first - $2::int >= s.since AND x.created_at::date < x.first - $2::int",
     },
     Coming {
+        kind: "payment_differs",
+        event: "payment.differs",
+        subject: "run_item",
+        find: concat!(approved!(), " AND u.usual <> t.amount"),
+    },
+    Coming {
+        kind: "payment_coming",
+        event: "payment.coming",
+        subject: "run_item",
+        find: concat!(approved!(), " AND (u.usual IS NULL OR u.usual = t.amount)"),
+    },
+    Coming {
         kind: "method_ends_soon",
         event: "payment_method.ends_soon",
         subject: "payment_method",
@@ -89,6 +116,19 @@ const COMING: &[Coming] = &[
            WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()",
     },
 ];
+
+/// The day until which a run may not start, because somebody was told their money is taken on it. It counts for
+/// every run of that month, so working it out again does not bring the day forward.
+pub async fn told(db: &mut PgConnection, run: Uuid, today: NaiveDate) -> Result<Option<NaiveDate>> {
+    Ok(sqlx::query_scalar(
+        "SELECT max(m.due::date) FROM messages.reminded m JOIN billing.run_item i ON i.id = m.subject_id JOIN billing.run o ON o.id = i.run_id JOIN billing.run r ON r.club_id = o.club_id AND r.period_start = o.period_start
+         WHERE r.id = $1 AND CASE WHEN m.kind IN ('payment_coming', 'payment_differs') THEN m.due::date > $2 ELSE false END",
+    )
+    .bind(run)
+    .bind(today)
+    .fetch_one(db)
+    .await?)
+}
 
 const SENDING: &str = "WITH sending AS (SELECT r.club_id, r.sends_from, r.price_days, (now() AT TIME ZONE c.time_zone)::date AS today, (r.sends_from AT TIME ZONE c.time_zone)::date AS since
    FROM messages.club_rule r JOIN platform.club c ON c.id = r.club_id WHERE r.sends_from <= now())";

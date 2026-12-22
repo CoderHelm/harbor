@@ -661,6 +661,8 @@ async fn gave_back(tx: &mut PgConnection, payer: &Payer, pay: &Pay, id: Uuid, ba
     let rest = amount - from_credit;
     let from = if matches!(pay.how.as_str(), "card" | "bank") {
         "clearing"
+    } else if crate::till::hand_out(tx, pay.id, id, amount).await? {
+        "undeposited"
     } else {
         let deposited: Option<i32> =
             sqlx::query_scalar("SELECT 1 FROM billing.deposit_payment WHERE payment_id = $1").bind(pay.id).fetch_optional(&mut *tx).await?;
@@ -684,7 +686,7 @@ async fn gave_back(tx: &mut PgConnection, payer: &Payer, pay: &Pay, id: Uuid, ba
         ("payment", pay.id),
         payer.person_id,
         None,
-        Some(json!({ "amount_minor": amount, "currency": pay.currency, "reason": back.reason })),
+        Some(json!({ "amount_minor": amount, "currency": pay.currency, "reason": back.reason, "club_id": club.id, "with_id": id })),
     )
     .await?;
     event(tx, &back.actor, "payment.refunded", ("payment", pay.id), pay.version + back.version, json!({ "account_id": payer.id, "refund_id": id })).await?;

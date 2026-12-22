@@ -55,6 +55,7 @@ pub mod signing;
 pub mod staff;
 pub mod stock;
 pub mod tender;
+pub mod till;
 pub mod updates;
 pub mod web;
 pub mod webhooks;

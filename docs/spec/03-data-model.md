@@ -146,6 +146,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `stock_movement` | Why a count changed: a sale, a return, a delivery, a recount, a transfer, an adjustment or a write off | built |
 | `sale`, `sale_line`, `sale_payment` | A sale or a return, what was in it and how it was paid | built |
 | `balance_payment` | The payment that money toward a balance became | built |
+| `drawer_refund` | Cash given back for a payment, and the drawer it came out of | built |
+| `deposit_part` | A counted drawer, or a check or wire from a sale, and the deposit it went into | built |
 | `club_pay_method`, `drawer` | How a club lets people pay, and a cash drawer from opening to its count | built |
 
 ### Documents

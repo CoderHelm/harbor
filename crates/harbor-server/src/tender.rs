@@ -19,6 +19,8 @@ pub struct Tender<'a> {
     pub account: Option<Uuid>,
     /// The open drawer, for cash.
     pub drawer: Option<Uuid>,
+    /// On a return: the very check or wire they gave is handed back, since it had not gone to the bank.
+    pub untouched: bool,
 }
 
 /// Where the money sits: one side of the ledger entry. The sale posts the other side.
@@ -39,21 +41,22 @@ pub async fn take(_tx: &mut PgConnection, t: &Tender<'_>) -> Result<Posting> {
     posting(t)
 }
 
-/// Gives money back the way it came, or refuses.
+/// Gives money back the way it came, or refuses. A new check or wire is paid by the club's bank.
 pub async fn give_back(_tx: &mut PgConnection, t: &Tender<'_>) -> Result<Posting> {
-    posting(t)
+    let p = posting(t)?;
+    Ok(if matches!(t.method, "check" | "wire") && !t.untouched { Posting { ledger_code: "bank", ..p } } else { p })
 }
 
 fn posting(t: &Tender<'_>) -> Result<Posting> {
     let missing = |field: &str, words: &str| Err(Error::invalid(field, words));
     match t.method {
         "cash" if t.drawer.is_none() => missing("drawer", "Open the drawer and count it first."),
-        "cash" => Ok(Posting { ledger_code: "desk_cash", account: None }),
+        "cash" => Ok(Posting { ledger_code: "undeposited", account: None }),
         "check" | "wire" if t.reference.is_none() => {
             missing("reference", if t.method == "check" { "Write the check number." } else { "Write the bank's reference." })
         }
-        "check" => Ok(Posting { ledger_code: "desk_checks", account: None }),
-        "wire" => Ok(Posting { ledger_code: "desk_wires", account: None }),
+        "check" => Ok(Posting { ledger_code: "undeposited", account: None }),
+        "wire" => Ok(Posting { ledger_code: "undeposited", account: None }),
         "on_account" if t.account.is_none() => missing("payer_id", "Choose whose account to charge."),
         "on_account" => Ok(Posting { ledger_code: "receivable", account: t.account }),
         "card_terminal" | "gift_card" | "credit" => Err(Error::conflict("This way to pay is not connected yet. Use another one.")),
@@ -67,11 +70,31 @@ mod tests {
 
     #[test]
     fn a_method_says_what_it_needs() {
-        let t = Tender { sale: Uuid::nil(), club: Uuid::nil(), method: "cash", amount_minor: 1, currency: "USD", reference: None, account: None, drawer: None };
+        let t = Tender {
+            sale: Uuid::nil(),
+            club: Uuid::nil(),
+            method: "cash",
+            amount_minor: 1,
+            currency: "USD",
+            reference: None,
+            account: None,
+            drawer: None,
+            untouched: false,
+        };
         assert!(posting(&t).is_err());
-        assert_eq!(posting(&Tender { drawer: Some(Uuid::nil()), ..t }).unwrap().ledger_code, "desk_cash");
+        assert_eq!(posting(&Tender { drawer: Some(Uuid::nil()), ..t }).unwrap().ledger_code, "undeposited");
         for method in ["check", "wire", "on_account", "card_terminal", "gift_card", "credit", "shells"] {
-            let t = Tender { sale: Uuid::nil(), club: Uuid::nil(), method, amount_minor: 1, currency: "USD", reference: None, account: None, drawer: None };
+            let t = Tender {
+                sale: Uuid::nil(),
+                club: Uuid::nil(),
+                method,
+                amount_minor: 1,
+                currency: "USD",
+                reference: None,
+                account: None,
+                drawer: None,
+                untouched: false,
+            };
             assert!(posting(&t).is_err(), "{method}");
         }
     }

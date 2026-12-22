@@ -205,3 +205,12 @@ pub async fn owe(db: &PgPool, account: Uuid, amount: i64) {
     }
     tx.commit().await.unwrap();
 }
+
+/// Asks as somebody in a browser, with a key of its own for each time, and with the version they saw.
+pub async fn keyed(who: &Client, path: &str, version: Option<i64>, body: Value) -> super::Reply {
+    let mut c = Client::new(&who.app);
+    c.headers.clone_from(&who.headers);
+    let c = c.with("idempotency-key", &Uuid::now_v7().to_string());
+    let c = if let Some(v) = version { c.with("if-match", &format!("\"{v}\"")) } else { c };
+    c.send("POST", path, Some(body)).await
+}

@@ -29,6 +29,8 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | An invoice is issued | `receivable` | `income`, or the account of the line, and `tax` |
 | A card or bank payment is taken | `clearing` | `receivable`, and `credit` for what is paid ahead |
 | Cash or a check is taken | `undeposited` | `receivable`, `credit` |
+| Something is sold at the desk | `undeposited`, or `receivable` when it goes on an account | `desk_sales`, `sales_tax` |
+| A drawer is counted and does not agree | `undeposited`, `drawer_difference` | the same two, by which way it is off |
 | A payout reaches the bank | `bank`, `fees` | `clearing` |
 | Cash and checks are deposited | `bank` | `undeposited` |
 | A refund is given | `receivable`, `credit` | `clearing`, `undeposited` or `bank` |
@@ -38,6 +40,8 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | A gift card is used | `gift_cards` | `receivable`, `credit` |
 | A debt is given up | `write_offs` | `receivable` |
 | A payment is disputed | `disputes` | `clearing` |
+
+Cash taken at a desk stays with its drawer. Once the drawer is counted, **Matching** lists it as one sum to bring to the bank, with checks and wires from sales beside it. Cash given back for a payment, also from the billing screens, comes out of the drawer that is open at the desk that took it. Without an open drawer there the refund is refused.
 
 **Billing** then **Settings** shows each account with its balance. The journal by account and day can be taken out as CSV, from the screen or `GET /v1/billing/journal.csv`.
 
@@ -208,7 +212,7 @@ Approving, starting or resuming a run, a write off, the provider, who pays which
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
 
 ## Not here yet
 

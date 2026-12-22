@@ -44,7 +44,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - Booking by members themselves.
 - Bringing classes and bookings over from an old system.
 - Cards taken at the desk, and adapters for real doors.
-- Text messages to phones, except through a program of your own, and a message before a payment is taken.
+- Text messages to phones, except through a program of your own.
 - A login for members.
 
 The [roadmap](spec/08-roadmap.md) has the order, and what has to be true before each part counts as done.

@@ -571,6 +571,15 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
             .fetch_one(db)
             .await?);
     }
+    // The run was dropped or has begun.
+    if let Some(item) = id("run_item") {
+        return Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.id = $1 AND i.state = 'new' AND r.state = 'ready')",
+        )
+        .bind(item)
+        .fetch_one(db)
+        .await?);
+    }
     // Paid in the meantime, so nobody is asked for it again.
     if let Some(payment) = id("declined") {
         return Ok(sqlx::query_scalar(

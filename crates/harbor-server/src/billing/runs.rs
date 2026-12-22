@@ -1409,6 +1409,13 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve" | "start" | "pause" | "resume" | "drop", _) => return Err(Error::conflict(format!("This cannot be done with a run that is {state}."))),
         _ => return Err(Error::invalid("action", "Choose approve, start, pause, resume or drop.")),
     };
+    if done == "billing_run.started" {
+        let today = settings::club(tx, club).await?.today;
+        if let Some(day) = crate::messages::remind::told(tx, id, today).await? {
+            let day = crate::documents::long(day);
+            return Err(Error::conflict(format!("Members were told their money is taken on {day}. Start the run then.")));
+        }
+    }
     let actor = caller.actor();
     let few = done == "billing_run.started" && (body.first.is_some() || !body.first_accounts.is_empty());
     if few {

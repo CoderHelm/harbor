@@ -6768,6 +6768,31 @@ export interface components {
             items: components["schemas"]["Shelf"][];
             people: components["schemas"]["FoundPerson"][];
         };
+        /** @description Money taken at the desk and not in the bank yet. */
+        DeskMoney: {
+            /**
+             * Format: int64
+             * @description For a drawer, what was counted less what it began with. Below zero when more was given back than taken.
+             */
+            amount_minor: number;
+            currency: string;
+            /** Format: int32 */
+            days: number;
+            /** @description The desk it was taken at. */
+            desk?: string | null;
+            /** @description `cash`, `check` or `wire`. */
+            how: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description The number on the receipt. None for the cash of a whole drawer.
+             */
+            number?: number | null;
+            reference?: string | null;
+            /** Format: date */
+            taken_on: string;
+        };
         Detail: {
             label: string;
             value: string;
@@ -8204,9 +8229,11 @@ export interface components {
             marks: components["schemas"]["Mark"][];
         };
         Matching: {
-            /** @description Cash, checks and wires that are in no deposit. */
+            /** @description Cash, checks and wires that are in no deposit. Cash taken at a desk is with its drawer. */
             by_hand: components["schemas"]["Waiting"][];
             deposits: components["schemas"]["DepositRow"][];
+            /** @description Money from the desk that is in no deposit: the cash of each counted drawer, and checks and wires from sales. */
+            desk: components["schemas"]["DeskMoney"][];
             /** @description Card and bank payments that no payout has held after a week. */
             late: components["schemas"]["Waiting"][];
             payouts: components["schemas"]["PayoutRow"][];
@@ -8946,6 +8973,8 @@ export interface components {
             amount_minor: number;
             /** Format: uuid */
             club_id: string;
+            /** @description The money from the desk that is in it. */
+            desk_ids?: string[];
             /** @description Needed when it is not what the payments come to. */
             difference_reason?: string | null;
             /** @description `cash`, `check` or `wire`. */

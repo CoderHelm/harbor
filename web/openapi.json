@@ -29532,6 +29532,65 @@
         ],
         "type": "object"
       },
+      "DeskMoney": {
+        "type": "object",
+        "description": "Money taken at the desk and not in the bank yet.",
+        "required": [
+          "id",
+          "how",
+          "amount_minor",
+          "currency",
+          "taken_on",
+          "days"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "For a drawer, what was counted less what it began with. Below zero when more was given back than taken."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "days": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "desk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The desk it was taken at."
+          },
+          "how": {
+            "type": "string",
+            "description": "`cash`, `check` or `wire`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The number on the receipt. None for the cash of a whole drawer."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taken_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "Detail": {
         "properties": {
           "label": {
@@ -33940,6 +33999,7 @@
           "problems",
           "late",
           "by_hand",
+          "desk",
           "deposits"
         ],
         "properties": {
@@ -33948,13 +34008,20 @@
             "items": {
               "$ref": "#/components/schemas/Waiting"
             },
-            "description": "Cash, checks and wires that are in no deposit."
+            "description": "Cash, checks and wires that are in no deposit. Cash taken at a desk is with its drawer."
           },
           "deposits": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DepositRow"
             }
+          },
+          "desk": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeskMoney"
+            },
+            "description": "Money from the desk that is in no deposit: the cash of each counted drawer, and checks and wires from sales."
           },
           "late": {
             "type": "array",
@@ -36314,6 +36381,14 @@
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "desk_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The money from the desk that is in it."
           },
           "difference_reason": {
             "type": [

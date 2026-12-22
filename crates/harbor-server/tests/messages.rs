@@ -4,7 +4,7 @@
 mod common;
 mod town;
 
-use common::desk::{Place, account, agrees, email, id, member, owe, person, place};
+use common::desk::{Place, account, agrees, email, id, keyed, member, owe, person, place};
 use common::{Browser, Client, with_key};
 use harbor::app::Job;
 use harbor::outside::sign;
@@ -101,10 +101,10 @@ async fn every_kind_has_a_text_and_says_what_it_lacks(pool: PgPool) {
         }
     }
     let on = |k: &str| kinds.iter().find(|x| x["kind"] == k).unwrap()["switched_on"].clone();
-    assert_eq!((on("receipt"), on("payment_coming"), on("booking_made"), on("staff_day")), (json!(true), json!(false), json!(true), json!(false)));
+    assert_eq!((on("receipt"), on("pay_link"), on("booking_made"), on("staff_day")), (json!(true), json!(false), json!(true), json!(false)));
     // One that nothing sets off cannot be switched on.
     let choice = json!({ "switched_on": true, "email": true, "sms": false, "any_hour": false, "version": 0 });
-    assert_eq!(p.staff.send("PUT", "/v1/message-kinds/payment_coming", Some(choice)).await.status, 409);
+    assert_eq!(p.staff.send("PUT", "/v1/message-kinds/pay_link", Some(choice)).await.status, 409);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -388,6 +388,77 @@ async fn a_payment_is_written_about_once_and_by_why_it_failed(pool: PgPool) {
     assert_eq!(p.one::<String>("SELECT subject FROM messages.message WHERE kind = 'payment_taken_back'").await, "Your bank returned your payment of $20.00");
     let all: String = p.one("SELECT string_agg(subject || body || coalesce(html, ''), ' ') FROM messages.message WHERE kind <> 'way_changed'").await;
     assert!(all.contains("$50.00") && !all.contains("4242"), "{all}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_will_be_charged_is_told_once_a_run_is_approved_and_not_charged_before(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let db = &p.app.pool;
+    let ben = person(db, p.club, "Ben", "1990-01-01").await;
+    email(db, ben, "ben@example.com").await;
+    let (ada, ben) = (account(db, p.ada, p.club).await, account(db, ben, p.club).await);
+    // The last run took as much from Ada as this one will, and less from Ben.
+    for (account, minor) in [(ada, 5_000), (ben, 4_000)] {
+        sqlx::query("INSERT INTO billing.payment (id, club_id, account_id, how, amount_minor, taken_minor, currency, state, cause, actor, settled_at) VALUES ($1, $2, $3, 'card', $4, $4, 'USD', 'paid', 'run', '{}', now())")
+            .bind(Uuid::now_v7())
+            .bind(p.club)
+            .bind(account)
+            .bind(minor)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let day = harbor::billing::settings::today("America/New_York") + chrono::Days::new(4);
+    let runs = async |approved: Option<Value>| {
+        let run = Uuid::now_v7();
+        // The month of a run begins on its first day, which is rarely four days from now.
+        sqlx::query("ALTER TABLE billing.run DROP CONSTRAINT IF EXISTS run_period_start_check").execute(db).await.unwrap();
+        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, needs_approval, approved_by) VALUES ($1, $2, $3, $3 + 30, 'ready', '{}', true, $4)")
+            .bind(run)
+            .bind(p.club)
+            .bind(day)
+            .bind(approved)
+            .execute(db)
+            .await
+            .unwrap();
+        for account in [ada, ben] {
+            sqlx::query("INSERT INTO billing.run_item (id, run_id, account_id, group_no, memberships, net_minor, tax_minor, total_minor, previous_minor, currency, how, lines, changes, odd) VALUES ($1, $2, $3, 1, '{}', 5000, 0, 5000, 5000, 'USD', 'card', '[]', '[]', '{}')")
+                .bind(Uuid::now_v7())
+                .bind(run)
+                .bind(account)
+                .execute(db)
+                .await
+                .unwrap();
+        }
+        run
+    };
+    let look = async || {
+        p.app.run(Job::Remind, None).await.unwrap();
+        go(&p).await;
+        let mut sent: Vec<(String, String)> = log(&p).await.into_iter().map(|m| (m.0, m.2.unwrap())).collect();
+        sent.sort();
+        sent
+    };
+    let run = runs(None).await;
+    assert!(look().await.is_empty(), "nobody approved it yet");
+    sqlx::query("UPDATE billing.run SET approved_by = '{}' WHERE id = $1").bind(run).execute(db).await.unwrap();
+    let told = [("payment_coming".to_string(), "ada@example.com".to_string()), ("payment_differs".into(), "ben@example.com".into())];
+    assert_eq!(look().await, told);
+    assert_eq!(look().await, told, "once");
+    let differs: String = p.one("SELECT body FROM messages.message WHERE kind = 'payment_differs'").await;
+    assert!(differs.contains("$50.00") && differs.contains("$40.00"), "{differs}");
+    // Worked out again with the same sums: nobody hears it twice, and it still waits for the day.
+    sqlx::query("UPDATE billing.run SET state = 'dropped' WHERE id = $1").bind(run).execute(db).await.unwrap();
+    let again = runs(Some(json!({}))).await;
+    assert_eq!(look().await, told);
+    let boss = common::with_person(&p.app, &["billing.read", "billing.write", "billing.refund"]).await;
+    let start = async || keyed(&boss, &format!("/v1/billing/runs/{again}"), Some(1), json!({ "action": "start" })).await;
+    let r = start().await;
+    assert_eq!((r.status.as_u16(), r.body["detail"].as_str().unwrap().contains("Members were told")), (409, true), "{}", r.body);
+    sql(&p, "UPDATE messages.reminded SET due = current_date - 1").await;
+    let r = start().await;
+    assert_eq!(r.status, 200, "{}", r.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

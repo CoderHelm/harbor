@@ -24,6 +24,7 @@ use crate::error::{Error, Problem, Result};
 use crate::people;
 use crate::stock;
 use crate::tender::{self, Posting, Tender};
+use crate::till;
 
 /// The account of a payer at a club, made when it is their first charge there.
 async fn account(tx: &mut PgConnection, payer: Uuid, club: &Club) -> Result<Uuid> {
@@ -324,6 +325,9 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     }
     let on: Vec<String> = methods_at(tx, sale.club.id).await?.into_iter().filter(|m| m.switched_on).map(|m| m.code).collect();
     let mut out = Vec::new();
+    // Accounts are held before the drawer everywhere, so two desks never wait for each other.
+    let mut payments: Vec<&PayWith> = payments.iter().collect();
+    payments.sort_by_key(|p| p.method == "cash");
     for p in payments {
         // What was paid with goes back with it, also when the club has stopped taking it or they no longer pay for them.
         let known = came.is_some_and(|c| c.iter().any(|c| c.method == p.method && c.payer_id == payer_of(p)));
@@ -346,6 +350,20 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
             }
             _ => None,
         };
+        // The very check they gave, unless it went to the bank or only part of it goes back.
+        let hands_back: Option<Uuid> = if came.is_some() && matches!(p.method.as_str(), "check" | "wire") {
+            sqlx::query_scalar(
+                "SELECT sp.id FROM desk.sale_payment sp WHERE sp.sale_id = $1 AND sp.method = $2 AND sp.amount_minor = $3 AND NOT EXISTS (SELECT 1 FROM desk.sale_payment WHERE hands_back = sp.id)
+                   AND NOT EXISTS (SELECT 1 FROM desk.deposit_part WHERE sale_payment_id = sp.id) ORDER BY sp.id LIMIT 1",
+            )
+            .bind(sale.returns)
+            .bind(&p.method)
+            .bind(p.amount_minor)
+            .fetch_optional(&mut *tx)
+            .await?
+        } else {
+            None
+        };
         let t = Tender {
             sale: sale.id,
             club: sale.club.id,
@@ -355,9 +373,10 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
             reference,
             account,
             drawer,
+            untouched: hands_back.is_some(),
         };
         let posting = if came.is_some() { tender::give_back(tx, &t).await? } else { tender::take(tx, &t).await? };
-        sqlx::query("INSERT INTO desk.sale_payment (id, sale_id, method, amount_minor, account_id, drawer_id, reference) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        sqlx::query("INSERT INTO desk.sale_payment (id, sale_id, method, amount_minor, account_id, drawer_id, reference, hands_back) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
             .bind(&p.method)
@@ -365,6 +384,7 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
             .bind(account)
             .bind(drawer)
             .bind(reference)
+            .bind(hands_back)
             .execute(&mut *tx)
             .await?;
         out.push((posting, p.amount_minor));
@@ -500,7 +520,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/desk/sales/{id}/returns"));
     let tx = &mut change.tx;
     // Returns of one sale are worked out one after the other, so rounding is never given back twice.
-    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("return {id}"))).execute(&mut **tx).await?;
+    till::hold_sale(tx, id).await?;
     let sold = read_sale(tx, id).await?;
     caller.need_of("desk.use", sold.head.club_id, "sale")?;
     if sold.head.kind != "sale" {
@@ -696,7 +716,8 @@ pub struct Drawer {
 }
 const DRAWER: &str = "SELECT d.id, d.point_id, p.name AS point, d.currency::text AS currency, d.float_minor, d.opened_by->>'name' AS opened_by, d.opened_at,
     d.expected_minor, d.counted_minor, d.note, d.closed_by->>'name' AS closed_by, d.closed_at,
-    coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.amount_minor ELSE sp.amount_minor END) FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id WHERE sp.drawer_id = d.id), 0)::bigint AS taken_minor
+    coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.amount_minor ELSE sp.amount_minor END) FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id WHERE sp.drawer_id = d.id), 0)::bigint
+      - coalesce((SELECT sum(amount_minor) FROM desk.drawer_refund WHERE drawer_id = d.id), 0)::bigint AS taken_minor
   FROM desk.drawer d JOIN access.point p ON p.id = d.point_id";
 
 /// The drawers of a club: those open now, then the last ones counted.
@@ -812,20 +833,20 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     post(
         tx,
         Post { club: club.id, kind: "drawer_count", source: id, on: club.today(), currency: &open.currency, memo: "Drawer difference", actor: &actor },
-        &[("desk_cash", None, difference), ("drawer_difference", None, -difference)],
+        &[("undeposited", None, difference), ("drawer_difference", None, -difference)],
     )
     .await?;
     audit(
         tx,
         &actor,
-        "drawer.counted",
+        "drawer.closed",
         ("drawer", id),
         None,
         Some(json!({ "amount_minor": expected, "currency": open.currency })),
         Some(json!({ "amount_minor": body.counted_minor, "currency": open.currency, "reason": note, "club_id": club.id })),
     )
     .await?;
-    event(tx, &actor, "drawer.counted", ("drawer", id), 2, json!({ "club_id": club.id, "difference_minor": difference })).await?;
+    event(tx, &actor, "drawer.closed", ("drawer", id), 2, json!({ "club_id": club.id, "difference_minor": difference })).await?;
     let now: Drawer = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_one(&mut **tx).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
 }

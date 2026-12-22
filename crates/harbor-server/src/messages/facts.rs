@@ -116,6 +116,7 @@ pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result
         About::Payment => match e.kind.split('.').next() {
             Some("debt") => debt(db, e).await,
             Some("invoice") => parts(db, e).await,
+            _ if e.subject_type == "run_item" => before(db, e).await,
             _ => payment(db, e).await,
         },
         // A text around others and a code are filled in by whoever sends them.
@@ -427,6 +428,33 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     if e.kind == "payment.declined" {
         f.holds = Some(json!({ "declined": id }));
     }
+    Ok(Some(f))
+}
+
+/// A payment that will be taken on the day a run begins.
+async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    type Row = (Uuid, Option<Uuid>, String, String, i64, Option<i64>, NaiveDate, Vec<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT r.club_id, a.person_id, i.how, i.currency::text,
+           (i.total_minor - greatest(0, -coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0)))::bigint,
+           (SELECT amount_minor FROM billing.payment WHERE account_id = a.id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1), r.period_start,
+           ARRAY(SELECT l ->> 'description' FROM jsonb_array_elements(i.lines) l WHERE l ->> 'description' IS NOT NULL LIMIT 4)
+         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id JOIN billing.account a ON a.id = i.account_id WHERE i.id = $1 AND r.state = 'ready' AND i.state = 'new'",
+    )
+    .bind(e.subject_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((club, Some(payer), how, currency, amount, usual, on, items)) = row else { return Ok(None) };
+    if amount <= 0 {
+        return Ok(None);
+    }
+    let mut f = Facts::new(Some(club), To::Person(payer), Some(payer));
+    f.say("amount", money(amount, &currency));
+    f.say("usual_amount", usual.map(|u| money(u, &currency)));
+    f.say("pays_on", long(on));
+    f.say("method", paid_by(&how));
+    f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
+    f.holds = Some(json!({ "run_item": e.subject_id }));
     Ok(Some(f))
 }
 
