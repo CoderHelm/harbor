@@ -85,9 +85,10 @@ Every club has a move of its own, with its own dates. One that is not ready hold
 | 5. Look | Everyone in a fair sample was compared by eye, and nobody is wrong |
 | 6. Keep current | Three deliveries in a row came in on time and whole |
 | 7. Prove billing | Two months in a row have no difference that nobody explained |
-| 8. Rehearse | The whole switch went there and back once |
-| 9. Switch | Harbor runs the club |
-| 10. Close | The first billing month has closed, and somebody closed the move |
+| 8. Prices for new members | Every plan with members has a published price, or somebody left it out |
+| 9. Rehearse | The whole switch went there and back once |
+| 10. Switch | Harbor runs the club |
+| 11. Close | The first billing month has closed, and somebody closed the move |
 
 Harbor reads its own data to say which steps are done. Nobody can tick one.
 
@@ -136,6 +137,18 @@ People can be chosen by member, plan or club, in two ways. **Trying** loads only
 - A rehearsal is the same code, and Harbor can charge nobody in it. The old system goes on billing.
 - Going back lets the regular deliveries change the club again. What a delivery of changes brought while they were stopped comes with the next whole one.
 - Closing the move ends the way back.
+
+### Prices for new members
+
+Nothing is sold without a published price, and an old system's files seldom say what a plan costs today. They say what each member pays. So a load writes a draft price for each plan at each club that has members and no published price.
+
+- The number is what most of the last five to join pay, when at least two of those who joined in the last 180 days agree. One alone may have been given a price of their own. Otherwise it is what most members pay. Somebody who pays nothing is counted and never followed.
+- Each club has its own draft, in its own currency.
+- A draft sells nothing. All of them stand on one page with where the number comes from and who pays something else, and are published together or not at all. The rule of the second person holds: the import wrote the draft, so one person can look and publish, and whoever changed a price cannot approve it.
+- A later load refreshes a draft nobody has touched. It never changes one that somebody edited, approved, sent for review or put in a release, never writes one again that was thrown away, and never touches a published price.
+- Step 8 of a move says how many are published. Before a switch, plans that still have no price are named. It is a warning and no reason to stop, because a club may have stopped selling a plan.
+
+Members keep the price they came with. It is their own, and no published price changes it.
 
 ## How a load works
 

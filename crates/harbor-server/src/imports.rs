@@ -1512,6 +1512,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         .bind(source)
         .execute(&mut *tx)
         .await?;
+    let prices = crate::content::write_new_member_prices(&mut tx).await?;
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
     )
@@ -1523,7 +1524,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     let sum = |f: fn(&Counts) -> i64| all.iter().map(f).sum::<i64>();
     let told = json!({
         "source": source, "created": sum(|c| c.created), "updated": sum(|c| c.updated), "same": sum(|c| c.same),
-        "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "held": sum(|c| c.held), "reconciled": proof.agrees,
+        "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "held": sum(|c| c.held), "reconciled": proof.agrees, "prices_to_look_at": prices,
     });
     moves::loaded(&mut tx, batch, source).await?;
     audit(&mut tx, &actor, "import.finished", ("import", batch), None, None, Some(told.clone())).await?;

@@ -82,6 +82,13 @@ pub const STEPS: &[Step] = &[
         "Two months in a row have no difference left that is not explained by name.",
     ),
     step(
+        "prices",
+        "Prices for new members",
+        "Whoever decides what you charge",
+        "Look at the price of every plan for people who join from now on, change what is wrong, and publish them. Members who came along keep their own price.",
+        "Every plan that has members has a published price, or somebody left it out.",
+    ),
+    step(
         "rehearse",
         "Rehearse",
         "Everyone who has a line on the run sheet",

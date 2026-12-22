@@ -61,6 +61,8 @@ code, .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .top p { margin-top: 6px; max-width: 46em; font-size: 1.0625rem; line-height: 1.625rem; color: var(--mute); font-variant-numeric: normal; }
 .person { align-items: center; gap: 24px; } .initials { display: grid; place-items: center; flex: none; width: 88px; height: 88px; border-radius: 50%; background: var(--soft); color: var(--mute); font-size: 1.625rem; font-weight: 600; }
 .views { display: flex; gap: 28px; margin-bottom: 24px; font-size: 1rem; overflow-x: auto; scrollbar-width: none; } .views a { flex: none; padding-bottom: 6px; border-bottom: 2px solid transparent; color: var(--mute); white-space: nowrap; } .views a:hover { color: var(--ink); } .views [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .views a:focus-visible { outline-offset: -2px; }
+/* A line that scrolls fades at an edge that hides more */
+[data-after] { mask-image: linear-gradient(to left, transparent, #000 48px); } [data-before] { mask-image: linear-gradient(to right, transparent, #000 48px); } [data-before][data-after] { mask-image: linear-gradient(to right, transparent, #000 48px calc(100% - 48px), transparent); }
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 72px; padding-top: 8px; }
 .section { margin-bottom: 44px; } .section > header { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-bottom: 12px; border-bottom: 1px solid var(--ink); } .links { flex: none; display: flex; gap: 24px; } .links a { color: var(--blue); font-weight: 600; } .links a:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* A table under a heading has the line already */

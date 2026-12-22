@@ -1,0 +1,155 @@
+import { expect, type Page, test } from "@playwright/test";
+import { link } from "./sign-in";
+
+test.describe.configure({ mode: "serial" });
+let page: Page;
+test.beforeAll(async ({ browser }) => {
+  page = await browser.newPage();
+  await page.goto(link());
+  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+});
+test.afterAll(() => page.close());
+
+const saved = () => expect(page.locator(".saving")).toContainText("Saved");
+const title = `Night swim ${Date.now()}`;
+
+test("a page is written beside its preview, published, changed and brought back", async () => {
+  await page.goto("/website");
+  await page.getByRole("button", { name: "New page" }).click();
+  await page.getByRole("dialog").getByLabel("Title").fill(title);
+  await page.getByRole("button", { name: "Start a draft" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+
+  // What is missing is pointed at, and nothing goes out.
+  await page.getByRole("button", { name: "Publish" }).click();
+  const text = page.getByRole("textbox", { name: "Page", exact: true });
+  await expect(text).toBeFocused();
+  await expect(page.locator("[data-field=body] .wrong")).toBeVisible();
+
+  await text.pressSequentially("Lanes by lamplight until ten.");
+  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Lanes by lamplight until ten.");
+  await saved();
+  await page.getByRole("button", { name: "Publish" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(page.locator(".top")).toContainText("live");
+
+  await page.getByLabel("In one sentence").fill("Swim after dark.");
+  await saved();
+  await page.getByRole("link", { name: /What changed/ }).click();
+  await expect(page.locator(".changes")).toContainText("Swim after dark.");
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Publish" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.getByRole("link", { name: "History", exact: true }).click();
+  // A phone shows less of the row, and still what changed and the way back.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("tbody summary:visible").first().click();
+  await expect(page.locator("tbody .changes:visible")).toContainText("Swim after dark.");
+  await page.getByRole("button", { name: "Bring back version 1" }).click();
+  await page.getByRole("button", { name: "Bring it back" }).click();
+  await page.setViewportSize(wide);
+  await expect(page.getByLabel("In one sentence")).toHaveValue("");
+  await expect(page.locator(".top")).toContainText("has a draft");
+});
+
+test("what two people type at once is never lost", async ({ browser }) => {
+  await page.goto("/website/news");
+  await page.getByRole("link", { name: "The sauna is being rebuilt" }).click();
+  await expect(page.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
+  const other = await browser.newPage({ storageState: await page.context().storageState() });
+  await other.goto(page.url());
+  await expect(other.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
+  await other.getByLabel("In one sentence").fill("Back in spring.");
+  await expect(other.locator(".saving")).toContainText("Saved");
+  await other.getByLabel("Title").fill("A new sauna");
+  await page.getByLabel("Title").fill("The sauna closes");
+  await expect(page.getByRole("alert").or(other.getByRole("alert")).first()).toBeVisible();
+  // Another field from the other person comes in by itself.
+  await expect(page.getByLabel("In one sentence")).toHaveValue("Back in spring.", { timeout: 20_000 });
+  await other.close();
+});
+
+test("a change waits for a second person, and goes out once it is approved", async () => {
+  await page.goto("/changes");
+  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link").click();
+  await expect(page.locator(".changes")).toContainText("Longest freeze");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "Publish" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("What changes");
+  await dialog.getByRole("button", { name: "Publish" }).click();
+  await expect(page.locator(".top")).toContainText("live since");
+});
+
+test("nobody approves what they wrote", async () => {
+  await page.goto("/prices/offer");
+  await page.getByRole("button", { name: "New price rule or offer" }).click();
+  await page.getByLabel("Name").fill(`Rowers ${Date.now()}`);
+  await page.getByLabel("Percentage off").fill("10");
+  await page.getByRole("button", { name: "Start a draft" }).click();
+  await page.getByRole("button", { name: "Send for review" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Send" }).click();
+  await expect(page.getByRole("region").filter({ hasText: "asks for a review" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+});
+
+test("a move leaves prices to look at, and members keep their own", async () => {
+  const n = Date.now() % 1e8;
+  const file = (name: string, text: string) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
+  const members = [1, 2, 3].map((m) => [`${n}-s${m},${n}-slow,${n}-c,${n}-${m},active,2024-01-0${m},49.00,USD`, `${n}-f${m},${n}-fast,${n}-c,${n}-${m},active,2024-01-0${m},79.00,USD`].join("\n")).join("\n");
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles([
+    file("harbor.json", JSON.stringify({ format: "harbor-import", version: 1, source: `prices-${n}` })),
+    file("clubs.csv", `id,name,time_zone,currency,country\n${n}-c,Pier Club ${n},America/New_York,USD,US\n`),
+    file("plans.csv", `id,name,billing_cadence\n${n}-slow,Slow Lane ${n},monthly\n${n}-fast,Fast Lane ${n},monthly\n`),
+    file("people.csv", `id,first_name,last_name,home_club_id\n${[1, 2, 3].map((m) => `${n}-${m},Lane,Pier${m},${n}-c`).join("\n")}\n`),
+    file("memberships.csv", `id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\n${members}\n`),
+  ]);
+  await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
+  await page.getByRole("link", { name: "Look at them" }).click({ timeout: 20_000 });
+  await expect(page.locator(".top")).toContainText("Members who came along keep the price they pay");
+
+  const row = (plan: string) => page.locator("tbody tr", { hasText: `${plan} ${n}` });
+  await expect(row("Slow Lane")).toContainText("3 of 3 members pay this.");
+  const price = page.getByLabel(`Price of Fast Lane ${n} at Pier Club ${n}`);
+  await expect(price).toHaveValue("79.00");
+  await price.fill("85");
+  await price.blur();
+  await expect(row("Fast Lane")).toContainText("3 pay $79.00 ($6.00 less)");
+  await expect(row("Fast Lane")).toContainText("somebody else has to look at it");
+
+  // What was changed waits for a second person. The rest goes out.
+  await page.getByRole("button", { name: /^Ask somebody to approve/ }).click();
+  await expect(page.getByRole("button", { name: /^Ask somebody to approve/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Publish \d+ price/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(row("Slow Lane")).toHaveCount(0);
+  await expect(row("Fast Lane")).toHaveCount(1);
+  await page.goto("/changes");
+  await expect(page.locator("tbody tr", { hasText: `Fast Lane ${n}` })).toBeVisible();
+});
+
+test("a release says what is left to do, and the calendar shows its day", async () => {
+  await page.goto("/changes/releases");
+  await page.getByRole("link", { name: "Prices for the new year" }).click();
+  await expect(page.getByRole("heading", { name: "Put right first" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Set the day" })).toBeDisabled();
+  await page.goto("/changes/calendar");
+  await page.getByRole("button", { name: "The month after" }).click();
+  await expect(page.getByRole("table")).toContainText("Rowing is back in April");
+});
+
+test("an image is described before it is added", async () => {
+  await page.goto("/images");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGP4z8CAB+GTG8HSALfKY52fTcuYAAAAAElFTkSuQmCC", "base64");
+  await page.locator("input[type=file]").setInputFiles({ name: "IMG_2041.png", mimeType: "image/png", buffer: png });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Add image" }).click();
+  await expect(dialog).toContainText("Say in a few words what it shows.");
+  await dialog.getByLabel("What it shows").fill("A red lane marker");
+  await dialog.getByRole("button", { name: "Add image" }).click();
+  await expect(page.getByRole("complementary", { name: "Image" })).toContainText("Nothing yet");
+});

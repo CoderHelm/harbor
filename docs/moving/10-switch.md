@@ -1,4 +1,4 @@
-# 9. Switch
+# 10. Switch
 
 **Goal:** Harbor runs the club when the doors open.
 
@@ -39,6 +39,8 @@ For each membership, do one of these:
 - Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
 
 A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
+
+**Prices for new members** are no question here. If a plan still has no published price, Harbor names it beside the switch, and you can switch all the same. Until it has one, nobody can join on that plan. [Set the prices](08-prices.md).
 
 > **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
 
@@ -86,4 +88,4 @@ When several people share the bill, tick those who were billed there. Harbor kee
 
 Sit down together and decide to stay or to go back. Going back is easiest on the first evening, because the list of changes is short. If you do, follow [Going back](going-back.md) to the end: billing in your current system is still off, and has to be turned on again after the paid through dates are set.
 
-Next: [Close](10-close.md)
+Next: [Close](11-close.md)

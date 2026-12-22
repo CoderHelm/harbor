@@ -94,7 +94,7 @@ Only one of the two ever collects it. If somebody has paid a part of it since, i
 
 ## Practise it
 
-A [rehearsal](08-rehearse.md) goes there and back. It is one of the five questions before a switch, because people who have gone back once are not afraid of the switch.
+A [rehearsal](09-rehearse.md) goes there and back. It is one of the five questions before a switch, because people who have gone back once are not afraid of the switch.
 
 ## After the move is closed
 

@@ -16,7 +16,7 @@ export function Moves() {
   return (
     <Section title="Clubs that are moving" aside={<><a href="/v1/moves/example.zip" download>Try it with invented files</a><TextButton onClick={() => setStarting(true)}>Start a move</TextButton></>}>
       {moves.error ? <Failed error={moves.error} again={() => moves.refetch()} /> : !moves.data ? <Loading rows={2} /> : !shown.length ? (
-        <p className="quiet">None yet. A move takes a club from the system it uses today to Harbor in ten steps, and shows what is next.</p>
+        <p className="quiet">None yet. A move takes a club from the system it uses today to Harbor step by step, and shows what is next.</p>
       ) : (
         <List
           label="Clubs that are moving" first="Club" rows={shown} id={(m) => m.id} name={(m) => m.name} to={(m) => `/move/club/${m.id}`} sub={(m) => m.source && `From ${m.source}`}

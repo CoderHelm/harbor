@@ -21,6 +21,7 @@ export function Switch({ move: m }: { move: Move }) {
   const shut = m.gates.filter((g) => !g.passed && !g.passed_over);
   // What nobody can pass over, such as not knowing who shares a bill.
   const first = m.steps.find((s) => s.key === "switch")?.in_the_way.filter((w) => w.step !== "switch") ?? [];
+  const worth = m.steps.find((s) => s.key === "switch")?.warnings ?? [];
   const failed = m.turns[0]?.state === "stopped" ? m.turns[0] : undefined;
   return (
     <>
@@ -36,6 +37,7 @@ export function Switch({ move: m }: { move: Move }) {
         <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : first.length ? "One thing comes first" : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind="blue" disabled={shut.length > 0 || first.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
           <p>Your current system runs this club. The switch is one press, and there is a way back.</p>
           {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> {w.step !== "who_pays" && <Link className="link" to={m.last_import_id ? `/move/${m.last_import_id}` : viewOf(m.id, w.step)}>{m.last_import_id ? "Open the last import" : "Go to the files"}</Link>}</p>)}
+          {worth.map((w) => <p key={w}>{w} That does not stop the switch. <Link className="link" to={viewOf(m.id, "prices")}>Look at the prices</Link></p>)}
           {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
         </Now>
       )}
@@ -67,6 +69,7 @@ export function Switch({ move: m }: { move: Move }) {
               <p>Harbor runs this club from now on: members, memberships, classes and bookings. Staff change them here.</p>
               <p>Nobody is charged until you confirm that your current system has stopped billing.</p>
               <p>What still arrives from your current system is listed and not applied.</p>
+              {worth.map((w) => <p key={w}><Problem>{w}</Problem></p>)}
             </Effect>
           ) : (
             <Effect><p>Harbor does everything it will do on the day, and then you go back. No member is told and Harbor can charge nobody. Leave billing on in your current system.</p></Effect>

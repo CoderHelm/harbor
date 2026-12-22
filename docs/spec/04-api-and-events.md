@@ -22,6 +22,9 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | Permission | Allows |
 | --- | --- |
 | `people.read`, `people.write` | Reading and changing people, households and notes |
+| `content.read` | Reading what is published. For staff, also the drafts |
+| `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
+| `content.publish` | Approving, publishing and calling off, at every club the record is for |
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
@@ -66,6 +69,20 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
+- `content.published` says that a version was published and from which date. `content.in_effect` says, once for each club, that its day has come there. A website that keeps its own copy listens for the second.
+
+### The price of a sale
+
+A preview of a sale, of a change of plan or of a move that takes the price of the new club gives a `plan_price`: the published price from that day on, any lower price at first and until when, and the versions it was taken from. Send it back as `shown` to save. It is compared with what is published at that moment. If what somebody would pay is not the same, nothing is saved, and the answer is a 409 of the type `price_changed`. A plan with no published price for the club and day is a 409 of the type `no_price`. `GET /v1/plans-for-sale` lists the plans of a club on a day with their prices, and says why one has none. The versions stay with the membership.
+
+### Published content
+
+`GET /v1/published` answers what a club sells and says today, for its website and apps. A key with only `content.read` can call it and sees nothing that is not published. Prices come with it when one club is asked about. Codes, accounts and notes for staff never do.
+
+- Running text comes as blocks and again as safe HTML.
+- Each answer has an `ETag`. Send it back in `If-None-Match` and an answer with nothing new is an empty `304`.
+- An answer may be kept for a minute, and never past midnight at the club, when another version may start.
+- `GET /v1/published/images/{id}/{width}` is open to anyone, so a page can point at it. It knows only images that something published shows.
 ### Events about memberships and people
 
 | Type | When |

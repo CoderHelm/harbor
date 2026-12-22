@@ -1,4 +1,4 @@
-# 10. Close
+# 11. Close
 
 **Goal:** the first month in Harbor has closed, and you can let the old system go.
 
@@ -8,7 +8,7 @@
 
 ## Before you start
 
-- The club is [switched](09-switch.md).
+- The club is [switched](10-switch.md).
 - The payers are off your old system's billing, and somebody confirmed it in Harbor with an export made after that.
 - You can still sign in to the old system, and nobody changes anything there.
 

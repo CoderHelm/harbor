@@ -16,14 +16,15 @@ When you do install it, use an account that holds nothing you need, and [tell us
 
 ## Works
 
-- **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
-- **The guided move.** Ten steps from the first export to the last bill of your old system: Harbor follows it one way, compares a month of bills, rehearses, takes over a club, some people or some classes, and gives them back. It is tested with invented clubs, and no club has moved with it yet. [The guide](moving/README.md) says on each page what is missing.
+- **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for. Draft prices for new members are written from what your members pay, for you to look at and publish.
+- **The guided move.** Eleven steps from the first export to the last bill of your old system: Harbor follows it one way, compares a month of bills, rehearses, takes over a club, some people or some classes, and gives them back. It is tested with invented clubs, and no club has moved with it yet. [The guide](moving/README.md) says on each page what is missing.
 - **Classes and bookings from an old system,** when they come in Harbor's own files. Matching the columns of another export on screen is not built.
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
 - **Memberships.** Sell, freeze, end, change the plan, the price or who pays, and raise a price for everyone on a plan. Each change is shown first and can be undone before its day. What a membership owes goes on the next bill.
 - **Households and companies.** Who may do what for whom, and companies that pay a part for their people.
 - **Balances**, as they were brought in.
+- **What you sell and show.** Plans, prices, offers, rules, documents, pages, news and images are written as drafts, seen in a preview, approved by a second person and published now or on a date. Every version is kept, and an earlier one can be brought back. Your website reads what is published through the API.
 - **The schedule**, for staff: classes and the weekly plan, coaches and cover, rooms and closures, lessons, camps and leagues, bookings, waitlists and check in. Fees for late cancels and no shows go on the next bill. A program is noted and not charged.
 - **Billing and payments, with a pretend payment provider only.** Invoices and credit notes, the monthly run with its preview, payments, refunds, what is owed and what happens next, gift cards, payouts matched to payments, and the export for finance. The Stripe adapter follows Stripe's documentation. No payment provider has been tried with a real account, and no club has billed with Harbor. Do not charge real people with it yet.
 - **The back office** for all of that: today, schedule, members, plans, billing, moving data, activity and updates. Light, dark and on a phone.
@@ -36,7 +37,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - Updating on AWS, which is written and has not been tried there.
 - Webhooks.
 - People joining by themselves online.
-- Publishing what you sell and show: draft, preview, a second person approves, publish on a date, go back.
+- Selling by the freezing, cancelling and other rules you publish. The price of a sale is the published one already.
 - Billing proven with a real account at a payment provider, and payments for programs.
 - Booking by members themselves, and messages about a booking.
 - Bringing over signed documents, packs, gift cards, programs and appointments.

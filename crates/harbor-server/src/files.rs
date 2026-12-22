@@ -21,7 +21,7 @@ pub enum Files {
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
 /// such as `events/`, so nothing can leave a place.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos"];
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "images"];
 
 /// Where a browser sends a file.
 pub enum Upload {

@@ -8,6 +8,11 @@ import { Payments } from "./pages/billing/payments";
 import { RunPage } from "./pages/billing/run";
 import { Runs } from "./pages/billing/runs";
 import { Setup } from "./pages/billing/setup";
+import { Calendar, OneRelease, Releases, Reviews } from "./pages/content/going";
+import { Images } from "./pages/content/images";
+import { Paperwork, Prices, Rules, Sell, Website } from "./pages/content/lists";
+import { NewMembers } from "./pages/content/new-members";
+import { Entry } from "./pages/content/record";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Coming } from "./pages/memberships/coming";
@@ -16,7 +21,6 @@ import { Increase, Increases } from "./pages/memberships/increases";
 import { Join } from "./pages/memberships/join";
 import { Import, MoveData } from "./pages/move";
 import { MoveOf } from "./pages/moving";
-import { Plans } from "./pages/plans";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
 import { Coach } from "./pages/schedule/coach";
@@ -69,8 +73,14 @@ export const places: Place[] = [
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
   { area: "Billing", name: "Matching", to: "/matching", page: Matching, needs: ["billing.read"], inner: { ":id": PayoutPage }, also: "bank payouts deposits checks cash" },
   { area: "Billing", name: "Setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings" },
-  { area: "Plans", name: "Plans", to: "/plans", page: Plans, needs: ["people.read"], also: "prices memberships" },
+  { area: "Plans", name: "What you sell", to: "/plans", page: Sell, needs: ["content.read"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop" },
+  { area: "Plans", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { "new-members": NewMembers, ":kind": Prices, ":kind/:id/*": Entry }, also: "offers discounts accounting tax" },
+  { area: "Plans", name: "Rules", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy" },
+  { area: "Plans", name: "Paperwork", to: "/paperwork", page: Paperwork, needs: ["content.read"], inner: { ":kind": Paperwork, ":kind/:id/*": Entry }, also: "documents waivers contracts forms messages signatures" },
+  { area: "Plans", name: "Changes", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar" },
   { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
+  { area: "Website", name: "Pages and news", to: "/website", page: Website, needs: ["content.read"], inner: { ":kind": Website, ":kind/:id/*": Entry }, also: "clubs hours content cms" },
+  { area: "Website", name: "Images", to: "/images", page: Images, needs: ["content.read"], also: "photos pictures media library" },
   { area: "Settings", name: "Users", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite" },
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },

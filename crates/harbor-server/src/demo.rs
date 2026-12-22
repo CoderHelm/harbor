@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
-use crate::{billing, demo_memberships, demo_staff, schedule};
+use crate::{billing, content, demo_memberships, demo_staff, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -92,12 +92,16 @@ pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
     let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
     demo_staff::load(&app.pool).await?;
+    // Before the stories of the members, because a plan without a published price cannot be sold or changed to.
+    content::demo::prices(app).await?;
     if !mistakes {
         demo_memberships::more(app).await?;
     }
     billing::demo::fill(app).await?;
     schedule::demo::seed(app).await?;
     demo_staff::coach(&app.pool).await?;
+    // The editor and the approver in it are staff that were loaded above.
+    content::demo::tidewater(app).await?;
     Ok(import)
 }
 

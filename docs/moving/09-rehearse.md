@@ -1,4 +1,4 @@
-# 8. Rehearse
+# 9. Rehearse
 
 **Goal:** everyone who works on the day has done it once, there and back.
 
@@ -41,4 +41,4 @@ The step is done when one rehearsal went all the way there and back, and every c
 | **Somebody could not sign in** | Good that it was today. Give them access and let them sign in once |
 | **The phone number is not on the list** | Stop, and do not switch. That should never happen, so [report it](https://github.com/CoderHelm/harbor/issues) with what you changed, and without the name of the member |
 
-Next: [Switch](09-switch.md)
+Next: [Switch](10-switch.md)

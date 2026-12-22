@@ -15,6 +15,7 @@ use super::{MoveRow, asks_now, decides, feeds, hold, joins, one, payers, proof, 
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
+use crate::content::new_member_prices_step;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::Reconcile;
 
@@ -38,6 +39,8 @@ pub struct StepNow {
     /// What Harbor sees now.
     pub evidence: String,
     pub in_the_way: Vec<InTheWay>,
+    /// What to know before this step. None of it stops you.
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -104,10 +107,11 @@ struct Found {
     done: bool,
     evidence: String,
     way: Vec<InTheWay>,
+    warnings: Vec<String>,
 }
 
 fn found(done: bool, evidence: impl Into<String>) -> Found {
-    Found { done, evidence: evidence.into(), way: Vec::new() }
+    Found { done, evidence: evidence.into(), way: Vec::new(), warnings: Vec::new() }
 }
 
 fn way(found: &mut Found, step: &str, message: impl Into<String>) {
@@ -233,6 +237,21 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     }
     steps.push(prove);
 
+    let sale = match about.club_id {
+        Some(club) => Some(new_member_prices_step(db, Some(&[club])).await?),
+        None => None,
+    };
+    let mut prices = match &sale {
+        Some(s) if s.total == 0 => found(false, "No plan has members here yet."),
+        Some(s) => found(s.done, format!("{} of {} published. Members who came along keep their own price.", s.published, s.total)),
+        None => found(false, "Nothing was loaded yet."),
+    };
+    let no_price = sale.and_then(|s| s.warning);
+    if let Some(why) = no_price.as_ref().filter(|_| !prices.done) {
+        way(&mut prices, "prices", why.clone());
+    }
+    steps.push(prices);
+
     let (rehearsed, unsettled): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM platform.move_turn WHERE move_id = $1 AND rehearsal AND what = 'club' AND state = 'back'),
            (SELECT count(*) FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id WHERE c.move_id = $1 AND c.state = 'open' AND t.rehearsal)",
@@ -304,6 +323,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         None => found(switched, "Your current system is still in charge."),
     };
     if !switched {
+        switch.warnings.extend(no_price);
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
         }
@@ -345,6 +365,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
                 state: state.into(),
                 evidence: f.evidence,
                 in_the_way: f.way,
+                warnings: f.warnings,
             }
         })
         .collect();

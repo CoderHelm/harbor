@@ -17,13 +17,14 @@ You do not need to be technical. You need someone who knows your present reports
 | 5 | [Look](05-look.md) | Staff compare members they know | Everyone picked is right |
 | 6 | [Keep current](06-current.md) | Harbor follows your current system, every day | Three deliveries in a row came in well |
 | 7 | [Prove billing](07-billing.md) | Harbor works out a month you have billed already | Two months match, or are explained |
-| 8 | [Rehearse](08-rehearse.md) | You do the whole switch and go back | It went there and back |
-| 9 | [Switch](09-switch.md) | One press, before you open | Harbor runs the club |
-| 10 | [Close](10-close.md) | You watch the first week and the first bills | The first month has closed |
+| 8 | [Prices for new members](08-prices.md) | You publish what each plan costs from now on | Every plan you sell has a price |
+| 9 | [Rehearse](09-rehearse.md) | You do the whole switch and go back | It went there and back |
+| 10 | [Switch](10-switch.md) | One press, before you open | Harbor runs the club |
+| 11 | [Close](11-close.md) | You watch the first week and the first bills | The first month has closed |
 
-In Harbor, open **Move data** and press **Start a move**. Every club gets its own page with these ten steps. Harbor looks at its own data to say which are done, and tells you what is in the way of the next one.
+In Harbor, open **Move data** and press **Start a move**. Every club gets its own page with these eleven steps. Harbor looks at its own data to say which are done, and tells you what is in the way of the next one.
 
-![The page of a move: ten steps, what is next and what is in the way](images/steps.png)
+![The page of a move: eleven steps, what is next and what is in the way](images/steps.png)
 
 ## Who runs what, and when
 
@@ -70,6 +71,7 @@ These are our suggestions, not promises. Harbor works out real dates from the da
 | 9 | Trial load |
 | 8 to 6 | The desk looks at members |
 | 7 to 3 | Prove the last two months of billing |
+| 4 to 3 | Set the prices for new members |
 | 2 | Rehearse |
 | 0 | Switch |
 | The 5 weeks after | Daily checks, the first bills, close |
@@ -84,6 +86,7 @@ These are our suggestions, not promises. Harbor works out real dates from the da
 | 10 to 7 | The desk looks, club by club |
 | 10 to 0 | Harbor follows every day |
 | 9 to 1 | Prove two billing months as they happen |
+| 3 to 1 | Set the prices for new members |
 | The last 10 days | Rehearse |
 | 0 | Switch the first club. The others follow on their own dates |
 

@@ -36,9 +36,9 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
           </Aside>
         </>
       )}>
-        <Section title="The ten steps">
+        <Section title="The steps">
           <List
-            label="The ten steps" first="Step" rows={m.steps} id={(s) => s.key} name={(s) => `${m.steps.indexOf(s) + 1}. ${s.title}`} to={(s) => viewOf(m.id, s.key)} sub={(s) => local(s.evidence)}
+            label="The steps" first="Step" rows={m.steps} id={(s) => s.key} name={(s) => `${m.steps.indexOf(s) + 1}. ${s.title}`} to={(s) => viewOf(m.id, s.key)} sub={(s) => local(s.evidence)}
             columns={[
               { name: "Who", cell: (s) => s.who },
               { name: "When", cell: (s) => { const p = planned(s.key); return p && span(p.from, p.to, begins); } },

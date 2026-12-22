@@ -123,6 +123,39 @@ test("somebody frozen, a household and a company that helps pay are there to be 
   await works("company");
 });
 
+/** Every picture on the page is there. */
+const pictures = async () => {
+  const all = page.locator("main img");
+  await expect(all.first()).toBeVisible();
+  for (const picture of await all.all()) {
+    await picture.scrollIntoViewIfNeeded();
+    await expect.poll(() => picture.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  }
+};
+
+test("what the invented clubs sell and say is there with its pictures", async () => {
+  for (const [name, path] of [["website", "/website"], ["images", "/images"]] as const) {
+    await page.goto(path);
+    await expect(page.locator(".loading")).toHaveCount(0);
+    await pictures();
+    await works(name);
+  }
+  await expect(page.getByText("up to 5 MB")).toBeVisible();
+  await page.goto("/website");
+  await page.getByRole("table").getByRole("link", { name: "About Tidewater" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("About Tidewater");
+  await page.getByLabel("In one sentence").fill("Four clubs, one card.");
+  await expect(page.locator(".saving")).toContainText("Saved");
+  await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Four clubs, one card.");
+  await pictures();
+  await works("page");
+  await page.goto("/plans");
+  await page.getByRole("table").getByRole("link", { name: "All Clubs" }).click();
+  await expect(page.getByRole("complementary", { name: "Preview" })).toBeVisible();
+  await pictures();
+  await works("plan");
+});
+
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {
   for (const [name, path, title] of [["users", "/settings/staff", "Users"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign-in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
     await page.goto(path);

@@ -22,8 +22,8 @@ sha2 = "0.11.3"
 sqlparser = { version = "0.64.0", default-features = false, features = ["std", "recursive-protection"] }
 thiserror = "2.0.21"
 toml = { version = "1.1.8", default-features = false, features = ["std", "serde", "parse", "display"] }
-utoipa = { version = "6", features = ["chrono"] }
-uuid = { version = "1.29.3", features = ["serde"] }
+utoipa = { version = "6", features = ["chrono", "uuid"] }
+uuid = { version = "1.29.3", features = ["v7", "serde"] }
 
 [dev-dependencies]
 proptest = "1.12.0"
