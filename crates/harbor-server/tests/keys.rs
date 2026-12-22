@@ -64,6 +64,9 @@ const FREE: &[&str] = &[
     "DELETE /v1/feeds/{source}/connection",
     "POST /v1/feeds/{source}/connection",
     "PUT /v1/feeds/{source}/connection",
+    "DELETE /v1/feeds/{source}/app",
+    "POST /v1/feeds/{source}/app",
+    "PUT /v1/feeds/{source}/app",
     "POST /v1/imports/{id}/nobody-shares",
     // Nothing is written.
     "POST /v1/imports/{id}/mapping/try",

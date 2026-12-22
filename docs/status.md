@@ -17,6 +17,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 ## Works
 
 - **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
+- **Connectors.** Harbor can read an app over the web with a key, [described in one file](connectors.md). None has been tried against a real account yet.
 - **The guided move.** Ten steps from the first export to the last bill of your old system: Harbor follows it one way, compares a month of bills, rehearses, takes over a club, some people or some classes, and gives them back. It is tested with invented clubs, and no club has moved with it yet. [The guide](moving/README.md) says on each page what is missing.
 - **Classes and bookings from an old system,** when they come in Harbor's own files. Matching the columns of another export on screen is not built.
 - **Moving out.** One button or one command writes everything back as plain files.

@@ -5,17 +5,21 @@
 //! other delivery goes. A password is read here only, and what is sent of it is sealed for this place.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use harbor_core::connect::{Engine, Recipe};
+use harbor_core::connectors::{self, Connector, Settings, Stop};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::time::Instant;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{Ask, Connection, Failure, Reader, Secret, Taken, clear, own_folder};
+use crate::connectors::read::{self, AppFound, Asked, Went};
 use crate::directory::Keep;
 use crate::files::Files;
 use crate::moves::feeds::{self, Ready};
@@ -53,7 +57,11 @@ pub enum Question {
         /// The newest data Harbor was given. The same is not brought twice.
         seen: Option<DateTime<Utc>>,
     },
-    /// Throw a password away.
+    /// Read an app once, count what is there and throw it away. Keeps its key when one is sent.
+    LookAtApp { connection: Uuid, connector: String, settings: Settings, key: Option<String>, go_on: bool },
+    /// Read an app and leave what is there as a delivery.
+    ReadApp { connection: Uuid, source: String, connector: String, settings: Settings, since: Option<DateTime<Utc>>, go_on: bool },
+    /// Throw a password or a key away.
     Forget { connection: Uuid },
 }
 
@@ -64,6 +72,12 @@ pub struct Answer {
     pub found: Option<FoundThere>,
     /// A first recipe, when none was sent.
     pub proposed: Option<String>,
+    /// What a read of an app found.
+    #[serde(default)]
+    pub in_app: Option<AppFound>,
+    /// The time was over before the read of an app was. It goes on when it is asked again.
+    #[serde(default)]
+    pub more: bool,
     /// The user could change data there. Nothing when the server did not say.
     #[serde(default)]
     pub may_write: Option<bool>,
@@ -129,6 +143,11 @@ fn password_of(connection: Uuid) -> String {
     format!("connection/{connection}/password")
 }
 
+/// What a sealed key of an app is, and whose.
+fn key_of(connection: Uuid) -> String {
+    format!("app/{connection}/reading/key")
+}
+
 pub struct Outside {
     keep: Keep,
     /// Where files are written while they are read. Emptied after each read.
@@ -147,17 +166,62 @@ impl Outside {
         clear(&self.work)
     }
 
-    async fn ask(&self, files: &Files, question: Question) -> Told<Answer> {
+    async fn ask(&self, files: &Files, question: Question, until: Option<Instant>) -> Told<Answer> {
         let mut answer = Answer::default();
         match question {
             Question::Ready => {
                 let public = self.keep.key().await?.public()?;
                 files.put(PUBLIC_KEY, serde_json::to_vec(&public).map_err(anyhow::Error::from)?).await?;
             }
-            Question::Forget { connection } => self.keep.remove(&connection.to_string()).await?,
+            Question::Forget { connection } => {
+                self.keep.remove(&connection.to_string()).await?;
+                read::forget_part(files, connection).await?;
+            }
+            Question::LookAtApp { connection, connector, settings, key, go_on } => {
+                let (it, place) = app_at(&connector, &settings)?;
+                let typed = match key {
+                    Some(sealed) => Some(self.open(&key_of(connection), &sealed).await?),
+                    None => None,
+                };
+                let key = self.key(connection, &place, typed.clone()).await?;
+                let recorded = read::recorded(&connector)?;
+                let asked = Asked { connection, it: &*it, settings: &settings, place: place.clone(), since: None, go_on, until };
+                let went = match read::way(&*it, &settings, &key, &recorded) {
+                    Ok(mut wire) => asked.read(files, &mut *wire).await?,
+                    Err(stop) => Err(stop),
+                };
+                if let Some(password) = typed.filter(|_| !matches!(went, Err(Stop::Key))) {
+                    let kept = serde_json::to_string(&Kept { place, password }).map_err(anyhow::Error::from)?;
+                    self.keep.put(&connection.to_string(), &kept, true).await?;
+                }
+                match went.map_err(|s| stopped(&s, &key))? {
+                    Went::More => answer.more = true,
+                    Went::Done { at, whole, so_far } => {
+                        let rows = so_far.counts();
+                        let folder = so_far.folder(&*it, &connector, whole).map_err(|s| stopped(&s, &key))?;
+                        answer.in_app = Some(read::found(at, whole, &folder, rows)?);
+                    }
+                }
+            }
+            Question::ReadApp { connection, source, connector, settings, since, go_on } => {
+                let (it, place) = app_at(&connector, &settings)?;
+                let key = self.key(connection, &place, None).await?;
+                let recorded = read::recorded(&connector)?;
+                let mut wire = read::way(&*it, &settings, &key, &recorded).map_err(|s| stopped(&s, &key))?;
+                let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on, until };
+                match asked.read(files, &mut *wire).await?.map_err(|s| stopped(&s, &key))? {
+                    Went::More => answer.more = true,
+                    Went::Done { at, whole, so_far } => {
+                        let rows = so_far.counts();
+                        let folder = so_far.folder(&*it, &source, whole).map_err(|s| stopped(&s, &key))?;
+                        answer.in_app = Some(read::found(at, whole, &folder, rows)?);
+                        read::deliver(files, &source, at, whole, folder).await?;
+                    }
+                }
+            }
             Question::Look { connection, place, password, source, time_zone, recipe } => {
                 let sent = match password {
-                    Some(sealed) => Some(self.open(connection, &sealed).await?),
+                    Some(sealed) => Some(self.open(&password_of(connection), &sealed).await?),
                     None => None,
                 };
                 let to = self.connection(connection, &place, sent.clone()).await?;
@@ -200,9 +264,9 @@ impl Outside {
         Ok(answer)
     }
 
-    async fn open(&self, connection: Uuid, sealed: &str) -> Told<String> {
-        let opened = self.keep.key().await?.open(&password_of(connection), sealed).and_then(|p| String::from_utf8(p).ok());
-        opened.ok_or_else(|| trouble("The password could not be read. Type it again."))
+    async fn open(&self, what: &str, sealed: &str) -> Told<String> {
+        let opened = self.keep.key().await?.open(what, sealed).and_then(|p| String::from_utf8(p).ok());
+        opened.ok_or_else(|| trouble("What you typed could not be read. Type it again."))
     }
 
     async fn connection(&self, id: Uuid, place: &Place, typed: Option<String>) -> Told<Connection> {
@@ -226,6 +290,19 @@ impl Outside {
         })
     }
 
+    /// The key of an app, typed a moment ago or kept for this very place.
+    async fn key(&self, id: Uuid, place: &str, typed: Option<String>) -> Told<Secret> {
+        let kept = async || -> anyhow::Result<Option<String>> {
+            let kept = self.keep.get(&id.to_string()).await?.and_then(|k| serde_json::from_str::<Kept>(&k).ok());
+            Ok(kept.filter(|k| k.place == place).map(|k| k.password))
+        };
+        let key = match typed {
+            Some(key) => Some(key),
+            None => kept().await?,
+        };
+        key.map(Secret::new).ok_or_else(|| Trouble { text: "Harbor does not have the key for this app. Type it again.".into(), pause: true })
+    }
+
     fn folder(&self, connection: Uuid) -> anyhow::Result<Work> {
         let work = Work(self.work.join(connection.to_string()));
         clear(work.at())?;
@@ -235,12 +312,12 @@ impl Outside {
 
     /// Does what is asked and leaves the answer. `time` is what there is left to do it in.
     pub async fn act(&self, files: &Files, id: Uuid, question: Question, time: Option<Duration>) -> anyhow::Result<()> {
-        let asked = self.ask(files, question);
+        let asked = self.ask(files, question, read::until(time));
         let answer = match time {
             None => asked.await,
             Some(time) => tokio::time::timeout(time, asked).await.unwrap_or_else(|_| {
                 Err(trouble(
-                    "There is more than Harbor can read in 14 minutes, so nothing was taken. Run harbor bring on a computer near that database instead.",
+                    "There is more than Harbor can read in 14 minutes, so nothing was taken. For a database, run harbor bring on a computer near it instead.",
                 ))
             }),
         };
@@ -255,6 +332,20 @@ impl Outside {
         self.act(files, id, serde_json::from_slice(&file)?, Some(time)).await?;
         files.remove(key).await
     }
+}
+
+/// The connector for an app, and a print of the only place its key may go to.
+fn app_at(code: &str, settings: &Settings) -> Told<(Arc<dyn Connector>, String)> {
+    let it = connectors::find(code).ok_or_else(|| trouble("This copy of Harbor has no connector for that app any more."))?;
+    let host = it.host(settings).map_err(|s| trouble(s.to_string()))?;
+    let place = serde_json::to_vec(&(code, host, settings)).map_err(anyhow::Error::from)?;
+    Ok((it, hex::encode(Sha256::digest(place))))
+}
+
+/// Why a read of an app stopped. An app could send the key back in what it says.
+fn stopped(stop: &Stop, key: &Secret) -> Trouble {
+    let text = stop.to_string();
+    Trouble { text: if key.open().is_empty() { text } else { text.replace(key.open(), "(hidden)") }, pause: stop.needs_a_person() }
 }
 
 /// A folder that is gone with everything in it once it is let go.
@@ -318,6 +409,12 @@ pub async fn forget_answer(files: &Files, id: Uuid) -> anyhow::Result<()> {
 pub async fn seal(files: &Files, connection: Uuid, password: &str) -> anyhow::Result<Option<String>> {
     let Some(key) = files.get(PUBLIC_KEY).await? else { return Ok(None) };
     sealed::seal(&serde_json::from_slice::<String>(&key)?, &password_of(connection), password.as_bytes()).map(Some)
+}
+
+/// Seals the key of an app for the reader, in the same way.
+pub async fn seal_key(files: &Files, connection: Uuid, key: &str) -> anyhow::Result<Option<String>> {
+    let Some(public) = files.get(PUBLIC_KEY).await? else { return Ok(None) };
+    sealed::seal(&serde_json::from_slice::<String>(&public)?, &key_of(connection), key.as_bytes()).map(Some)
 }
 
 #[cfg(test)]

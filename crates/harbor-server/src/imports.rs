@@ -1226,7 +1226,20 @@ impl Origin {
 
 async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
-    let mut folder = stored_folder(app, batch).await?;
+    let folder = stored_folder(app, batch).await?;
+    let (mut folder, bank) = tokio::task::spawn_blocking(move || {
+        let bank = bring::bank_numbers(&folder);
+        (folder, bank)
+    })
+    .await
+    .map_err(|e| Error::Broken(e.into()))?;
+    if let Some(why) = bank {
+        let keys: Vec<String> = sqlx::query_scalar("SELECT object_key FROM platform.import_file WHERE batch_id = $1").bind(batch).fetch_all(&app.pool).await?;
+        for key in keys {
+            app.files.remove(&key).await?;
+        }
+        return Err(Error::invalid("files", why));
+    }
     let mut origin = Origin::default();
     if !folder.contains_key(format::MANIFEST) {
         let beside = bring::own(&mut folder);

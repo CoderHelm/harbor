@@ -37,7 +37,7 @@ impl Secret {
     pub fn new(text: String) -> Self {
         Self(text)
     }
-    fn open(&self) -> &str {
+    pub(crate) fn open(&self) -> &str {
         &self.0
     }
 }

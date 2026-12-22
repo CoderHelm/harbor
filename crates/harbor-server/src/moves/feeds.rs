@@ -20,6 +20,7 @@ use super::connections;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event, expected_version};
+use crate::connectors;
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result};
 use crate::files::Files;
@@ -176,6 +177,8 @@ pub async fn look(app: &App) -> Result<()> {
     }
     connections::settle(app).await?;
     connections::upkeep(app).await?;
+    connectors::settle(app).await?;
+    connectors::upkeep(app).await?;
     collect(app).await?;
     let waiting: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM platform.import_batch WHERE feed_id IS NOT NULL AND state = 'ready' AND held_why = '{}' AND updated_at < now() - interval '30 seconds' ORDER BY taken_at NULLS FIRST, created_at",

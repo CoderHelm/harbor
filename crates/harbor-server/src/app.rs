@@ -23,8 +23,8 @@ use crate::moves::{self, after, connections, feeds, look, owner, payers, proof, 
 use crate::reader::outside::{self, Outside};
 use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule,
-    staff, updates, web,
+    billing, blocks, change, companies, connectors, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
+    schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -327,6 +327,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(connections::list))
         .routes(routes!(connections::save, connections::act, connections::remove))
         .routes(routes!(connections::address, connections::fix_address))
+        .routes(routes!(connectors::list))
+        .routes(routes!(connectors::connected))
+        .routes(routes!(connectors::save, connectors::act, connectors::remove))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))

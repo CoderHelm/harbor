@@ -20,6 +20,7 @@
 | | For whom | How |
 | --- | --- | --- |
 | **By hand** | A small club for two weeks | Drop the files under **Move data**, as before |
+| **From the app itself** | A club whose app is in the list and gives out keys | [Connect the app you use today](your-app.md) |
 | **From its database** | A club whose provider lets it read the database | [Connect your current system](connect.md). Harbor reads it, and nobody makes files any more |
 | **By a command** | Someone with a computer that runs scheduled tasks | `harbor import deliver <folder> --source <name>` |
 | **Into the club's own storage** | Whoever runs the installation | Put the files in `incoming/<name>/<any new folder>/`, and `ready.json` last. An empty `{}` in it is enough |

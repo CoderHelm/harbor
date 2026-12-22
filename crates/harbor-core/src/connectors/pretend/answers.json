@@ -1,0 +1,554 @@
+{
+ "settings": {
+  "account": "tidewater",
+  "currency": "USD",
+  "country": "US"
+ },
+ "refused": [
+  "A-3"
+ ],
+ "answers": [
+  {
+   "path": "/v2/sites",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "id": "S1",
+      "title": "Tidewater North",
+      "clock": "America/New_York"
+     }
+    ],
+    "count": 1,
+    "next": null
+   }
+  },
+  {
+   "path": "/v2/members",
+   "query": {
+    "page": "1",
+    "size": "2",
+    "fields": "id,first,last,born,email,site"
+   },
+   "answer": {
+    "rows": [
+     {
+      "id": 101,
+      "first": "Ada",
+      "last": "Moss",
+      "born": "1985-04-12",
+      "email": "ada@example.com",
+      "site": "S1"
+     },
+     {
+      "id": 102,
+      "first": "Ben",
+      "last": "Moss",
+      "born": "2015-09-01",
+      "email": null,
+      "site": "S1"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "path": "/v2/members",
+   "query": {
+    "page": "2",
+    "size": "2",
+    "fields": "id,first,last,born,email,site"
+   },
+   "answer": {
+    "rows": [
+     {
+      "id": 103,
+      "first": "Cleo",
+      "last": "Hart",
+      "born": null,
+      "email": "cleo@example.com",
+      "site": "S1"
+     },
+     {
+      "id": 104,
+      "first": "Dev",
+      "last": "Okafor",
+      "born": "1990-01-31",
+      "email": "dev@example.com",
+      "site": "S1"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/2"
+   }
+  },
+  {
+   "path": "/v2/members",
+   "query": {
+    "page": "3",
+    "size": "2",
+    "fields": "id,first,last,born,email,site"
+   },
+   "answer": {
+    "rows": [
+     {
+      "id": 105,
+      "first": "Eve",
+      "last": "Lund",
+      "born": "1972-11-05",
+      "email": "",
+      "site": "S1"
+     }
+    ],
+    "count": 5,
+    "next": null
+   }
+  },
+  {
+   "path": "/v2/products",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "sku": "P-ALL",
+      "title": "All clubs",
+      "every": "month"
+     },
+     {
+      "sku": "P-YEAR",
+      "title": "Whole year",
+      "every": "year"
+     }
+    ],
+    "count": 3,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "path": "/v2/products",
+   "query": {
+    "page": "2",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "sku": "P-TRY",
+      "title": "Ten days",
+      "every": "never"
+     }
+    ],
+    "count": 3,
+    "next": null
+   }
+  },
+  {
+   "path": "/v2/agreements",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-1",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 101,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 12900,
+      "currency": "USD"
+     },
+     {
+      "no": "A-2",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 102,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 4505,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "path": "/v2/agreements",
+   "query": {
+    "page": "2",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-3",
+      "sku": "P-YEAR",
+      "site": "S1",
+      "status": "paused",
+      "member": 103,
+      "bill_to": 103,
+      "begins": "2029-06-15",
+      "finishes": null,
+      "next_bill": null,
+      "price": 99000,
+      "currency": "USD"
+     },
+     {
+      "no": "A-4",
+      "sku": "P-TRY",
+      "site": "S1",
+      "status": "live",
+      "member": 104,
+      "bill_to": 104,
+      "begins": "2030-01-10",
+      "finishes": "2030-01-20",
+      "next_bill": null,
+      "price": 2500,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/2"
+   }
+  },
+  {
+   "path": "/v2/agreements",
+   "query": {
+    "page": "3",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-5",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "over",
+      "member": 105,
+      "bill_to": 105,
+      "begins": "2027-01-01",
+      "finishes": "2028-12-31",
+      "next_bill": null,
+      "price": 8900,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": null
+   }
+  },
+  {
+   "path": "/v2/members/101",
+   "query": {
+    "fields": "id,first,last,born,email,site"
+   },
+   "answer": {
+    "id": 101,
+    "first": "Ada",
+    "last": "Moss",
+    "born": "1985-04-12",
+    "email": "ada@example.com",
+    "site": "S1"
+   }
+  },
+  {
+   "path": "/v2/agreements/A-2",
+   "answer": {
+    "no": "A-2",
+    "sku": "P-ALL",
+    "site": "S1",
+    "status": "live",
+    "member": 102,
+    "bill_to": 101,
+    "begins": "2029-03-01",
+    "finishes": null,
+    "next_bill": "2030-02-01",
+    "price": 4505,
+    "currency": "USD"
+   }
+  },
+  {
+   "path": "/v2/members/102",
+   "query": {
+    "fields": "id,first,last,born,email,site"
+   },
+   "answer": {
+    "id": 101,
+    "first": "Ada",
+    "last": "Moss",
+    "born": "1985-04-12",
+    "email": "ada@example.com",
+    "site": "S1"
+   }
+  }
+ ],
+ "wrong": [
+  {
+   "why": "a state was not known",
+   "path": "/v2/agreements",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-1",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "winding down",
+      "member": 101,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 12900,
+      "currency": "USD"
+     },
+     {
+      "no": "A-2",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 102,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 4505,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "why": "a price was not a whole number of cents",
+   "path": "/v2/agreements",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-1",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 101,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 129.5,
+      "currency": "USD"
+     },
+     {
+      "no": "A-2",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 102,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 4505,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "why": "a day was not a day",
+   "path": "/v2/agreements",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-1",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 101,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "soon",
+      "price": 12900,
+      "currency": "USD"
+     },
+     {
+      "no": "A-2",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 102,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 4505,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "why": "the number of agreements changed",
+   "path": "/v2/agreements",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-1",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 101,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 12900,
+      "currency": "USD"
+     },
+     {
+      "no": "A-2",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 102,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 4505,
+      "currency": "USD"
+     }
+    ],
+    "count": 6,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "why": "a row was missing",
+   "path": "/v2/agreements",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": "A-1",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 101,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 12900,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "why": "a row had no id",
+   "path": "/v2/agreements",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "no": null,
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 101,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 12900,
+      "currency": "USD"
+     },
+     {
+      "no": "A-2",
+      "sku": "P-ALL",
+      "site": "S1",
+      "status": "live",
+      "member": 102,
+      "bill_to": 101,
+      "begins": "2029-03-01",
+      "finishes": null,
+      "next_bill": "2030-02-01",
+      "price": 4505,
+      "currency": "USD"
+     }
+    ],
+    "count": 5,
+    "next": "https://elsewhere.example/0"
+   }
+  },
+  {
+   "why": "a billing period was not known",
+   "path": "/v2/products",
+   "query": {
+    "page": "1",
+    "size": "2"
+   },
+   "answer": {
+    "rows": [
+     {
+      "sku": "P-ALL",
+      "title": "All clubs",
+      "every": "fortnight"
+     },
+     {
+      "sku": "P-YEAR",
+      "title": "Whole year",
+      "every": "year"
+     }
+    ],
+    "count": 3,
+    "next": "https://elsewhere.example/0"
+   }
+  }
+ ]
+}

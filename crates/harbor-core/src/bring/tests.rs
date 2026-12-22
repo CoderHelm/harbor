@@ -327,3 +327,20 @@ fn nobody_is_taken_for_the_one_who_pays_the_rest() {
     assert_eq!(rows(&checked, "memberships"), 0, "somebody has to say what the company pays");
     assert_eq!(checked.unsettled.len(), 1);
 }
+
+#[test]
+fn a_column_with_bank_accounts_is_found_and_a_member_number_is_not() {
+    let found = |csv: &str| super::bank_column(&read(&files(&[("m.csv", csv)])).unwrap()[0]).map(String::from);
+    assert_eq!(found("id,name,iban\n1,Ada Moss,GB82 WEST 1234 5698 7654 32\n").as_deref(), Some("iban"));
+    assert_eq!(found("id,name,reference\n1,Ada Moss,DE89370400440532013000\n").as_deref(), Some("reference"));
+    assert_eq!(found("id,name,Account Number,ACH Type\n1,Ada Moss,000123456789,checking\n").as_deref(), Some("Account Number"));
+    assert_eq!(found("id,name,Bank Account\n1,Ada Moss,12-3456-7890\n").as_deref(), Some("Bank Account"));
+    for kept in [
+        "id,name,Account Number\n1,Ada Moss,000123456789\n",
+        "id,name,Bank Account,last visit\n1,Ada Moss,ending 4821,2030-01-04\n",
+        "id,name,reference\n1,Ada Moss,DE88370400440532013000\n",
+        "id,name,reference\n1,Ada Moss,ab12cd34ef56ab12cd34ef56ab12cd34\n",
+    ] {
+        assert_eq!(found(kept), None, "{kept}");
+    }
+}
