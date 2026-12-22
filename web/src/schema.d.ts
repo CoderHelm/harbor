@@ -189,7 +189,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change how an account is collected. Needs `If-Match` with the version you read. */
+        /**
+         * Change how an account is collected. Needs `If-Match` with the version you read.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         patch: operations["changeAccount"];
         trace?: never;
     };
@@ -202,7 +205,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Give somebody account credit. It pays what they owe first, and then the next bills. */
+        /**
+         * Give somebody account credit. It pays what they owe first, and then the next bills.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["giveCredit"];
         delete?: never;
         options?: never;
@@ -219,7 +225,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pay with a gift card. */
+        /**
+         * Pay with a gift card.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["useGiftCard"];
         delete?: never;
         options?: never;
@@ -304,7 +313,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Charge what is due now, on the usual way to pay. */
+        /**
+         * Charge what is due now, on the usual way to pay.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["chargeDebt"];
         delete?: never;
         options?: never;
@@ -338,7 +350,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask to give up on a debt. Somebody else has to approve it. */
+        /**
+         * Ask to give up on a debt. Somebody else has to approve it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["askToWriteOff"];
         delete?: never;
         options?: never;
@@ -355,7 +370,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record money that reached the bank by hand, and the payments it is made of. */
+        /**
+         * Record money that reached the bank by hand, and the payments it is made of.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["recordDeposit"];
         delete?: never;
         options?: never;
@@ -372,7 +390,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Say whose money a waiting deposit was. It pays what they owe. */
+        /**
+         * Say whose money a waiting deposit was. It pays what they owe.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["matchDeposit"];
         delete?: never;
         options?: never;
@@ -389,7 +410,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sell or give a gift card. Its code is shown once. */
+        /**
+         * Sell or give a gift card. Its code is shown once.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["sellGiftCard"];
         delete?: never;
         options?: never;
@@ -491,7 +515,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Settle a line of a payout that does not match, by saying what it was. */
+        /**
+         * Settle a line of a payout that does not match, by saying what it was.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["settlePayoutLine"];
         delete?: never;
         options?: never;
@@ -578,7 +605,10 @@ export interface paths {
         /** One run, with its totals and what they are made of. */
         get: operations["readBillingRun"];
         put?: never;
-        /** Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen. */
+        /**
+         * Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["changeBillingRun"];
         delete?: never;
         options?: never;
@@ -681,7 +711,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let somebody else pay a part of a membership. The rest stays with its own payer. */
+        /**
+         * Let somebody else pay a part of a membership. The rest stays with its own payer.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["splitBill"];
         delete?: never;
         options?: never;
@@ -698,7 +731,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End a shared bill. From the next bill after that day its own payer pays all of it. */
+        /**
+         * End a shared bill. From the next bill after that day its own payer pays all of it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["endSplit"];
         delete?: never;
         options?: never;
@@ -715,7 +751,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve or refuse a write off that somebody else asked for. */
+        /**
+         * Approve or refuse a write off that somebody else asked for.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["decideWriteOff"];
         delete?: never;
         options?: never;
@@ -885,12 +924,18 @@ export interface paths {
         /** Everything a club decided about its billing. */
         get: operations["readBillingSettings"];
         put?: never;
-        /** Add or replace one part of a club's billing settings. */
+        /**
+         * Add or replace one part of a club's billing settings.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["setBillingPart"];
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a club's billing settings. Needs `If-Match` with the version you read. */
+        /**
+         * Change a club's billing settings. Needs `If-Match` with the version you read.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         patch: operations["changeBillingSettings"];
         trace?: never;
     };
@@ -1195,7 +1240,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change what a company's bills say and where they go. Needs `If-Match` with the company's version. */
+        /**
+         * Change what a company's bills say and where they go. Needs `If-Match` with the company's version.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         put: operations["changeCompanyBilling"];
         post?: never;
         delete?: never;
@@ -1238,6 +1286,7 @@ export interface paths {
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
          *     day after a new, sooner last day.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];
         trace?: never;
@@ -1254,6 +1303,7 @@ export interface paths {
         /**
          * Take someone off a company's list. The company stops paying its part tomorrow, for them and for
          *     family who only qualified through them.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["removeEmployee"];
         delete?: never;
@@ -1921,7 +1971,10 @@ export interface paths {
         /** Find invoices and credit notes, newest first. */
         get: operations["findInvoices"];
         put?: never;
-        /** Bill somebody for something that is not a membership. */
+        /**
+         * Bill somebody for something that is not a membership.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["createInvoice"];
         delete?: never;
         options?: never;
@@ -1955,7 +2008,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. */
+        /**
+         * Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["creditInvoice"];
         delete?: never;
         options?: never;
@@ -1972,7 +2028,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let what is left on an invoice be paid in parts. Each part is charged on its day. */
+        /**
+         * Let what is left on an invoice be paid in parts. Each part is charged on its day.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["payInInstallments"];
         delete?: never;
         options?: never;
@@ -2023,7 +2082,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. */
+        /**
+         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["undoMembershipChange"];
         delete?: never;
         options?: never;
@@ -2056,7 +2118,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sell a membership. */
+        /**
+         * Sell a membership.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["joinMembership"];
         delete?: never;
         options?: never;
@@ -2107,7 +2172,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make or schedule a change. Needs `If-Match` with the version its preview gave. */
+        /**
+         * Make or schedule a change. Needs `If-Match` with the version its preview gave.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["changeMembership"];
         delete?: never;
         options?: never;
@@ -2642,7 +2710,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch, or rehearse it. Read the move again until this is `switched`. */
+        /**
+         * Switch, or rehearse it. Read the move again until this is `switched`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["switchToHarbor"];
         delete?: never;
         options?: never;
@@ -2659,7 +2730,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch. */
+        /**
+         * Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["switchBack"];
         delete?: never;
         options?: never;
@@ -2761,7 +2835,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them. */
+        /**
+         * Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["confirmOffBilling"];
         delete?: never;
         options?: never;
@@ -2867,6 +2944,7 @@ export interface paths {
         /**
          * Get a payment of the old system ready to be refunded through Harbor. Refused while the old
          *     system still charges, since then it has to know of the refund.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takeOnOldPayment"];
         delete?: never;
@@ -2905,6 +2983,7 @@ export interface paths {
         /**
          * Take a payment. One on file is charged, and the answer says how that went. On a hosted
          *     install the answer can take a few seconds: read the payment again while it is `sent`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["takePayment"];
         delete?: never;
@@ -2956,7 +3035,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask the provider to stop a payment nobody has an answer for. It says later whether that worked. */
+        /**
+         * Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["cancelPayment"];
         delete?: never;
         options?: never;
@@ -2990,7 +3072,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Give back a payment or part of it, the way it was paid. */
+        /**
+         * Give back a payment or part of it, the way it was paid.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["refundPayment"];
         delete?: never;
         options?: never;
@@ -3145,7 +3230,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make two records one. Everything of the other record moves to this one, and its id goes on working. */
+        /**
+         * Make two records one. Everything of the other record moves to this one, and its id goes on working.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["mergePeople"];
         delete?: never;
         options?: never;
@@ -3262,7 +3350,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Schedule a drafted increase for everyone in it. */
+        /**
+         * Schedule a drafted increase for everyone in it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["commitPriceIncrease"];
         delete?: never;
         options?: never;
@@ -3279,7 +3370,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Drop a drafted increase. Nothing changes for anyone. */
+        /**
+         * Drop a drafted increase. Nothing changes for anyone.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["dropPriceIncrease"];
         delete?: never;
         options?: never;
@@ -3297,7 +3391,10 @@ export interface paths {
         /** The members in a price increase. */
         get: operations["listPriceIncreaseMembers"];
         put?: never;
-        /** Leave one member out of a drafted increase, or put them back. */
+        /**
+         * Leave one member out of a drafted increase, or put them back.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["leaveOutOfPriceIncrease"];
         delete?: never;
         options?: never;
@@ -3981,7 +4078,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. */
+        /**
+         * Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
         post: operations["payAtTerminal"];
         delete?: never;
         options?: never;
@@ -4001,6 +4101,47 @@ export interface paths {
         put?: never;
         /** Update this install. */
         post: operations["startUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/credits/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
+         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["sayWhatCreditWasFor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bookings/{id}/waive-fee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["waiveBookingFee"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4302,11 +4443,14 @@ export interface components {
             amount_minor: number;
             /**
              * @description `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-             *     `leaving` for the price of leaving early, or `left_out` when it changed after the preview and was not billed.
+             *     `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
              */
             kind: string;
-            /** Format: uuid */
-            membership_id: string;
+            /**
+             * Format: uuid
+             * @description None for a fee, which belongs to a booking.
+             */
+            membership_id: string | null;
             person?: string | null;
             plan: string;
         };
@@ -4362,6 +4506,8 @@ export interface components {
             version: number;
             /** @description `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`. */
             way_to_pay: string;
+            /** @description Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back. */
+            booking_fees: components["schemas"]["BookingFee"][];
         };
         BillingOverview: components["schemas"]["Waits"] & {
             currency: string;
@@ -4396,6 +4542,25 @@ export interface components {
             /** @description By the words on the lines, without tax. */
             by_line: components["schemas"]["Tally"][];
             by_state: components["schemas"]["Tally"][];
+            /** Format: int64 */
+            net_minor: number;
+            odd: components["schemas"]["Tally"][];
+            /**
+             * Format: int64
+             * @description What the same payers owed last month, without tax.
+             */
+            previous_minor: number;
+            /** Format: int64 */
+            tax_minor: number;
+        } & {
+            /** @description Why it is not what it was last month. These come to the whole difference without tax. */
+            by_change: components["schemas"]["Tally"][];
+            /** @description How it will be collected: `card`, `bank`, `invoice` or `none`. */
+            by_how: components["schemas"]["Tally"][];
+            /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
+            by_line: components["schemas"]["Tally"][];
+            by_state: components["schemas"]["Tally"][];
+            corrections: components["schemas"]["RunCorrections"];
             /** Format: int64 */
             net_minor: number;
             odd: components["schemas"]["Tally"][];
@@ -5129,7 +5294,7 @@ export interface components {
             on: string;
             /**
              * Format: int64
-             * @description Already paid for days this makes cheaper, to be given back. Below zero is still to be paid.
+             * @description How much less the next bill takes, for days Harbor has billed that this makes cheaper. Below zero is more.
              */
             paid_ahead_minor: number;
             /** @description Planned changes that will not happen any more. */
@@ -5142,6 +5307,11 @@ export interface components {
              * @description Send this in `If-Match` to save. It no longer fits if anything changed in between.
              */
             version: number;
+            /**
+             * Format: int64
+             * @description The same for days that another system billed. Harbor does not give this back or take it by itself.
+             */
+            paid_elsewhere_minor: number;
         };
         Employee: {
             /** Format: date */
@@ -5283,7 +5453,10 @@ export interface components {
             amount_minor: number;
             /** Format: date */
             on: string;
-            /** @description What the sum is made of, line by line. They add up to it. */
+            /**
+             * @description What the sum is made of, line by line. They add up to it. A line that corrects days billed before says so in words, tax that
+             *     is not in the prices is a line of its own, and so is credit that is used or left.
+             */
             parts: components["schemas"]["ExpectedPart"][];
         };
         Export: {
@@ -5519,7 +5692,7 @@ export interface components {
         };
         GiftCard: {
             /** @description The whole code, once, when it is made. After that only its end is known. */
-            code?: string | null;
+            code?: string & (components["schemas"]["Secret"] | null);
             /** Format: date-time */
             created_at: string;
             currency: string;
@@ -5535,6 +5708,14 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             reason: string;
+            /**
+             * Format: uuid
+             * @description The membership whose billed days it makes good, such as days that were frozen too late. What a correction of those days gives back
+             *     is then less by this much.
+             */
+            membership_id?: string | null;
+            /** @description It is for something else than billed days. When neither is said, Harbor asks before it corrects any. */
+            something_else?: boolean;
         };
         Group: {
             /** Format: uuid */
@@ -6197,10 +6378,18 @@ export interface components {
             plan: string;
             /**
              * @description `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
-             *     `not_paid`, `unknown` when the provider never said what became of a charge, `paid_too_much`, or `cost_changed` when something
-             *     changed after the days were billed. The amount is then what is still owed, or below zero what is to be given back.
+             *     `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. For billed days that cost something
+             *     else now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for
+             *     them is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then
+             *     what is still owed, or below zero what is to be given back.
+             *     The lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`.
              */
             reason: string;
+            /**
+             * Format: uuid
+             * @description The credit to explain, for `credit_unclear`.
+             */
+            credit_id?: string | null;
         };
         Level: {
             /** Format: uuid */
@@ -6484,7 +6673,7 @@ export interface components {
             email?: string | null;
             payer?: string | null;
             /** @description Shown this once. Harbor keeps only what it takes to recognize it. */
-            url: string;
+            url: components["schemas"]["Secret"];
         };
         /** @description A day on which something about the membership changes, and how it stands from then on. */
         Moment: {
@@ -7447,7 +7636,7 @@ export interface components {
             ends_on?: string | null;
             /** @description From today on, one entry for each day something changes. */
             moments: components["schemas"]["Moment"][];
-            next_payment?: components["schemas"]["ExpectedPayment"] | null;
+            next_payment?: components["schemas"]["ExpectedPayment"] | null | components["schemas"]["ExpectedPayment"];
         };
         Overview: {
             /** @description Only what needs someone. Empty when all is well. */
@@ -8506,6 +8695,22 @@ export interface components {
              * @description Every membership that runs on some day of the month. Each is in exactly one of the three lists.
              */
             memberships: number;
+            /** @description Fees for late cancels and no shows that were noted before the preview and are on no bill, and billed ones that are to be given back. */
+            booking_fees: components["schemas"]["BookingFee"][];
+            /**
+             * Format: int64
+             * @description What the ones on no bill come to.
+             */
+            booking_fees_minor: number;
+            /**
+             * @description They cost something else now than when their days were billed. The next run corrects that by itself, by this amount.
+             *     They are in one of the lists above too.
+             */
+            corrected_next: components["schemas"]["LeftOver"][];
+            /** @description Payers with nothing left to bill here, who have credit from a correction. Somebody has to give it back. */
+            credit_left: components["schemas"]["LeftOver"][];
+            /** @description Something was changed for days that another system billed. Harbor never corrects those. */
+            old_days: components["schemas"]["LeftOver"][];
         };
         RunItem: {
             /** Format: uuid */
@@ -8536,6 +8741,13 @@ export interface components {
             tax_minor: number;
             /** Format: int64 */
             total_minor: number;
+            /**
+             * Format: int64
+             * @description What goes back as account credit, because corrections come to more than the bill.
+             */
+            credit_minor: number;
+            /** Format: uuid */
+            credit_note_id?: string | null;
         };
         RunLine: {
             /**
@@ -8558,6 +8770,15 @@ export interface components {
             tax_minor: number;
             /** Format: date */
             to?: string | null;
+            /**
+             * Format: uuid
+             * @description The booking a fee is for.
+             */
+            booking_id?: string | null;
+            /** @description It corrects days that were billed before. The words say which days, and why. */
+            corrects?: boolean;
+            /** @description It goes back as account credit and is not on the bill. */
+            to_credit?: boolean;
         };
         RunRow: {
             approved_by?: string | null;
@@ -8705,8 +8926,7 @@ export interface components {
         };
         SendTo: {
             name: string;
-            /** @description Send the file here with PUT within 15 minutes. */
-            url: string;
+            url?: components["schemas"]["Secret"] | null;
         };
         Session: {
             email: string;
@@ -8786,6 +9006,10 @@ export interface components {
             terms_days: number;
             /** Format: int32 */
             version: number;
+            /** @description The income account for fees for late cancels and no shows. */
+            fee_ledger_code: string;
+            /** @description How those fees are taxed. The usual tax when empty. */
+            fee_tax?: string | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
         SettingsChange: {
@@ -8805,6 +9029,8 @@ export interface components {
             tax_number?: string | null;
             /** Format: int32 */
             terms_days?: number | null;
+            fee_ledger_code?: string | null;
+            fee_tax?: string | null;
         };
         /** @description One part of a club's billing settings to add or replace. Send exactly one. */
         SettingsPart: {
@@ -9081,7 +9307,7 @@ export interface components {
             /** @description `asked`, `ready` once there is a page to open, `done` or `failed`. */
             state: string;
             /** @description The provider's own page, where the card is typed in. Harbor never sees it. */
-            url?: string | null;
+            url?: string & (components["schemas"]["Secret"] | null);
         };
         /**
          * @description What the rows of a table are.
@@ -9655,6 +9881,71 @@ export interface components {
         WordChoice: {
             label: string;
             value: string;
+        };
+        /** @description A fee for a late cancel or a no show that something is still to be done about. */
+        BookingFee: {
+            /**
+             * Format: int64
+             * @description The fee as the club writes prices. One that is to be given back is with its tax.
+             */
+            amount_minor: number;
+            /** Format: uuid */
+            booking_id: string;
+            /** @description They did not come. Otherwise they cancelled late. */
+            missed: boolean;
+            /** Format: date */
+            on: string;
+            person: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description `not_billed`, or `give_back` when it was billed and the booking has no fee any more. */
+            reason: string;
+            /** @description The class or court. */
+            what: string;
+        };
+        CreditAbout: {
+            /**
+             * Format: uuid
+             * @description The membership whose billed days it made good. None when it was for something else.
+             */
+            membership_id?: string | null;
+        };
+        /** @description Days that were billed before and cost something else now, with tax. */
+        RunCorrections: {
+            /**
+             * Format: int64
+             * @description How many memberships have one.
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description What bills are less by. Below zero.
+             */
+            less_minor: number;
+            /**
+             * Format: int64
+             * @description What bills are more by.
+             */
+            more_minor: number;
+            /**
+             * Format: int64
+             * @description What goes back as account credit, because it is more than the bill comes to. It pays that bill first.
+             */
+            to_credit_minor: number;
+        };
+        /** @description Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept. */
+        Secret: string;
+        WaiveFee: {
+            reason: string;
+        };
+        WaivedFee: {
+            /** Format: uuid */
+            booking_id: string;
+            /**
+             * Format: uuid
+             * @description Set when the fee was billed already. What was paid of it is then account credit.
+             */
+            credit_note_id?: string | null;
         };
     };
     responses: never;
@@ -18374,6 +18665,96 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayWhatCreditWasFor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditAbout"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditAbout"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    waiveBookingFee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaiveFee"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaivedFee"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

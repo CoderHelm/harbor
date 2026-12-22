@@ -6,7 +6,7 @@
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
 | Who is calling | A staff session cookie, or a key in `X-Api-Key`. Member tokens arrive with member sign-in |
-| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer |
+| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
@@ -90,6 +90,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
+| `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
 | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
 | `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |

@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
@@ -1596,8 +1596,8 @@ fn yes() -> bool {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SendTo {
     pub name: String,
-    /// Send the file here with PUT within 15 minutes.
-    pub url: String,
+    /// Send the file here with PUT within 15 minutes. None when the request is repeated: start another import then.
+    pub url: Option<Secret>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1662,7 +1662,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             Upload::Url(url) => url,
             Upload::Here => format!("/v1/imports/{id}/files/{n}"),
         };
-        files.push(SendTo { name: f.name.clone(), url });
+        files.push(SendTo { name: f.name.clone(), url: Some(Secret(url)) });
     }
     audit(tx, &actor, "import.started", ("import", id), None, None, Some(json!({ "files": body.files.len() }))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &Receiving { id, files })?;

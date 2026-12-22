@@ -15,6 +15,7 @@ export function scheduleWords(action: string, after: Record<string, unknown>, be
     case "booking.cancelled": return to(`cancelled ${it ?? "a booking"}`);
     case "booking.attended": return to(`checked in ${it ?? "a class"}`);
     case "booking.missed": return to(`noted a no show in ${it ?? "a class"}`);
+    case "booking.fee_waived": return to("let a booking fee go");
     case "booking.attendance_undone": return to(`took back the check in to ${it ?? "a class"}`);
     case "enrolment.made": return to(after.state === "waiting" ? `added to the waitlist of ${it}` : `enrolled in ${it}`);
     case "enrolment.cancelled": return to(`ended the enrollment in ${it}`);

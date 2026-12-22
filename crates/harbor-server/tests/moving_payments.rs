@@ -187,7 +187,8 @@ async fn the_database_refuses_a_day_of_the_old_system_by_itself(pool: PgPool) {
     assert_eq!(m.number("SELECT count(*) FROM billing.billed_days").await, 0);
     let bills = async |day: chrono::NaiveDate| {
         let mut tx = m.pool.begin().await.unwrap();
-        let days = "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by) SELECT gen_random_uuid(), id, $1, $1, 'harbor' FROM memberships.membership";
+        let days = "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, club_id, amount_minor, tax_rates, prices_include_tax, made_of)
+           SELECT gen_random_uuid(), id, $1, $1, 'harbor', club_id, 0, '{}', false, '[]' FROM memberships.membership";
         sqlx::query(days).bind(day).execute(&mut *tx).await.map(|_| ()).map_err(|e| e.to_string())
     };
     let theirs = |said: Result<(), String>| said.is_err_and(|e| e.contains("belong to the old system"));
@@ -939,4 +940,19 @@ async fn the_stand_in_answers_like_the_documentation() {
         .await
         .unwrap();
     assert_eq!((list["storedPaymentMethods"][0]["id"].as_str(), list["shopperReference"].as_str()), (Some("TOK1"), Some("SHOP1")));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_from_before_harbor_charges_is_left_to_the_old_system(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    let may = async |ago: &'static str| -> bool {
+        sqlx::query_scalar("SELECT bool_and(platform.may_charge_for(club_id, person_id, now() - $1::interval)) FROM billing.account WHERE person_id IS NOT NULL")
+            .bind(ago)
+            .fetch_one(&m.pool)
+            .await
+            .unwrap()
+    };
+    assert!(!may("1 minute").await, "nobody confirmed that the old system stopped");
+    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() - interval '1 day'").execute(&m.pool).await.unwrap();
+    assert_eq!((may("2 days").await, may("1 minute").await), (false, true));
 }

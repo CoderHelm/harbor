@@ -18,7 +18,7 @@ use crate::billing::accounts::{begin_store, origin};
 use crate::billing::invoices::hold;
 use crate::billing::ledger::PAYER;
 use crate::billing::payments::send;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, Secret, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -37,7 +37,7 @@ pub struct MethodLinkMade {
     pub payer: Option<String>,
     pub email: Option<String>,
     /// Shown this once. Harbor keeps only what it takes to recognize it.
-    pub url: String,
+    pub url: Secret,
 }
 
 /// Make a link for each payer. A link replaces the ones made for them before, and works for 30 days.
@@ -83,7 +83,7 @@ pub async fn create(
         .bind(&actor)
         .execute(&mut *tx)
         .await?;
-        out.push(MethodLinkMade { account_id, payer, email, url: format!("{origin}/pay#{secret}") });
+        out.push(MethodLinkMade { account_id, payer, email, url: Secret(format!("{origin}/pay#{secret}")) });
     }
     audit(&mut tx, &actor, "method_links.made", ("club", id), None, None, Some(json!({ "links": out.len(), "kind": body.kind }))).await?;
     event(&mut tx, &actor, "method_links.made", ("club", id), 1, json!({ "links": out.len() })).await?;
@@ -133,7 +133,7 @@ pub struct LinkPage {
     pub kind: String,
     /// `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`.
     pub state: String,
-    pub url: Option<String>,
+    pub url: Option<Secret>,
 }
 
 #[derive(FromRow)]
@@ -143,7 +143,7 @@ struct Behind {
     club: String,
     kind: String,
     state: Option<String>,
-    url: Option<String>,
+    url: Option<Secret>,
     stale: bool,
 }
 

@@ -1,11 +1,14 @@
 //! Billing: invoices, the monthly run, payments, debts and matching, all on one ledger.
 
 pub mod accounts;
+pub mod ahead;
 pub mod check;
 pub mod compare;
+pub mod corrections;
 pub mod debts;
 pub mod demo;
 pub mod failures;
+pub mod fees;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;

@@ -2,10 +2,11 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Months, NaiveDate};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor::app::App;
 use harbor::billing::provider::{About, Notice, Outcome, sign_demo_notice};
 use harbor::imports::run_folder;
+use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -19,6 +20,38 @@ pub fn month() -> (NaiveDate, NaiveDate) {
     let today = harbor::billing::settings::today("America/New_York");
     let first = today.with_day(1).unwrap();
     (first, first + Months::new(1) - chrono::Days::new(1))
+}
+
+/// The n-th day of this month.
+pub fn on(n: u64) -> NaiveDate {
+    month().0 + Days::new(n - 1)
+}
+
+pub async fn membership(w: &World, n: usize) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap()
+}
+
+/// Writes a change down for any day, also one that has passed.
+pub async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
+         SELECT $1, $2, 1 + count(*), $3, $4, $5, 'Asked at the desk', 'scheduled', $6 FROM memberships.membership_change WHERE membership_id = $2",
+    )
+    .bind(id)
+    .bind(membership(w, n).await)
+    .bind(what.kind())
+    .bind(on)
+    .bind(serde_json::to_value(&what).unwrap())
+    .bind(actor())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    id
+}
+
+pub fn days_in_month() -> i64 {
+    (month().1 - month().0).num_days() + 1
 }
 
 pub struct World {
@@ -114,7 +147,11 @@ impl World {
 
     /// Works this month out.
     pub async fn looked(&self, compare: bool) -> Uuid {
-        let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month().0, "compare": compare })).await;
+        self.looked_at(month().0, compare).await
+    }
+
+    pub async fn looked_at(&self, month: NaiveDate, compare: bool) -> Uuid {
+        let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month, "compare": compare })).await;
         let id = run["id"].as_str().unwrap().parse().unwrap();
         harbor::billing::runs::preview(&self.app, id).await.unwrap();
         id

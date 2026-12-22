@@ -23,6 +23,8 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::accounts::account_for;
+use super::corrections::{self, Fix};
+use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
@@ -42,20 +44,46 @@ const AT_ONCE: usize = 8;
 
 /// What a line is for, to say why a bill changed.
 #[derive(Clone, Copy, PartialEq)]
-enum Part {
+pub(super) enum Part {
     Plan,
     Extra,
     Once,
+    /// A fee for a late cancel or a no show.
+    Fee,
 }
 
 /// What one payer is to be billed.
 #[derive(Default)]
-struct Due {
-    lines: Vec<(Part, Line)>,
+pub(super) struct Due {
+    pub(super) lines: Vec<(Part, Line)>,
     memberships: Vec<Uuid>,
+    /// Days that were billed and cost something else now.
+    pub(super) fixes: Vec<Fix>,
     gap: bool,
     nobody: bool,
     free: bool,
+}
+
+/// The bill of one payer, and what goes back as credit because it is more than the bill comes to.
+pub(super) struct Bill {
+    pub(super) lines: Vec<Line>,
+    pub(super) priced: invoices::Priced,
+    back: Vec<Line>,
+}
+
+impl Bill {
+    pub(super) fn credit(&self) -> i64 {
+        self.back.iter().filter_map(|l| l.fixed.as_ref()).map(|f| f.net + f.tax).sum()
+    }
+    /// How the database is told that a correction was made.
+    fn how(&self, f: &Fix) -> &'static str {
+        let on = |lines: &[Line]| lines.iter().any(|l| l.fixed.as_ref().is_some_and(|x| x.correction_id == f.id));
+        match f.given {
+            Some(_) => "given",
+            None if on(&self.back) => "credit",
+            None => "bill",
+        }
+    }
 }
 
 /// Memberships that are not billed with the others, with the state and the reason.
@@ -68,26 +96,53 @@ impl Due {
     fn of(&self, membership: Uuid, part: Part) -> i64 {
         self.lines.iter().filter(|(p, l)| *p == part && l.membership_id == Some(membership)).map(|l| l.1.amount_minor).sum()
     }
-    fn priced(&self, rates: &Rates, club: &Club) -> invoices::Priced {
-        let lines: Vec<(i64, &str)> = self.lines.iter().map(|(_, l)| (l.amount_minor, l.tax_category.as_str())).collect();
-        invoices::price(&lines, rates, club.settings.prices_include_tax)
+    fn fees(&self) -> i64 {
+        self.lines.iter().filter(|(p, _)| *p == Part::Fee).map(|l| l.1.amount_minor).sum()
     }
-    fn shown(&self, priced: &invoices::Priced) -> Vec<RunLine> {
-        let line = |((_, l), (net, tax)): (&(Part, Line), &(i64, i64))| RunLine {
+    fn add(&mut self, f: Fix) {
+        if !self.memberships.contains(&f.membership_id) {
+            self.memberships.push(f.membership_id);
+        }
+        self.fixes.push(f);
+    }
+    /// Corrections are lines on the bill. When it would come to nothing or less with them, what goes back is credit instead.
+    pub(super) fn bill(&self, rates: &Rates, club: &Club) -> Bill {
+        let included = club.settings.prices_include_tax;
+        let usual = || self.lines.iter().map(|l| l.1.clone());
+        let to_do = || self.fixes.iter().filter(|f| f.given.is_none());
+        let lines: Vec<Line> = usual().chain(to_do().map(|f| f.line(false))).collect();
+        let priced = invoices::priced(&lines, rates, included);
+        if (priced.net >= 0 && priced.tax >= 0 && priced.total() > 0) || to_do().all(|f| f.total() > 0) {
+            return Bill { lines, priced, back: Vec::new() };
+        }
+        let lines: Vec<Line> = usual().chain(to_do().filter(|f| f.total() > 0).map(|f| f.line(false))).collect();
+        let priced = invoices::priced(&lines, rates, included);
+        Bill { lines, priced, back: to_do().filter(|f| f.total() <= 0).map(|f| f.line(true)).collect() }
+    }
+    fn shown(&self, bill: &Bill) -> Vec<RunLine> {
+        let line = |l: &Line, (net_minor, tax_minor): (i64, i64), amount_minor: i64| RunLine {
             description: l.description.clone(),
             detail: l.detail.clone(),
-            amount_minor: l.amount_minor,
-            net_minor: *net,
-            tax_minor: *tax,
+            amount_minor,
+            net_minor,
+            tax_minor,
             membership_id: l.membership_id,
             person_id: l.person_id,
             from: l.period.map(|p| p.0),
             to: l.period.map(|p| p.1),
+            booking_id: l.once_key.as_deref().and_then(fees::booking),
+            corrects: l.fixed.is_some(),
+            to_credit: false,
         };
-        self.lines.iter().zip(&priced.lines).map(line).collect()
+        let on_bill = bill.lines.iter().zip(&bill.priced.lines).map(|(l, sums)| line(l, *sums, l.amount_minor));
+        let back = self.fixes.iter().filter(|f| bill.how(f) == "credit").map(|f| RunLine { to_credit: true, ..line(&f.line(false), (f.net, f.tax), f.amount) });
+        // Given back by a person before, so nothing changes hands.
+        let given = self.fixes.iter().filter(|f| f.given.is_some()).map(|f| line(&f.line(false), (0, 0), 0));
+        on_bill.chain(back).chain(given).collect()
     }
     fn without(&mut self, out: &LeftOut) {
         self.lines.retain(|(_, l)| l.membership_id.is_none_or(|m| !out.contains_key(&m)));
+        self.fixes.retain(|f| !out.contains_key(&f.membership_id));
         self.memberships.retain(|m| !out.contains_key(m));
     }
 }
@@ -97,7 +152,7 @@ pub(crate) type Key = (Uuid, Option<Uuid>);
 
 /// What each membership is paid with, and what the others who share its cost use.
 #[derive(Default)]
-struct Ways {
+pub(super) struct Ways {
     /// The payer of a membership and what it is paid with.
     named: HashMap<Uuid, (Uuid, Option<Uuid>)>,
     usual: HashMap<Uuid, Uuid>,
@@ -129,15 +184,15 @@ impl Ways {
     }
 
     fn of(&self, membership: Uuid, account: Uuid) -> Key {
-        let method = if self.invoice.contains(&account) {
-            None
-        } else {
-            match self.named.get(&membership) {
-                Some((payer, method)) if *payer == account => *method,
-                _ => self.usual.get(&account).copied(),
-            }
-        };
-        (account, method)
+        match self.named.get(&membership) {
+            Some((payer, method)) if *payer == account && !self.invoice.contains(&account) => (account, *method),
+            _ => self.usual(account),
+        }
+    }
+
+    /// For what belongs to no membership.
+    fn usual(&self, account: Uuid) -> Key {
+        (account, self.usual.get(&account).copied().filter(|_| !self.invoice.contains(&account)))
     }
 }
 
@@ -152,12 +207,12 @@ struct Split {
 }
 
 /// Who besides the member pays: the shared bills by membership, and the accounts of companies by currency.
-struct Payers {
+pub(super) struct Payers {
     splits: HashMap<Uuid, Vec<Split>>,
     companies: HashMap<(Uuid, String), Uuid>,
 }
 
-async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Payers> {
+pub(super) async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Payers> {
     let ids: Vec<Uuid> = owed.iter().map(|o| o.membership_id).collect();
     let rows: Vec<Split> = sqlx::query_as(
         "SELECT membership_id, account_id, share_ppm, amount_minor, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
@@ -240,15 +295,15 @@ fn detail(o: &Owed, l: &DueLine) -> Option<String> {
 }
 
 /// How income is booked and taxed, by plan.
-type Books = HashMap<Uuid, (String, String)>;
+pub(super) type Books = HashMap<Uuid, (String, String)>;
 
-async fn books(db: &mut PgConnection, club: Uuid) -> Result<Books> {
+pub(super) async fn books(db: &mut PgConnection, club: Uuid) -> Result<Books> {
     let rows: Vec<(Uuid, String, String)> =
         sqlx::query_as("SELECT plan_id, ledger_code, tax_category FROM billing.accounting_map WHERE club_id = $1").bind(club).fetch_all(db).await?;
     Ok(rows.into_iter().map(|(plan, code, tax)| (plan, (code, tax))).collect())
 }
 
-fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, club: &Club) -> BTreeMap<Key, Due> {
+pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, club: &Club) -> BTreeMap<Key, Due> {
     let mut out: BTreeMap<Key, Due> = BTreeMap::new();
     for o in owed {
         let (kind, key) = match o.what {
@@ -283,6 +338,7 @@ fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, club: &Club)
                 period: dated.then_some((o.from, o.to)),
                 days: dated.then_some(o.id),
                 once_key: Some(if dated { format!("{key}:{n}") } else { key.clone() }),
+                fixed: None,
             };
             due.lines.push((kind, line));
             n += 1;
@@ -333,9 +389,10 @@ fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, club: &Club)
 #[derive(Serialize, Deserialize, Clone, ToSchema)]
 pub struct BillChange {
     /// `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-    /// `leaving` for the price of leaving early, or `left_out` when it changed after the preview and was not billed.
+    /// `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
     pub kind: String,
-    pub membership_id: Uuid,
+    /// None for a fee, which belongs to a booking.
+    pub membership_id: Option<Uuid>,
     pub plan: String,
     pub person: Option<String>,
     pub amount_minor: i64,
@@ -382,6 +439,7 @@ pub(crate) struct NewItem {
     net_minor: i64,
     tax_minor: i64,
     total_minor: i64,
+    credit_minor: i64,
     previous_minor: i64,
     currency: String,
     how: String,
@@ -422,10 +480,24 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let before = owed::owed(db, club.id, last_month, Since::Never, None).await?;
     let books = books(db, club.id).await?;
     let rates = settings::rates(db, club.id, month).await?;
-    let memberships: HashSet<Uuid> = now.iter().chain(&before).map(|o| o.membership_id).collect();
+    let corrections = if compare { Default::default() } else { corrections::work_out(db, club, None).await? };
+    let memberships: HashSet<Uuid> = now.iter().chain(&before).map(|o| o.membership_id).chain(corrections.fixes.iter().map(|f| f.membership_id)).collect();
     let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>()).await?;
-    let due = dues(&now, &payers(db, club, &now).await?, &books, &ways, club);
-    let was = dues(&before, &payers(db, club, &before).await?, &books, &ways, club);
+    let mut due = dues(&now, &payers(db, club, &now).await?, &books, &ways, club);
+    for f in corrections.fixes {
+        due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
+    }
+    let noted = if compare { Vec::new() } else { fees::open(db, club.id, Which::default()).await? };
+    for (account, f) in fees::with_payers(db, club, noted).await? {
+        due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
+    }
+    let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
+    let mut was = dues(&before, &payers(db, club, &before).await?, &books, &ways, club);
+    if !compare {
+        for (account, line) in fees::billed_in(db, club, last_month).await? {
+            was.entry(ways.usual(account)).or_default().lines.push((Part::Fee, line));
+        }
+    }
 
     let (now_by, before_by) = (by_membership(&now), by_membership(&before));
     let going_on: HashSet<Uuid> = nominal.iter().filter(|o| o.what == For::Plan).map(|o| o.membership_id).collect();
@@ -449,10 +521,22 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
         // Whoever had a bill last month and has none now is listed too, as a change.
         let key = (p.id, p.method_id);
         let (d, w) = (due.get(&key).unwrap_or(&nothing), was.get(&key).unwrap_or(&nothing));
-        let priced = d.priced(&rates, club);
+        let bill = d.bill(&rates, club);
+        let priced = &bill.priced;
         let mut changes = Vec::new();
         for m in d.memberships.iter().chain(w.memberships.iter().filter(|m| !d.memberships.contains(m))) {
             let (n, b) = (now_by.get(m).map(Vec::as_slice).unwrap_or_default(), before_by.get(m).map(Vec::as_slice).unwrap_or_default());
+            let on_bill: Vec<&Fix> = d.fixes.iter().filter(|f| f.membership_id == *m && bill.how(f) == "bill").collect();
+            let corrected: i64 = on_bill.iter().map(|f| f.amount).sum();
+            if let Some(f) = on_bill.first().filter(|_| corrected != 0) {
+                changes.push(BillChange {
+                    kind: "corrected".into(),
+                    membership_id: Some(*m),
+                    plan: f.plan.clone(),
+                    person: f.person.clone(),
+                    amount_minor: corrected,
+                });
+            }
             let Some(about) = n.last().or(b.last()) else { continue };
             for of in [Part::Plan, Part::Extra, Part::Once] {
                 let (amount, was) = (d.of(*m, of), w.of(*m, of));
@@ -466,14 +550,18 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
                 };
                 changes.push(BillChange {
                     kind: kind.into(),
-                    membership_id: *m,
+                    membership_id: Some(*m),
                     plan: about.plan.clone(),
                     person: about.person.clone(),
                     amount_minor: amount - was,
                 });
             }
         }
-        if d.memberships.is_empty() && changes.is_empty() {
+        if d.fees() != w.fees() {
+            let plan = "Booking fees".into();
+            changes.push(BillChange { kind: "booking_fee".into(), membership_id: None, plan, person: None, amount_minor: d.fees() - w.fees() });
+        }
+        if d.memberships.is_empty() && d.lines.is_empty() && changes.is_empty() {
             continue;
         }
         let bills = priced.total() > 0;
@@ -485,8 +573,9 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             ("nobody", d.nobody),
             ("free", d.free),
             ("below_zero", priced.net < 0),
+            ("not_corrected", d.memberships.iter().any(|m| unclear.contains(m))),
         ];
-        let lines = serde_json::to_value(d.shown(&priced))?;
+        let lines = serde_json::to_value(d.shown(&bill))?;
         items.push(NewItem {
             id: Uuid::now_v7(),
             account_id: p.id,
@@ -496,6 +585,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             net_minor: priced.net,
             tax_minor: priced.tax,
             total_minor: priced.total(),
+            credit_minor: bill.credit(),
             previous_minor: w.net(),
             currency: p.currency,
             how: p.how,
@@ -561,10 +651,10 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     };
     for some in items.chunks(1000) {
         sqlx::query(
-            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, previous_minor, currency, how, lines, changes, odd)
-             SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, previous_minor, currency, how, lines, changes,
+            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes, odd)
+             SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes,
                ARRAY(SELECT jsonb_array_elements_text(odd))
-             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, previous_minor bigint, currency text,
+             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, previous_minor bigint, currency text,
                how text, lines jsonb, changes jsonb, odd jsonb)",
         )
         .bind(id)
@@ -661,7 +751,7 @@ async fn close(app: &App, id: Uuid) -> Result<()> {
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(version) = done {
-        let left = check::check(&mut tx, id).await?.listed.len() as i32;
+        let left = check::check(&mut tx, id).await?.left_over() as i32;
         sqlx::query("UPDATE billing.run SET left_over = $2 WHERE id = $1").bind(id).bind(left).execute(&mut *tx).await?;
         event(&mut tx, &harbor(), "billing_run.finished", ("billing_run", id), version, json!({})).await?;
     }
@@ -772,15 +862,27 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Writes down what is billed after all, when some of a payer's memberships are left out.
-    async fn shrink(&self, tx: &mut PgConnection, i: &Row, lines: &[RunLine], priced: &invoices::Priced, out: &LeftOut) -> Result<()> {
+    /// Writes down what is billed after all, when some of a payer's memberships or fees are left out.
+    async fn shrink(&self, tx: &mut PgConnection, i: &Row, lines: &[RunLine], bill: &Bill, out: &LeftOut) -> Result<()> {
+        let priced = &bill.priced;
         let mut gone: Vec<BillChange> = Vec::new();
         for l in &i.lines {
-            let Some(m) = l.membership_id.filter(|m| out.contains_key(m)) else { continue };
-            match gone.iter_mut().find(|g| g.membership_id == m) {
-                Some(g) => g.amount_minor -= l.net_minor,
+            // What was to go back as credit was never on the bill.
+            let net = if l.to_credit { 0 } else { l.net_minor };
+            let waived = l.booking_id.is_some_and(|b| !lines.iter().any(|x| x.booking_id == Some(b)));
+            if !waived && !l.membership_id.is_some_and(|m| out.contains_key(&m)) {
+                continue;
+            }
+            match gone.iter_mut().find(|g| g.membership_id == l.membership_id) {
+                Some(g) => g.amount_minor -= net,
                 None => {
-                    gone.push(BillChange { kind: "left_out".into(), membership_id: m, plan: l.description.clone(), person: None, amount_minor: -l.net_minor });
+                    gone.push(BillChange {
+                        kind: "left_out".into(),
+                        membership_id: l.membership_id,
+                        plan: l.description.clone(),
+                        person: None,
+                        amount_minor: -net,
+                    });
                 }
             }
         }
@@ -789,13 +891,14 @@ impl Run<'_> {
         if let Some(last) = gone.last_mut() {
             last.amount_minor += off;
         }
-        sqlx::query("UPDATE billing.run_item SET lines = $2, changes = changes || $3, net_minor = $4, tax_minor = $5, total_minor = $6 WHERE id = $1")
+        sqlx::query("UPDATE billing.run_item SET lines = $2, changes = changes || $3, net_minor = $4, tax_minor = $5, total_minor = $6, credit_minor = $7 WHERE id = $1")
             .bind(i.id)
             .bind(serde_json::to_value(lines)?)
             .bind(serde_json::to_value(gone)?)
             .bind(priced.net)
             .bind(priced.tax)
             .bind(priced.total())
+            .bind(bill.credit())
             .execute(tx)
             .await?;
         Ok(())
@@ -822,9 +925,11 @@ impl Run<'_> {
         }
         let mut held = HashMap::new();
         let mut left_out = LeftOut::new();
+        let mut not_ours: HashSet<Uuid> = HashSet::new();
         for i in &items {
             held.insert(i.account_id, hold(&mut tx, i.account_id).await?);
             if !may_charge(&mut tx, i.account_id).await? {
+                not_ours.insert(i.account_id);
                 left_out.extend(i.memberships.iter().map(|m| (*m, ("held", NOT_OURS))));
             }
         }
@@ -834,21 +939,57 @@ impl Run<'_> {
         let owed = owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships)).await?;
         let ways = Ways::read(&mut tx, club.id, &memberships).await?;
         let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, &ways, club);
+        let fixes = corrections::work_out(&mut tx, club, Some(&memberships)).await?.fixes;
+        let still: HashSet<Uuid> = owed.iter().map(|o| o.membership_id).chain(fixes.iter().map(|f| f.membership_id)).collect();
+        for f in fixes {
+            due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
+        }
         let rates = settings::rates(&mut tx, club.id, self.month).await?;
         // Only what somebody looked at is billed. Anything else waits for the next preview.
-        let now: Vec<(Key, Vec<RunLine>)> = due.iter().map(|(a, d)| (*a, d.shown(&d.priced(&rates, club)))).collect();
+        let now: Vec<(Key, Vec<RunLine>)> = due.iter().map(|(a, d)| (*a, d.shown(&d.bill(&rates, club)))).collect();
         let now = compared(now.iter().flat_map(|(a, lines)| lines.iter().map(move |l| (*a, l))));
         let seen = compared(items.iter().flat_map(|i| i.lines.iter().map(move |l| (i.key(), l))));
-        let still: HashSet<Uuid> = owed.iter().map(|o| o.membership_id).collect();
         for m in memberships.iter().filter(|m| now.get(m) != seen.get(m)) {
             let why = if still.contains(m) { ("held", CHANGED) } else { ("gone", "Nothing is owed for this month any more.") };
             left_out.entry(*m).or_insert(why);
         }
         due.values_mut().for_each(|d| d.without(&left_out));
         due.retain(|_, d| !d.memberships.is_empty());
+        // A fee that was let go, or changed, since the preview is left out by itself. A new one waits for the next preview.
+        let seen: HashMap<Uuid, (Key, i64)> =
+            items.iter().flat_map(|i| i.lines.iter().filter_map(|l| Some((l.booking_id?, (i.key(), l.amount_minor))))).collect();
+        let bookings: Vec<Uuid> = seen.keys().copied().collect();
+        let mut waived: HashMap<Key, (&str, &str)> = HashMap::new();
+        if !bookings.is_empty() {
+            let open = fees::open(&mut tx, club.id, Which { bookings: Some(&bookings), hold: true, ..Which::default() }).await?;
+            let mut billed: HashSet<Uuid> = HashSet::new();
+            let mut other_way: HashSet<Uuid> = HashSet::new();
+            for (account, f) in fees::with_payers(&mut tx, club, open).await? {
+                let Some((key, amount)) = seen.get(&f.booking_id) else { continue };
+                if (key.0, *amount) != (account, f.amount_minor) || not_ours.contains(&account) {
+                    continue;
+                }
+                if *key == ways.usual(account) {
+                    billed.insert(f.booking_id);
+                    due.entry(*key).or_default().lines.push((Part::Fee, f.line(club)));
+                } else {
+                    other_way.insert(f.booking_id);
+                }
+            }
+            for (booking, (key, _)) in seen.iter().filter(|(b, _)| !billed.contains(b)) {
+                let why = if not_ours.contains(&key.0) {
+                    ("held", NOT_OURS)
+                } else if other_way.contains(booking) {
+                    ("held", CHANGED)
+                } else {
+                    ("gone", "A fee is not owed any more.")
+                };
+                waived.insert(*key, why);
+            }
+        }
         let same_tax = |i: &Row| {
-            let p = due.get(&i.key()).map(|d| d.priced(&rates, club)).unwrap_or_default();
-            i.memberships.iter().any(|m| left_out.contains_key(m)) || (p.net == i.net_minor && p.tax == i.tax_minor)
+            let p = due.get(&i.key()).map(|d| d.bill(&rates, club).priced).unwrap_or_default();
+            waived.contains_key(&i.key()) || i.memberships.iter().any(|m| left_out.contains_key(m)) || (p.net == i.net_minor && p.tax == i.tax_minor)
         };
         let stop = if !items.iter().all(same_tax) || due.keys().any(|k| !items.iter().any(|i| i.key() == *k)) {
             Some(CHANGED)
@@ -864,13 +1005,13 @@ impl Run<'_> {
         }
         for o in &owed {
             if !left_out.contains_key(&o.membership_id) {
-                owed::billed(&mut tx, o).await?;
+                owed::billed(&mut tx, o, club, &rates).await?;
             }
         }
         stops::here().await;
         let mut out = Vec::new();
         for i in &items {
-            let reason = i.memberships.iter().find_map(|m| left_out.get(m).copied());
+            let reason = i.memberships.iter().find_map(|m| left_out.get(m).copied()).or_else(|| waived.get(&i.key()).copied());
             let d = match (due.remove(&i.key()), reason) {
                 (None, Some((state, note))) => {
                     self.aside(&mut tx, std::slice::from_ref(i), state, note).await?;
@@ -878,13 +1019,19 @@ impl Run<'_> {
                 }
                 (d, _) => d.unwrap_or_default(),
             };
-            let priced = d.priced(&rates, club);
+            let bill = d.bill(&rates, club);
             if reason.is_some() {
-                self.shrink(&mut tx, i, &d.shown(&priced), &priced, &left_out).await?;
+                self.shrink(&mut tx, i, &d.shown(&bill), &bill, &left_out).await?;
             }
-            let lines: Vec<Line> = d.lines.into_iter().map(|l| l.1).collect();
+            for f in &d.fixes {
+                corrections::record(&mut tx, self.id, f, bill.how(f)).await?;
+            }
+            // First, so that the bill is paid from it.
+            let back =
+                if bill.back.is_empty() { None } else { Some(invoices::give_back(&mut tx, club, &held[&i.account_id], bill.back, self.id, self.actor).await?) };
+            let (lines, priced) = (bill.lines, bill.priced);
             let (state, invoice, note) = if priced.total() == 0 {
-                ("nothing", None, None)
+                ("nothing", None, back.map(|_| "Kept as account credit."))
             } else {
                 let (from, to) = (lines.iter().filter_map(|l| l.period).map(|p| p.0).min(), lines.iter().filter_map(|l| l.period).map(|p| p.1).max());
                 let new = New { lines, due_on: None, period: from.zip(to), run_id: Some(self.id), taxed_on: self.month, actor: self.actor };
@@ -895,11 +1042,16 @@ impl Run<'_> {
                     _ => ("invoiced", Some(made.id), None),
                 }
             };
-            sqlx::query("UPDATE billing.run_item SET state = $2, invoice_id = $3, note = $4, updated_at = now() WHERE id = $1")
+            if back.is_some() {
+                use_credit(&mut tx, club, &held[&i.account_id], self.actor).await?;
+                debts::look(&mut tx, club, i.account_id).await?;
+            }
+            sqlx::query("UPDATE billing.run_item SET state = $2, invoice_id = $3, note = $4, credit_note_id = $5, updated_at = now() WHERE id = $1")
                 .bind(i.id)
                 .bind(state)
                 .bind(invoice)
                 .bind(note.or(reason.map(|r| r.1)))
+                .bind(back)
                 .execute(&mut *tx)
                 .await?;
             stops::here().await;
@@ -1022,8 +1174,22 @@ pub struct BillingRun {
     /// Why it is not what it was last month. These come to the whole difference without tax.
     pub by_change: Vec<Tally>,
     pub odd: Vec<Tally>,
-    /// By the words on the lines, without tax.
+    /// By the words on the lines, without tax. All corrections are together under `Corrections`.
     pub by_line: Vec<Tally>,
+    pub corrections: RunCorrections,
+}
+
+/// Days that were billed before and cost something else now, with tax.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct RunCorrections {
+    /// How many memberships have one.
+    pub count: i64,
+    /// What bills are less by. Below zero.
+    pub less_minor: i64,
+    /// What bills are more by.
+    pub more_minor: i64,
+    /// What goes back as account credit, because it is more than the bill comes to. It pays that bill first.
+    pub to_credit_minor: i64,
 }
 
 pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
@@ -1042,14 +1208,24 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
         "SELECT x ->> 'kind' AS key, count(*), sum((x ->> 'amount_minor')::bigint)::bigint AS amount_minor FROM billing.run_item, jsonb_array_elements(changes) x WHERE run_id = $1
          GROUP BY 1 ORDER BY abs(sum((x ->> 'amount_minor')::bigint)) DESC",
         "SELECT x AS key, count(*), sum(total_minor)::bigint AS amount_minor FROM billing.run_item, unnest(odd) x WHERE run_id = $1 GROUP BY 1 ORDER BY 2 DESC, 1",
-        "SELECT x ->> 'description' AS key, count(*), sum((x ->> 'net_minor')::bigint)::bigint AS amount_minor FROM billing.run_item, jsonb_array_elements(lines) x WHERE run_id = $1
+        "SELECT CASE WHEN (x ->> 'corrects')::boolean THEN 'Corrections' ELSE x ->> 'description' END AS key, count(*), sum((x ->> 'net_minor')::bigint)::bigint AS amount_minor
+         FROM billing.run_item, jsonb_array_elements(lines) x WHERE run_id = $1 AND NOT coalesce((x ->> 'to_credit')::boolean, false)
          GROUP BY 1 ORDER BY 3 DESC, 1",
     ] {
         tallies.push(sqlx::query_as::<_, Tally>(sql).bind(id).fetch_all(&mut *db).await?);
     }
+    let corrections = sqlx::query_as(
+        "SELECT count(DISTINCT x ->> 'membership_id') AS count, coalesce(sum(t) FILTER (WHERE t < 0 AND NOT back), 0)::bigint AS less_minor, coalesce(sum(t) FILTER (WHERE t > 0), 0)::bigint AS more_minor,
+           coalesce(-sum(t) FILTER (WHERE back), 0)::bigint AS to_credit_minor
+         FROM billing.run_item, jsonb_array_elements(lines) x, LATERAL (SELECT (x ->> 'net_minor')::bigint + (x ->> 'tax_minor')::bigint AS t, (x ->> 'to_credit')::boolean AS back) y
+         WHERE run_id = $1 AND (x ->> 'corrects')::boolean",
+    )
+    .bind(id)
+    .fetch_one(&mut *db)
+    .await?;
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
-    Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take() })
+    Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take(), corrections })
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -1177,6 +1353,8 @@ pub struct RunItem {
     pub net_minor: i64,
     pub tax_minor: i64,
     pub total_minor: i64,
+    /// What goes back as account credit, because corrections come to more than the bill.
+    pub credit_minor: i64,
     pub previous_minor: i64,
     pub currency: String,
     pub how: String,
@@ -1188,6 +1366,7 @@ pub struct RunItem {
     pub odd: Vec<String>,
     pub invoice_id: Option<Uuid>,
     pub invoice: Option<String>,
+    pub credit_note_id: Option<Uuid>,
     pub payment_id: Option<Uuid>,
     pub note: Option<String>,
 }
@@ -1205,6 +1384,15 @@ pub struct RunLine {
     pub person_id: Option<Uuid>,
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
+    /// The booking a fee is for.
+    #[serde(default)]
+    pub booking_id: Option<Uuid>,
+    /// It corrects days that were billed before. The words say which days, and why.
+    #[serde(default)]
+    pub corrects: bool,
+    /// It goes back as account credit and is not on the bill.
+    #[serde(default)]
+    pub to_credit: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1224,12 +1412,12 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let filter = format!(
         "FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id WHERE i.run_id = $1 AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > 0))
          AND ($4::text IS NULL OR i.changes @> jsonb_build_array(jsonb_build_object('kind', $4)) OR ($4 = 'none' AND i.changes = '[]')) AND ($5::text IS NULL OR $5 = ANY(i.odd) OR ($5 = 'any' AND i.odd <> '{{}}'))
-         AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)"
+         AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6)) OR ($6 = 'Corrections' AND i.lines @> jsonb_build_array(jsonb_build_object('corrects', true)))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)"
     );
     let page = format!(
-        "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.previous_minor, i.currency::text AS currency, i.how,
+        "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.previous_minor, i.currency::text AS currency, i.how,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd, i.invoice_id,
-           (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
+           (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
          {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $8 OFFSET $9"
     );
     let items = sqlx::query_as(fixed(page))

@@ -11,7 +11,9 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::corrections;
 use super::debts::{self, Debt};
+use super::fees::{self, BookingFee, Which};
 use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
@@ -19,7 +21,7 @@ use super::provider::{About, Ask, Notice, StorePage, What, sign_demo_notice};
 use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -109,6 +111,8 @@ pub struct BillingAccount {
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
     pub splits: Vec<SplitRow>,
+    /// Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back.
+    pub booking_fees: Vec<BookingFee>,
     pub debt: Option<Debt>,
     /// The latest first.
     pub entries: Vec<AccountEntry>,
@@ -140,7 +144,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     let splits = sqlx::query_as(fixed(splits)).bind(id).fetch_all(&mut *db).await?;
     let entries = sqlx::query_as(
         "SELECT x.kind, x.source_id, x.on, x.memo, x.amount_minor, x.credit_minor, x.owes_after_minor,
-           CASE WHEN x.kind IN ('invoice', 'credit_note') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
+           CASE WHEN x.kind IN ('invoice', 'credit_note', 'correction') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
              WHEN x.kind = 'payment' THEN (SELECT coalesce(m.label, p.how) FROM billing.payment p LEFT JOIN billing.payment_method m ON m.id = p.method_id WHERE p.id = x.source_id) END AS label
          FROM (SELECT kind, source_id, entry_date AS on, min(memo) AS memo, coalesce(sum(amount_minor) FILTER (WHERE ledger_code = 'receivable'), 0)::bigint AS amount_minor,
              coalesce(-sum(amount_minor) FILTER (WHERE ledger_code = 'credit'), 0)::bigint AS credit_minor, max(created_at) AS at, txn_id,
@@ -172,6 +176,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         way_to_pay: way_to_pay.into(),
         methods,
         splits,
+        booking_fees: fees::to_do(db, b.club_id, Which { account: Some(id), ..Which::default() }).await?,
         debt: debts::of(db, id).await?,
         entries,
         provider: b.provider,
@@ -511,7 +516,7 @@ pub struct StoreSetup {
     /// `asked`, `ready` once there is a page to open, `done` or `failed`.
     pub state: String,
     /// The provider's own page, where the card is typed in. Harbor never sees it.
-    pub url: Option<String>,
+    pub url: Option<Secret>,
     pub failure: Option<String>,
 }
 
@@ -741,6 +746,13 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub struct GiveCredit {
     pub amount_minor: i64,
     pub reason: String,
+    /// The membership whose billed days it makes good, such as days that were frozen too late. What a correction of those days gives back
+    /// is then less by this much.
+    #[serde(default)]
+    pub membership_id: Option<Uuid>,
+    /// It is for something else than billed days. When neither is said, Harbor asks before it corrects any.
+    #[serde(default)]
+    pub something_else: bool,
 }
 
 /// Give somebody account credit. It pays what they owe first, and then the next bills.
@@ -758,8 +770,11 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_at("billing.write", payer.club_id)?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
-    let actor = caller.actor();
-    let p = Post { club: club.id, kind: "credit_given", source: Uuid::now_v7(), on: club.today, currency: &payer.currency, memo: why, actor: &actor };
+    let (source, actor) = (Uuid::now_v7(), caller.actor());
+    if body.membership_id.is_some() || body.something_else {
+        corrections::say(tx, id, source, body.membership_id, &actor).await?;
+    }
+    let p = Post { club: club.id, kind: "credit_given", source, on: club.today, currency: &payer.currency, memo: why, actor: &actor };
     post(tx, p, &[("goodwill", None, body.amount_minor), ("credit", Some(id), -body.amount_minor)]).await?;
     invoices::use_credit(tx, &club, &payer, &actor).await?;
     debts::look(tx, &club, payer.id).await?;
@@ -795,7 +810,7 @@ pub struct GiftCard {
     pub id: Uuid,
     /// The whole code, once, when it is made. After that only its end is known.
     #[sqlx(default)]
-    pub code: Option<String>,
+    pub code: Option<Secret>,
     pub ends_with: String,
     pub left_minor: i64,
     pub currency: String,
@@ -843,6 +858,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
             period: None,
             days: None,
             once_key: None,
+            fixed: None,
         };
         let made = invoices::issue(tx, &club, &payer, New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor })
             .await?;
@@ -882,7 +898,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     audit(tx, &actor, "gift_card.sold", ("gift_card", id), payer.person_id, None, Some(json!({ "amount_minor": body.amount_minor, "how": body.how }))).await?;
     event(tx, &actor, "gift_card.sold", ("gift_card", id), 1, json!({ "account_id": payer.id })).await?;
     let mut card: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    card.code = Some(code);
+    card.code = Some(Secret(code));
     let answer = Answer::new(StatusCode::CREATED, 1, &card)?;
     change.finish(&app, answer).await
 }

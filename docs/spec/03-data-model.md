@@ -159,6 +159,10 @@ These hold even if the program has a bug.
 - The same row from the same old system loaded as two records.
 - A change in Harbor to something the old system runs, and a change by an import to something Harbor runs.
 - A charge or a bill for a payer before somebody confirmed that the old system stopped billing them.
+- Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
+- An invoice that does not add up, or one settled for more than it comes to.
+- Giving back more than was taken, or spending more credit than there is.
+- Two charges on their way for the same payer.
 - Two things in one room at one time, counting the minutes kept free after a session.
 - An instructor in two places at one time, at any club, or teaching while away.
 - One place, one waitlist place or one spot more than there is.
@@ -170,6 +174,4 @@ These hold even if the program has a bug.
 - Giving back more than was taken, or spending more credit than there is.
 - Two charges on their way for the same payer.
 
-Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed. Everything else is a constraint.
-
-In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap.
+Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed, and in the bookings schema for two things: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. Everything else is a constraint.

@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Client, actor, app, day, with_key};
+use common::{A_NEW_KEY, Client, actor, app, day};
 use harbor::app::{App, Job};
 use harbor::imports::{Import, run_folder};
 use harbor_core::check::Folder;
@@ -29,6 +29,10 @@ const ALL: &[&str] = &[
     "schedule.write",
     "bookings.write",
 ];
+
+async fn with_key(app: &App, permissions: &[&str]) -> Client {
+    common::with_key(app, permissions).await.with("idempotency-key", A_NEW_KEY)
+}
 
 /// Two clubs. At North, Ada pays for herself and for Ben, who is a child, and lives with Cy. At South, Di is alone.
 fn clubs(change: &[(&str, &str, &str)]) -> Folder {

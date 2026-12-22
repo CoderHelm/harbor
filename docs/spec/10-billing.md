@@ -11,6 +11,7 @@ How Harbor bills members, takes payments and proves that the money adds up.
 | A ledger transaction comes to zero | The database refuses to save one that does not |
 | Nothing in the ledger is changed or deleted | The database refuses, and Harbor's own sign in has no right to try |
 | No day of a membership is billed twice | `billed_days` refuses days that meet any already there, whoever billed them, and an invoice line for some days can only be saved together with them |
+| A change to billed days is settled once | A correction begins at everything billed for those days so far. The database holds the days, adds it up and refuses one that begins anywhere else |
 | Invoice numbers have no gaps, for each club | The number is given while the invoice is saved, and the club's counter is held until then |
 | A payment is charged once | It is saved with an id of its own before the provider is asked, and that id is the key the provider knows it by |
 | No more is given back than was taken | The database adds up the refunds of a payment before it saves one |
@@ -32,6 +33,7 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 | Cash and checks are deposited | `bank` | `undeposited` |
 | A refund is given | `receivable`, `credit` | `clearing`, `undeposited` or `bank` |
 | A credit note is issued | the account of the line, `tax` | `receivable`, or `credit` when it was paid |
+| Billed days cost less now, and no bill is left to take it off | the account of the line, `tax` | `credit` |
 | Credit is given as goodwill | `goodwill` | `credit` |
 | A gift card is used | `gift_cards` | `receivable`, `credit` |
 | A debt is given up | `write_offs` | `receivable` |
@@ -59,8 +61,33 @@ What a membership costs is worked out in one place, `harbor_core::membership`, f
 - A month is billed for its days. A year is billed whole when it begins, and something paid once on its first day. Part of a month is always counted by the day.
 - The plan and each extra have their own billed days in `billed_days`, and the database refuses a day it has already.
 - Something owed once, such as the price of leaving early, has no days. Its record is the invoice line: `once_key` is `once:` and the id of the change that led to it, and no two lines can have the same one.
+- A fee for a late cancel or a no show is on the next bill of whoever pays for the membership the person came with, whatever month the class was in. Somebody without a membership gets a bill of their own, and a company never pays the fee of its staff. Its record is the invoice line too, with `booking:` and the id of the booking. The club chooses the income account and the tax.
+- Staff can let such a fee go with a reason, `POST /v1/bookings/{id}/waive-fee`. When it was billed already, a credit note takes exactly that line and its tax off, once.
+- A fee from before Harbor began to charge for a club or a person is never billed. `platform.may_charge_for` says so.
 - A run looks one month back for days nobody was billed for. Anything older is shown to a person and not billed.
-- Days that were billed stay billed. If a change makes them cost something else afterwards, the check lists the membership with the difference, and a person credits or bills it.
+- Days that were billed stay billed. If a change makes them cost something else afterwards, the next run bills the difference, as the next section says.
+
+### When billed days cost something else
+
+A member freezes in a month that was paid, changes the plan, leaves early, or a price was wrong. The next run settles it by itself:
+
+    correction = what the days cost now - what was billed for them - corrections made before
+
+- It is a line of its own on the next bill, in both directions, with the days and the reason: `One Club, Dec 22 to 31, frozen`. The preview shows every one of them and their sums before anything is taken, and the desk names the sum before a change is saved.
+- It is taxed with the rates the days were billed with, and goes to the same accounts and the same payers.
+- A bill never goes below zero. When a correction would do that, or no bill is left, the money becomes account credit with a credit note. Credit pays the next bills. When nothing more is billed because the membership ended, the check lists the payer under `credit_left`, so that a person gives it back.
+- A second change afterwards settles only what is new.
+- A year billed whole is one stretch of days. When a yearly membership ends in the middle, the rest of the year is given back.
+
+A person decides, and Harbor corrects nothing, when:
+
+| Reason | What it is |
+| --- | --- |
+| `credit_unclear` | Somebody gave this payer credit after the days were billed, and Harbor cannot tell whether it was for them. Say what it was for with `POST /v1/billing/credits/{id}`, or when giving the credit. What was given for the days counts, so nobody gets it twice |
+| `payment_open` | The payment for the days is disputed, was taken back, or has no answer yet. They are corrected once that is settled |
+| `other_club` | The membership has moved to another club since |
+
+Harbor corrects only days it has billed itself. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
 
 ## The billing run
 
@@ -74,13 +101,13 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 
-**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, still charged by the other system, not paid, no answer from the provider, paid too much, or costs something else now). It counts the days from the memberships and not from what the run worked out. Members whose freeze has nothing that ends it are named as well, because nobody pays until somebody looks. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
+**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, still charged by the other system, not paid, no answer from the provider, paid too much, or billed days that a person has to decide on). It counts the days from the memberships and not from what the run worked out. Members whose freeze has nothing that ends it are named as well, because nobody pays until somebody looks. So are the corrections the next run will make, credit that is left for somebody who has no more bills, changes to days that another system billed, and fees for late cancels and no shows that are on no bill or are to be given back. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
 
 Payers who share a membership are billed in one step, so there is never one half of a shared bill.
 
 ### Days that were billed before
 
-When a club moves in the middle of a month, the periods its old system billed are recorded with that system's name and its bill number. They take part in the same rule as Harbor's own, so Harbor starts on the first day after them, and recording a day that Harbor has billed is refused. A credit note does not free the days again: bill the right amount as a line without dates.
+When a club moves in the middle of a month, the periods its old system billed are recorded with that system's name and its bill number. They take part in the same rule as Harbor's own, so Harbor starts on the first day after them, and recording a day that Harbor has billed is refused. A credit note does not free the days again. Change the membership, and the next run bills the difference.
 
 ### Who charges a club
 
@@ -204,11 +231,11 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived` and others by the same pattern. They carry ids and no names or amounts.
 
 ## Not here yet
 
-- Money for days that were billed and cost less now is not given back by itself.
+- The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
 - The import and export files hold balances and stored ways to pay. They do not hold invoices, payments, shared bills, companies, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.
 - Nobody has run a real club's month on it.
