@@ -1813,7 +1813,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Exception"
+                    "$ref": "#/components/schemas/QualificationException"
                   }
                 }
               }
@@ -3450,7 +3450,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Held"
+                  "$ref": "#/components/schemas/RoomHold"
                 }
               }
             }
@@ -3499,7 +3499,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Held"
+                  "$ref": "#/components/schemas/RoomHold"
                 }
               }
             }
@@ -4116,7 +4116,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Setup"
+                  "$ref": "#/components/schemas/ScheduleSetup"
                 }
               }
             }
@@ -6024,44 +6024,6 @@
           }
         }
       },
-      "Exception": {
-        "type": "object",
-        "description": "A session given to someone without a current qualification, and why.",
-        "required": [
-          "session_id",
-          "name",
-          "club",
-          "starts_local",
-          "instructor_id",
-          "instructor",
-          "reason"
-        ],
-        "properties": {
-          "club": {
-            "type": "string"
-          },
-          "instructor": {
-            "type": "string"
-          },
-          "instructor_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "session_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "starts_local": {
-            "type": "string"
-          }
-        }
-      },
       "Export": {
         "type": "object",
         "required": [
@@ -6276,18 +6238,6 @@
         "properties": {
           "version": {
             "type": "string"
-          }
-        }
-      },
-      "Held": {
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
           }
         }
       },
@@ -6792,22 +6742,6 @@
           },
           "session": {
             "$ref": "#/components/schemas/ClassSession"
-          }
-        }
-      },
-      "Kind": {
-        "type": "object",
-        "description": "A kind the club can choose from.",
-        "required": [
-          "code",
-          "name"
-        ],
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
           }
         }
       },
@@ -8023,7 +7957,7 @@
           "parts": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Part"
+              "$ref": "#/components/schemas/ProgramPart"
             }
           },
           "planned_sessions": {
@@ -8337,55 +8271,6 @@
             "format": "int32"
           },
           "used": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
-      "Part": {
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "taken"
-        ],
-        "properties": {
-          "capacity": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32"
-          },
-          "choice": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Parts with the same choice name are alternatives, and one of them is picked."
-          },
-          "ends_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "starts_on": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "taken": {
             "type": "integer",
             "format": "int32"
           }
@@ -9408,6 +9293,55 @@
           }
         }
       },
+      "ProgramPart": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "taken"
+        ],
+        "properties": {
+          "capacity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "choice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Parts with the same choice name are alternatives, and one of them is picked."
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "starts_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "taken": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "PublishReview": {
         "type": "object",
         "required": [
@@ -9504,6 +9438,44 @@
             "format": "uuid"
           },
           "name": {
+            "type": "string"
+          }
+        }
+      },
+      "QualificationException": {
+        "type": "object",
+        "description": "A session given to someone without a current qualification, and why.",
+        "required": [
+          "session_id",
+          "name",
+          "club",
+          "starts_local",
+          "instructor_id",
+          "instructor",
+          "reason"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "instructor": {
+            "type": "string"
+          },
+          "instructor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_local": {
             "type": "string"
           }
         }
@@ -9937,6 +9909,18 @@
           }
         }
       },
+      "RoomHold": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Rule": {
         "type": "object",
         "required": [
@@ -10050,6 +10034,107 @@
           },
           "who": {
             "type": "string"
+          }
+        }
+      },
+      "ScheduleKind": {
+        "type": "object",
+        "description": "A kind the club can choose from.",
+        "required": [
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ScheduleSetup": {
+        "type": "object",
+        "description": "Everything a schedule is put together from.",
+        "required": [
+          "groups",
+          "activity_kinds",
+          "activities",
+          "space_kinds",
+          "spaces",
+          "hold_kinds",
+          "season_kinds",
+          "rules",
+          "entitlements",
+          "qualifications",
+          "levels"
+        ],
+        "properties": {
+          "activities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            }
+          },
+          "activity_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityKind"
+            }
+          },
+          "entitlements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleKind"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            }
+          },
+          "hold_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleKind"
+            }
+          },
+          "levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Level"
+            }
+          },
+          "qualifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Qualification"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            }
+          },
+          "season_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleKind"
+            }
+          },
+          "space_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleKind"
+            }
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Space"
+            }
           }
         }
       },
@@ -10393,91 +10478,6 @@
           }
         ],
         "description": "One session with everyone in it."
-      },
-      "Setup": {
-        "type": "object",
-        "description": "Everything a schedule is put together from.",
-        "required": [
-          "groups",
-          "activity_kinds",
-          "activities",
-          "space_kinds",
-          "spaces",
-          "hold_kinds",
-          "season_kinds",
-          "rules",
-          "entitlements",
-          "qualifications",
-          "levels"
-        ],
-        "properties": {
-          "activities": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Activity"
-            }
-          },
-          "activity_kinds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ActivityKind"
-            }
-          },
-          "entitlements": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Kind"
-            }
-          },
-          "groups": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Group"
-            }
-          },
-          "hold_kinds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Kind"
-            }
-          },
-          "levels": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Level"
-            }
-          },
-          "qualifications": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Qualification"
-            }
-          },
-          "rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Rule"
-            }
-          },
-          "season_kinds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Kind"
-            }
-          },
-          "space_kinds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Kind"
-            }
-          },
-          "spaces": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Space"
-            }
-          }
-        }
       },
       "SignInOptions": {
         "type": "object",

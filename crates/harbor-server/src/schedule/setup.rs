@@ -24,7 +24,7 @@ pub struct Group {
 
 /// A kind the club can choose from.
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct Kind {
+pub struct ScheduleKind {
     pub code: String,
     pub name: String,
 }
@@ -136,16 +136,16 @@ pub struct Level {
 
 /// Everything a schedule is put together from.
 #[derive(Serialize, ToSchema)]
-pub struct Setup {
+pub struct ScheduleSetup {
     pub groups: Vec<Group>,
     pub activity_kinds: Vec<ActivityKind>,
     pub activities: Vec<Activity>,
-    pub space_kinds: Vec<Kind>,
+    pub space_kinds: Vec<ScheduleKind>,
     pub spaces: Vec<Space>,
-    pub hold_kinds: Vec<Kind>,
-    pub season_kinds: Vec<Kind>,
+    pub hold_kinds: Vec<ScheduleKind>,
+    pub season_kinds: Vec<ScheduleKind>,
     pub rules: Vec<Rule>,
-    pub entitlements: Vec<Kind>,
+    pub entitlements: Vec<ScheduleKind>,
     pub qualifications: Vec<Qualification>,
     pub levels: Vec<Level>,
 }
@@ -160,12 +160,12 @@ const SPACE: &str = "SELECT id, club_id, kind, name, holds, state, version,
 const RULE: &str = "SELECT id, name, who, opens_days, closes_minutes, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor, is_default, version FROM bookings.booking_rule";
 
 /// Activities, spaces, rules and every list the schedule chooses from.
-#[utoipa::path(get, path = "/v1/schedule/setup", operation_id = "readScheduleSetup", tag = "Schedule", responses((status = 200, body = Setup)))]
-pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Setup>> {
+#[utoipa::path(get, path = "/v1/schedule/setup", operation_id = "readScheduleSetup", tag = "Schedule", responses((status = 200, body = ScheduleSetup)))]
+pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<ScheduleSetup>> {
     let clubs = caller.clubs("schedule.read")?;
     let mut db = app.pool.acquire().await?;
     let kinds = |table: &str| crate::db::fixed(format!("SELECT code, name FROM bookings.{table} ORDER BY name"));
-    Ok(Json(Setup {
+    Ok(Json(ScheduleSetup {
         groups: sqlx::query_as("SELECT id, name, version FROM bookings.activity_group ORDER BY name").fetch_all(&mut *db).await?,
         activity_kinds: sqlx::query_as("SELECT code, name, books FROM bookings.activity_kind ORDER BY name").fetch_all(&mut *db).await?,
         activities: sqlx::query_as(crate::db::fixed(format!("{ACTIVITY} ORDER BY state, lower(name), id"))).fetch_all(&mut *db).await?,

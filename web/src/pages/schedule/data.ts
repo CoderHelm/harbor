@@ -6,7 +6,7 @@ import { toast } from "../../ui";
 import type { Session, Timetable } from "./plan";
 
 export type Key = ReturnType<typeof once>;
-export type Setup = Schemas["Setup"];
+export type Setup = Schemas["ScheduleSetup"];
 export type Place = Schemas["Place"];
 export type Instructor = Schemas["Instructor"];
 

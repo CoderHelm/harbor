@@ -1960,18 +1960,6 @@ export interface components {
             details: components["schemas"]["Detail"][];
             name: string;
         };
-        /** @description A session given to someone without a current qualification, and why. */
-        Exception: {
-            club: string;
-            instructor: string;
-            /** Format: uuid */
-            instructor_id: string;
-            name: string;
-            reason: string;
-            /** Format: uuid */
-            session_id: string;
-            starts_local: string;
-        };
         Export: {
             /** Format: date-time */
             created_at: string;
@@ -2046,10 +2034,6 @@ export interface components {
         };
         Health: {
             version: string;
-        };
-        Held: {
-            /** Format: uuid */
-            id: string;
         };
         Hold: {
             /** Format: uuid */
@@ -2198,11 +2182,6 @@ export interface components {
             /** @description What to look at first, such as a session nobody teaches yet. */
             concerns: string[];
             session: components["schemas"]["ClassSession"];
-        };
-        /** @description A kind the club can choose from. */
-        Kind: {
-            code: string;
-            name: string;
         };
         Level: {
             /** Format: uuid */
@@ -2577,7 +2556,7 @@ export interface components {
             /** Format: int32 */
             min_age?: number | null;
             name: string;
-            parts: components["schemas"]["Part"][];
+            parts: components["schemas"]["ProgramPart"][];
             /** Format: int64 */
             planned_sessions: number;
             /** Format: uuid */
@@ -2674,21 +2653,6 @@ export interface components {
             sessions: number;
             /** Format: int32 */
             used: number;
-        };
-        Part: {
-            /** Format: int32 */
-            capacity?: number | null;
-            /** @description Parts with the same choice name are alternatives, and one of them is picked. */
-            choice?: string | null;
-            /** Format: date */
-            ends_on?: string | null;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: date */
-            starts_on?: string | null;
-            /** Format: int32 */
-            taken: number;
         };
         PartForm: {
             /** Format: int32 */
@@ -2990,6 +2954,21 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        ProgramPart: {
+            /** Format: int32 */
+            capacity?: number | null;
+            /** @description Parts with the same choice name are alternatives, and one of them is picked. */
+            choice?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            starts_on?: string | null;
+            /** Format: int32 */
+            taken: number;
+        };
         PublishReview: {
             items: components["schemas"]["Item"][];
             published: boolean;
@@ -3020,6 +2999,18 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description A session given to someone without a current qualification, and why. */
+        QualificationException: {
+            club: string;
+            instructor: string;
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+            reason: string;
+            /** Format: uuid */
+            session_id: string;
+            starts_local: string;
         };
         QualificationForm: {
             name: string;
@@ -3145,6 +3136,10 @@ export interface components {
             /** Format: int64 */
             sessions: number;
         };
+        RoomHold: {
+            /** Format: uuid */
+            id: string;
+        };
         Rule: {
             /** Format: int32 */
             cancel_minutes: number;
@@ -3183,6 +3178,25 @@ export interface components {
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
             who: string;
+        };
+        /** @description A kind the club can choose from. */
+        ScheduleKind: {
+            code: string;
+            name: string;
+        };
+        /** @description Everything a schedule is put together from. */
+        ScheduleSetup: {
+            activities: components["schemas"]["Activity"][];
+            activity_kinds: components["schemas"]["ActivityKind"][];
+            entitlements: components["schemas"]["ScheduleKind"][];
+            groups: components["schemas"]["Group"][];
+            hold_kinds: components["schemas"]["ScheduleKind"][];
+            levels: components["schemas"]["Level"][];
+            qualifications: components["schemas"]["Qualification"][];
+            rules: components["schemas"]["Rule"][];
+            season_kinds: components["schemas"]["ScheduleKind"][];
+            space_kinds: components["schemas"]["ScheduleKind"][];
+            spaces: components["schemas"]["Space"][];
         };
         Score: {
             /** Format: int32 */
@@ -3282,20 +3296,6 @@ export interface components {
             waitlist: components["schemas"]["Place"][];
             /** Format: date-time */
             waitlist_until: string;
-        };
-        /** @description Everything a schedule is put together from. */
-        Setup: {
-            activities: components["schemas"]["Activity"][];
-            activity_kinds: components["schemas"]["ActivityKind"][];
-            entitlements: components["schemas"]["Kind"][];
-            groups: components["schemas"]["Group"][];
-            hold_kinds: components["schemas"]["Kind"][];
-            levels: components["schemas"]["Level"][];
-            qualifications: components["schemas"]["Qualification"][];
-            rules: components["schemas"]["Rule"][];
-            season_kinds: components["schemas"]["Kind"][];
-            space_kinds: components["schemas"]["Kind"][];
-            spaces: components["schemas"]["Space"][];
         };
         /** @description How this install signs staff in. */
         SignInOptions: {
@@ -4797,7 +4797,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Exception"][];
+                    "application/json": components["schemas"]["QualificationException"][];
                 };
             };
         };
@@ -5899,7 +5899,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Held"];
+                    "application/json": components["schemas"]["RoomHold"];
                 };
             };
             409: {
@@ -5936,7 +5936,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Held"];
+                    "application/json": components["schemas"]["RoomHold"];
                 };
             };
             404: {
@@ -6381,7 +6381,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Setup"];
+                    "application/json": components["schemas"]["ScheduleSetup"];
                 };
             };
         };
