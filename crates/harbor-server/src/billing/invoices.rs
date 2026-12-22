@@ -333,7 +333,6 @@ pub async fn put(tx: &mut PgConnection, account: Uuid, amount: i64, kind: &str, 
 struct Held {
     account_id: Uuid,
     club_id: Uuid,
-    net_minor: i64,
     tax_minor: i64,
     total_minor: i64,
     credited_minor: i64,
@@ -343,12 +342,11 @@ struct Held {
 /// Takes an amount off an invoice with a credit note. What they had paid for it already
 /// becomes account credit.
 pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invoice: Uuid, amount: i64, reason: &str, actor: &Value) -> Result<Uuid> {
-    let i: Held =
-        sqlx::query_as("SELECT account_id, club_id, net_minor, tax_minor, total_minor, credited_minor, open_minor FROM billing.invoice_standing WHERE id = $1")
-            .bind(invoice)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| Error::not_found("invoice"))?;
+    let i: Held = sqlx::query_as("SELECT account_id, club_id, tax_minor, total_minor, credited_minor, open_minor FROM billing.invoice_standing WHERE id = $1")
+        .bind(invoice)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| Error::not_found("invoice"))?;
     if i.account_id != payer.id || i.club_id != club.id {
         return Err(Error::not_found("invoice"));
     }
