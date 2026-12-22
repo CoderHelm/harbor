@@ -30,7 +30,6 @@ const SAY_ADDRESS = `function handler(event) {
   event.request.headers["x-harbor-host"] = { value: event.request.headers.host.value };
   return event.request;
 }`;
-const demoOnly = { Condition: "IsDemo" };
 const manyOnly = { Condition: "HoldsMany" };
 const oneOnly = { Condition: "HoldsOne" };
 const makesDatabases = { Condition: "MakesDatabases" };
@@ -126,7 +125,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const subnets = zones.map((n) => ref(`Subnet${n + 1}`));
   // The one way out of the network, and it leads only to this install's files.
   add("BucketDoor", "AWS::EC2::VPCEndpoint", {
-    VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")],
+    VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")], Tags: tags,
     PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] }),
   });
   add("FunctionGroup", "AWS::EC2::SecurityGroup", {
@@ -168,8 +167,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   instance("DatabaseStandby", "2", { Condition: "HasStandby", DependsOn: "DatabaseWriter" });
 
   // ---------------------------------------------------------------- functions
-  const boundary = ref("Boundary");
-  const fn = (id, name, { statements = [], inDemo, forOne, forMany, networked = false, Condition, DependsOn, ...properties }) => {
+  const boundary = when("UpdatesItself", ref("Boundary"), ref("RolesBoundary"));
+  const fn = (id, name, { statements = [], inDemo, forOne, forMany, toUpdate, networked = false, Condition, DependsOn, ...properties }) => {
     const only = Condition ? { Condition } : {};
     add(`${id}Log`, "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/lambda/${NAME}-${name}`), RetentionInDays: 90, Tags: tags }, { ...only, DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
     const network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"];
@@ -183,8 +182,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
           { Effect: "Deny", Action: network, Resource: "*", Condition: { ArnEquals: { "lambda:SourceFunctionArn": sub(arn("lambda", `function:${NAME}-${name}`)) } } },
         ] : []),
         ...statements,
-      ) }, 
+      ) },
         ...(inDemo ? [when("IsDemo", { PolicyName: "demo", PolicyDocument: policy(...inDemo) })] : []),
+        ...(toUpdate ? [when("UpdatesItself", { PolicyName: "update", PolicyDocument: policy(...toUpdate) })] : []),
         ...(forOne ? [when("HoldsMany", ref("AWS::NoValue"), { PolicyName: "one", PolicyDocument: policy(...forOne) })] : []),
         ...(forMany ? [when("HoldsMany", { PolicyName: "many", PolicyDocument: policy(...forMany) })] : [])],
     }, only);
@@ -319,7 +319,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
   fn("Updater", "updater", {
     ...python(updater, {
-      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: att("DeployRole"),
+      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", att("DeployRole"), ""),
       AUTO: ref("AutoUpdate"), DAY: ref("UpdateDay"), HOUR: ref("UpdateHour"), TIMEZONE: ref("UpdateTimezone"),
     }),
     Timeout: 900, MemorySize: 512,
@@ -327,6 +327,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       inQueue("UpdateRequests"),
       allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/updates/*"), s3("release", "/*")]),
       canTellMissing,
+    ],
+    toUpdate: [
       allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
       allow("cloudformation:GetTemplateSummary", "*"),
       allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
@@ -348,7 +350,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const notInDemo = when("IsDemo", "DISABLED", "ENABLED");
   // Every hour, because midnight comes at another hour for each club, and changes to memberships wait for it.
   clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", notInDemo);
-  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", notInDemo);
+  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", when("UpdatesItself", notInDemo, "DISABLED"));
   clock("Keep", "keep", "Keeper", when("IsDemo", "rate(15 minutes)", "rate(1 minute)"), "ENABLED", makesDatabases);
 
   // ------------------------------------------------------------------ sign in

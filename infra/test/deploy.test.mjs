@@ -79,11 +79,20 @@ test("a real install is never turned into a demo", async () => {
   assert.equal(it.did("update-stack").length, 0);
 });
 
+test("from GitHub it looks nothing up, and CloudFormation works with its own role", async () => {
+  const it = account({ stack: demo("v0.2.1"), bucketAfter: 1 });
+  assert.equal(await deploy({ ...o, email: undefined, zone: "ZGIVEN", role: "arn:role", boundary: "arn:limit" }, it.io), 0);
+  assert.equal(it.did("list-hosted-zones").length, 0);
+  const call = it.did("update-stack")[0];
+  assert.equal(call[call.indexOf("--role-arn") + 1], "arn:role");
+  assert.deepEqual([given(call).RolesBoundary, given(call).HostedZone], ["arn:limit", "ZGIVEN"]);
+});
+
 test("a no, the same version and a bad address change nothing", async () => {
   const no = account({ answers: ["no"] });
   assert.equal(await deploy({ ...o, yes: false }, no.io), 1);
   const same = account({ stack: demo("v0.2.0") });
-  await assert.rejects(deploy(o, same.io), /higher version/);
+  assert.equal(await deploy(o, same.io), 0);
   await assert.rejects(deploy({ ...o, host: "demo" }, account().io), /--host/);
   for (const it of [no, same]) assert.equal(it.did("create-stack").length + it.did("update-stack").length + it.did("create-bucket").length, 0);
 });

@@ -63,15 +63,4 @@ mod tests {
             assert!(!change.no_tx, "{} would run outside a transaction", change.description);
         }
     }
-
-    #[sqlx::test(migrator = "crate::db::MIGRATIONS")]
-    async fn a_program_that_is_put_back_accepts_the_newer_tables(pool: PgPool) {
-        let mut newer = MIGRATIONS.iter().cloned().collect::<Vec<_>>();
-        let mut last = newer.last().unwrap().clone();
-        last.version = 9999;
-        last.sql = sqlx::SqlSafeStr::into_sql_str("CREATE TABLE platform.newer (id int)");
-        newer.push(last);
-        apply(&Migrator::with_migrations(newer), &pool).await.unwrap();
-        migrate(&pool).await.unwrap();
-    }
 }

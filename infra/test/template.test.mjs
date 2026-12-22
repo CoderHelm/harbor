@@ -1,18 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { build } from "../build.mjs";
+import { where } from "./where.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
 const of = (type) => Object.entries(t.Resources).filter(([, r]) => r.Type === type);
-const NONE = { Ref: "AWS::NoValue" };
-/** What is left of a value on an install where these conditions are true. */
-const where = (value, ...yes) => {
-  if (Array.isArray(value)) return value.map((v) => where(v, ...yes)).filter((v) => v !== undefined);
-  if (!value || typeof value !== "object") return value;
-  if (value.Ref === NONE.Ref) return undefined;
-  if (value["Fn::If"]) return where(value["Fn::If"][yes.includes(value["Fn::If"][0]) ? 1 : 2], ...yes);
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, where(v, ...yes)]).filter(([, v]) => v !== undefined));
-};
 /** Everything a role may do in any kind of install. */
 const statements = (role) => ["HoldsOne", "HoldsMany"].flatMap((kind) => where(role.Properties.Policies, "IsDemo", kind).flatMap((p) => p.PolicyDocument.Statement));
 const text = (v) => (typeof v === "string" ? v : JSON.stringify(v));
@@ -32,7 +24,7 @@ test("the template fits CloudFormation's limits", () => {
 
 test("every role of a function carries the boundary, and every function keeps its own log", () => {
   for (const [id, role] of of("AWS::IAM::Role")) {
-    if (id !== "DeployRole") assert.deepEqual(role.Properties.PermissionsBoundary, { Ref: "Boundary" }, id);
+    if (id !== "DeployRole") assert.deepEqual(role.Properties.PermissionsBoundary, { "Fn::If": ["UpdatesItself", { Ref: "Boundary" }, { Ref: "RolesBoundary" }] }, id);
   }
   for (const [id, f] of of("AWS::Lambda::Function")) assert.deepEqual(f.Properties.LoggingConfig, { LogGroup: { Ref: `${id}Log` } });
 });
@@ -226,6 +218,19 @@ test("the sign-in settings are JSON, and hold no secret", () => {
     assert.ok(!JSON.stringify(read).includes("secret"));
     assert.ok((read.password ?? read).authorize_url.endsWith("/oauth2/authorize"));
   }
+});
+
+test("with a boundary from outside, nothing in the stack can change the stack", () => {
+  assert.equal(t.Parameters.RolesBoundary.Default, "");
+  assert.deepEqual(t.Conditions.UpdatesItself, { "Fn::Equals": [{ Ref: "RolesBoundary" }, ""] });
+  for (const id of ["Boundary", "DeployRole"]) assert.equal(t.Resources[id].Condition, "UpdatesItself", id);
+  for (const [id, role] of of("AWS::IAM::Role")) {
+    if (id === "DeployRole") continue;
+    const always = ["HoldsOne", "HoldsMany"].flatMap((kind) => where(role.Properties.Policies, "IsDemo", kind).flatMap((p) => p.PolicyDocument.Statement));
+    assert.ok(!always.some((s) => [s.Action].flat().some((a) => /^(cloudformation|iam):/.test(a))), id);
+  }
+  assert.deepEqual(t.Resources.Updater.Properties.Environment.Variables.DEPLOY_ROLE["Fn::If"][2], "");
+  assert.equal(t.Resources.UpdateCheck.Properties.State["Fn::If"][2], "DISABLED");
 });
 
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {
