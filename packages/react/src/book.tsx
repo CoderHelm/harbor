@@ -1,79 +1,32 @@
 import type { Schemas } from "@harborforclubs/client";
-import { useState } from "react";
-import { type ElementProps, Frame, Panel, carry } from "./frame.tsx";
-import { useBook, useBookings, useCancelBooking, useHousehold, useMember, useSignIn } from "./hooks.ts";
+import { type Booking, costOf, useBooking } from "@harborforclubs/hooks";
+import { type ElementProps, Frame, Panel } from "./frame.tsx";
 import { useInside } from "./provider.tsx";
 
 type Class = Schemas["Class"];
 
-/** Booking one class, for the member or a child. The schedule uses it, and so can your own rows. */
-export function useBooking(item: Class, timeZone: string) {
-  const { words, write } = useInside();
-  const { ready, signedIn, signIn } = useSignIn();
-  const me = useMember().data;
-  const children = (useHousehold().data ?? []).filter((c) => c.rights.includes("book_for"));
-  const mine = (useBookings().data ?? []).filter((b) => b.class_id === item.id && (b.state === "booked" || b.state === "waiting"));
-  const book = useBook();
-  const cancel = useCancelBooking();
-  const [open, show] = useState<"who" | "cancel" | null>(null);
-  const [said, say] = useState("");
-  const setOpen = (what: typeof open) => {
-    if (what) say("");
-    show(what);
-  };
-
-  const people = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name }] : []), ...children.map((c) => ({ id: c.id, name: c.first_name }))];
-  const left = people.filter((who) => !mine.some((b) => b.person_id === who.id));
-  const name = (id: string) => people.find((who) => who.id === id)?.name ?? "";
-  const names = (state: string) => write.list(mine.filter((b) => b.state === state).map((b) => name(b.person_id)).filter(Boolean));
-  const when = write.dayAndTime(item.starts_at, timeZone);
-  const bookable = item.state === "open" || item.state === "waitlist";
-
-  async function run(person_id?: string) {
-    const made = await book.run({ class_id: item.id, person_id, or_wait: item.state === "waitlist" });
-    if (!made) return;
-    setOpen(null);
-    say((made.state === "waiting" ? words.isWaiting : words.isBooked)(item.name, when));
-  }
-  function press() {
-    say("");
-    book.clear();
-    if (!signedIn) return signIn(carry("hb_day", item.date));
-    if (people.length > 1) return setOpen(open === "who" ? null : "who");
-    return run();
-  }
-  async function drop(id: string) {
-    if (await cancel.run(id)) setOpen(null);
-  }
-  return { ready, signedIn, bookable, people, left, mine, name, names, when, open, setOpen, press, run, drop, book, cancel, said };
-}
-type Booking = ReturnType<typeof useBooking>;
-
 /** The button of a class, or what stands in its place. */
 export function BookAction({ item, timeZone, booking }: { item: Class; timeZone: string; booking: Booking }) {
   const { p, words, write, parts } = useInside();
-  const { mine, left, bookable, signedIn, ready, open, setOpen, press, book } = booking;
+  const { action, open, setOpen } = booking;
   const time = write.time(item.starts_at, timeZone);
-  if (mine.length > 0 && (left.length === 0 || !bookable)) {
-    if (!mine.some((b) => b.can_cancel)) return null;
+  if (action === "checking") return <span {...p("quiet")}>{words.checking}</span>;
+  if (action === "none") return booking.why ? <span {...p("quiet")}>{booking.why}</span> : null;
+  if (action === "cancel") {
     return (
-      <parts.Button small aria-label={words.cancelNamed(item.name, booking.when)} aria-expanded={open === "cancel"} onClick={() => setOpen(open === "cancel" ? null : "cancel")}>
+      <parts.Button small busy={booking.busy} aria-label={words.cancelNamed(item.name, booking.when)} aria-expanded={open === "cancel"} onClick={() => setOpen(open === "cancel" ? null : "cancel")}>
         {words.cancel}
       </parts.Button>
     );
   }
-  if (!bookable) {
-    const why = item.state === "cancelled" ? words.cancelled : item.state === "full" ? words.full : item.state === "not_yet" && item.opens_at ? words.opens(write.shortDay(item.opens_at, timeZone)) : words.started;
-    return <span {...p("quiet")}>{why}</span>;
-  }
-  const waits = item.state === "waitlist";
+  const waits = action === "wait";
   return (
     <parts.Button
       small
-      busy={book.busy || !ready}
+      busy={booking.busy}
       aria-label={(waits ? words.joinWaitlistNamed : words.bookNamed)(item.name, time)}
-      aria-expanded={signedIn && booking.people.length > 1 ? open === "who" : undefined}
-      onClick={press}
+      aria-expanded={booking.signedIn && booking.people.length > 1 ? open === "who" : undefined}
+      onClick={() => void booking.press()}
     >
       {waits ? words.joinWaitlist : words.book}
     </parts.Button>
@@ -83,8 +36,7 @@ export function BookAction({ item, timeZone, booking }: { item: Class; timeZone:
 /** What opens under a class: for whom, or whether to really cancel, and how it went. */
 export function BookBelow({ item, booking }: { item: Class; booking: Booking }) {
   const { p, words, parts } = useInside();
-  const { open, setOpen, left, mine, name, book, cancel, run, drop, said } = booking;
-  const error = book.error ?? cancel.error;
+  const { open, setOpen, left, mine, name, busy, run, drop, error } = booking;
   return (
     <>
       {open === "who" && (
@@ -92,12 +44,12 @@ export function BookBelow({ item, booking }: { item: Class; booking: Booking }) 
           <strong {...p("strong")}>{words.forWhom}</strong>
           <div {...p("buttons")}>
             {left.map((who) => (
-              <parts.Button key={who.id} busy={book.busy} onClick={() => void run(who.id)}>{who.name}</parts.Button>
+              <parts.Button key={who.id} busy={busy} onClick={() => void run(who.id)}>{who.name}</parts.Button>
             ))}
             <parts.Button kind="link" onClick={() => setOpen(null)}>{words.noThanks}</parts.Button>
           </div>
           {mine.filter((b) => b.can_cancel).map((b) => (
-            <parts.Button key={b.id} kind="link" busy={cancel.busy} onClick={() => void drop(b.id)}>
+            <parts.Button key={b.id} kind="link" busy={busy} onClick={() => void drop(b.id)}>
               {words.cancelNamed(item.name, name(b.person_id))}
             </parts.Button>
           ))}
@@ -106,12 +58,12 @@ export function BookBelow({ item, booking }: { item: Class; booking: Booking }) 
       {open === "cancel" && (
         <Panel label={words.cancelAsk(item.name)} onClose={() => setOpen(null)}>
           {mine.filter((b) => b.can_cancel).map((b) => (
-            <CancelAsk key={b.id} booking={b} who={mine.length > 1 ? name(b.person_id) : undefined} busy={cancel.busy} onCancel={() => void drop(b.id)} onKeep={() => setOpen(null)} />
+            <CancelAsk key={b.id} booking={b} who={mine.length > 1 ? name(b.person_id) : undefined} busy={busy} onCancel={() => void drop(b.id)} onKeep={() => setOpen(null)} />
           ))}
         </Panel>
       )}
       {error && <parts.Problem error={error} />}
-      <span {...p("status")} role="status">{said}</span>
+      <span {...p("status")} role="status">{booking.checking ?? booking.said}</span>
     </>
   );
 }
@@ -120,11 +72,10 @@ export function BookBelow({ item, booking }: { item: Class; booking: Booking }) 
 export function CancelAsk(props: { booking: Schemas["MemberBooking"]; who?: string; busy: boolean; onCancel: () => void; onKeep: () => void }) {
   const { p, words, parts } = useInside();
   const { booking: b } = props;
-  const late = b.free_until ? Date.parse(b.free_until) < Date.now() : false;
   return (
     <div {...p("form")}>
       <strong {...p("strong")}>{words.cancelAsk(props.who ? `${b.name}, ${props.who}` : b.name)}</strong>
-      <span {...p("quiet")}>{late && b.late_cost ? b.late_cost : words.cancelFree}</span>
+      <span {...p("quiet")}>{costOf(b) ?? words.cancelFree}</span>
       <div {...p("buttons")}>
         <parts.Button busy={props.busy} onClick={props.onCancel}>{words.cancelDo}</parts.Button>
         <parts.Button kind="link" onClick={props.onKeep}>{words.keep}</parts.Button>
@@ -144,7 +95,7 @@ export type BookButtonProps = ElementProps & {
 export function BookButton({ item, timeZone, className }: BookButtonProps) {
   const booking = useBooking(item, timeZone);
   return (
-    <Frame inline className={className}>
+    <Frame inline className={className} state={booking.error ? "problem" : booking.action}>
       <BookAction item={item} timeZone={timeZone} booking={booking} />
       <BookBelow item={item} booking={booking} />
     </Frame>

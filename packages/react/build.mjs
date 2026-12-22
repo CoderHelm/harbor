@@ -12,7 +12,7 @@ const minify = { minify: true, target: "es2022", copyPublicDir: false };
 rmSync("dist", { recursive: true, force: true });
 await build({
   ...quiet,
-  build: { ...minify, outDir: "dist", lib: { entry: "src/index.ts", formats: ["es"], fileName: () => "index.js" }, rollupOptions: { external: [/^react/, /^@harborforclubs\/client/] } },
+  build: { ...minify, outDir: "dist", lib: { entry: "src/index.ts", formats: ["es"], fileName: () => "index.js" }, rollupOptions: { external: [/^react/, /^@harborforclubs\/(client|hooks)/] } },
 });
 // Next and others keep server and browser code apart by this line.
 writeFileSync("dist/index.js", `"use client";\n${readFileSync("dist/index.js", "utf8")}`);

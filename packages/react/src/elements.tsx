@@ -1,17 +1,18 @@
 // The same elements for sites without React: <harbor-schedule>, <harbor-memberships>, <harbor-join>,
-// <harbor-account> and <harbor-sign-in>, set up on the script tag.
+// <harbor-account>, <harbor-member-card> and <harbor-sign-in>, set up on the script tag.
 import { type Harbor, createHarbor } from "@harborforclubs/client";
+import type { Words } from "@harborforclubs/hooks";
 import { type ReactElement, createElement } from "react";
 // Preact stands in for React here, and its own way to draw is smaller.
 import { render } from "preact";
 import { Account, SignIn } from "./account.tsx";
+import { MemberCard } from "./card.tsx";
 import { JoinButton, Plans } from "./plans.tsx";
-import { HarborProvider } from "./provider.tsx";
+import { HarborProvider, type HarborProviderProps } from "./provider.tsx";
 import { Schedule } from "./schedule.tsx";
 import css from "./styles.css?inline";
-import type { Words } from "./words.ts";
 
-type Config = { url: string; key: string; redirect?: string; clubId?: string; locale?: string; hour12?: boolean; words?: Partial<Words> };
+type Config = { url: string; key: string; redirect?: string; clubId?: string; locale?: string; hour12?: boolean; words?: Partial<Words>; theme?: HarborProviderProps["theme"] };
 
 const script = document.currentScript as HTMLScriptElement | null;
 const data = script?.dataset ?? {};
@@ -21,6 +22,7 @@ let config: Config = {
   redirect: data.redirect,
   clubId: data.club,
   locale: data.locale ?? (document.documentElement.lang || undefined),
+  theme: ["dark", "auto"].includes(data.theme ?? "") ? (data.theme as "dark") : "light",
   hour12: data.hours ? data.hours === "12" : undefined,
 };
 let harbor: Harbor | null = null;
@@ -59,8 +61,8 @@ abstract class HarborElement extends HTMLElement {
     }
     root.adoptedStyleSheets = [sheet];
     harbor ??= createHarbor({ ...config, redirect: config.redirect ?? window.location.origin + window.location.pathname });
-    const { locale, hour12, words } = config;
-    render(createElement(HarborProvider, { harbor, clubId: this.getAttribute("club") ?? config.clubId, locale, hour12, words }, this.element()), root);
+    const { locale, hour12, words, theme } = config;
+    render(createElement(HarborProvider, { harbor, clubId: this.getAttribute("club") ?? config.clubId, locale, hour12, words, theme }, this.element()), root);
   }
   level(or: 1 | 2 | 3) {
     const said = Number(this.getAttribute("level"));
@@ -76,6 +78,7 @@ const all: Record<string, (e: HarborElement) => ReactElement | null> = {
   "harbor-memberships": (e) => <Plans level={e.level(3) === 2 ? 2 : 3} returnUrl={e.back} />,
   "harbor-join": (e) => (e.hasAttribute("plan") ? <JoinButton planId={e.getAttribute("plan") as string} returnUrl={e.back} /> : null),
   "harbor-account": (e) => <Account level={e.level(2) === 1 ? 1 : 2} returnUrl={e.back} />,
+  "harbor-member-card": (e) => <MemberCard level={e.level(2)} />,
   "harbor-sign-in": () => <SignIn />,
 };
 for (const [name, make] of Object.entries(all)) {

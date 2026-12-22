@@ -39,4 +39,13 @@ Those about a member wait until somebody has signed in and agreed to it.
 | `usePaymentPage()`, `useSignLink()` | A page to send the member to |
 | `useSignIn()` | `{ ready, signedIn, signIn, signOut, may, error }`. Wait for `ready` before you show either |
 
+A change that the club decides later gives `null` and `checking`. Then `done` or `error` follows by itself. `useRequests()` lists what is still being checked.
+
+| Whole behaviors, without a look | |
+|---|---|
+| `useWeek()` | The days, the chosen day and its classes, and moving between weeks |
+| `useBooking(item, timeZone)` | `action` says what stands where the button is: `book`, `wait`, `cancel`, `checking` or `none` |
+| `useCard()` | The entry code as a drawing, for each person, with `state` for everything that can be in its way |
+| `useAge(answer)` | What to say when an answer is a copy from a while ago |
+
 `useHarbor()` is the client itself, for any other route.

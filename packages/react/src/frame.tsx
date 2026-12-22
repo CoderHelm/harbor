@@ -1,5 +1,6 @@
-import type { Schemas } from "@harborforclubs/client";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { HarborError, Schemas } from "@harborforclubs/client";
+import { COLORS, type Theme, useAge } from "@harborforclubs/hooks";
+import { type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
 import { useInside } from "./provider.tsx";
 
 export type ElementProps = {
@@ -7,12 +8,45 @@ export type ElementProps = {
   className?: string;
 };
 
-/** The outside of every element. All the styles start here, so none reach the rest of the page. */
-export function Frame({ className, inline, children }: ElementProps & { inline?: boolean; children: ReactNode }) {
-  const { p } = useInside();
-  const root = p("root");
-  const all = [root.className, inline ? "" : "hb-wide", className].filter(Boolean).join(" ");
-  return inline ? <span className={all} part="root">{children}</span> : <div className={all} part="root">{children}</div>;
+const dashed = (name: string) => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+/** Sets the colors of a theme as the variables of our styles. By script, since a strict content policy refuses style attributes. */
+function useTheme(theme: Theme) {
+  const at = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const style = at.current?.style;
+    if (!style) return;
+    const all: [string, string | undefined][] = [
+      ...COLORS.flatMap((c): [string, string | undefined][] => [[`--harbor-${dashed(c)}`, theme[c]], [`--harbor-dark-${dashed(c)}`, theme.dark?.[c]]]),
+      ["--harbor-font", theme.font],
+      ["--harbor-round", theme.round === undefined ? undefined : `${theme.round}px`],
+      ["--harbor-corner", theme.corner === undefined ? undefined : `${theme.corner}px`],
+    ];
+    for (const [name, value] of all) if (value !== undefined) style.setProperty(name, value);
+    return () => all.forEach(([name]) => style.removeProperty(name));
+  }, [theme]);
+  return at;
+}
+
+/** The outside of every element. All the styles start here, so none reach the rest of the page. `state` says what it shows. */
+export function Frame({ className, inline, state, children }: ElementProps & { inline?: boolean; state?: string; children: ReactNode }) {
+  const { p, theme, direction, locale } = useInside();
+  const at = useTheme(theme);
+  const all = [p("root").className, inline ? "" : "hb-wide", className].filter(Boolean).join(" ");
+  const rest = { className: all, part: "root", dir: direction, lang: locale, "data-theme": theme.mode ?? "light", "data-state": state };
+  return inline ? <span ref={at} {...rest}>{children}</span> : <div ref={at as RefObject<HTMLDivElement | null>} {...rest}>{children}</div>;
+}
+
+/** Said above something that is a copy from a while ago, or that could not be asked for again. */
+export function Age({ of }: { of: { asOf?: string; error?: HarborError; reload?: () => void } }) {
+  const { p, words, parts } = useInside();
+  const said = useAge(of);
+  return (
+    <div {...p("age")} role="status">
+      {said && <span>{said}</span>}
+      {said && of.error && of.reload && <parts.Button kind="link" onClick={of.reload}>{words.tryAgain}</parts.Button>}
+    </div>
+  );
 }
 
 export function Field(props: { label: string; type?: string; value: string; onChange: (v: string) => void; min?: string; max?: string; required?: boolean; autoComplete?: string; help?: string }) {
@@ -50,25 +84,4 @@ export function ClubChoice({ clubs, value, choose }: { clubs: Schemas["PublicClu
       ))}
     </select>
   );
-}
-
-/** Reads something the sign-in page carried back in the address, after the first paint so server and browser agree. */
-export function useCarried(name: string): [string | null, () => void] {
-  const [value, set] = useState<string | null>(null);
-  useEffect(() => {
-    const here = new URL(window.location.href);
-    const found = here.searchParams.get(name);
-    if (found === null) return;
-    set(found);
-    here.searchParams.delete(name);
-    window.history.replaceState(window.history.state, "", here.href);
-  }, [name]);
-  return [value, () => set(null)];
-}
-
-/** This page's address with something to come back to. */
-export function carry(name: string, value: string): string {
-  const here = new URL(window.location.href);
-  here.searchParams.set(name, value);
-  return here.href;
 }

@@ -24,7 +24,14 @@ export function writer(locale: string, hour12?: boolean) {
     time: (at: string, zone: string) => format(locale, { hour: "2-digit", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
     dayAndTime: (at: string, zone: string) => format(locale, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
     shortDay: (at: string, zone: string) => format(locale, { month: "short", day: "numeric", timeZone: zone }).format(new Date(at)),
-    list: (names: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(names),
+    /** A moment by the clock of whoever reads it, with the day when that was not today. */
+    moment: (at: string | number, now = Date.now()) => {
+      const then = new Date(at);
+      const today = then.toDateString() === new Date(now).toDateString();
+      return format(locale, { ...(today ? {} : { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit", hour12 }).format(then);
+    },
+    // Not every phone can write lists.
+    list: (names: string[]) => (Intl.ListFormat ? new Intl.ListFormat(locale, { type: "conjunction" }).format(names) : names.join(", ")),
     money: ({ amount_minor, currency }: Schemas["Money"]) => {
       const f = new Intl.NumberFormat(locale, { style: "currency", currency });
       return f.format(amount_minor / 10 ** (f.resolvedOptions().maximumFractionDigits ?? 2));
@@ -49,3 +56,7 @@ export function yearsSince(birth: string, now = new Date()): number {
 export function minutes(from: string, to: string): number {
   return Math.round((Date.parse(to) - Date.parse(from)) / 60_000);
 }
+
+const TO_THE_LEFT = new Set(["ar", "arc", "ckb", "dv", "fa", "he", "ks", "ku", "nqo", "ps", "sd", "syr", "ug", "ur", "yi"]);
+/** Which way a language is read. */
+export const directionOf = (locale: string): "ltr" | "rtl" => (TO_THE_LEFT.has(locale.split("-")[0]?.toLowerCase() ?? "") ? "rtl" : "ltr");

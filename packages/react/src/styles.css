@@ -18,8 +18,12 @@
   font: 400 15px/22px var(--harbor-font, Figtree, system-ui, sans-serif);
   letter-spacing: normal; text-align: start; text-transform: none; color: var(--_text); -webkit-font-smoothing: antialiased;
 }
+.hb[data-theme="dark"] { color-scheme: dark; --_main: var(--harbor-dark-main, #fff); --_on-main: var(--harbor-dark-on-main, #000); --_chosen: var(--harbor-dark-chosen, #fff); --_on-chosen: var(--harbor-dark-on-chosen, #000); --_accent: var(--harbor-dark-accent, #6ea8ff); --_on-accent: var(--harbor-dark-on-accent, #000); --_ink: var(--harbor-dark-ink, #fafafa); --_text: var(--harbor-dark-text, #e4e4e7); --_quiet: var(--harbor-dark-quiet, #a1a1aa); --_line: var(--harbor-dark-line, #2e2e33); --_edge: var(--harbor-dark-edge, #71717a); --_page: var(--harbor-dark-page, #0f0f10); --_problem: var(--harbor-dark-problem, #ff8080); }
+@media (prefers-color-scheme: dark) {
+  .hb[data-theme="auto"] { color-scheme: dark; --_main: var(--harbor-dark-main, #fff); --_on-main: var(--harbor-dark-on-main, #000); --_chosen: var(--harbor-dark-chosen, #fff); --_on-chosen: var(--harbor-dark-on-chosen, #000); --_accent: var(--harbor-dark-accent, #6ea8ff); --_on-accent: var(--harbor-dark-on-accent, #000); --_ink: var(--harbor-dark-ink, #fafafa); --_text: var(--harbor-dark-text, #e4e4e7); --_quiet: var(--harbor-dark-quiet, #a1a1aa); --_line: var(--harbor-dark-line, #2e2e33); --_edge: var(--harbor-dark-edge, #71717a); --_page: var(--harbor-dark-page, #0f0f10); --_problem: var(--harbor-dark-problem, #ff8080); }
+}
 /* The site's own rules for plain elements stop here. */
-.hb :where(div, span, p, h1, h2, h3, ul, li, dl, dt, dd, strong, section, form, fieldset, legend, label, input, select, option, button) { all: revert; box-sizing: border-box; margin: 0; font: inherit; color: inherit; letter-spacing: inherit; }
+.hb :where(div, span, bdi, p, h1, h2, h3, ul, li, dl, dt, dd, strong, section, form, fieldset, legend, label, input, select, option, button) { all: revert; box-sizing: border-box; margin: 0; font: inherit; color: inherit; letter-spacing: inherit; }
 .hb :where(ul) { list-style: none; padding: 0; }
 .hb :where(fieldset) { border: 0; padding: 0; min-width: 0; }
 .hb :where(legend) { padding: 0; }
@@ -35,7 +39,7 @@
 .hb .hb-status:not(:empty) { display: block; grid-column: 1 / -1; padding-top: 12px; color: var(--_ink); font-weight: 600; }
 .hb .hb-problem { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; grid-column: 1 / -1; padding: 9px 0; color: var(--_problem); font-weight: 600; }
 
-.hb .hb-button { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 20px; border: 1px solid var(--_edge); border-radius: var(--_round); background: var(--_page); color: var(--_ink); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.hb .hb-button { display: inline-flex; max-width: 100%; align-items: center; justify-content: center; height: 40px; padding: 0 20px; border: 1px solid var(--_edge); border-radius: var(--_round); background: var(--_page); color: var(--_ink); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .hb .hb-button:hover { border-color: var(--_ink); }
 .hb .hb-button.hb-main { background: var(--_main); border-color: var(--_main); color: var(--_on-main); }
 .hb .hb-button.hb-finish { background: var(--_accent); border-color: var(--_accent); color: var(--_on-accent); }
@@ -75,13 +79,25 @@
 .hb .hb-below { grid-column: 1 / -1; }
 .hb .hb-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+.hb .hb-age:not(:empty) { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; margin-bottom: 20px; color: var(--_quiet); }
+.hb .hb-card { display: grid; gap: 20px; justify-items: start; max-width: 340px; }
+.hb .hb-card .hb-strong, .hb .hb-card .hb-title { overflow-wrap: anywhere; }
+.hb .hb-people { display: flex; flex-wrap: wrap; gap: 10px; }
+.hb .hb-people [aria-pressed="true"] { background: var(--_chosen); border-color: var(--_chosen); color: var(--_on-chosen); }
+.hb .hb-people .hb-button { max-width: 100%; height: auto; min-height: 34px; white-space: normal; overflow-wrap: anywhere; }
+/* Black on white whatever the theme, since that is what a scanner reads. */
+.hb .hb-code { display: block; width: 100%; background: #fff; border-radius: var(--_corner); forced-color-adjust: none; }
+.hb .hb-code svg { display: block; width: 100%; height: auto; }
+.hb .hb-code svg[data-drawn="code128"] { height: 120px; padding: 12px 0; box-sizing: border-box; }
+
 .hb .hb-panel { grid-column: 1 / -1; display: grid; gap: 12px; justify-items: start; padding: 20px 0 8px; }
 .hb .hb-form { display: grid; gap: 16px; width: 100%; max-width: 520px; }
 .hb .hb-field { display: grid; gap: 6px; }
 .hb .hb-label { font-weight: 600; color: var(--_ink); }
 .hb .hb-input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid var(--_edge); border-radius: 8px; background: var(--_page); color: var(--_ink); font-size: 16px; }
-.hb .hb-input.hb-choice { width: auto; max-width: 100%; padding-right: 36px; appearance: none; background: var(--_page) no-repeat; background-size: 6px 6px; background-position: right 18px center, right 12px center;
+.hb .hb-input.hb-choice { width: auto; max-width: 100%; padding-inline-end: 36px; appearance: none; background: var(--_page) no-repeat; background-size: 6px 6px; background-position: right 18px center, right 12px center;
   background-image: linear-gradient(45deg, transparent calc(50% - .8px), var(--_quiet) 0 calc(50% + .8px), transparent 0), linear-gradient(135deg, transparent calc(50% - .8px), var(--_quiet) 0 calc(50% + .8px), transparent 0); }
+.hb[dir="rtl"] .hb-input.hb-choice { background-position: left 12px center, left 18px center; }
 .hb label.hb-choice { display: flex; gap: 10px; align-items: center; min-height: 40px; }
 .hb label.hb-choice input { width: 20px; height: 20px; accent-color: var(--_accent); }
 

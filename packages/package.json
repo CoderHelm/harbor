@@ -2,12 +2,17 @@
   "name": "harbor-packages",
   "private": true,
   "type": "module",
-  "workspaces": ["client", "react", "react-18"],
+  "workspaces": [
+    "client",
+    "hooks",
+    "react",
+    "react-18"
+  ],
   "scripts": {
     "api": "openapi-typescript ../web/openapi.json -o client/src/schema.d.ts",
-    "build": "npm run build -w client && npm run build -w react",
-    "check": "npm run check -w client && npm run check -w react",
-    "test": "npm test -w client && npm test -w react",
+    "build": "npm run build -w client && npm run build -w hooks && npm run build -w react",
+    "check": "npm run check -w client && npm run check -w hooks && npm run check -w react",
+    "test": "npm test -w client && npm test -w hooks && npm test -w react",
     "size": "node size.mjs"
   },
   "devDependencies": {

@@ -1408,6 +1408,32 @@ async fn one_phone_holds_the_pass_for_a_member_and_their_children(pool: PgPool) 
     assert_eq!(put(&ada, json!({})).await.status, 200);
 }
 
+/// Every time a pass is made or renewed. Using it at a door is a matter of its own.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_pass_leaves_out_a_child_whose_right_or_childhood_ended(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (fay, ben) = (w.person("Fay").await, w.person("Ben").await);
+    let run = async |sql: &'static str, child: Uuid| {
+        sqlx::query(sql).bind(child).execute(&w.app.pool).await.unwrap();
+    };
+    let holds = async || {
+        // A new sign-in, since the end of a right may end the one before.
+        let ada = w.sign_in("ada@example.com", &[]).await;
+        let r = w.me(&ada, "PUT", "/v1/me/pass", Some(json!({ "move": true }))).await;
+        assert_eq!(r.status, 200, "{}", r.text);
+        r.body["people"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().split(' ').next().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    run("UPDATE people.relationship SET rights = '{view, book_for}' WHERE to_person_id = $1", fay).await;
+    assert_eq!(holds().await, ["Ada", "Fay", "Ben"]);
+    // The right over one child ends, and the other keeps the pass.
+    run("UPDATE people.relationship SET rights = '{view}' WHERE to_person_id = $1", ben).await;
+    assert_eq!(holds().await, ["Ada", "Fay"]);
+    run("UPDATE people.relationship SET rights = '{view, book_for}', ends_on = current_date - 1 WHERE to_person_id = $1", ben).await;
+    assert_eq!(holds().await, ["Ada", "Fay"]);
+    run("UPDATE people.person SET birth_date = (now() AT TIME ZONE 'America/New_York')::date - interval '18 years' WHERE id = $1", fay).await;
+    assert_eq!(holds().await, ["Ada"]);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn joining_freezing_and_leaving_follow_the_plan(pool: PgPool) {
     let w = World::new(pool).await;

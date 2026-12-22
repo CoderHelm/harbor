@@ -14,7 +14,7 @@ const client = await build({
 });
 const rows = [
   ["@harborforclubs/client", client[0].output[0].code, 7],
-  ["@harborforclubs/react with the client, without React", whole[0].output[0].code, 24],
+  ["@harborforclubs/react with the hooks and the client, without React", whole[0].output[0].code, 24],
   ["styles.css", readFileSync("react/dist/styles.css"), 4],
   ["harbor.js, everything for a site without React", readFileSync("react/elements/harbor.js"), 36],
 ];

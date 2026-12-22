@@ -26,16 +26,46 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
     household: options.children ? [{ id: "ben", first_name: "Ben", last_name: "Moss", birth_date: "2020-05-06" as string | null, rights: ["view", "book_for", "pay_for", "sign_for"] }] : [],
     owes: 28900,
     fail: {} as Record<string, unknown>,
+    /** Refusals with a type of their own. */
+    refuse: {} as Record<string, { type: string; status?: number; detail: string }>,
+    /** Another system decides: bookings are only asked for, until `settle`. */
+    slow: false,
+    requests: [] as Record<string, unknown>[],
+    asOf: undefined as string | undefined,
+    offline: false,
+    names: ["Ada Moss", "Ben Moss"],
+    code: (n: number): Record<string, unknown> => ({ kind: "made", pass_id: `0193f1c2-7a5e-7c31-9d42-0b1e2f3a4b5${n}` }),
+    goodUntil: "2030-01-10T00:00:00Z",
     seen: [] as { route: string; body: Record<string, unknown> | null }[],
+  };
+  const settling: Record<string, (yes: boolean) => void> = {};
+  const ask = (what: string, result_id: string, then: (yes: boolean) => void) => {
+    const request = { id: `q${state.requests.length + 1}`, what, state: "checking", asked_at: new Date().toISOString(), result_id };
+    settling[request.id] = then;
+    state.requests.push(request);
+    return request;
+  };
+  /** The other system answers: yes, or no with a reason. */
+  const settle = (id: string, no?: { reason: string; detail: string }) => {
+    Object.assign(state.requests.find((q) => q.id === id) ?? {}, no ? { state: "refused", ...no } : { state: "done" });
+    settling[id]?.(!no);
   };
   const answer = (route: string, body: Record<string, unknown> | null): [unknown, number?] => {
     const [method, path = ""] = route.split(" ");
+    const no = state.refuse[route];
+    if (no) return [{ status: 409, ...no }, no.status ?? 409];
     if (state.fail[route]) return [{ type: "conflict", status: 409, detail: state.fail[route] }, 409];
-    switch (`${method} ${path.replace(/(memberships|bookings)\/(?!quote)[^/]+/, "$1/ID")}`) {
+    switch (`${method} ${path.replace(/(memberships|bookings|requests)\/(?!quote)[^/]+/, "$1/ID")}`) {
       case "GET /v1/public/clubs": return [state.clubs];
       case "GET /v1/public/plans": return [state.plans];
       case "GET /v1/public/schedule": return [{ club_id: "club-1", time_zone: CLUB.time_zone, from: "2030-01-07", to: "2030-01-13", classes: state.classes }];
       case "GET /v1/me": return [{ id: "ada", first_name: "Ada", last_name: "Moss", preferred_name: null, birth_date: "1980-02-03", email: "ada@example.com", phone: "+12125550142", address: null, version: 3, scopes: [] }];
+      case "GET /v1/me/requests": return [state.requests.filter((q) => q.state === "checking")];
+      case "GET /v1/me/requests/ID": return [state.requests.find((q) => path.endsWith(String(q.id)))];
+      case "PUT /v1/me/pass": {
+        const people = state.names.slice(0, 1 + state.household.length).map((name, n) => ({ person_id: n ? "ben" : "ada", name, code: state.code(n) }));
+        return [{ now: new Date().toISOString(), good_until: state.goodUntil, code_seconds: 30, people }];
+      }
       case "GET /v1/me/household": return [state.household];
       case "GET /v1/me/bookings": return [{ bookings: state.bookings, next: null }];
       case "GET /v1/me/documents": return [[{ id: "d1", title: "Liability waiver", person_id: "ada" }]];
@@ -55,9 +85,16 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
         const c = state.classes.find((one) => one.id === body?.class_id);
         const made = { id: `b${state.bookings.length + 1}`, person_id: body?.person_id ?? "ada", class_id: c?.id, name: c?.name, club_id: "club-1", time_zone: CLUB.time_zone, starts_at: c?.starts_at, ends_at: c?.ends_at, coach: c?.coach, room: c?.room, state: c?.state === "open" ? "booked" : "waiting", in_line: null, free_until: "2030-01-06T00:00:00Z", late_cost: "You lose the session.", can_cancel: true };
         state.bookings.push(made);
-        return [made, 201];
+        if (!state.slow) return [made, 201];
+        const wanted = made.state;
+        made.state = "checking";
+        return [ask("booking", made.id, (yes) => yes ? void (made.state = wanted) : void state.bookings.splice(state.bookings.indexOf(made), 1)), 202];
       }
       case "DELETE /v1/me/bookings/ID": {
+        if (state.slow) {
+          const one = state.bookings.find((b) => path.endsWith(String(b.id)));
+          return [ask("cancel_booking", String(one?.id), (yes) => yes && void state.bookings.splice(state.bookings.indexOf(one as Record<string, unknown>), 1)), 202];
+        }
         const [gone] = state.bookings.splice(state.bookings.findIndex((b) => path.endsWith(String(b.id))), 1);
         return [{ ...gone, state: "cancelled" }];
       }
@@ -65,23 +102,27 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
     }
   };
   const fetch = async (r: Request) => {
+    if (state.offline) throw new TypeError("no network");
     const text = await r.text();
     const route = `${r.method} ${new URL(r.url).pathname}`;
     const body = text ? JSON.parse(text) : null;
     state.seen.push({ route, body });
     const [out, status = 200] = answer(route, body);
-    return Response.json(out, { status });
+    return Response.json(out, { status, headers: state.asOf ? { "harbor-as-of": state.asOf } : {} });
   };
   const store = memory();
   if (options.signedIn) {
-    const scopes = options.scopes ?? ["profile", "bookings", "membership", "documents", "billing"];
+    const scopes = options.scopes ?? ["profile", "bookings", "membership", "documents", "billing", "entry"];
     store.setItem("harbor.hbp_x", JSON.stringify({ access: "a", refresh: "r", until: Date.now() + 1e7, scopes, visit: "v" }));
   }
   const harbor: Harbor = createHarbor({ url: "https://harbor.example.com", key: "hbp_x", redirect: "https://www.example.com/account", store, fetch: fetch as typeof globalThis.fetch, retry: { tries: 1 } });
+  const pair = crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const sign = async (of: Uint8Array<ArrayBuffer>) => new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, (await pair).privateKey, of));
+  Object.assign(harbor.signIn, { device: async () => ({ sign }) });
   const went: string[] = [];
   const Wrap = ({ children, ...rest }: Partial<HarborProviderProps> & { children?: ReactNode }) => (
     <HarborProvider harbor={harbor} navigate={(to) => went.push(to)} {...rest}>{children}</HarborProvider>
   );
   const asked = (route: string) => state.seen.filter((s) => s.route === route);
-  return { state, harbor, went, Wrap, asked };
+  return { state, harbor, went, Wrap, asked, settle, store };
 }

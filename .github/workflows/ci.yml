@@ -150,6 +150,13 @@ jobs:
       - name: Build, check and test
         working-directory: packages
         run: npm run build && npm run check && npm test && npm run size
+      - run: npx playwright install --with-deps chromium
+        working-directory: packages
+      - name: Every component in every state, in a browser
+        working-directory: packages
+        env:
+          SHOTS: ${{ github.workspace }}/packages/react/shots
+        run: npm run test:browser -w react
       - run: npm ci && npm run build
         working-directory: examples/club-site
       - run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -171,7 +178,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: elements
-          path: examples/club-site/shots
+          path: |
+            examples/club-site/shots
+            packages/react/shots
           retention-days: 7
           if-no-files-found: ignore
       - name: What Harbor said

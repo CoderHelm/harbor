@@ -1,9 +1,20 @@
 import { HarborError } from "@harborforclubs/client";
 
-/** What one question to Harbor has come to. */
-export type Answer<T> = { data?: T; error?: HarborError; loading: boolean };
+/** What came, and when it was true. */
+export type Told<T> = { data: T; asOf?: string };
 
-type Entry = Answer<unknown> & { at: number; ask?: () => Promise<unknown>; run: number };
+/** What one question to Harbor has come to. */
+export type Answer<T> = {
+  /** Stays while a newer one comes, and when asking again did not work. */
+  data?: T;
+  error?: HarborError;
+  loading: boolean;
+  /** When `data` was true. Earlier than now when another system decides and Harbor holds a copy. */
+  asOf?: string;
+};
+
+type Ask = () => Promise<Told<unknown>>;
+type Entry = Answer<unknown> & { at: number; ask?: Ask; run: number };
 
 const FRESH = 30_000;
 /** Before anything was asked. */
@@ -28,27 +39,33 @@ export class Store {
   }
 
   /** Asks unless there is a fresh answer, or one on its way. */
-  load(key: string, ask: () => Promise<unknown>, now = false): Promise<void> {
+  load(key: string, ask: Ask, now = false): Promise<void> {
     const old = this.#all.get(key);
     if (old) old.ask = ask;
     if (old && !now && (old.loading || (Date.now() - old.at < FRESH && !old.error))) return Promise.resolve();
     const run = (old?.run ?? 0) + 1;
     // The old answer stays on the page while the new one comes.
-    this.#set(key, { data: old?.data, loading: true, at: old?.at ?? 0, ask, run });
+    const kept = { data: old?.data, asOf: old?.asOf, ask, run };
+    this.#set(key, { ...kept, error: old?.error, loading: true, at: old?.at ?? 0 });
     const done = (part: Partial<Entry>) => {
       // Only the newest question counts, so a slow old answer never replaces a new one.
-      if (this.#all.get(key)?.run === run) this.#set(key, { data: old?.data, loading: false, at: Date.now(), ask, run, ...part });
+      if (this.#all.get(key)?.run === run) this.#set(key, { ...kept, loading: false, at: Date.now(), ...part });
     };
     return ask().then(
-      (data) => done({ data }),
-      (e) => done({ error: e instanceof HarborError ? e : new HarborError({ detail: undefined, type: "unknown" }) }),
+      ({ data, asOf }) => done({ data, asOf }),
+      (e) => done({ error: e instanceof HarborError ? e : new HarborError({}) }),
     );
   }
 
   /** Asks again for everything whose name begins with one of these. */
   async again(...starts: string[]): Promise<void> {
     const hit = [...this.#all].filter(([key, e]) => e.ask && starts.some((s) => key.startsWith(s)));
-    await Promise.all(hit.map(([key, e]) => this.load(key, e.ask as () => Promise<unknown>, true)));
+    await Promise.all(hit.map(([key, e]) => this.load(key, e.ask as Ask, true)));
+  }
+
+  /** Asks again for what did not come or has grown old, when the network or the person is back. */
+  async wake(): Promise<void> {
+    await Promise.all([...this.#all].map(([key, e]) => e.ask && this.load(key, e.ask)));
   }
 
   /** Forgets everything about the member, when somebody signs in or out. */

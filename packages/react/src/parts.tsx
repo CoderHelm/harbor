@@ -1,6 +1,6 @@
 import type { HarborError, Schemas } from "@harborforclubs/client";
 import type { ComponentType, ReactNode } from "react";
-import { minutes } from "./format.ts";
+import { minutes, useInside } from "@harborforclubs/hooks";
 import { useLook } from "./provider.tsx";
 
 export type ButtonProps = {
@@ -69,11 +69,11 @@ function ClassRow({ item, timeZone, action, standing, below }: ClassRowProps) {
         <span {...p("quiet")}>{words.minutes(minutes(item.starts_at, item.ends_at))}</span>
       </div>
       <div {...p("cell")} role="cell">
-        <span {...p("strong")}>{item.name}</span>
-        <span {...p("quiet")}>{item.group}</span>
+        <span {...p("strong")}><bdi>{item.name}</bdi></span>
+        <span {...p("quiet")}><bdi>{item.group}</bdi></span>
       </div>
-      <div {...p("cell")} role="cell">{item.coach}</div>
-      <div {...p("cell")} role="cell">{item.room}</div>
+      <div {...p("cell")} role="cell"><bdi>{item.coach}</bdi></div>
+      <div {...p("cell")} role="cell"><bdi>{item.room}</bdi></div>
       <div {...p("cell")} role="cell">{standing}</div>
       <div {...p("cell", "action")} role="cell">{action}</div>
       <div {...p("below")} role="cell">{below}</div>
@@ -111,7 +111,7 @@ function Problem({ error, onRetry }: ProblemProps) {
   const { p, words } = useLook();
   return (
     <div {...p("problem")} role="alert">
-      <span>{error.detail}</span>
+      <span>{useInside().tell(error)}</span>
       {onRetry && (
         <Button kind="link" onClick={onRetry}>
           {words.tryAgain}

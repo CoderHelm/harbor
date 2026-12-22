@@ -1,12 +1,11 @@
 import type { Schemas } from "@harborforclubs/client";
 import { type ReactNode, createContext, useContext, useState } from "react";
 import { CancelAsk } from "./book.tsx";
-import { yearsSince } from "./format.ts";
 import { type ElementProps, Field, Frame, Panel } from "./frame.tsx";
 import {
   useBalance, useBookings, useCancelBooking, useChangeMember, useChangeMembership, useDocuments, useHousehold, useMember, useMemberships, useMembershipOptions,
-  usePaymentPage, usePreviewChange, useReceipts, useSignIn, useSignLink,
-} from "./hooks.ts";
+  usePaymentPage, usePreviewChange, useReceipts, useSignIn, useSignLink, yearsSince,
+} from "@harborforclubs/hooks";
 import { Facts } from "./plans.tsx";
 import { useInside } from "./provider.tsx";
 
@@ -111,10 +110,10 @@ function useNames(): (id: string) => string | undefined {
 
 /** Sends the member to the payment provider's own page. */
 function usePay(returnUrl?: string) {
-  const { go } = useInside();
+  const { go, host } = useInside();
   const page = usePaymentPage();
   const open = async (club_id: string, purpose: "pay" | "store_method") => {
-    const made = await page.run({ club_id, purpose, return_url: returnUrl ?? window.location.href.split("#")[0] ?? "" });
+    const made = await page.run({ club_id, purpose, return_url: returnUrl ?? host.here() });
     if (made) go(made.url);
   };
   return { ...page, open };

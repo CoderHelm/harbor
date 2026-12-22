@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@harborforclubs/client": "file:../../packages/client",
+    "@harborforclubs/hooks": "file:../../packages/hooks",
     "@harborforclubs/react": "file:../../packages/react",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

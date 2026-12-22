@@ -1,7 +1,7 @@
 import type { Schemas } from "@harborforclubs/client";
 import { useState } from "react";
-import { ClubChoice, type ElementProps, Field, Frame, Panel, carry, useCarried } from "./frame.tsx";
-import { useClub, useHousehold, useJoin, usePlans, useQuote, useSignIn } from "./hooks.ts";
+import { ClubChoice, type ElementProps, Field, Frame, Panel } from "./frame.tsx";
+import { useCarried, useClub, useHousehold, useJoin, usePlans, useQuote, useSignIn } from "@harborforclubs/hooks";
 import { useInside } from "./provider.tsx";
 
 type Plan = Schemas["PublicPlan"];
@@ -93,7 +93,7 @@ export function JoinButton({ planId, className, ...back }: JoinButtonProps) {
 }
 
 function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan: Plan; clubId: string; onClose: () => void }) {
-  const { p, words, write, parts, go } = useInside();
+  const { p, words, write, parts, go, host } = useInside();
   const { ready, signedIn, signIn } = useSignIn();
   const children = (useHousehold().data ?? []).filter((c) => c.rights.includes("pay_for"));
   const [day, setDay] = useState("");
@@ -105,7 +105,7 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
 
   async function submit() {
     if (!ask) return;
-    const here = returnUrl ?? window.location.href.split("#")[0] ?? "";
+    const here = returnUrl ?? host.here();
     const made = await join.run({ ...ask, return_url: here });
     if (!made) return;
     onJoined?.(made);
@@ -121,7 +121,7 @@ function JoinPanel({ plan, clubId, onClose, returnUrl, onJoined }: Back & { plan
         <>
           <span {...p("quiet")}>{words.signInToJoinWhy}</span>
           <div {...p("buttons")}>
-            <parts.Button kind="main" busy={!ready} onClick={() => void signIn(carry("hb_plan", plan.id))}>{words.signInToJoin}</parts.Button>
+            <parts.Button kind="main" busy={!ready} onClick={() => void signIn({ from: host.carry("hb_plan", plan.id) })}>{words.signInToJoin}</parts.Button>
             <parts.Button kind="link" onClick={onClose}>{words.noThanks}</parts.Button>
           </div>
         </>

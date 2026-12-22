@@ -1,9 +1,7 @@
 import type { Schemas } from "@harborforclubs/client";
-import { useEffect, useState } from "react";
-import { BookAction, BookBelow, useBooking } from "./book.tsx";
-import { addDays } from "./format.ts";
-import { ClubChoice, type ElementProps, Frame, useCarried } from "./frame.tsx";
-import { useClub, useSchedule } from "./hooks.ts";
+import { useBooking, useWeek } from "@harborforclubs/hooks";
+import { BookAction, BookBelow } from "./book.tsx";
+import { Age, ClubChoice, type ElementProps, Frame } from "./frame.tsx";
 import { useInside } from "./provider.tsx";
 
 export type ScheduleProps = ElementProps & {
@@ -16,72 +14,45 @@ export type ScheduleProps = ElementProps & {
 /** A club's week: a card for each day, and that day's classes with a button to book. */
 export function Schedule({ className, level = 2, only }: ScheduleProps) {
   const { p, words, write, parts } = useInside();
-  const { club, clubs, choose, fixed, error: noClubs, reload } = useClub();
-  const [from, setFrom] = useState<string>();
-  const [day, setDay] = useState<string>();
-  const [carried] = useCarried("hb_day");
-  const week = useSchedule(club?.id, from ? { from, to: addDays(from, 6) } : {});
-  const table = week.data;
-  // The club says what today is. The browser may be in another zone.
-  const [today, setToday] = useState<string>();
-  useEffect(() => {
-    if (table && !from) setToday(table.from);
-  }, [table, from]);
-  useEffect(() => {
-    if (!carried || !today || !/^\d{4}-\d\d-\d\d$/.test(carried)) return;
-    const weeks = Math.floor((Date.parse(carried) - Date.parse(today)) / 604_800_000);
-    if (weeks > 0 && weeks < 53) setFrom(addDays(today, weeks * 7));
-    if (weeks >= 0) setDay(carried);
-  }, [carried, today]);
-
-  const first = from ?? table?.from;
-  if (!first) {
-    const error = noClubs ?? week.error;
-    return <Frame className={className}>{error ? <parts.Problem error={error} onRetry={noClubs ? reload : week.reload} /> : <parts.Loading />}</Frame>;
+  const week = useWeek(only);
+  const { day, classes, club, error } = week;
+  if (!day) {
+    return <Frame className={className} state={error ? "problem" : "loading"}>{error ? <parts.Problem error={error} onRetry={week.reload} /> : <parts.Loading />}</Frame>;
   }
-  const days = Array.from({ length: 7 }, (_, n) => addDays(first, n));
-  const on = day && days.includes(day) ? day : first;
-  const list = (table?.classes ?? []).filter((c) => c.date === on && (!only || only(c)));
   const Title = `h${level}` as "h2";
-  const move = (by: number) => {
-    const next = addDays(first, by);
-    setFrom(next === today ? undefined : next);
-    setDay(undefined);
-  };
   return (
-    <Frame className={className}>
+    <Frame className={className} state={classes ? (error ? "old" : "ready") : error ? "problem" : "loading"}>
       <div {...p("top")}>
         <div>
-          <Title {...p("title")} aria-live="polite">{write.longDay(on)}</Title>
-          <p {...p("lead")}>{table ? words.classes(list.length) : words.loading}</p>
+          <Title {...p("title")} aria-live="polite">{write.longDay(day)}</Title>
+          <p {...p("lead")}>{classes ? words.classes(classes.length) : error ? "" : words.loading}</p>
         </div>
         <div {...p("week")}>
-          {!fixed && clubs.length > 1 && <ClubChoice clubs={clubs} value={club?.id ?? ""} choose={choose} />}
-          <parts.Button disabled={!today || first <= today} onClick={() => move(-7)}>{words.earlier}</parts.Button>
-          <parts.Button onClick={() => move(7)}>{words.later}</parts.Button>
+          {!week.fixed && week.clubs.length > 1 && <ClubChoice clubs={week.clubs} value={club?.id ?? ""} choose={week.choose} />}
+          <parts.Button disabled={!week.earlier} onClick={week.earlier}>{words.earlier}</parts.Button>
+          <parts.Button onClick={week.later}>{words.later}</parts.Button>
         </div>
       </div>
       <div {...p("days")} role="group" aria-label={words.days}>
-        {days.map((date) => (
-          <parts.Day key={date} date={date} on={date === on} onChoose={() => setDay(date)} />
+        {week.days.map((date) => (
+          <parts.Day key={date} date={date} on={date === day} onChoose={() => week.setDay(date)} />
         ))}
       </div>
-      {week.error ? (
-        <parts.Problem error={week.error} onRetry={week.reload} />
-      ) : !table ? (
-        <parts.Loading />
-      ) : list.length === 0 ? (
+      {classes && <Age of={week} />}
+      {!classes ? (
+        error ? <parts.Problem error={error} onRetry={week.reload} /> : <parts.Loading />
+      ) : classes.length === 0 ? (
         <parts.Empty>{words.noClasses}</parts.Empty>
       ) : (
-        <div {...p("table")} role="table" aria-label={write.longDay(on)}>
+        <div {...p("table")} role="table" aria-label={write.longDay(day)}>
           <div {...p("head")} role="row">
             {[words.time, words.className, words.coach, words.room, words.places].map((w) => (
               <span key={w} role="columnheader">{w}</span>
             ))}
             <span role="columnheader"><span {...p("hidden")}>{words.book}</span></span>
           </div>
-          {list.map((item) => (
-            <Row key={item.id} item={item} timeZone={table.time_zone} />
+          {classes.map((item) => (
+            <Row key={item.id} item={item} timeZone={week.timeZone} />
           ))}
         </div>
       )}

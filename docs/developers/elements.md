@@ -10,6 +10,7 @@ Put them inside one `<HarborProvider>`. They work in React 18 and 19, with serve
 | `clubId` | The club to show. When left out, people choose among the clubs the app shows |
 | `locale` | For dates and money, such as `en-GB`. `en-US` when left out. The same on the server and in the browser |
 | `hour12` | `false` for 18:00 whatever the language |
+| `theme` | `light` when left out, `dark`, `auto`, or colors of your own. See [Look](#look) |
 | `words` | Your own words for any of them. See [Words](#words) |
 | `classNames` | Your own classes, added by the name of the part |
 | `parts` | Your own components in place of ours |
@@ -30,6 +31,14 @@ Every element also takes `className`.
 ## BookButton
 
 `<BookButton item={c} timeZone={week.time_zone} />` books one class of a list you draw yourself. Both come from `useSchedule`.
+
+While the club has not decided yet, the button says that it is being checked, and what came of it follows by itself. A refusal is said with its reason where the button is.
+
+## MemberCard
+
+`<MemberCard />` shows the member's name, plan and entry code, and those of the children they may book for. The app needs the permission `entry`. A new code is made on the phone every 15 seconds, so it goes on without a network until the phone has been away from Harbor for too long. It then says so. A card works on one phone at a time, and `Use this phone instead` moves it. It takes `level`.
+
+The code is black on white in every theme, since that is what a scanner reads.
 
 ## Plans
 
@@ -66,19 +75,13 @@ Set any of these on `:root` or on an element around ours:
 
 Keep 4.5 to 1 between text and what is behind it.
 
-The elements are light until you say otherwise, since only you know whether your site has a dark version. If it does, these are the values Harbor uses:
+The elements are light until you say otherwise, since only you know whether your site has a dark version. If it does, use `theme="dark"`, or `theme="auto"` to follow the computer or phone. Each variable has one for the dark, such as `--harbor-dark-accent`. The same can be said without styles:
 
-```css
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --harbor-page: #0f0f10; --harbor-ink: #fafafa; --harbor-text: #e4e4e7; --harbor-quiet: #a1a1aa;
-    --harbor-line: #2e2e33; --harbor-edge: #71717a; --harbor-problem: #ff8080;
-    --harbor-main: #fff; --harbor-on-main: #000; --harbor-chosen: #fff; --harbor-on-chosen: #000;
-    --harbor-accent: #6ea8ff; --harbor-on-accent: #000;
-  }
-}
+```tsx
+<HarborProvider harbor={harbor} theme={{ mode: "auto", accent: "#0b5c4a", dark: { accent: "#7fd1bd" }, round: 6 }}>
 ```
+
+A `locale` that is read from right to left turns the elements around. Every element has `data-state`, such as `loading`, `ready` or `problem`, for your own rules.
 
 Every part has a class: `hb-title`, `hb-day`, `hb-day-on`, `hb-row`, `hb-cell`, `hb-strong`, `hb-quiet`, `hb-button`, `hb-main`, `hb-finish`, `hb-link`, `hb-panel`, `hb-section`, `hb-fact`, `hb-input`, `hb-problem` and the rest of `PartName`. Our rules begin with `.hb`, so yours win with `.hb .hb-title { ... }` later in the page. They reach nothing outside the elements, and rules of yours for plain elements such as `button` do not reach in. A rule with an id or `!important` still does. Leave `styles.css` out to start from nothing.
 
@@ -88,7 +91,7 @@ Every part has a class: `hb-title`, `hb-day`, `hb-day-on`, `hb-row`, `hb-cell`, 
 <HarborProvider harbor={harbor} locale="de-DE" words={{ book: "Buchen", placesLeft: (left, of) => `${left} von ${of} frei` }}>
 ```
 
-`english`, exported from the package, has them all. What Harbor itself answers, such as why a booking was refused, comes in English.
+`english`, exported from the package, has them all. What Harbor itself answers comes in English. Say it in your own words by its type: `words={{ problems: { class_full: "Der Kurs ist voll." } }}`.
 
 ## Your own parts
 
@@ -117,6 +120,7 @@ The first page then has the classes and prices in it. Nothing about a member is 
 <harbor-memberships return-url="https://www.example.com/account"></harbor-memberships>
 <harbor-join plan="..."></harbor-join>
 <harbor-sign-in></harbor-sign-in>
+<harbor-member-card></harbor-member-card>
 <harbor-account></harbor-account>
 ```
 
@@ -126,6 +130,7 @@ The first page then has the classes and prices in it. Nothing about a member is 
 | `data-redirect` | Where members come back to. This page when left out |
 | `data-club` | One club. Or `club="..."` on an element |
 | `data-locale` | The page's `lang` when left out |
+| `data-theme` | `light`, `dark` or `auto` |
 | `data-hours` | `12` or `24` |
 | `data-url` | Harbor's address, when you serve the script from somewhere else |
 
