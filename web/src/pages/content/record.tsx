@@ -56,7 +56,8 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
   const point = (field: string) => {
     const box = document.querySelector<HTMLElement>(`[data-field="${CSS.escape(field)}"]`);
     box?.scrollIntoView({ block: "center" });
-    box?.querySelector<HTMLElement>("input,select,textarea,[contenteditable],button")?.focus({ preventScroll: true });
+    // The text of a page comes after its toolbar, so its buttons are only taken when there is nothing to type in.
+    (box?.querySelector<HTMLElement>("input,select,textarea,[contenteditable]") ?? box?.querySelector("button"))?.focus({ preventScroll: true });
   };
   // The check links to the field to put right.
   useEffect(() => { if (hash) { setTried(true); const t = setTimeout(() => point(decodeURIComponent(hash.slice(1))), 60); return () => clearTimeout(t); } }, [hash]);
@@ -208,17 +209,19 @@ const whens: Record<Version["when"], string> = { in_effect: "In effect", later: 
 function History({ item, kind, onBack, onChange }: { item: Item; kind: Kind; onBack: (item: Item) => void; onChange: (item: Item) => void }) {
   const q = useQuery({ queryKey: ["content", "history", item.id, item.live?.version_id, item.later.length], queryFn: () => ask(api.GET("/v1/content/{id}/history", { params: { path: { id: item.id } } })) });
   const [asked, setAsked] = useState<{ back?: Version; off?: Version }>({});
-  const close = () => setAsked({});
+  const close = () => setAsked({}), phone = useSmall();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={4} />;
   if (!q.data.length) return <Empty title="Never published">Every version is kept here once it is.</Empty>;
+  const changed = (v: Version): ReactNode => v.retires ? "Not offered any more" : v.restored_from ? `Brought back version ${v.restored_from}` : v.changes.length ? <details><summary>{v.changes.length > 2 ? `${v.changes[0]!.label} and ${many(v.changes.length - 1, "more change")}` : v.changes.map((c) => c.label).join(" and ")}</summary><Changes changes={v.changes} /></details> : v.origin === "import" ? "Came with your data" : v.number === 1 ? "The first version" : "Nothing";
+  const action = (v: Version): ReactNode => v.when === "later" ? item.may.publish && <TextButton onClick={() => setAsked({ off: v })}>Call off</TextButton> : v.when !== "in_effect" && !v.retires && item.may.write && <TextButton aria-label={`Bring back version ${v.number}`} onClick={() => setAsked({ back: v })}>Bring back</TextButton>;
   return (
     <>
-      <List label="Versions" first="Version" rows={q.data} id={(v) => v.version_id} name={(v) => `Version ${v.number}`} sub={(v) => [v.starts_on ? `${v.when === "before" || v.when === "in_effect" ? "From" : "For"} ${date(v.starts_on)}` : "Since before Harbor", v.release && `with ${v.release}`].filter(Boolean).join(", ")} columns={[
-        { name: "What changed", cell: (v) => v.retires ? "Not offered any more" : v.restored_from ? `Brought back version ${v.restored_from}` : v.changes.length ? <details><summary>{v.changes.length > 2 ? `${v.changes[0]!.label} and ${many(v.changes.length - 1, "more change")}` : v.changes.map((c) => c.label).join(" and ")}</summary><Changes changes={v.changes} /></details> : v.origin === "import" ? "Came with your data" : v.number === 1 ? "The first version" : "Nothing" },
+      <List label="Versions" first="Version" rows={q.data} id={(v) => v.version_id} name={(v) => `Version ${v.number}`} sub={(v) => <>{[v.starts_on ? `${v.when === "before" || v.when === "in_effect" ? "From" : "For"} ${date(v.starts_on)}` : "Since before Harbor", v.release && `with ${v.release}`].filter(Boolean).join(", ")}{phone && <span className="in-row">{changed(v)}</span>}</>} columns={[
+        { name: "What changed", cell: changed },
         { name: "By", cell: (v) => <>{[...new Set(v.written_by.map((w) => w.name))].join(", ") || v.published_by.name || "Harbor"}<small>{v.approved_by ? `Approved by ${v.approved_by.name}` : ago(v.published_at)}</small></> },
-        { name: "Status", phone: true, cell: (v) => whens[v.when] },
-        { name: "Actions", quiet: true, right: true, cell: (v) => v.when === "later" ? item.may.publish && <TextButton onClick={() => setAsked({ off: v })}>Call off</TextButton> : v.when !== "in_effect" && !v.retires && item.may.write && <TextButton aria-label={`Bring back version ${v.number}`} onClick={() => setAsked({ back: v })}>Bring back</TextButton> },
+        { name: "Status", phone: true, cell: (v) => <>{whens[v.when]}{phone && <small>{action(v)}</small>}</> },
+        { name: "Actions", quiet: true, right: true, cell: action },
       ]} />
       {asked.back && <Sure title={`Bring back version ${asked.back.number}`} button="Bring it back" onClose={close} run={async () => { onBack(await act.restore(item.id, asked.back!.version_id, item.draft?.version)); toast("It is in the draft now."); }}>It becomes a draft{kind.needs_review ? ", and goes to review like any change" : ""}. {item.draft && "It takes the place of the draft that is there. "}Members see nothing yet.</Sure>}
       {asked.off && <Sure title={`Call off version ${asked.off.number}`} button="Call it off" onClose={close} run={async () => { onChange(await act.callOff(item.id, asked.off!.version_id)); toast("Called off."); }}>It does not start on {date(asked.off.starts_on ?? "")}. {item.live ? "What is live now stays." : "Nothing takes its place."}</Sure>}

@@ -11,7 +11,7 @@
 .picture img { display: block; width: 100%; max-width: 320px; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; } .picture p { display: flex; gap: 20px; margin-top: 8px; }
 .picked li, .around > li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); } .picked a, .around a { font-weight: 600; color: var(--ink); } :is(.picked, .around) a:hover { text-decoration: underline; text-underline-offset: 3px; } .picked + span { margin-top: 6px; }
 .lacks { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid var(--line); } .section > header + .lacks { margin-top: 4px; }
-.rows > li { padding: 16px 0; border-bottom: 1px solid var(--line); } .rows > li:first-child { padding-top: 4px; } .rows + span { margin-top: 10px; } .row-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 16px; } .row-fields > div:has([role="group"]) { grid-column: 1 / -1; } .row-fields .money-field { width: auto; } .rows > li > p { display: flex; justify-content: flex-end; gap: 20px; margin-top: 8px; }
+.rows > li { padding: 16px 0; border-bottom: 1px solid var(--line); } .rows > li:first-child { padding-top: 4px; } .rows + span { margin-top: 10px; } .row-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 16px; } .row-fields > div:has([role="group"]) { grid-column: 1 / -1; } .row-fields > div:has(> .field > .tick) { align-self: end; padding-bottom: 8px; } .row-fields > .wide { grid-column: 1 / -1; } .row-fields .money-field { width: auto; } .rows > li > p { display: flex; justify-content: flex-end; gap: 20px; margin-top: 8px; }
 .two-hands { margin-top: 10px; padding: 14px 16px; border: 1px solid var(--edge); border-radius: 10px; } .two-hands .actions { margin-top: 10px; }
 .their-words { white-space: pre-line; color: var(--ink); }
 
@@ -39,7 +39,7 @@
 .changes { max-width: 860px; } .changes > li { padding: 18px 0; border-bottom: 1px solid var(--line); } .changes > li:first-child { padding-top: 4px; } .changes h3 { margin-bottom: 6px; } .changes > li > p:last-child { margin-top: 8px; }
 .was-now > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); padding: 2px 0; } .was-now dt { color: var(--mute); } .was-now dd { white-space: pre-line; } .was-now > div:last-child dd { color: var(--ink); font-weight: 600; }
 .marked { white-space: pre-line; } .marked ins { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; } .marked del { color: var(--mute); }
-td summary { padding: 0; font-weight: 400; list-style: none; color: var(--blue); } td summary::-webkit-details-marker { display: none; } td summary:hover { text-decoration: underline; text-underline-offset: 3px; } td details .changes { margin-top: 8px; } td details .changes > li { padding: 10px 0; }
+:is(td, .in-row) summary { padding: 0; font-weight: 400; list-style: none; color: var(--blue); } :is(td, .in-row) summary::-webkit-details-marker { display: none; } :is(td, .in-row) summary:hover { text-decoration: underline; text-underline-offset: 3px; } :is(td, .in-row) details .changes { margin-top: 8px; } :is(td, .in-row) details .changes > li { padding: 10px 0; }
 
 /* Lists with pictures, and the images themselves */
 .with-pictures tbody th { padding-left: 124px; height: 96px; } .with-pictures .opens > :is(img, i) { position: absolute; left: 0; top: 14px; width: 104px; height: 68px; border-radius: 6px; object-fit: cover; background: var(--soft); }
@@ -63,3 +63,4 @@ td summary { padding: 0; font-weight: 400; list-style: none; color: var(--blue);
   .marks { flex-wrap: nowrap; gap: 0; } .marks button { flex: 1 1 0; min-width: 0; height: 40px; } .inside > li { flex-direction: column; gap: 10px; } .pictures { grid-template-columns: 1fr 1fr; gap: 20px 14px; } .with-pictures tbody th { padding-left: 100px; } .with-pictures .opens > :is(img, i) { width: 86px; height: 60px; }
   .fill button { min-height: 40px; } .through-form { grid-template-columns: minmax(0, 1fr); }
 }
+.in-row { display: block; margin-top: 4px; }

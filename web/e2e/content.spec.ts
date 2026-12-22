@@ -43,8 +43,14 @@ test("a page is written beside its preview, published, changed and brought back"
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
   await page.getByRole("link", { name: "History", exact: true }).click();
+  // A phone shows less of the row, and still what changed and the way back.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("tbody summary:visible").first().click();
+  await expect(page.locator("tbody .changes:visible")).toContainText("Swim after dark.");
   await page.getByRole("button", { name: "Bring back version 1" }).click();
   await page.getByRole("button", { name: "Bring it back" }).click();
+  await page.setViewportSize(wide);
   await expect(page.getByLabel("In one sentence")).toHaveValue("");
   await expect(page.locator(".top")).toContainText("has a draft");
 });

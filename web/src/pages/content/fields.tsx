@@ -25,9 +25,9 @@ export function Form({ fields, children, ...rest }: Many & { fields: Field[]; ch
 }
 
 export const Fields = ({ fields, values, set, at = "", aside, ...rest }: Many & { fields: Field[] }) =>
-  fields.filter((f) => shown(f, values)).map((f) => {
+  fields.filter((f) => shown(f, values)).map((f, n) => {
     const path = `${at}${f.name}`;
-    return <div key={f.name} data-field={path}><OneField field={f} value={values[f.name]} set={(v) => set(f.name, v)} path={path} error={rest.wrong(path)} {...rest} />{aside?.(path)}</div>;
+    return <div key={f.name} data-field={path} className={at && n === 0 && f.type === "text" ? "wide" : undefined}><OneField field={f} value={values[f.name]} set={(v) => set(f.name, v)} path={path} error={rest.wrong(path)} {...rest} />{aside?.(path)}</div>;
   });
 
 /** Several controls under one label. */
