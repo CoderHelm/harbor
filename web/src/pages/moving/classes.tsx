@@ -34,7 +34,7 @@ export function Classes({ move: m }: { move: Move }) {
       {kinds.length > 0 && (
         <Section title="Types of class" aside={there.length > 0 && <TextButton onClick={() => setChosen(all ? [] : there.map((k) => k.activity_id))}>{all ? "Choose none" : "Choose all"}</TextButton>}>
           <List
-            label="Types of class" first="Class" rows={kinds} id={(k) => k.activity_id} name={(k) => (k.runner === "there" ? <Tick label={k.name} checked={chosen.includes(k.activity_id)} onChange={() => flip(k)} /> : k.name)}
+            headed label="Types of class" first="Class" rows={kinds} id={(k) => k.activity_id} name={(k) => (k.runner === "there" ? <Tick label={k.name} checked={chosen.includes(k.activity_id)} onChange={() => flip(k)} /> : k.name)}
             columns={[
               { name: "Weekly times", right: true, cell: (k) => count(k.series) },
               { name: "Classes ahead", right: true, cell: (k) => <>{count(k.sessions)}{k.without_coach + k.without_room > 0 && <small>{[k.without_coach && `${count(k.without_coach)} without a coach`, k.without_room && `${count(k.without_room)} without a room`].filter(Boolean).join(", ")}</small>}</> },
@@ -46,7 +46,7 @@ export function Classes({ move: m }: { move: Move }) {
       )}
       <Incoming move={m} />
       <Section title="Who writes what">
-        <List label="Who writes what" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Before", cell: (p) => p.before }, { name: "After Harbor takes over", phone: true, wraps: true, cell: (p) => p.after }]} />
+        <List headed label="Who writes what" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Before", cell: (p) => p.before }, { name: "After Harbor takes over", phone: true, wraps: true, cell: (p) => p.after }]} />
       </Section>
       {turns.length > 0 && (
         <Section title="Taken over so far">

@@ -55,7 +55,7 @@ export function Switch({ move: m }: { move: Move }) {
       {m.state === "preparing" && <Some move={m} />}
       {m.turns.length > 0 && (
         <Section title="What happened so far">
-          <List label="What happened so far" first="What" rows={m.turns} id={(t) => t.id} name={(t) => (t.rehearsal ? "Rehearsal" : t.what === "club" ? "The whole club" : t.name)} to={(t) => `/move/club/${m.id}/switch/${t.id}`} columns={[
+          <List headed label="What happened so far" first="What" rows={m.turns} id={(t) => t.id} name={(t) => (t.rehearsal ? "Rehearsal" : t.what === "club" ? "The whole club" : t.name)} to={(t) => `/move/club/${m.id}/switch/${t.id}`} columns={[
             { name: "Started", cell: (t) => <>{ago(t.started_at)}<small>{t.started_by}</small></> },
             { name: "Still to type in", cell: (t) => t.open_changes > 0 && many(t.open_changes, "change") },
             { name: "Status", phone: true, right: true, cell: (t) => turnWords[t.state] },
@@ -121,7 +121,7 @@ function Staff({ move: m }: { move: Move }) {
   return (
     <Section title="Who works the desk on the first day" aside={<TextButton onClick={() => setAdding(true)}>Add somebody</TextButton>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : !q.data.length ? <p className="quiet">Nobody yet. Add everyone who works the desk, so that you know they are trained and can sign in.</p> : (
-        <List label="Who works the desk on the first day" rows={q.data} id={(s) => s.id} name={(s) => s.name} sub={(s) => s.email} columns={[
+        <List headed label="Who works the desk on the first day" rows={q.data} id={(s) => s.id} name={(s) => s.name} sub={(s) => s.email} columns={[
           { name: "Trained", cell: (s) => <Tick label={<span className="hidden">{s.name} is trained</span>} checked={s.trained} disabled={save.isPending} onChange={() => save.mutate(all.map((a) => (a.email === s.email ? { ...a, trained: !a.trained } : a)))} /> },
           { name: "Signed in", phone: true, cell: (s) => (s.signed_in ? "Yes" : "Not yet") },
           { name: "Take off", quiet: true, right: true, cell: (s) => <TextButton onClick={() => save.mutate(all.filter((a) => a.email !== s.email))}>Take off<span className="hidden"> {s.name}</span></TextButton> },
@@ -168,7 +168,7 @@ function Sheet({ move: m }: { move: Move }) {
         <a href={`/v1/moves/${m.id}/sheet.csv?rehearsal=${rehearsal}`} download>Download</a>
       </>}>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={10} /> : (
-          <List label="Run sheet" first="What" rows={q.data} id={(l) => l.id} name={(l) => l.title} sub={(l) => l.detail} open={(l) => setOpen(l)} columns={[
+          <List headed label="Run sheet" first="What" rows={q.data} id={(l) => l.id} name={(l) => l.title} sub={(l) => l.detail} open={(l) => setOpen(l)} columns={[
             { name: "When", phone: true, cell: (l) => <>{l.starts_at.slice(0, 5)}<small>{l.day === m.switch_on && !rehearsal ? `${l.minutes} min` : `${date(l.day)}, ${l.minutes} min`}</small></> },
             { name: "Who", cell: (l) => l.owner || <Problem>Nobody</Problem> },
             { name: "Done", right: true, cell: (l) => (l.measured ? (l.done_at ? <>Yes<small>Harbor saw it</small></> : <span className="quiet">Harbor ticks it</span>) : <Tick label={<span className="hidden">{l.title} is done</span>} checked={Boolean(l.done_at)} disabled={save.isPending} onChange={() => save.mutate({ line: l, body: { ...choice(l), done: !l.done_at } })} />) },

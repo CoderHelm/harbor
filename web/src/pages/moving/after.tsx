@@ -31,7 +31,7 @@ export function After({ move: m }: { move: Move }) {
       {m.state === "switched" && m.turns.filter((t) => t.state === "back" && !t.rehearsal && t.what !== "classes").map((t) => <Again key={t.id} move={m} turn={t} />)}
       <Section title="Every day since the switch">
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
-          <List label="Every day since the switch" first="Day" rows={q.data} id={(d) => d.day} name={(d) => weekdayDate(d.day)} sub={(d) => d.note} columns={[
+          <List headed label="Every day since the switch" first="Day" rows={q.data} id={(d) => d.day} name={(d) => weekdayDate(d.day)} sub={(d) => d.note} columns={[
             { name: "Staff signed in", right: true, cell: (d) => count(d.staff) },
             { name: "Changes made", right: true, cell: (d) => count(d.changes) },
             { name: "Still changed there", right: true, cell: (d) => (d.incoming ? <Problem>{count(d.incoming)}</Problem> : "0") },

@@ -84,7 +84,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
       <Section title="Deliveries">
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <p className="quiet">None yet.</p> : (
           <List
-            label="Deliveries" first="When" rows={q.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => moment(i.taken_at ?? i.created_at)} sub={(i) => (i.whole ? "All of it" : "Only what changed")}
+            headed label="Deliveries" first="When" rows={q.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => moment(i.taken_at ?? i.created_at)} sub={(i) => (i.whole ? "All of it" : "Only what changed")}
             columns={[
               { name: "What changed", cell: (i) => (i.state !== "done" ? null : [sum(i, "created") && `${count(sum(i, "created"))} new`, sum(i, "updated") && `${count(sum(i, "updated"))} changed`, i.whole && sum(i, "missing") && `${count(sum(i, "missing"))} missing there`].filter(Boolean).join(", ") || "Nothing") },
               { name: "Refused", right: true, cell: (i) => count(i.counts.reduce((n, c) => n + c.refused, 0)) },
@@ -105,7 +105,7 @@ function Refusals({ move: m }: { move: Move }) {
     <Section title="Refused rows">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">None in the last complete import.</p> : (
         <List
-          label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
+          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => r.message} sub={(r) => `${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
             { name: "Reason", phone: true, wraps: true, cell: (r) => (r.reason ? <>{r.reason}<small>{r.reason_by}</small></> : <Problem>None yet</Problem>) },

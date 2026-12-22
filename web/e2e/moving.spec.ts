@@ -26,6 +26,8 @@ const tooWide = () => {
 /** Usable at any width and by everyone, and pictured for the guide. */
 async function fine(name: string) {
   await expect(page.locator(".loading")).toHaveCount(0);
+  const said = page.getByRole("button", { name: "Close this message" });
+  if (await said.count()) await said.click();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect.soft(await page.evaluate(tooWide), `${name} at ${width} is too wide`).toEqual([]);
@@ -53,7 +55,7 @@ test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);
 test.beforeAll(async ({ browser }) => {
   execFileSync(harbor, ["import", "example", folder]);
-  context = await browser.newContext({ reducedMotion: "reduce" });
+  context = await browser.newContext({ reducedMotion: "reduce", timezoneId: "America/New_York" });
   page = await context.newPage();
   await signIn();
 });

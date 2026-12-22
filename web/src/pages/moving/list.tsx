@@ -19,7 +19,7 @@ export function Moves() {
         <p className="quiet">None yet. A move takes a club from the system it uses today to Harbor step by step, and shows what is next.</p>
       ) : (
         <List
-          label="Clubs that are moving" first="Club" rows={shown} id={(m) => m.id} name={(m) => m.name} to={(m) => `/move/club/${m.id}`} sub={(m) => m.source && `From ${m.source}`}
+          headed label="Clubs that are moving" first="Club" rows={shown} id={(m) => m.id} name={(m) => m.name} to={(m) => `/move/club/${m.id}`} sub={(m) => m.source && `From ${m.source}`}
           columns={[
             { name: "Next", cell: (m) => { const s = next(m); return s ? <>{s.title}<small>{local(s.in_the_way[0]?.message ?? s.evidence)}</small></> : "Nothing"; } },
             { name: "Done", cell: (m) => `${m.steps.filter((s) => s.state === "done").length} of ${m.steps.length}` },
