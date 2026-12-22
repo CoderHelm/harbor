@@ -112,45 +112,46 @@ impl App {
     }
 
     /// Does a job. When time runs short, what is left is queued as a new one.
+    /// Each kind is boxed, so that a small one does not take the room of the largest.
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
         let deadline = time.map(|t| Instant::now() + t);
         match job {
-            Job::Check(id) => imports::check(self, id).await?,
+            Job::Check(id) => Box::pin(imports::check(self, id)).await?,
             Job::Load(id) => {
-                if !imports::load(self, id, deadline).await? {
+                if !Box::pin(imports::load(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
-            Job::Export(id) => export::run(self, id).await?,
-            Job::Turn(id) => turn::run(self, id).await?,
-            Job::Follow => feeds::look(self).await?,
+            Job::Export(id) => Box::pin(export::run(self, id)).await?,
+            Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
+            Job::Follow => Box::pin(feeds::look(self)).await?,
             Job::Memberships => {
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(job).await?;
                 }
             }
             Job::PriceIncrease(id) => {
-                if !memberships::increases::run(self, id, deadline).await? {
+                if !Box::pin(memberships::increases::run(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
             Job::Tidy => {
-                tidy(self).await?;
-                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                Box::pin(tidy(self)).await?;
+                if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(Job::Memberships).await?;
                 }
-                billing::daily(self).await;
-                moving_payments::proving::carry_on(self).await?;
-                self.keep_schedule(deadline).await?;
+                Box::pin(billing::daily(self)).await;
+                Box::pin(moving_payments::proving::carry_on(self)).await?;
+                Box::pin(self.keep_schedule(deadline)).await?;
             }
-            Job::Schedule => self.keep_schedule(deadline).await?,
-            Job::Preview(id) => billing::runs::preview(self, id).await?,
+            Job::Schedule => Box::pin(self.keep_schedule(deadline)).await?,
+            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
             Job::Bill(id) => {
-                if !billing::runs::bill(self, id, deadline).await? {
+                if !Box::pin(billing::runs::bill(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
-            Job::Heard(id) => billing::payments::heard_file(self, id).await?,
+            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
             Job::Prove(id) => {
                 if !moving_payments::proving::go_on(self, id, deadline).await? {
                     self.queue(job).await?;

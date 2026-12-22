@@ -150,12 +150,15 @@ impl Files {
             .collect();
         Self { csv }
     }
-    /// Adds a row and gives it the next id. Values follow the format's columns after the id.
+    /// Adds a row and gives it the next id. Values follow the format's columns after the id, and
+    /// those left out at the end stay empty.
     fn add(&mut self, file: &str, prefix: &str, values: &[&str]) -> String {
         let (_, w, n) = self.csv.iter_mut().find(|f| f.0 == file).expect("a file in the format");
         *n += 1;
         let id = format!("{prefix}-{:05}", *n);
-        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied())).expect("as many values as columns");
+        let columns = format::FILES.iter().find(|f| f.name == file).map_or(0, |f| f.columns.len());
+        let empty = columns.saturating_sub(values.len() + 1);
+        w.write_record(std::iter::once(id.as_str()).chain(values.iter().copied()).chain(std::iter::repeat_n("", empty))).expect("as many values as columns");
         id
     }
     fn folder(self) -> Folder {

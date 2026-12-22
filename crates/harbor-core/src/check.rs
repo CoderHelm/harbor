@@ -800,8 +800,9 @@ mod tests {
                  Y5,P1,C1,2030-01-01,,,card,paid,-10,,USD,,\n",
             ),
         ]);
-        let columns: Vec<_> = c.problems.iter().map(|p| (p.old_id.as_deref().unwrap(), p.column.as_deref().unwrap())).collect();
-        assert_eq!(columns, [("I2", "open"), ("Y2", "payment_ref"), ("Y3", "period_to"), ("Y4", "refunded"), ("Y5", "amount")]);
+        let columns: Vec<_> = c.problems.iter().map(|p| (p.old_id.as_deref().unwrap(), p.column.as_deref().unwrap_or_default())).collect();
+        // One reference on two rows is one payment told in two ways, so neither is loaded.
+        assert_eq!(columns, [("I2", "open"), ("Y2", "payment_ref"), ("Y3", "period_to"), ("Y4", "refunded"), ("Y5", "amount"), ("Y1", "")]);
     }
 
     #[test]

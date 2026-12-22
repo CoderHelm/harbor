@@ -548,7 +548,7 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .await?;
     let Some((club, month, kind)) = row else { return Ok(()) };
     let club = settings::club(&mut tx, club).await?;
-    let items = match work_out(&mut tx, &club, month, kind == "compare").await {
+    let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare")).await {
         Ok(items) => items,
         Err(e) => {
             tx.rollback().await?;
@@ -749,13 +749,13 @@ impl Run<'_> {
                 }
                 vec![item]
             }
-            None => match self.invoice(group).await? {
+            None => match Box::pin(self.invoice(group)).await? {
                 Some(items) => items,
                 None => return Ok(Went::Paused),
             },
         };
         for item in items {
-            self.charge(item).await?;
+            Box::pin(self.charge(item)).await?;
         }
         Ok(Went::On)
     }

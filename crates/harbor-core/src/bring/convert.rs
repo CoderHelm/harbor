@@ -482,12 +482,11 @@ impl Making<'_> {
             true,
         );
         let role = if holder { "holder" } else { "covered" };
-        news |= self.add(
-            "membership_people",
-            &[("id", &format!("{id}-{person}")), ("membership_id", &id), ("person_id", person), ("role", role)],
-            Some(place.clone()),
-            true,
-        );
+        let on_it = format!("{id}-{person}");
+        // Listed on it already, and then as what they were first.
+        if !self.out.get("membership_people").is_some_and(|m| m.ids.contains_key(&on_it)) {
+            news |= self.add("membership_people", &[("id", &on_it), ("membership_id", &id), ("person_id", person), ("role", role)], Some(place.clone()), true);
+        }
         let (from, to) = (r.day("frozen_from", &zone, true), r.day("frozen_to", &zone, true));
         if !from.is_empty() {
             news |= self.add("freezes", &[("id", &format!("{id}-{from}")), ("membership_id", &id), ("starts_on", &from), ("ends_on", &to)], Some(place), true);

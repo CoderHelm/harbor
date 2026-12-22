@@ -125,7 +125,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     for (case, account) in cases {
-        if let Err(e) = steps(app, &c, case, account).await {
+        if let Err(e) = Box::pin(steps(app, &c, case, account)).await {
             tracing::error!(%case, error = %e, "the steps of a debt could not be taken");
         }
     }

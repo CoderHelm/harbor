@@ -399,17 +399,18 @@ pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> A
     last
 }
 
+/// Each provider is boxed, so that what waits for an answer is no larger for having several.
 async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let with_keys = |name: &str| keys.get(name).filter(|k| !k.api_key.is_empty()).cloned();
     match ask.provider.as_str() {
-        "demo" => demo::Demo { files }.ask(&ask.what).await,
+        "demo" => Box::pin(demo::Demo { files }.ask(&ask.what)).await,
         "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
-            (Some(keys), Some(place)) => adyen::Adyen { keys, http: http(), place }.ask(&ask.what).await,
+            (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
             (None, _) => no_keys(&ask.key_name),
             (_, None) => Answer::Refused { why: "The merchant account is missing, or the prefix of the live address is not right.".into() },
         },
         "stripe" => match with_keys(&ask.key_name) {
-            Some(keys) => stripe::Stripe { keys, http: http() }.ask(&ask.what).await,
+            Some(keys) => Box::pin(stripe::Stripe { keys, http: http() }.ask(&ask.what)).await,
             None => no_keys(&ask.key_name),
         },
         other => Answer::Refused { why: format!("There is no payment provider called {other}.") },

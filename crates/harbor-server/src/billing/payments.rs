@@ -121,7 +121,7 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
             tokio::spawn(ask_now(app.clone(), ask)).await.map_err(|e| Error::Broken(e.into()))??;
         }
         Work::Caller => {
-            ask_now(app.clone(), ask).await?;
+            Box::pin(ask_now(app.clone(), ask)).await?;
         }
     }
     Ok(())
@@ -177,7 +177,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
             _ => return Ok(Taken::Later),
         };
         for notice in notices {
-            take_notice(app, h.ask.provider_account, notice).await?;
+            Box::pin(take_notice(app, h.ask.provider_account, notice)).await?;
         }
         return Ok(Taken::Recorded);
     }
@@ -185,8 +185,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
     let subject: Option<Uuid> = sqlx::query_scalar("SELECT subject_id FROM billing.provider_ask WHERE id = $1").bind(h.ask.id).fetch_optional(&mut *tx).await?;
     let subject = subject.ok_or_else(|| Error::not_found("question"))?;
     match (&h.ask.what, &h.said) {
-        (What::Charge(_) | What::ChargeState(_), said) => charge_said(&mut tx, subject, said).await?,
-        (What::Refund(_) | What::RefundState(_), said) => refund_said(&mut tx, subject, said).await?,
+        (What::Charge(_) | What::ChargeState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
+        (What::Refund(_) | What::RefundState(_), said) => Box::pin(refund_said(&mut tx, subject, said)).await?,
         (What::StorePage(_), Said::Page { url, provider_ref }) => {
             sqlx::query("UPDATE billing.method_setup SET state = 'ready', url = $2, provider_ref = $3, updated_at = now() WHERE id = $1 AND state = 'asked'")
                 .bind(subject)
@@ -202,7 +202,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
                 .execute(&mut *tx)
                 .await?;
         }
-        (What::DeskCharge(_) | What::DeskState(_), said) => charge_said(&mut tx, subject, said).await?,
+        (What::DeskCharge(_) | What::DeskState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
         (What::Look(look), said) => proving::heard(&mut tx, subject, h.ask.id, look, said).await?,
         (What::Payouts { until, .. }, Said::Payouts(payouts)) => matching::arrived(&mut tx, h.ask.provider_account, payouts, Some(*until)).await?,
         _ => {}
@@ -797,7 +797,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
                 .fetch_optional(&mut *tx)
                 .await?;
             let Some(id) = ours else { return Ok("not_ours") };
-            charge_said(tx, id, &Said::Charge(outcome.clone())).await?;
+            Box::pin(charge_said(tx, id, &Said::Charge(outcome.clone()))).await?;
         }
         About::Refund { reference, provider_ref, outcome } => {
             let ours: Option<Uuid> = sqlx::query_scalar(
@@ -809,7 +809,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
             .fetch_optional(&mut *tx)
             .await?;
             let Some(id) = ours else { return Ok("not_ours") };
-            refund_said(tx, id, &Said::Refund(outcome.clone())).await?;
+            Box::pin(refund_said(tx, id, &Said::Refund(outcome.clone()))).await?;
         }
         About::Dispute { payment_ref, provider_ref, amount_minor, state, reason } => {
             let ours: Option<(Uuid, String)> = sqlx::query_as("SELECT id, state FROM billing.payment WHERE provider_account_id = $1 AND provider_ref = $2")
@@ -1045,7 +1045,7 @@ pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: Heade
         send(&app, ask).await?;
         return Ok(StatusCode::OK);
     }
-    Ok(match ask_now(app.clone(), ask).await? {
+    Ok(match Box::pin(ask_now(app.clone(), ask)).await? {
         Taken::Recorded => StatusCode::OK,
         Taken::Refused => StatusCode::BAD_REQUEST,
         Taken::Later => StatusCode::SERVICE_UNAVAILABLE,

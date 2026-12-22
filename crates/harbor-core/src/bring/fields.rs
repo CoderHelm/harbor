@@ -681,12 +681,7 @@ const PAYMENTS: &[Field] = &[
     f("result", "What became of it", Choice, &["result", "status", "payment status", "transaction status", "state", "outcome"]),
     f("amount", "Amount", Money, &["amount", "payment amount", "total", "amount paid", "charged amount", "transaction amount", "gross"]),
     f("refunded", "Given back", Money, &["refunded", "refunded amount", "amount refunded", "refund amount", "refund"]),
-    f(
-        "method_id",
-        "Stored card or bank account it was charged to",
-        Text,
-        &["payment method id", "payment agreement id", "agreement id", "token id", "card id"],
-    ),
+    f("method_id", "Stored card or bank account it was charged to", Text, &["payment method id", "payment agreement id", "token id", "card id"]),
     PROVIDER,
     f(
         "payment_ref",

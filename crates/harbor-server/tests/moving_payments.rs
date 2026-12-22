@@ -715,7 +715,7 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
     let url = format!("{}/reports/download/MerchantAccount/{ACCOUNT}/settlement_detail_report_batch_7.csv", m.fake.host);
     let ready = item("REPORT_AVAILABLE", "settlement_detail_report_batch_7.csv", "", "", 0, true, json!({ "reason": url }));
     for _ in 0..2 {
-        assert_eq!(m.notice(&[ready.clone()]).await, StatusCode::OK);
+        assert_eq!(m.notice(std::slice::from_ref(&ready)).await, StatusCode::OK);
     }
     let matching = m.get(&format!("/v1/billing/matching?club_id={}", m.club)).await;
     assert_eq!((matching["payouts"][0]["net_minor"].as_i64(), matching["payouts"].as_array().unwrap().len()), (Some(38_730), 1), "{matching}");
@@ -859,6 +859,20 @@ async fn what_was_brought_over_goes_out_and_in_again_the_same(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_removed_card_is_in_no_export_and_no_membership_names_it(pool: PgPool) {
+    let mut f = files(2);
+    f[2].1 = f[2].1.replacen("129.00,USD,\n", "129.00,USD,T1\n", 1);
+    let m = moved(app(pool), f, 2).await;
+    let named = m.texts("SELECT payment_method_id::text FROM memberships.membership WHERE payment_method_id IS NOT NULL").await;
+    let card = named.first().unwrap();
+    m.done("POST", &format!("/v1/billing/methods/{card}"), json!({ "action": "remove" })).await;
+    let (out, _) = harbor::export::folder(&m.pool).await.unwrap();
+    let text = |name: &str| String::from_utf8(out[name].clone()).unwrap();
+    assert_eq!(text("payment_methods.csv").lines().count(), 2, "the heading and the one that is left");
+    assert!(!text("payment_methods.csv").contains(card) && !text("memberships.csv").contains(card));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_free_period_that_was_taken_back_there_no_longer_counts(pool: PgPool) {
     let (first, last) = month();
     let mut f = files(3);
@@ -877,6 +891,35 @@ async fn a_free_period_that_was_taken_back_there_no_longer_counts(pool: PgPool) 
     f[6].1 = format!("{head}F1,M1,{first},{last},0,USD\nF2,M2,{first},{last},0,USD\n");
     bring(&app(pool.clone()), &f).await;
     assert_eq!(kept().await, ["F1", "F2"]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_put_away_when_going_back_is_not_brought_again(pool: PgPool) {
+    let (first, last) = month();
+    let mut f = files(2);
+    let head = "id,membership_id,starts_on,ends_on,amount,currency\n";
+    f.push(("price_changes", format!("{head}F1,M1,{first},,60.00,USD\nF2,M2,{first},{last},0,USD\n")));
+    bring(&app(pool.clone()), &f).await;
+    let prices = async || {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT r.source_key, b.amount_minor FROM memberships.brought_price b JOIN platform.import_record r ON r.target_id = b.id ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(prices().await, [("F1".to_string(), 6_000), ("F2".to_string(), 0)]);
+    // What going back does with a price that began and has no end: Harbor's own came after it.
+    sqlx::query("DELETE FROM memberships.brought_price WHERE ends_on IS NULL").execute(&pool).await.unwrap();
+    for _ in 0..2 {
+        let again = bring(&app(pool.clone()), &f).await;
+        let counts = again.counts.iter().find(|c| c.file == "price_changes").unwrap();
+        assert_eq!((counts.created, counts.same, prices().await), (0, 2, vec![("F2".to_string(), 0)]));
+    }
+    // One that was changed over there since is news.
+    f[6].1 = format!("{head}F1,M1,{first},,65.00,USD\nF2,M2,{first},{last},0,USD\n");
+    bring(&app(pool.clone()), &f).await;
+    assert_eq!(prices().await, [("F1".to_string(), 6_500), ("F2".to_string(), 0)]);
 }
 
 #[tokio::test]
