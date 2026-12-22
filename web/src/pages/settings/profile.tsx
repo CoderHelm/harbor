@@ -19,7 +19,7 @@ export function Profile() {
   const more = options.data?.ways.filter((w) => !p.ways.some((o) => (o.provider_id ?? "password") === w.id)) ?? [];
   return (
     <Page title={p.name} about={p.email} initials={p.name}>
-      <div className="narrow">
+      <div className="narrow tidy">
         <Section title="Role"><Facts rows={p.roles.map((r) => [r.name, <>{clubNames(r.clubs, clubs.data ?? [])}<small>{r.about}{r.group && ` From the group ${r.group}.`}</small></>])} /></Section>
         <Section title="How you sign in">
           <Facts rows={p.ways.length ? p.ways.map((w) => [w.name, <>{w.email}<small>Last used: {when(w.last_sign_in_at)}</small></>]) : [["One time link", "Made where Harbor is running"]]} />
