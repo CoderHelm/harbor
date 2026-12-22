@@ -159,7 +159,7 @@ pub async fn site(db: &mut PgConnection, club: Uuid) -> Result<Site> {
 
 /// For one session: someone who may do this at its club, or whoever teaches it.
 pub async fn need_session(db: &mut PgConnection, caller: &Caller, permission: &str, club: Uuid, session: Uuid) -> Result<()> {
-    let Err(refused) = caller.need_at(permission, club) else { return Ok(()) };
+    let Err(refused) = caller.need_of(permission, club, "session") else { return Ok(()) };
     let (teaches,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
          WHERE st.session_id = $1 AND st.removed_at IS NULL AND i.staff_user_id = $2 AND i.state = 'active')",

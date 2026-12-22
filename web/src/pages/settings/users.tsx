@@ -6,6 +6,7 @@ import { useClub } from "../../club";
 import { many, moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
+import { Email } from "./email";
 import { Beside, Changes, changes, type Club, complete, type Grant, GrantEditor, type Role, type Staff, useClubs, useOptions, useRoles, useStaff, when } from "./parts";
 import { shortClubs } from "./rights";
 
@@ -32,7 +33,7 @@ export function Users() {
           <Views label="Users by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, count: count(state), on: state === show }))} />
           {!rows.length ? <Empty title="Nobody here" /> : (
             <div className="tidy people"><List
-              label="Users" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <>{s.email}{s.problem && <span className="problem block">{s.problem}</span>}</>}
+              label="Users" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <><Email at={s.email} />{s.problem && <span className="problem own-line">{s.problem}</span>}</>}
               columns={[
                 { name: "Role", phone: true, cell: (s) => roleNames(s, roles.data.roles) },
                 { name: "Clubs", cell: (s) => held(s).length > 0 && shortClubs(at(s), clubs.data) },
@@ -126,7 +127,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
   const only = administrator?.people === 1 && who.roles.some((g) => g.role_id === administrator.id);
   const save = () => { setChecked(true); if (complete(grants)) change.mutate({ roles: grants }); };
   return (
-    <Page title={who.name} about={who.email} actions={<LinkButton to={`/settings/roles/check?person=${who.id}`}>Check what {first(who)} can do</LinkButton>}>
+    <Page title={who.name} about={<Email at={who.email} />} actions={<LinkButton to={`/settings/roles/check?person=${who.id}`}>Check what {first(who)} can do</LinkButton>}>
       <div className="narrow">
         {who.problem && <p role="status"><Problem>{who.problem}</Problem></p>}
         <Section title="Role">
@@ -144,7 +145,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
         <Section title="Access">
           <Facts rows={[
             ["State", states[who.state] ?? who.state],
-            ["Signs in with", <Beside key="with" action={password && !off && !me && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="block">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email}</small></span>) : options.data?.links ? "One time link" : "Nothing yet"}</Beside>],
+            ["Signs in with", <Beside key="with" action={password && !off && !me && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="own-line">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email && <Email at={w.email} />}</small></span>) : options.data?.links ? "One time link" : "Nothing yet"}</Beside>],
             ["Last seen", when(who.last_seen_at)],
             ["Signed in now", <Beside key="now" action={who.open_sessions > 0 && <TextButton disabled={out.isPending} onClick={() => out.mutate()}>Sign out everywhere</TextButton>}>{who.open_sessions ? `On ${many(who.open_sessions, "device")}` : "Nowhere"}</Beside>],
           ]} />

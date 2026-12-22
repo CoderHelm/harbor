@@ -114,7 +114,7 @@ test("a company directory is connected, tried, turned on and used", async ({ pag
 
   // Someone new gets in and sees nothing, until there is a role.
   p.now.person = { sub: `u-${unique}`, email: `noor.${unique}@tidewater.example.com`, email_verified: true, name: "Noor Aziz", amr: ["mfa"] };
-  const other = await browser.newPage();
+  const other = await (await browser.newContext()).newPage();
   await other.goto("/sign-in");
   await works(other, "sign in");
   await other.getByRole("button", { name: `Continue with Tidewater ${unique}` }).click();
@@ -122,7 +122,7 @@ test("a company directory is connected, tried, turned on and used", async ({ pag
   await works(other, "no role");
   // Without the second step nobody comes in.
   p.now.person = { ...p.now.person, amr: ["pwd"] };
-  const third = await browser.newPage();
+  const third = await (await browser.newContext()).newPage();
   await third.goto("/sign-in");
   await third.getByRole("button", { name: `Continue with Tidewater ${unique}` }).click();
   await expect(third.getByRole("alert")).toContainText("second step");

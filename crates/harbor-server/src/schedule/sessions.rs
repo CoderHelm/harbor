@@ -582,7 +582,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, body.staff.as_deref()).await?;
-    caller.need_at("schedule.write", site.id)?;
+    caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
     if before.version != expected {
         return Err(Error::stale());
@@ -627,7 +627,7 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, None).await?;
-    caller.need_at("schedule.write", site.id)?;
+    caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
     call_off(tx, &actor, &before, &reason).await?;
     let after = one(tx, id).await?;

@@ -84,11 +84,14 @@ fn seen(who: &Instructor, clubs: &Option<Vec<Uuid>>) -> Result<()> {
 }
 
 /// What an instructor may teach, when and for how much counts at every club they work at,
-/// so it takes someone who looks after the schedule of each.
-fn may_change(caller: &Caller, who: &Instructor) -> Result<()> {
+/// so it takes someone who looks after the schedule of each. `what` was asked for, and is not there for
+/// someone who has none of these clubs.
+fn may_change(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
     if who.club_ids.is_empty() {
         return caller.need("schedule.write");
     }
+    let mine = caller.clubs("schedule.write")?;
+    seen(who, &mine).map_err(|_| Error::not_found(what))?;
     who.club_ids.iter().try_for_each(|c| caller.need_at("schedule.write", *c))
 }
 
@@ -199,7 +202,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         .bind(id)
         .fetch_all(&mut *db)
         .await?;
-    let rates = if may_change(&caller, &instructor).is_ok() {
+    let rates = if may_change(&caller, &instructor, "instructor").is_ok() {
         let sql = "SELECT r.id, r.activity_id, a.name AS activity, r.basis, r.amount_minor, r.currency::text AS currency, r.starts_on FROM bookings.pay_rate r
            LEFT JOIN bookings.activity a ON a.id = r.activity_id WHERE r.instructor_id = $1 ORDER BY r.starts_on DESC, a.name NULLS FIRST";
         Some(sqlx::query_as(sql).bind(id).fetch_all(&mut *db).await?)
@@ -260,7 +263,7 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
         Some(id) => {
             sqlx::query("SELECT 1 FROM bookings.instructor WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
             let was = one(tx, id).await?;
-            may_change(&caller, &was)?;
+            may_change(&caller, &was, "instructor")?;
             Some(was)
         }
         None => None,
@@ -356,7 +359,7 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if bytes.len() > MAX_PHOTO || picture(&bytes).is_none() {
         return Err(Error::invalid("photo", "Choose a JPEG, PNG or WebP picture of at most one megabyte."));
     }
-    may_change(&caller, &one(&mut *app.pool.acquire().await?, id).await?)?;
+    may_change(&caller, &one(&mut *app.pool.acquire().await?, id).await?, "instructor")?;
     let key = format!("photos/{}", Uuid::now_v7());
     // Stored before it is named, so a record never points at a picture that is not there.
     app.files.put(&key, bytes.to_vec()).await?;
@@ -410,7 +413,7 @@ pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id):
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/qualifications"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
-    may_change(&caller, &who)?;
+    may_change(&caller, &who, "instructor")?;
     let kind: Option<(String,)> =
         sqlx::query_as("SELECT name FROM bookings.qualification_kind WHERE id = $1").bind(body.qualification_id).fetch_optional(&mut **tx).await?;
     let (kind,) = kind.ok_or_else(|| Error::invalid("qualification_id", "Choose one from the list."))?;
@@ -450,7 +453,7 @@ pub async fn end_qualification(State(app): State<App>, caller: Caller, Path(id):
     .fetch_optional(&mut **tx)
     .await?;
     let (who, name, kind) = row.ok_or_else(|| Error::not_found("qualification"))?;
-    may_change(&caller, &one(tx, who).await?)?;
+    may_change(&caller, &one(tx, who).await?, "qualification")?;
     let answer = note(tx, &actor, who, "instructor.qualification_ended", json!({ "name": name, "qualification": kind })).await?;
     change.finish(&app, answer).await
 }
@@ -468,7 +471,7 @@ pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/instructors/{id}/hours"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
-    may_change(&caller, &who)?;
+    may_change(&caller, &who, "instructor")?;
     sqlx::query("UPDATE bookings.instructor_hours SET ended_at = now() WHERE instructor_id = $1 AND ended_at IS NULL").bind(id).execute(&mut **tx).await?;
     for h in &body.hours {
         within("weekday", h.weekday, 1, 7)?;
@@ -513,7 +516,7 @@ pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_instructors(tx, &[id]).await?;
     let who = one(tx, id).await?;
-    may_change(&caller, &who)?;
+    may_change(&caller, &who, "instructor")?;
     let club = *who.club_ids.first().ok_or_else(|| Error::conflict("They work at no club."))?;
     let (from, to) = time::span(site(tx, club).await?.zone, body.first_day, body.last_day);
     let teaching = sessions_of(tx, id, from, to).await?;
@@ -553,7 +556,7 @@ pub async fn end_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             .await?;
     let (who,) = row.ok_or_else(|| Error::not_found("time away"))?;
     let was = one(tx, who).await?;
-    may_change(&caller, &was)?;
+    may_change(&caller, &was, "time away")?;
     let name = was.name;
     let answer = note(tx, &actor, who, "instructor.away_ended", json!({ "name": name })).await?;
     change.finish(&app, answer).await
@@ -587,7 +590,7 @@ pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/rates"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
-    may_change(&caller, &who)?;
+    may_change(&caller, &who, "instructor")?;
     sqlx::query(
         "INSERT INTO bookings.pay_rate (id, instructor_id, activity_id, basis, amount_minor, currency, starts_on) VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (instructor_id, activity_id, starts_on) DO UPDATE SET basis = excluded.basis, amount_minor = excluded.amount_minor, currency = excluded.currency",

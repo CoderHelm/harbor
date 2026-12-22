@@ -371,7 +371,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| Error::not_found("pattern"))?;
-    caller.need_at("schedule.write", club)?;
+    caller.need_of("schedule.write", club, "pattern")?;
     lock_schedule(tx, club).await?;
     sessions::may_write(tx, &By::from(caller.actor()), Some(id)).await?;
     let p = one(tx, id).await?;

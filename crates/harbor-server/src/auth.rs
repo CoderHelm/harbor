@@ -147,6 +147,12 @@ impl Caller {
         if self.access().holds(permission, Some(&[club])) { Ok(()) } else { Err(self.refused(permission)) }
     }
 
+    /// The same for a record that was read by its id. Someone who may not do it at its club gets the answer for
+    /// a record that is not there, so nobody learns which ids exist. `what` is the word the search for it uses.
+    pub fn need_of(&self, permission: &str, club: Uuid, what: &str) -> Result<()> {
+        self.need_at(permission, club).map_err(|_| Error::not_found(what))
+    }
+
     /// The clubs this caller may do it in. None is every club.
     pub fn clubs(&self, permission: &str) -> Result<Option<Vec<Uuid>>> {
         match self.access().held.get(permission) {

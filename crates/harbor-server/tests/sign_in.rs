@@ -576,9 +576,9 @@ async fn every_change_is_in_the_activity_list(pool: PgPool) {
     let id_of = |r: &Reply| r.body["id"].as_str().unwrap_or_default().to_string();
     let provider = format!("/v1/sign-in/providers/{id}");
 
-    let made = admin.post("/v1/roles", json!({ "name": "Coach", "about": "", "permissions": ["schedule.read"] })).await;
-    let coach = format!("/v1/roles/{}", id_of(&made));
-    let more = json!({ "name": "Coach", "about": "", "permissions": ["schedule.read", "people.read"] });
+    let made = admin.post("/v1/roles", json!({ "name": "Trainer", "about": "", "permissions": ["schedule.read"] })).await;
+    let trainer = format!("/v1/roles/{}", id_of(&made));
+    let more = json!({ "name": "Trainer", "about": "", "permissions": ["schedule.read", "people.read"] });
     let invite = json!({ "name": "Ben", "email": "ben@example.com", "way": "link", "roles": [{ "role_id": desk, "clubs": null }] });
     let ben = admin.post("/v1/staff", invite).await;
     let path = format!("/v1/staff/{}", id_of(&ben));
@@ -589,8 +589,8 @@ async fn every_change_is_in_the_activity_list(pool: PgPool) {
     let version: i32 = sqlx::query_scalar("SELECT version FROM platform.sign_in_provider").fetch_one(&app.pool).await.unwrap();
 
     let steps = [
-        ("PUT", coach.clone(), Some(1), Some(more), "role.changed"),
-        ("DELETE", coach, None, None, "role.removed"),
+        ("PUT", trainer.clone(), Some(1), Some(more), "role.changed"),
+        ("DELETE", trainer, None, None, "role.removed"),
         ("PATCH", path.clone(), Some(1), Some(json!({ "roles": [{ "role_id": club, "clubs": null }] })), "staff.changed"),
         ("DELETE", format!("{path}/sessions"), None, None, "staff.signed_out"),
         ("PATCH", path.clone(), Some(2), Some(json!({ "off": true })), "staff.off"),

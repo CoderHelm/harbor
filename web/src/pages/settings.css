@@ -1,7 +1,7 @@
 .narrow { max-width: 760px; } .narrow .section { margin-bottom: 44px; } form.narrow .section { margin-bottom: 0; padding-top: 12px; } .narrow.last { margin-top: 44px; }
 .stack { display: grid; gap: 16px; } .stack > .button { justify-self: start; } .actions.end { justify-content: flex-end; }
 .section > :is(p, form, .stack, .actions) + :is(p, div, .grants, table) { margin-top: 16px; } .section > .facts + p { margin-top: 16px; } .section > .grants + p { margin-top: 16px; }
-.block { display: block; } .block + .block { margin-top: 2px; } td small .block { display: block; }
+.own-line { display: block; } .own-line + .own-line { margin-top: 2px; }
 .beside { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; }
 .copy { display: flex; gap: 10px; } .copy input { flex: 1; min-width: 0; }
 .numbered { list-style: decimal; padding-left: 20px; display: grid; gap: 6px; margin: 16px 0; }

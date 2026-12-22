@@ -349,7 +349,7 @@ async fn save_activity(app: App, caller: Caller, id: Option<Uuid>, headers: Head
             let was = activity(tx, id).await?;
             // What every club offers cannot be made into something of one club by someone who has only that one.
             match was.club_id {
-                Some(club) => caller.need_at("schedule.write", club)?,
+                Some(club) => caller.need_of("schedule.write", club, "activity")?,
                 None => caller.need("schedule.write")?,
             }
             Some(was)
@@ -515,7 +515,9 @@ async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     let before = match id {
         Some(id) => {
             sqlx::query("SELECT 1 FROM bookings.space WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
-            Some(space(tx, id).await?)
+            let was = space(tx, id).await?;
+            caller.need_of("schedule.write", was.club_id, "space")?;
+            Some(was)
         }
         None => None,
     };

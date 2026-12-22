@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ask } from "../../api";
 import { Button, Facts, Failed, List, Loading, Page, Section, TextButton, toast } from "../../ui";
+import { Email } from "./email";
 import { openTrip, useArrival } from "./door";
 import { useClubs, useOptions, when } from "./parts";
 import { clubNames } from "./rights";
@@ -18,11 +19,11 @@ export function Profile() {
   const p = me.data;
   const more = options.data?.ways.filter((w) => !p.ways.some((o) => (o.provider_id ?? "password") === w.id)) ?? [];
   return (
-    <Page title={p.name} about={p.email} initials={p.name}>
+    <Page title={p.name} about={<Email at={p.email} />} initials={p.name}>
       <div className="narrow tidy">
         <Section title="Role"><Facts rows={p.roles.map((r) => [r.name, <>{clubNames(r.clubs, clubs.data ?? [])}<small>{r.about}{r.group && ` From the group ${r.group}.`}</small></>])} /></Section>
         <Section title="How you sign in">
-          <Facts rows={p.ways.length ? p.ways.map((w) => [w.name, <>{w.email}<small>Last used: {when(w.last_sign_in_at)}</small></>]) : [["One time link", "Made where Harbor is running"]]} />
+          <Facts rows={p.ways.length ? p.ways.map((w) => [w.name, <>{w.email && <Email at={w.email} />}<small>Last used: {when(w.last_sign_in_at)}</small></>]) : [["One time link", "Made where Harbor is running"]]} />
           {(p.add_passkey_url || more.length > 0) && (
             <p className="actions">
               {p.add_passkey_url && <a className="button plain" href={p.add_passkey_url}>Add a passkey</a>}

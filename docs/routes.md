@@ -14,8 +14,10 @@ The handler takes a `Caller` and asks before it reads the body for mistakes or l
 | --- | --- |
 | All clubs, such as settings or something every club shares | `caller.need("x.write")?` |
 | A club named in the body or the query | `caller.need_at("x.write", body.club_id)?` |
-| A record that belongs to a club | `caller.need_any(&["x.write"])?`, then read the record, then `caller.need_at("x.write", record.club_id)?` |
+| A record that belongs to a club | `caller.need_any(&["x.write"])?`, then read the record, then at once `caller.need_of("x.write", record.club_id, "session")?` |
 | A list | `let clubs = caller.clubs("x.read")?` and filter by it in the SQL. `None` is every club |
+
+`need_of` answers `404` with the words of a record that is not there. So nobody learns which ids exist, and nothing else is said about the record before it, such as that it was cancelled.
 
 Four mistakes to look for:
 
@@ -53,7 +55,7 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 
 ## 4. Prove the club of a record
 
-The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets `403` or `404` for the same thing at the second. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy. For a list, check that nothing of the second club is in it, counts and totals included.
+The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy. For a list, check that nothing of the second club is in it, counts and totals included.
 
 ## 5. Show it to those who may use it
 

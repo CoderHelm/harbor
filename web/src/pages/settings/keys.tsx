@@ -28,7 +28,7 @@ export function Keys() {
     <List
       label={label} rows={rows} id={(k) => k.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
       columns={[
-        { name: "Can do", cell: (k) => k.permissions.map((p) => <span key={p} className="block">{right(p)}</span>) },
+        { name: "Can do", cell: (k) => k.permissions.map((p) => <span key={p} className="own-line">{right(p)}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
         { name: "Ends", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at)) },

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::Asks::{Either, May};
+use super::Asks::{Any, May};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none};
 
@@ -34,7 +34,7 @@ pub fn routes() -> Vec<Route> {
         ("promoteBooking", May("bookings.write", Its), none()),
         ("chooseSpot", May("bookings.write", Its), json!({ "spot_id": NOBODY })),
         ("listCover", May("schedule.read", Its), none()),
-        ("takeCover", Either("schedule.own", "schedule.read"), json!({ "instructor_id": NOBODY })),
+        ("takeCover", Any(&["schedule.own", "schedule.read", "schedule.write"]), json!({ "instructor_id": NOBODY })),
         ("withdrawCover", May("schedule.write", Its), none()),
         ("cancelEnrollment", May("bookings.write", Its), none()),
         ("setScore", May("bookings.write", Its), json!({ "home": 30, "away": 30 })),
@@ -52,7 +52,7 @@ pub fn routes() -> Vec<Route> {
         ("addInstructorQualification", May("schedule.write", Its), json!({ "qualification_id": NOBODY })),
         ("addPayRate", May("schedule.write", Its), json!({ "basis": "x", "amount_minor": 30, "currency": "x", "starts_on": "2030-01-07" })),
         ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
-        ("readMyDay", Either("schedule.own", "schedule.read"), none()),
+        ("readMyDay", Any(&["schedule.own", "schedule.read"]), none()),
         ("readPayroll", May("schedule.write", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
         ("readPayrollFile", May("schedule.write", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
         ("listPersonBookings", May("schedule.read", Its), none()),
@@ -81,9 +81,9 @@ pub fn routes() -> Vec<Route> {
         ("endPattern", May("schedule.write", Its), json!({ "last_day": "2030-01-07", "reason": "x" })),
         ("publishSchedule", May("schedule.write", Named), json!({ "club_id": NOBODY, "from": "2030-01-07", "to": "2030-01-07" })),
         ("addSession", May("schedule.write", Named), json!({ "activity_id": NOBODY, "club_id": NOBODY, "starts_local": "x" })),
-        ("readScheduledSession", Either("schedule.own", "schedule.read"), none()),
+        ("readScheduledSession", Any(&["schedule.own", "schedule.read"]), none()),
         ("changeSession", May("schedule.write", Its), none()),
-        ("markAttendance", Either("schedule.own", "bookings.write"), json!({ "marks": [] })),
+        ("markAttendance", Any(&["schedule.own", "bookings.write"]), json!({ "marks": [] })),
         ("cancelSession", May("schedule.write", Its), json!({ "reason": "x" })),
         ("askCover", May("schedule.write", Its), json!({ "instructor_id": NOBODY })),
         ("readScheduleSetup", May("schedule.read", Its), none()),

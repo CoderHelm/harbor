@@ -21,7 +21,7 @@ pub enum Asks {
     /// Each of these, at every club.
     Both(&'static str, &'static str),
     /// One of these is enough, at the club of the record.
-    Either(&'static str, &'static str),
+    Any(&'static [&'static str]),
 }
 
 /// Which clubs the permission has to cover.

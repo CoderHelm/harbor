@@ -69,8 +69,9 @@ pub async fn of(db: &mut PgConnection, o: &Offering) -> Result<Vec<Team>> {
     .await?)
 }
 
-async fn league(tx: &mut PgConnection, id: Uuid) -> Result<(Offering, i32)> {
+async fn league(tx: &mut PgConnection, caller: &Caller, id: Uuid, what: &str) -> Result<(Offering, i32)> {
     let o = programs::held(tx, id).await?;
+    caller.need_of("bookings.write", o.club_id, what)?;
     let size = o.team_size.ok_or_else(|| Error::conflict("This program has no teams. Give it a team size first."))?;
     Ok((o, size))
 }
@@ -126,8 +127,7 @@ pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let name = filled("name", &body.name)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/teams"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let (o, size) = league(tx, id).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    let (o, size) = league(tx, &caller, id, "program").await?;
     let team = Uuid::now_v7();
     sqlx::query("INSERT INTO bookings.team (id, offering_id, name, captain_id) VALUES ($1, $2, $3, $4)")
         .bind(team)
@@ -146,10 +146,10 @@ pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     change.finish(&app, answer).await
 }
 
-async fn team_of(tx: &mut PgConnection, team: Uuid) -> Result<(Offering, i32, String)> {
+async fn team_of(tx: &mut PgConnection, caller: &Caller, team: Uuid, what: &str) -> Result<(Offering, i32, String)> {
     let row: Option<(Uuid, String)> = sqlx::query_as("SELECT offering_id, name FROM bookings.team WHERE id = $1").bind(team).fetch_optional(&mut *tx).await?;
     let (offering, name) = row.ok_or_else(|| Error::not_found("team"))?;
-    let (o, size) = league(tx, offering).await?;
+    let (o, size) = league(tx, caller, offering, what).await?;
     Ok((o, size, name))
 }
 
@@ -165,8 +165,7 @@ pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/teams/{id}/invites"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let (o, _, name) = team_of(tx, id).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    let (o, _, name) = team_of(tx, &caller, id, "team").await?;
     let person: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.person WHERE id = $1").bind(body.person_id).fetch_optional(&mut **tx).await?;
     person.ok_or_else(|| Error::not_found("person"))?;
     let invited: Option<(Uuid,)> = sqlx::query_as(
@@ -205,8 +204,7 @@ pub async fn answer_invite(State(app): State<App>, caller: Caller, Path(id): Pat
     let row: Option<(Uuid, Uuid)> =
         sqlx::query_as("SELECT team_id, person_id FROM bookings.team_member WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let (team, person) = row.ok_or_else(|| Error::not_found("team member"))?;
-    let (o, size, name) = team_of(tx, team).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    let (o, size, name) = team_of(tx, &caller, team, "team member").await?;
     let (was,): (String,) = sqlx::query_as("SELECT state FROM bookings.team_member WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     match (was.as_str(), body.state.as_str()) {
         ("playing", "playing") => {}
@@ -250,7 +248,7 @@ pub async fn add_game(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/games"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = programs::offering(tx, id).await?.club_id;
-    caller.need_at("schedule.write", club)?;
+    caller.need_of("schedule.write", club, "program")?;
     lock_schedule(tx, club).await?;
     let (o, _) = league(tx, id).await?;
     let names: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM bookings.team WHERE offering_id = $1").bind(id).fetch_all(&mut **tx).await?;
@@ -290,8 +288,8 @@ pub async fn set_score(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     within("away", body.away, 0, 10_000)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/games/{id}/score"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    caller.need_of("bookings.write", sessions::one(tx, id).await?.club_id, "session")?;
     let s = sessions::held(tx, &actor, id).await?;
-    caller.need_at("bookings.write", s.club_id)?;
     if s.home_team_id.is_none() || s.state == "cancelled" {
         return Err(Error::conflict("This is not a game that was played."));
     }

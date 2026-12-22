@@ -109,8 +109,8 @@ pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cover"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    caller.need_of("schedule.write", sessions::one(tx, id).await?.club_id, "session")?;
     let s = sessions::held(tx, &actor, id).await?;
-    caller.need_at("schedule.write", s.club_id)?;
     if s.state == "cancelled" || s.starts_at <= Utc::now() {
         return Err(Error::conflict("This session is over or was cancelled."));
     }
@@ -186,7 +186,7 @@ pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     .fetch_one(&mut **tx)
     .await?;
     if !own || caller.need_any(&["schedule.own"]).or_else(|_| caller.need_at("schedule.read", club)).is_err() {
-        caller.need_at("schedule.write", club)?;
+        caller.need_of("schedule.write", club, "request")?;
     }
     lock_schedule(tx, club).await?;
     lock_instructors(tx, &[body.instructor_id]).await?;
@@ -228,8 +228,8 @@ pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/cover/{id}/withdraw");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    caller.need_of("schedule.write", one(tx, id).await?.club_id, "request")?;
     let c = held(tx, id).await?;
-    caller.need_at("schedule.write", c.club_id)?;
     sqlx::query("UPDATE bookings.cover_request SET state = 'withdrawn' WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let after = one(tx, id).await?;
     audit(tx, &actor, "cover.withdrawn", ("session", c.session_id), None, None, Some(json!({ "name": c.name, "starts_local": c.starts_local }))).await?;

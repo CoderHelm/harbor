@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Both, Either, May, Nothing, SignedIn};
+use routes::Asks::{Any, Both, May, Nothing, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -59,11 +59,12 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     // Three people for each permission: with everything but it, with it and little else, and with that at one club.
     let needs = |a: &Asks| match a {
         May(p, _) => vec![*p],
-        Both(p, q) | Either(p, q) => vec![*p, *q],
+        Both(p, q) => vec![*p, *q],
+        Any(list) => list.to_vec(),
         _ => vec![],
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
-    let (mut people, mut neither) = (HashMap::new(), HashMap::new());
+    let (mut people, mut none_of) = (HashMap::new(), HashMap::new());
     for p in needed {
         let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| *x != p).collect();
         let with: BTreeSet<&str> = [p, "staff.manage", "people.read"].into();
@@ -74,12 +75,12 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         people.insert(p, (without, with, at_one));
     }
     for (_, asks, _) in &table {
-        if let Either(p, q) = asks
-            && !neither.contains_key(&(*p, *q))
+        if let Any(list) = asks
+            && !none_of.contains_key(list)
         {
-            let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| x != p && x != q).collect();
-            let name = format!("neither {p} nor {q}");
-            neither.insert((*p, *q), someone(&app, &name, &without).await);
+            let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| !list.contains(x)).collect();
+            let name = format!("none of {}", list.join(" "));
+            none_of.insert(*list, someone(&app, &name, &without).await);
         }
     }
     let guest = Browser::new(&app);
@@ -102,7 +103,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("no_role")), "{name} without a role");
         let without: Vec<&Browser> = match asks {
-            Either(p, q) => vec![&neither[&(*p, *q)]],
+            Any(list) => vec![&none_of[list]],
             _ => needs(asks).into_iter().map(|p| &people[p].0).collect(),
         };
         for b in without {
@@ -110,7 +111,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
         }
         let with = needs(asks);
-        for p in if matches!(asks, Either(..)) { &with[..] } else { &with[..with.len().min(1)] } {
+        for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {
             let r = ask(&people[p].1).await;
             assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
         }
@@ -118,7 +119,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         for p in needs(asks) {
             let r = ask(&people[p].2).await;
             let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
-            let passes = matches!(asks, May(_, Its) | Either(..));
+            let passes = matches!(asks, May(_, Its) | Any(_));
             assert_eq!(refused, !passes, "{name} with {p} at one club: {} {}", r.status, r.body);
         }
     }
@@ -476,8 +477,8 @@ async fn a_coach_sees_only_what_is_theirs(pool: PgPool) {
     assert_eq!(here.status, 200, "{}", here.body);
 
     // Nothing of anybody else, and nothing but looking and checking in.
-    assert_eq!(maya.get(&path(&theirs)).await.status, 403);
-    assert_eq!(maya.post(&format!("{}/attendance", path(&theirs)), marks).await.status, 403);
+    assert_eq!(maya.get(&path(&theirs)).await.status, 404);
+    assert_eq!(maya.post(&format!("{}/attendance", path(&theirs)), marks).await.status, 404);
     for path in [
         format!("/v1/my-day?instructor_id={}", t.coaches[1]),
         format!("/v1/schedule?club_id={}&from={}&to={}", t.club, &at(0, "")[..10], &at(6, "")[..10]),
@@ -497,15 +498,17 @@ async fn a_coach_sees_only_what_is_theirs(pool: PgPool) {
     let free = t.add(&at(2, "09:00"), json!({ "staff": [{ "instructor_id": t.coaches[1] }] })).await;
     let cover = t.made(&format!("{}/cover", path(&free)), json!({ "instructor_id": t.coaches[1] })).await;
     let take = format!("/v1/cover/{}/take", id(&cover));
-    assert_eq!(maya.post(&take, json!({ "instructor_id": t.coaches[2] })).await.status, 403);
-    assert_eq!(maya.get(&path(&free)).await.status, 403);
+    assert_eq!(maya.get(&path(&free)).await.status, 404);
+    let given = maya.post(&take, json!({ "instructor_id": t.coaches[2] })).await;
+    let missing = maya.post(&format!("/v1/cover/{NOBODY}/take"), json!({ "instructor_id": t.coaches[2] })).await;
+    assert_eq!((given.status.as_u16(), &given.body), (404, &missing.body));
     let taken = maya.post(&take, json!({ "instructor_id": t.coaches[0] })).await;
     assert_eq!(taken.status, 200, "{}", taken.body);
     assert_eq!(maya.get(&path(&free)).await.status, 200);
 
     // Someone who left teaches nothing.
     sqlx::query("UPDATE bookings.instructor SET state = 'left' WHERE id = $1::uuid").bind(&t.coaches[0]).execute(&t.app.pool).await.unwrap();
-    assert_eq!(maya.get(&path(&mine)).await.status, 403);
+    assert_eq!(maya.get(&path(&mine)).await.status, 404);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -519,7 +522,10 @@ async fn a_manager_of_one_club_changes_the_schedule_there(pool: PgPool) {
     assert_eq!(grace.post("/v1/schedule/sessions", ask(t.other)).await.status, 403);
     let away = t.made("/v1/schedule/sessions", ask(t.other)).await;
     let cancel = |s: &Value| format!("/v1/schedule/sessions/{}/cancel", id(s));
-    assert_eq!(grace.post(&cancel(&away), json!({ "reason": "Ill" })).await.status, 403);
+    // The same answer as for one that does not exist, so an id tells nothing.
+    let refused = grace.post(&cancel(&away), json!({ "reason": "Ill" })).await;
+    let missing = grace.post(&cancel(&json!({ "id": NOBODY })), json!({ "reason": "Ill" })).await;
+    assert_eq!((refused.status.as_u16(), &refused.body), (404, &missing.body));
     assert_eq!(grace.post(&cancel(&made.body), json!({ "reason": "Ill" })).await.status, 200);
 
     // What other clubs share is not theirs to change: a coach who teaches at both, and what every club offers.

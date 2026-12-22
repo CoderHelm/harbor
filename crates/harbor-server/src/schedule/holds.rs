@@ -32,9 +32,10 @@ pub struct RoomHold {
     pub id: Uuid,
 }
 
-async fn club_of(db: &mut PgConnection, space: Uuid) -> Result<Uuid> {
+/// The club of a space, for someone who may do this there. To anyone else it is not there.
+async fn club_of(db: &mut PgConnection, caller: &Caller, permission: &str, space: Uuid) -> Result<Uuid> {
     let row: Option<(Uuid,)> = sqlx::query_as("SELECT club_id FROM bookings.space WHERE id = $1").bind(space).fetch_optional(db).await?;
-    Ok(row.ok_or_else(|| Error::invalid("space_id", "There is no such space."))?.0)
+    row.map(|r| r.0).filter(|club| caller.need_at(permission, *club).is_ok()).ok_or_else(|| Error::invalid("space_id", "There is no such space."))
 }
 
 async fn hold(tx: &mut PgConnection, site: &Site, space: Uuid, kind: &str, title: &str, starts: DateTime<Utc>, ends: DateTime<Utc>) -> Result<Uuid> {
@@ -64,8 +65,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     within("minutes", body.minutes, 5, 60 * 24 * 60)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/holds");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let club = club_of(tx, body.space_id).await?;
-    caller.need_at("schedule.write", club)?;
+    let club = club_of(tx, &caller, "schedule.write", body.space_id).await?;
     let known: Option<(String,)> = sqlx::query_as("SELECT code FROM bookings.hold_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::invalid("kind", "There is no such kind of hold."))?;
     lock_schedule(tx, club).await?;
@@ -101,7 +101,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .fetch_optional(&mut **tx)
     .await?;
     let (space, club, title) = row.ok_or_else(|| Error::not_found("hold"))?;
-    caller.need_at("schedule.write", club)?;
+    caller.need_of("schedule.write", club, "hold")?;
     lock_schedule(tx, club).await?;
     sqlx::query("UPDATE bookings.space_hold SET removed_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     audit(tx, &actor, "hold.removed", ("space_hold", id), None, Some(json!({ "title": title })), None).await?;
@@ -179,8 +179,7 @@ pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderM
     }
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/rentals");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let club = club_of(tx, body.space_id).await?;
-    caller.need_at("bookings.write", club)?;
+    let club = club_of(tx, &caller, "bookings.write", body.space_id).await?;
     let site = site(tx, club).await?;
     let starts = time::moment(site.zone, time::read("starts_local", &body.starts_local)?);
     if starts <= Utc::now() {
@@ -238,7 +237,7 @@ pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Pat
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/rentals/{id}/answer"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = rental(tx, id).await?.club_id;
-    caller.need_at("schedule.write", club)?;
+    caller.need_of("schedule.write", club, "request")?;
     lock_schedule(tx, club).await?;
     let (state, starts, ends, version): (String, DateTime<Utc>, DateTime<Utc>, i32) =
         sqlx::query_as("SELECT state, starts_at, ends_at, version FROM bookings.rental_request WHERE id = $1 FOR UPDATE").bind(id).fetch_one(&mut **tx).await?;

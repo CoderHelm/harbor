@@ -203,7 +203,7 @@ pub async fn check(State(app): State<App>, caller: Caller, Query(q): Query<Check
     caller.need_any(&["schedule.read"])?;
     let mut db = app.pool.acquire().await?;
     let s = sessions::one(&mut db, q.session_id).await?;
-    caller.need_at("schedule.read", s.club_id)?;
+    caller.need_of("schedule.read", s.club_id, "session")?;
     let asked = ask(&mut db, &s, q.person_id, true).await?;
     let covered_by = asked.cover.map(|c| match c {
         Cover::Open => "Nothing needed".into(),
@@ -355,8 +355,8 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/bookings");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    caller.need_of("bookings.write", sessions::one(tx, body.session_id).await?.club_id, "session")?;
     let s = sessions::held(tx, &actor, body.session_id).await?;
-    caller.need_at("bookings.write", s.club_id)?;
     let id = book(tx, &actor, &s, &body).await?;
     let made = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
@@ -407,8 +407,8 @@ pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/bookings/{id}/promote");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
+    caller.need_of("bookings.write", sessions::one(tx, session).await?.club_id, "booking")?;
     let s = sessions::held(tx, &actor, session).await?;
-    caller.need_at("bookings.write", s.club_id)?;
     let w = place(tx, id).await?;
     if w.state != "waiting" {
         return Err(Error::conflict("They are not on the waitlist any more."));
@@ -454,8 +454,8 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
+    caller.need_of("bookings.write", sessions::one(tx, session).await?.club_id, "booking")?;
     let s = sessions::held(tx, &actor, session).await?;
-    caller.need_at("bookings.write", s.club_id)?;
     let b = place(tx, id).await?;
     if b.state == "cancelled" {
         return Err(Error::conflict("This booking was already cancelled."));
@@ -559,8 +559,8 @@ pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/spot"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
+    caller.need_of("bookings.write", sessions::one(tx, session).await?.club_id, "booking")?;
     let s = sessions::held(tx, &actor, session).await?;
-    caller.need_at("bookings.write", s.club_id)?;
     let b = place(tx, id).await?;
     if b.state != "booked" && b.state != "attended" {
         return Err(Error::conflict("They have no place in this session."));
@@ -599,8 +599,9 @@ pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<U
     caller.need_any(&["bookings.write", "schedule.own"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/attendance"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let club = sessions::one(tx, id).await?.club_id;
+    super::need_session(tx, &caller, "bookings.write", club, id).await?;
     let s = sessions::held(tx, &actor, id).await?;
-    super::need_session(tx, &caller, "bookings.write", s.club_id, id).await?;
     if s.state != "published" {
         return Err(Error::conflict("Only a published session can be checked in."));
     }
