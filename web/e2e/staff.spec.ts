@@ -45,7 +45,7 @@ test("someone is invited, gets a role at one club, and is turned off", async ({ 
   await page.getByRole("dialog").getByRole("button", { name: "Turn off access" }).click();
   await expect(page.getByText("Turned off, and cannot sign in")).toBeVisible();
   await page.goto("/activity");
-  await expect(page.getByText("turned off access for Iris Vale").first()).toBeVisible();
+  await expect(page.getByText("Turned off access for Iris Vale").first()).toBeVisible();
   await page.setViewportSize({ width: 390, height: 900 });
   await page.reload();
   await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });

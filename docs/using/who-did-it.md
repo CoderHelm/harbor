@@ -69,4 +69,4 @@ If Harbor ever changes something and writes nothing down, **Activity** and **Upd
 
 ## Take it with you
 
-**Save as a file** gives you exactly the lines the filters show, for a spreadsheet. The [API](../api.md) answers the same questions at `GET /v1/audit-log`, and [an event](../events.md) goes out for each change of access.
+**Download these lines** gives you exactly the lines the filters show, for a spreadsheet. The [API](../api.md) answers the same questions at `GET /v1/audit-log`, and [an event](../events.md) goes out for each change of access.

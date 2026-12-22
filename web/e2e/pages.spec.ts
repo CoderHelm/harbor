@@ -36,7 +36,7 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
 /** One letter longer each, so that a line that ends anywhere ends inside a word of one of them. */
 const refused = ["omar", "grace", "nadine"].map((name, n) => {
   const email = `${name}@reservations.tidewater.example.com`;
-  return { id: `0000000${n}-0000-7000-8000-000000000000`, occurred_at: `2030-03-0${n + 1}T15:04:00Z`, action: "sign_in.refused", actor: { name: email }, subject_type: "session", subject_id: "00000000-0000-7000-8000-000000000009", after: { email, why: "this account is turned off" } };
+  return { id: `0000000${n}-0000-7000-8000-000000000000`, occurred_at: `2030-03-0${n + 1}T15:04:00Z`, title: `Refused a sign in as ${email}`, details: ["This account is turned off"], by: email, links: [], action: "sign_in.refused", actor: { name: email }, subject_type: "session", subject_id: "00000000-0000-7000-8000-000000000009" };
 });
 
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
