@@ -1,0 +1,806 @@
+//! Adyen, written against its public documentation for Checkout API version 72.
+//! It has not been tried with a real account.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use chrono::{Months, NaiveDate, SecondsFormat, Utc};
+use harbor_core::money;
+use harbor_core::paying::Listed;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{
+    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen, StorePage, hmac_sha256,
+    same, send, text,
+};
+
+const VERSION: &str = "v72";
+/// Reasons for which the same card or account will not work later either.
+const FINAL: &[&str] = &["5", "6", "8", "10", "11", "14", "20", "22", "23", "25", "26", "31", "34", "35", "38", "50"];
+/// Bank debits the bank can take back, and nobody can argue with that.
+const DEBITS: &[&str] = &["ach", "sepadirectdebit", "directdebit_GB", "eft_directdebit_CA", "eftpad"];
+/// Waiting for somebody to hold a card to a terminal.
+const AT_DESK: Duration = Duration::from_secs(170);
+
+/// Where a club's account is. Kept with the account, since none of it is secret.
+pub struct Place {
+    merchant_account: String,
+    live: bool,
+    checkout: String,
+    reports: String,
+    devices: String,
+    per_second: u32,
+}
+
+impl Place {
+    /// None when a live account has no prefix, or one that could lead somewhere else.
+    pub fn read(settings: &Value) -> Option<Self> {
+        let merchant_account = text(settings, "/merchant_account")?;
+        let live = text(settings, "/environment").as_deref() == Some("live");
+        let per_second = settings.get("per_second").and_then(Value::as_u64).unwrap_or(8).clamp(1, 10_000) as u32;
+        let place = |checkout, reports, devices| Some(Self { merchant_account: merchant_account.clone(), live, checkout, reports, devices, per_second });
+        if let Some(host) = super::pretend_host(settings) {
+            return place(format!("{host}/checkout/{VERSION}"), host.clone(), host);
+        }
+        if !live {
+            return place(format!("https://checkout-test.adyen.com/{VERSION}"), "https://ca-test.adyen.com".into(), "https://device-api-test.adyen.com".into());
+        }
+        let word = |v: &str| !v.is_empty() && v.len() <= 80 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        let prefix = text(settings, "/live_prefix").filter(|p| word(p))?;
+        let region = match text(settings, "/region").as_deref() {
+            Some("us") => "-us",
+            Some("au") => "-au",
+            Some("nea") => "-nea",
+            _ => "",
+        };
+        place(
+            format!("https://{prefix}-checkout-live.adyenpayments.com/checkout/{VERSION}"),
+            "https://ca-live.adyen.com".into(),
+            format!("https://device-api-live{region}.adyen.com"),
+        )
+    }
+}
+
+pub struct Adyen {
+    pub keys: Keys,
+    pub http: reqwest::Client,
+    pub place: Place,
+}
+
+/// Safe inside a path or a query.
+fn escaped(value: &str) -> String {
+    value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn word(v: &str) -> String {
+    let mut c = v.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The last day of `3/2030` or `03/2030`.
+fn expiry(text: &str) -> Option<NaiveDate> {
+    let (month, year) = text.split_once('/')?;
+    let year: i32 = year.trim().parse().ok()?;
+    let first = NaiveDate::from_ymd_opt(if year < 100 { 2000 + year } else { year }, month.trim().parse().ok()?, 1)?;
+    first.checked_add_months(Months::new(1))?.pred_opt()
+}
+
+fn charge_body(account: &str, c: &Charge) -> Value {
+    json!({
+        "merchantAccount": account,
+        "amount": { "value": c.amount_minor, "currency": c.currency },
+        "reference": c.reference,
+        "paymentMethod": { "storedPaymentMethodId": c.token },
+        "shopperReference": c.payer,
+        "shopperInteraction": "ContAuth",
+        "recurringProcessingModel": if c.scheduled { "Subscription" } else { "UnscheduledCardOnFile" },
+    })
+}
+
+fn declined(v: &Value, provider_ref: Option<String>) -> Outcome {
+    let code = text(v, "/refusalReasonCode").unwrap_or_else(|| "refused".into());
+    let said = text(v, "/refusalReason").unwrap_or_else(|| "The bank said no.".into());
+    Outcome::Declined { provider_ref, try_again: !FINAL.contains(&code.as_str()), code, text: said }
+}
+
+/// What the answer to a charge says about the money.
+fn paid(v: &Value) -> Answer {
+    let provider_ref = text(v, "/pspReference");
+    let unread = |why: &str| Answer::Unknown { why: why.into() };
+    Answer::Charge(match (text(v, "/resultCode").as_deref(), provider_ref) {
+        (Some("Authorised"), Some(provider_ref)) => match (v.pointer("/amount/value").and_then(Value::as_i64), text(v, "/amount/currency")) {
+            (Some(amount_minor), Some(currency)) => Outcome::Paid { provider_ref, amount_minor, currency },
+            // The notice that follows always names the amount.
+            _ => Outcome::Pending { provider_ref },
+        },
+        (Some("Received" | "Pending"), Some(provider_ref)) => Outcome::Pending { provider_ref },
+        (Some("Refused" | "Cancelled"), provider_ref) => declined(v, provider_ref),
+        (Some("RedirectShopper" | "ChallengeShopper" | "IdentifyShopper"), provider_ref) => Outcome::Declined {
+            provider_ref,
+            code: "authentication_required".into(),
+            text: "The bank wants the card holder to confirm this in person.".into(),
+            try_again: false,
+        },
+        // "Error" is Adyen's word for a payment that ended without an answer from the bank.
+        _ => return unread("Adyen could not say what became of this."),
+    })
+}
+
+/// A reply that is not a yes. Only one that says nothing was done may be taken as a no.
+fn trouble(reply: &Reply) -> Answer {
+    let why = text(&reply.body, "/message").unwrap_or_else(|| format!("Adyen answered {}.", reply.status));
+    let code = text(&reply.body, "/errorCode").unwrap_or_default();
+    match reply.status {
+        // The same key is still being worked on.
+        _ if reply.retry || code == "704" => Answer::Unknown { why },
+        400 | 401 | 403 | 404 | 422 => Answer::Refused { why },
+        _ => Answer::Unknown { why },
+    }
+}
+
+fn read_charge(reply: &Reply) -> Answer {
+    if (200..300).contains(&reply.status) { paid(&reply.body) } else { trouble(reply) }
+}
+
+fn stored_method(v: &Value) -> Option<Listed> {
+    let token = text(v, "/id")?;
+    let kind = if text(v, "/type").as_deref() == Some("scheme") { "card" } else { "bank" };
+    let ending = text(v, "/lastFour").or_else(|| ["/iban", "/bankAccountNumber"].iter().find_map(|p| text(v, p)));
+    let last_four = ending.map(|t| t.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>());
+    let brand = text(v, "/name").or_else(|| text(v, "/brand")).unwrap_or_else(|| if kind == "card" { "Card" } else { "Bank account" }.into());
+    let month = text(v, "/expiryMonth").zip(text(v, "/expiryYear")).map(|(m, y)| format!("{m}/{y}"));
+    let models = v.get("supportedRecurringProcessingModels").and_then(Value::as_array);
+    Some(Listed {
+        token,
+        kind: kind.into(),
+        label: last_four.as_ref().map_or_else(|| word(&brand), |four| format!("{} ending {four}", word(&brand))),
+        last_four,
+        expires_on: month.as_deref().and_then(expiry),
+        // Without a list there is nothing to say it may not be used.
+        recurring: models.is_none_or(|m| m.iter().any(|x| x == "Subscription")),
+    })
+}
+
+/// What a standard notice is signed over.
+fn payload(item: &Value) -> String {
+    let get = |path: &str| match item.pointer(path) {
+        Some(Value::String(t)) => t.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    };
+    ["/pspReference", "/originalReference", "/merchantAccountCode", "/merchantReference", "/amount/value", "/amount/currency", "/eventCode", "/success"]
+        .map(get)
+        .join(":")
+}
+
+fn signed(over: &[u8], signature: &str, key: &str) -> bool {
+    use base64::Engine;
+    let Ok(key) = hex::decode(key.trim()) else { return false };
+    !key.is_empty() && same(signature.trim().as_bytes(), base64::prelude::BASE64_STANDARD.encode(hmac_sha256(&key, over)).as_bytes())
+}
+
+fn extra(item: &Value, name: &str) -> Option<String> {
+    item.get("additionalData")?.get(name)?.as_str().filter(|t| !t.is_empty()).map(Into::into)
+}
+
+fn seen(item: &Value) -> Seen {
+    let debit = text(item, "/paymentMethod").is_some_and(|m| DEBITS.contains(&m.as_str()));
+    Seen {
+        payer: ["shopperReference", "tokenization.shopperReference", "recurring.shopperReference"].iter().find_map(|n| extra(item, n)),
+        kind: Some(if debit { "bank" } else { "card" }.into()),
+        payment_ref: text(item, "/originalReference"),
+        amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
+        at: text(item, "/eventDate").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
+        on_file: extra(item, "shopperInteraction").as_deref() == Some("ContAuth"),
+    }
+}
+
+fn dispute(item: &Value, second: bool, state: &str) -> About {
+    let (Some(provider_ref), Some(payment_ref), Some(amount_minor)) =
+        (text(item, "/pspReference"), text(item, "/originalReference"), item.pointer("/amount/value").and_then(Value::as_i64))
+    else {
+        return About::Other;
+    };
+    // The money can leave a second time after a dispute was won, so that is a dispute of its own.
+    let provider_ref = if second { format!("{provider_ref}-second") } else { provider_ref };
+    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: text(item, "/reason") }
+}
+
+/// What a notice is about, when the notice itself says it all.
+fn about(item: &Value) -> About {
+    let kind = text(item, "/eventCode").unwrap_or_default();
+    let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
+    let reference = text(item, "/merchantReference").and_then(|t| t.parse::<Uuid>().ok());
+    let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
+    let original = text(item, "/originalReference").unwrap_or_else(|| provider_ref.clone());
+    let amount = item.pointer("/amount/value").and_then(Value::as_i64).zip(text(item, "/amount/currency"));
+    let reason = || text(item, "/reason").unwrap_or_else(|| "Adyen gave no reason.".into());
+    let failed = |code: &str, provider_ref: String| About::Charge {
+        reference,
+        provider_ref: provider_ref.clone(),
+        outcome: Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: reason(), try_again: false },
+    };
+    let debit = text(item, "/paymentMethod").is_some_and(|m| DEBITS.contains(&m.as_str()));
+    match kind.as_str() {
+        "AUTHORISATION" => match (yes, amount) {
+            (true, Some((0, _))) => {
+                match (reference, extra(item, "tokenization.storedPaymentMethodId").or_else(|| extra(item, "recurring.recurringDetailReference"))) {
+                    (Some(reference), Some(token)) => {
+                        let method = text(item, "/paymentMethod").unwrap_or_default();
+                        let brand = if debit { "Bank account".to_string() } else { word(&method) };
+                        About::Stored {
+                            reference,
+                            token,
+                            payer: extra(item, "tokenization.shopperReference")
+                                .or_else(|| extra(item, "recurring.shopperReference"))
+                                .or_else(|| extra(item, "shopperReference")),
+                            kind: if debit { "bank" } else { "card" }.into(),
+                            label: extra(item, "cardSummary").map_or_else(|| brand.clone(), |four| format!("{brand} ending {four}")),
+                            expires_on: extra(item, "expiryDate").as_deref().and_then(expiry),
+                        }
+                    }
+                    _ => About::Other,
+                }
+            }
+            (true, Some((amount_minor, currency))) => {
+                About::Charge { reference, provider_ref: provider_ref.clone(), outcome: Outcome::Paid { provider_ref, amount_minor, currency } }
+            }
+            (false, _) => {
+                let code = extra(item, "refusalReasonRaw").and_then(|r| r.split([' ', ':']).next().map(Into::into)).unwrap_or_else(|| "refused".into());
+                About::Charge {
+                    reference,
+                    provider_ref: provider_ref.clone(),
+                    outcome: Outcome::Declined { provider_ref: Some(provider_ref), code, text: reason(), try_again: true },
+                }
+            }
+            _ => About::Other,
+        },
+        "CAPTURE_FAILED" => failed("capture_failed", original),
+        "CANCELLATION" | "TECHNICAL_CANCEL" if yes => failed("cancelled", original),
+        "REFUND" | "REFUND_FAILED" | "REFUNDED_REVERSED" => {
+            let outcome = if kind == "REFUND" && yes {
+                RefundOutcome::Done { provider_ref: provider_ref.clone() }
+            } else {
+                RefundOutcome::Failed { provider_ref: Some(provider_ref.clone()), why: reason() }
+            };
+            About::Refund { reference, provider_ref, outcome }
+        }
+        // A bank that takes a debit back has the last word. A card payment can still be defended.
+        "CHARGEBACK" => dispute(item, false, if debit { "lost" } else { "open" }),
+        "SECOND_CHARGEBACK" => dispute(item, true, "lost"),
+        "CHARGEBACK_REVERSED" => dispute(item, false, "won"),
+        "DISPUTE_DEFENSE_PERIOD_ENDED" | "PREARBITRATION_LOST" => dispute(item, false, "lost"),
+        _ => About::Other,
+    }
+}
+
+fn cell(row: &csv::StringRecord, at: &HashMap<String, usize>, name: &str) -> String {
+    at.get(name).and_then(|n| row.get(*n)).unwrap_or_default().trim().to_string()
+}
+
+/// Reads a settlement details report. Each batch in it is one payout.
+pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
+    let headings = reader.headers().map_err(|e| e.to_string())?.clone();
+    let at: HashMap<String, usize> = headings.iter().enumerate().map(|(n, h)| (h.trim_start_matches('\u{feff}').trim().to_string(), n)).collect();
+    for needed in ["Psp Reference", "Type", "Batch Number", "Net Currency", "Net Debit (NC)", "Net Credit (NC)", "Creation Date"] {
+        if !at.contains_key(needed) {
+            return Err(format!("The column {needed} is missing from the settlement report."));
+        }
+    }
+    let mut out: Vec<Payout> = Vec::new();
+    for (n, row) in reader.records().enumerate() {
+        let row = row.map_err(|e| e.to_string())?;
+        let get = |name: &str| cell(&row, &at, name);
+        let theirs = get("Merchant Account");
+        if !theirs.is_empty() && theirs != account {
+            return Err(format!("Line {} is about the merchant account {theirs}.", n + 2));
+        }
+        let (net_in, gross_in, batch, kind) = (get("Net Currency"), get("Gross Currency"), get("Batch Number"), get("Type"));
+        if batch.is_empty() || kind.is_empty() {
+            continue;
+        }
+        let amount = |credit: &str, debit: &str, currency: &str| -> Result<i64, String> {
+            let one = |name: &str| match get(name) {
+                v if v.is_empty() => Ok(0),
+                v => money::parse(&v, currency).map_err(|e| format!("Line {}: {name} {e}.", n + 2)),
+            };
+            Ok(one(credit)? - one(debit)?)
+        };
+        let net = amount("Net Credit (NC)", "Net Debit (NC)", &net_in)?;
+        let day = get("Creation Date").get(..10).and_then(|d| d.parse::<NaiveDate>().ok()).ok_or_else(|| format!("Line {} has no date.", n + 2))?;
+        let provider_ref = format!("{account}-{batch}");
+        let p = match out.iter().position(|p| p.provider_ref == provider_ref) {
+            Some(i) => &mut out[i],
+            None => {
+                out.push(Payout { provider_ref, arrived_on: day, net_minor: 0, currency: net_in.clone(), lines: Vec::new() });
+                let last = out.len() - 1;
+                &mut out[last]
+            }
+        };
+        if kind == "MerchantPayout" {
+            (p.arrived_on, p.net_minor) = (day, p.net_minor - net);
+            continue;
+        }
+        let gross = if gross_in == net_in { amount("Gross Credit (GC)", "Gross Debit (GC)", &gross_in)? } else { net };
+        let (kind, provider_ref) = match kind.as_str() {
+            "Settled" | "SettledBulk" => ("payment", get("Psp Reference")),
+            "Refunded" | "RefundedReversed" => ("refund", get("Modification Reference")),
+            "Chargeback" | "ChargebackReversed" => ("dispute", get("Modification Reference")),
+            "SecondChargeback" => ("dispute", format!("{}-second", get("Modification Reference"))),
+            "Fee" | "MiscCosts" | "InvoiceDeduction" => ("fee", String::new()),
+            _ => ("other", get("Psp Reference")),
+        };
+        // A line that is only a cost has no gross amount of its own.
+        let gross_minor = if kind == "fee" { net } else { gross };
+        p.lines.push(PayoutLine {
+            line_ref: (n + 2).to_string(),
+            kind: kind.into(),
+            provider_ref: Some(provider_ref).filter(|r| !r.is_empty()),
+            payment_ref: Some(get("Psp Reference")).filter(|r| !r.is_empty()),
+            gross_minor,
+            fee_minor: if kind == "fee" { 0 } else { gross_minor - net },
+        });
+    }
+    // A batch without its payout row has not been paid out yet.
+    out.retain(|p| p.net_minor != 0 || p.lines.is_empty());
+    Ok(out)
+}
+
+/// The number of one message to a terminal, which can hold ten letters and digits.
+fn service_id(of: Uuid, what: char) -> String {
+    let id = of.simple().to_string();
+    format!("{what}{}", &id[id.len() - 9..])
+}
+
+fn message(category: &str, service: &str, device: &str, name: &str, body: Value) -> Value {
+    json!({ "SaleToPOIRequest": {
+        "MessageHeader": { "ProtocolVersion": "3.0", "MessageClass": "Service", "MessageCategory": category, "MessageType": "Request", "SaleID": "Harbor", "ServiceID": service, "POIID": device },
+        name: body,
+    }})
+}
+
+fn field(coded: &str, name: &str) -> Option<String> {
+    coded.split('&').find_map(|p| p.split_once('=').filter(|p| p.0 == name).map(|p| p.1.replace('+', " ").replace("%20", " "))).filter(|v| !v.is_empty())
+}
+
+/// What a terminal says about a payment.
+fn at_terminal(v: &Value, currency: &str) -> Answer {
+    let coded = text(v, "/Response/AdditionalResponse").unwrap_or_default();
+    // The part after the dot is Adyen's own reference for the payment.
+    let provider_ref =
+        text(v, "/POIData/POITransactionID/TransactionID").and_then(|t| t.split_once('.').map(|p| p.1.to_string())).or_else(|| field(&coded, "pspReference"));
+    match (text(v, "/Response/Result").as_deref(), provider_ref) {
+        (Some("Success"), Some(provider_ref)) => {
+            let amount = v.pointer("/PaymentResult/AmountsResp/AuthorizedAmount").map(Value::to_string).and_then(|t| money::parse(&t, currency).ok());
+            match amount {
+                Some(amount_minor) => Answer::Charge(Outcome::Paid { provider_ref, amount_minor, currency: currency.into() }),
+                None => Answer::Charge(Outcome::Pending { provider_ref }),
+            }
+        }
+        (Some("Failure"), provider_ref) => {
+            let why = field(&coded, "refusalReason").or_else(|| text(v, "/Response/ErrorCondition")).unwrap_or_else(|| "The terminal said no.".into());
+            Answer::Charge(Outcome::Declined { provider_ref, code: "terminal".into(), text: why, try_again: true })
+        }
+        _ => Answer::Unknown { why: "The terminal's answer could not be read.".into() },
+    }
+}
+
+impl Adyen {
+    async fn post(&self, url: String, body: &Value, key: Option<String>, wait: Option<Duration>) -> Result<Reply, Answer> {
+        let mut request = self.http.post(url).header("x-api-key", &self.keys.api_key).json(body);
+        if let Some(key) = key {
+            request = request.header("idempotency-key", key);
+        }
+        if let Some(wait) = wait {
+            request = request.timeout(wait);
+        }
+        send(request).await
+    }
+
+    /// Everything Adyen holds for one payer in one merchant account.
+    async fn held(&self, account: &str, payer: &str) -> Result<Vec<Listed>, Answer> {
+        let url = format!("{}/storedPaymentMethods?merchantAccount={}&shopperReference={}", self.place.checkout, escaped(account), escaped(payer));
+        let reply = send(self.http.get(url).header("x-api-key", &self.keys.api_key)).await?;
+        if reply.status != 200 {
+            return Err(trouble(&reply));
+        }
+        match reply.body.get("storedPaymentMethods") {
+            Some(Value::Array(list)) => Ok(list.iter().filter_map(stored_method).collect()),
+            None | Some(Value::Null) if reply.body.is_object() => Ok(Vec::new()),
+            _ => Err(Answer::Unknown { why: "Adyen's list could not be read.".into() }),
+        }
+    }
+
+    /// Fetches a report a notice named, from Adyen's own address and for this account only.
+    async fn report(&self, url: &str) -> Answer {
+        let folder = format!("{}/reports/download/MerchantAccount/{}/", self.place.reports, self.place.merchant_account);
+        let named =
+            url.strip_prefix(&folder).filter(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) && !f.contains(".."));
+        let Some(named) = named else { return Answer::Refused { why: "The report is not at Adyen's address for this account.".into() } };
+        if !named.starts_with("settlement_detail_report") || !named.ends_with(".csv") {
+            return Answer::Notices(Vec::new());
+        }
+        let key = if self.keys.report_key.is_empty() { &self.keys.api_key } else { &self.keys.report_key };
+        match super::fetch(self.http.get(url).header("x-api-key", key)).await {
+            Ok(bytes) => match settlement(&bytes, &self.place.merchant_account) {
+                Ok(payouts) => Answer::Payouts(payouts),
+                Err(why) => Answer::Refused { why },
+            },
+            Err(answer) => answer,
+        }
+    }
+
+    async fn item(&self, item: &Value) -> Result<Notice, Answer> {
+        let signature = extra(item, "hmacSignature").unwrap_or_default();
+        if !signed(payload(item).as_bytes(), &signature, &self.keys.notice_secret) {
+            return Err(Answer::Refused { why: "The signature is not right.".into() });
+        }
+        if text(item, "/merchantAccountCode").as_deref() != Some(&self.place.merchant_account) {
+            return Err(Answer::Refused { why: "The notice is about another merchant account.".into() });
+        }
+        let kind = text(item, "/eventCode").unwrap_or_default();
+        let id = format!(
+            "{kind}:{}:{}",
+            text(item, "/pspReference").unwrap_or_default(),
+            item.get("success").map(|v| v.to_string().replace('"', "")).unwrap_or_default()
+        );
+        let about = match kind.as_str() {
+            "REPORT_AVAILABLE" => match self.report(&text(item, "/reason").unwrap_or_default()).await {
+                Answer::Payouts(payouts) => About::Payouts(payouts),
+                Answer::Notices(_) => About::Other,
+                other => return Err(other),
+            },
+            _ => about(item),
+        };
+        // Without the details in the notice, what was stored is asked for.
+        let about = match about {
+            About::Other if kind == "AUTHORISATION" && item.pointer("/amount/value") == Some(&json!(0)) => self.just_stored(item).await?,
+            other => other,
+        };
+        Ok(Notice { id, kind, about, seen: seen(item) })
+    }
+
+    async fn just_stored(&self, item: &Value) -> Result<About, Answer> {
+        let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
+        let payer = extra(item, "shopperReference").or_else(|| extra(item, "recurring.shopperReference"));
+        let (true, Some(reference), Some(payer)) = (yes, text(item, "/merchantReference").and_then(|t| t.parse().ok()), payer) else { return Ok(About::Other) };
+        let list = self.held(&self.place.merchant_account, &payer).await?;
+        let [one] = list.as_slice() else {
+            return Err(Answer::Unknown {
+                why: "Adyen holds several ways to pay for this person and did not say which is new. Add the recurring details to the notices in Adyen.".into(),
+            });
+        };
+        Ok(About::Stored {
+            reference,
+            token: one.token.clone(),
+            payer: Some(payer),
+            kind: one.kind.clone(),
+            label: one.label.clone(),
+            expires_on: one.expires_on,
+        })
+    }
+
+    /// A notice about a stored method, which is signed as a whole.
+    fn token_notice(&self, headers: &HashMap<String, String>, body: &[u8], v: &Value) -> Answer {
+        let key = if self.keys.token_secret.is_empty() { &self.keys.notice_secret } else { &self.keys.token_secret };
+        if !signed(body, headers.get("hmacsignature").map(String::as_str).unwrap_or_default(), key) {
+            return Answer::Refused { why: "The signature is not right.".into() };
+        }
+        if text(v, "/data/merchantAccount").as_deref() != Some(&self.place.merchant_account) {
+            return Answer::Refused { why: "The notice is about another merchant account.".into() };
+        }
+        let kind = text(v, "/type").unwrap_or_default();
+        let id = format!("{kind}:{}:{}", text(v, "/eventId").unwrap_or_default(), text(v, "/data/storedPaymentMethodId").unwrap_or_default());
+        let about = match (kind.as_str(), text(v, "/data/storedPaymentMethodId")) {
+            ("recurring.token.disabled", Some(token)) => About::Gone { token, payer: text(v, "/data/shopperReference") },
+            _ => About::Other,
+        };
+        Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }])
+    }
+
+    async fn terminal(&self, desk: &AtDesk, category: &str, service: &str, name: &str, body: Value) -> Result<Value, Answer> {
+        let url = format!("{}/v1/merchants/{}/devices/{}/sync", self.place.devices, escaped(&self.place.merchant_account), escaped(&desk.device));
+        let reply = self.post(url, &message(category, service, &desk.device, name, body), None, Some(AT_DESK)).await?;
+        if !(200..300).contains(&reply.status) {
+            return Err(trouble(&reply));
+        }
+        reply.body.get("SaleToPOIResponse").cloned().ok_or_else(|| Answer::Unknown { why: "The terminal gave no answer.".into() })
+    }
+}
+
+impl Provider for Adyen {
+    async fn charge(&self, c: &Charge) -> Answer {
+        let url = format!("{}/payments", self.place.checkout);
+        match self.post(url, &charge_body(&self.place.merchant_account, c), Some(c.reference.to_string()), None).await {
+            Ok(reply) => read_charge(&reply),
+            Err(answer) => answer,
+        }
+    }
+
+    /// Adyen has no way to look a payment up by Harbor's reference. While the key is certainly
+    /// remembered, the same request gives the first answer again. Later only a notice or the
+    /// settlement report can tell, and nothing is sent.
+    async fn charge_state(&self, c: &Charge) -> Answer {
+        if Utc::now() - c.asked_at < super::KEYS_LAST {
+            return self.charge(c).await;
+        }
+        Answer::Unknown { why: "Too much time has passed to ask Adyen again. Look for the payment in Adyen's own pages.".into() }
+    }
+
+    async fn refund(&self, r: &Refund) -> Answer {
+        let url = format!("{}/payments/{}/refunds", self.place.checkout, escaped(&r.payment_ref));
+        let body =
+            json!({ "merchantAccount": self.place.merchant_account, "amount": { "value": r.amount_minor, "currency": r.currency }, "reference": r.reference });
+        match self.post(url, &body, Some(r.reference.to_string()), None).await {
+            Ok(reply) if (200..300).contains(&reply.status) => match text(&reply.body, "/pspReference") {
+                Some(provider_ref) => Answer::Refund(RefundOutcome::Accepted { provider_ref }),
+                None => Answer::Unknown { why: "Adyen's answer could not be read.".into() },
+            },
+            Ok(reply) => match trouble(&reply) {
+                // More than what is left of the payment, or one that cannot be given back.
+                Answer::Refused { why } if reply.status == 422 => Answer::Refund(RefundOutcome::Failed { provider_ref: None, why }),
+                other => other,
+            },
+            Err(answer) => answer,
+        }
+    }
+
+    async fn refund_state(&self, r: &Refund) -> Answer {
+        if Utc::now() - r.asked_at < super::KEYS_LAST {
+            return self.refund(r).await;
+        }
+        Answer::Unknown { why: "Too much time has passed to ask Adyen again. Look for the refund in Adyen's own pages.".into() }
+    }
+
+    async fn store_page(&self, p: &StorePage) -> Answer {
+        let bank = match p.currency.as_str() {
+            "USD" => "ach",
+            "GBP" => "directdebit_GB",
+            "CAD" => "eft_directdebit_CA",
+            _ => "sepadirectdebit",
+        };
+        let body = json!({
+            "merchantAccount": self.place.merchant_account,
+            "amount": { "value": 0, "currency": p.currency },
+            "reference": p.reference,
+            "countryCode": p.country,
+            "shopperReference": p.payer.clone().unwrap_or_else(|| p.account.to_string()),
+            "shopperInteraction": "Ecommerce",
+            "recurringProcessingModel": "Subscription",
+            "storePaymentMethodMode": "enabled",
+            "mode": "hosted",
+            "returnUrl": p.return_url,
+            "allowedPaymentMethods": [if p.kind == "bank" { bank } else { "scheme" }],
+        });
+        match self.post(format!("{}/sessions", self.place.checkout), &body, Some(p.reference.to_string()), None).await {
+            Ok(reply) if (200..300).contains(&reply.status) => match (text(&reply.body, "/url"), text(&reply.body, "/id")) {
+                (Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
+                _ => Answer::Unknown { why: "Adyen did not give a page.".into() },
+            },
+            Ok(reply) => trouble(&reply),
+            Err(answer) => answer,
+        }
+    }
+
+    /// Adyen tells of a finished report with a notice, and has no list of payouts to ask for.
+    async fn payouts(&self, _: NaiveDate, _: NaiveDate) -> Answer {
+        Answer::Refused { why: "Adyen sends its settlement report by itself. Switch the report and its notice on in Adyen.".into() }
+    }
+
+    async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer {
+        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        let live = v.get("live").map(|l| l == "true" || l == &json!(true)).or_else(|| text(&v, "/environment").map(|e| e == "live"));
+        if live.is_some_and(|l| l != self.place.live) {
+            return Answer::Refused { why: "A test notice came to a live account, or the other way round.".into() };
+        }
+        let Some(items) = v.get("notificationItems").and_then(Value::as_array) else { return self.token_notice(headers, body, &v) };
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            match self.item(item.get("NotificationRequestItem").unwrap_or(&Value::Null)).await {
+                Ok(notice) => out.push(notice),
+                Err(answer) => return answer,
+            }
+        }
+        Answer::Notices(out)
+    }
+
+    async fn cancel(&self, c: &Charge) -> Answer {
+        let body = json!({ "merchantAccount": self.place.merchant_account, "paymentReference": c.reference, "reference": format!("cancel-{}", c.reference) });
+        match self.post(format!("{}/cancels", self.place.checkout), &body, Some(format!("cancel-{}", c.reference)), None).await {
+            Ok(reply) if (200..300).contains(&reply.status) => Answer::Works { note: "Adyen has taken the request and will say what came of it.".into() },
+            Ok(reply) => trouble(&reply),
+            Err(answer) => answer,
+        }
+    }
+
+    async fn look(&self, look: &Look) -> Answer {
+        let pause = Duration::from_secs(1) / self.place.per_second;
+        let accounts: Vec<&str> = std::iter::once(self.place.merchant_account.as_str()).chain(look.other_accounts.iter().map(String::as_str)).collect();
+        let mut out: Vec<Held> = Vec::with_capacity(look.payers.len());
+        for payer in &look.payers {
+            // The other accounts are only tried when the right one holds nothing.
+            for account in &accounts {
+                tokio::time::sleep(pause).await;
+                match self.held(account, payer).await {
+                    Ok(methods) if methods.is_empty() && *account != accounts[accounts.len() - 1] => {}
+                    Ok(methods) => {
+                        out.push(Held { payer: payer.clone(), account: (*account).into(), methods });
+                        break;
+                    }
+                    // A key that may not read another account says nothing about the payer.
+                    Err(Answer::Refused { .. }) if *account != accounts[0] => {
+                        out.push(Held { payer: payer.clone(), account: accounts[0].into(), methods: Vec::new() });
+                        break;
+                    }
+                    // What was found so far is kept, and the rest is asked for again later.
+                    Err(Answer::Unknown { .. }) if !out.is_empty() => return Answer::Held(out),
+                    Err(answer) => return answer,
+                }
+            }
+        }
+        Answer::Held(out)
+    }
+
+    async fn works(&self) -> Answer {
+        match self.held(&self.place.merchant_account, "harbor-connection-test").await {
+            Ok(_) => Answer::Works { note: format!("Adyen knows the merchant account {}.", self.place.merchant_account) },
+            Err(answer) => answer,
+        }
+    }
+
+    async fn desk_charge(&self, desk: &AtDesk) -> Answer {
+        let c = &desk.charge;
+        let amount = match money::format(c.amount_minor, &c.currency).parse::<serde_json::Number>() {
+            Ok(n) => Value::Number(n),
+            Err(_) => return Answer::Refused { why: "The amount cannot be sent to a terminal.".into() },
+        };
+        let body = json!({
+            "SaleData": { "SaleTransactionID": { "TransactionID": c.reference, "TimeStamp": c.asked_at.to_rfc3339_opts(SecondsFormat::Millis, true) } },
+            "PaymentTransaction": { "AmountsReq": { "Currency": c.currency, "RequestedAmount": amount } },
+        });
+        match self.terminal(desk, "Payment", &service_id(c.reference, 'P'), "PaymentRequest", body).await {
+            Ok(v) => at_terminal(v.get("PaymentResponse").unwrap_or(&Value::Null), &c.currency),
+            Err(answer) => answer,
+        }
+    }
+
+    async fn desk_state(&self, desk: &AtDesk) -> Answer {
+        let body = json!({ "ReceiptReprintFlag": false, "MessageReference": { "SaleID": "Harbor", "ServiceID": service_id(desk.charge.reference, 'P'), "MessageCategory": "Payment" } });
+        let v = match self.terminal(desk, "TransactionStatus", &service_id(Uuid::now_v7(), 'S'), "TransactionStatusRequest", body).await {
+            Ok(v) => v,
+            Err(answer) => return answer,
+        };
+        let status = v.get("TransactionStatusResponse").unwrap_or(&Value::Null);
+        if let Some(said) = status.pointer("/RepeatedMessageResponse/RepeatedResponseMessageBody/PaymentResponse") {
+            return at_terminal(said, &desk.charge.currency);
+        }
+        match text(status, "/Response/ErrorCondition").as_deref() {
+            // The terminal never began it. Soon after asking, the request may still be on its way.
+            Some("NotFound") if Utc::now() - desk.charge.asked_at > chrono::TimeDelta::minutes(5) => Answer::Charge(Outcome::Never),
+            _ => Answer::Unknown { why: "The terminal has not finished.".into() },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key, notice and signature of the example in Adyen's documentation.
+    const KEY: &str = "44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056";
+
+    fn example() -> Value {
+        json!({
+            "pspReference": "7914073381342284", "merchantAccountCode": "TestMerchant", "merchantReference": "TestPayment-1407325143704",
+            "amount": { "value": 1130, "currency": "EUR" }, "eventCode": "AUTHORISATION", "success": "true",
+        })
+    }
+
+    fn reply(status: u16, body: Value) -> Reply {
+        Reply { status, body, retry: false }
+    }
+
+    #[test]
+    fn the_signature_in_the_documentation_is_right() {
+        let good = "coqCmt/IZ4E3CzPvMY8zTjQVL5hYJUiBRg8UU+iCWo0=";
+        assert_eq!(payload(&example()), "7914073381342284::TestMerchant:TestPayment-1407325143704:1130:EUR:AUTHORISATION:true");
+        assert!(signed(payload(&example()).as_bytes(), good, KEY));
+        let mut other = example();
+        other["amount"]["value"] = json!(1131);
+        assert!(!signed(payload(&other).as_bytes(), good, KEY));
+        assert!(!signed(payload(&example()).as_bytes(), good, ""));
+        assert!(!signed(payload(&example()).as_bytes(), "", KEY));
+    }
+
+    #[test]
+    fn only_a_clear_no_is_a_no() {
+        let ok = reply(200, json!({ "resultCode": "Authorised", "pspReference": "R1", "amount": { "value": 12_900, "currency": "USD" } }));
+        assert_eq!(read_charge(&ok), Answer::Charge(Outcome::Paid { provider_ref: "R1".into(), amount_minor: 12_900, currency: "USD".into() }));
+        let no =
+            |code: &str| reply(200, json!({ "resultCode": "Refused", "pspReference": "R2", "refusalReason": "Not enough balance", "refusalReasonCode": code }));
+        assert!(matches!(read_charge(&no("12")), Answer::Charge(Outcome::Declined { try_again: true, .. })));
+        assert!(matches!(read_charge(&no("6")), Answer::Charge(Outcome::Declined { try_again: false, .. })));
+        assert!(matches!(read_charge(&reply(200, json!({ "resultCode": "Received", "pspReference": "R3" }))), Answer::Charge(Outcome::Pending { .. })));
+        for unclear in
+            [reply(200, json!({ "resultCode": "Error", "pspReference": "R4" })), reply(200, Value::Null), reply(500, Value::Null), reply(429, Value::Null)]
+        {
+            assert!(matches!(read_charge(&unclear), Answer::Unknown { .. }));
+        }
+        assert!(matches!(read_charge(&reply(422, json!({ "errorCode": "704", "message": "x" }))), Answer::Unknown { .. }));
+        assert!(matches!(read_charge(&Reply { status: 422, body: json!({ "errorCode": "14_030" }), retry: true }), Answer::Unknown { .. }));
+        assert!(matches!(read_charge(&reply(401, json!({ "errorCode": "000" }))), Answer::Refused { .. }));
+    }
+
+    #[test]
+    fn a_stored_method_is_read_with_its_last_day() {
+        let v = json!({ "brand": "visa", "expiryMonth": "3", "expiryYear": "30", "id": "T1", "lastFour": "1111", "name": "VISA", "type": "scheme", "supportedRecurringProcessingModels": ["CardOnFile", "Subscription"] });
+        assert_eq!(
+            stored_method(&v),
+            Some(Listed {
+                token: "T1".into(),
+                kind: "card".into(),
+                label: "VISA ending 1111".into(),
+                last_four: Some("1111".into()),
+                expires_on: NaiveDate::from_ymd_opt(2030, 3, 31),
+                recurring: true
+            })
+        );
+        let v = json!({ "id": "T2", "type": "ach", "supportedRecurringProcessingModels": ["CardOnFile"] });
+        assert_eq!(stored_method(&v).map(|m| (m.kind, m.recurring)), Some(("bank".into(), false)));
+    }
+
+    #[test]
+    fn a_live_account_only_leads_to_adyen() {
+        let place = |v| Place::read(&v).map(|p| (p.checkout, p.devices));
+        assert_eq!(place(json!({ "merchant_account": "A" })), Some(("https://checkout-test.adyen.com/v72".into(), "https://device-api-test.adyen.com".into())));
+        assert_eq!(
+            place(json!({ "merchant_account": "A", "environment": "live", "live_prefix": "1797a841fbb37ca7-Tidewater", "region": "us" })),
+            Some(("https://1797a841fbb37ca7-Tidewater-checkout-live.adyenpayments.com/checkout/v72".into(), "https://device-api-live-us.adyen.com".into()))
+        );
+        for prefix in ["", "evil.example/", "a.b", "x@evil"] {
+            assert_eq!(place(json!({ "merchant_account": "A", "environment": "live", "live_prefix": prefix })), None);
+        }
+    }
+
+    #[test]
+    fn a_bank_that_takes_a_debit_back_has_the_last_word() {
+        let notice = |event: &str, method: &str| {
+            about(
+                &json!({ "eventCode": event, "pspReference": "D1", "originalReference": "R1", "paymentMethod": method, "amount": { "value": 100, "currency": "USD" }, "success": "true" }),
+            )
+        };
+        let state = |a: About| match a {
+            About::Dispute { state, provider_ref, .. } => (state, provider_ref),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(state(notice("CHARGEBACK", "ach")), ("lost".into(), "D1".into()));
+        assert_eq!(state(notice("CHARGEBACK", "visa")), ("open".into(), "D1".into()));
+        assert_eq!(state(notice("CHARGEBACK_REVERSED", "visa")), ("won".into(), "D1".into()));
+        assert_eq!(state(notice("SECOND_CHARGEBACK", "visa")), ("lost".into(), "D1-second".into()));
+        // No money has moved yet.
+        assert_eq!(notice("NOTIFICATION_OF_CHARGEBACK", "visa"), About::Other);
+    }
+
+    #[test]
+    fn a_settlement_report_is_read_by_its_headings() {
+        let report = "Company Account,Merchant Account,Psp Reference,Merchant Reference,Payment Method,Creation Date,TimeZone,Type,Modification Reference,Gross Currency,Gross Debit (GC),Gross Credit (GC),Exchange Rate,Net Currency,Net Debit (NC),Net Credit (NC),Commission (NC),Batch Number\n\
+            T,TidewaterCards,R1,a,visa,2030-03-02 01:00:00,CET,Settled,M1,USD,,129.00,1,USD,,127.50,1.50,7\n\
+            T,TidewaterCards,R2,b,visa,2030-03-02 01:00:00,CET,Refunded,F1,USD,29.00,,1,USD,29.10,,0.10,7\n\
+            T,TidewaterCards,R3,c,visa,2030-03-02 01:00:00,CET,Chargeback,D1,USD,10.00,,1,USD,25.00,,,7\n\
+            T,TidewaterCards,,,,2030-03-03 01:00:00,CET,Fee,x,USD,,,,USD,3.40,,,7\n\
+            T,TidewaterCards,,,,2030-03-03 02:00:00,CET,MerchantPayout,x,USD,,,,USD,70.00,,,7\n";
+        let payouts = settlement(report.as_bytes(), "TidewaterCards").unwrap();
+        let [p] = payouts.as_slice() else { panic!() };
+        assert_eq!((p.provider_ref.as_str(), p.net_minor, p.arrived_on), ("TidewaterCards-7", 7_000, NaiveDate::from_ymd_opt(2030, 3, 3).unwrap()));
+        let lines: Vec<_> = p.lines.iter().map(|l| (l.kind.as_str(), l.provider_ref.as_deref(), l.gross_minor, l.fee_minor)).collect();
+        assert_eq!(
+            lines,
+            [("payment", Some("R1"), 12_900, 150), ("refund", Some("F1"), -2_900, 10), ("dispute", Some("D1"), -1_000, 1_500), ("fee", None, -340, 0)]
+        );
+        assert_eq!(p.lines.iter().map(|l| l.gross_minor - l.fee_minor).sum::<i64>(), p.net_minor);
+        assert!(settlement(report.as_bytes(), "AnotherAccount").is_err());
+    }
+}

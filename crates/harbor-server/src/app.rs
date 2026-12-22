@@ -18,7 +18,7 @@ use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
-use crate::{billing, events, export, imports, mapping, overview, people, plans, updates, web};
+use crate::{billing, events, export, imports, mapping, moving_payments, overview, people, plans, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -57,6 +57,8 @@ pub enum Job {
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
+    /// Look stored ways to pay up at their provider.
+    Prove(Uuid),
 }
 
 impl App {
@@ -106,6 +108,7 @@ impl App {
             Job::Tidy => {
                 tidy(self).await?;
                 billing::daily(self).await;
+                moving_payments::proving::carry_on(self).await?;
             }
             Job::Preview(id) => billing::runs::preview(self, id).await?,
             Job::Bill(id) => {
@@ -114,6 +117,11 @@ impl App {
                 }
             }
             Job::Heard(id) => billing::payments::heard_file(self, id).await?,
+            Job::Prove(id) => {
+                if !moving_payments::proving::go_on(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
         }
         self.publish().await;
         Ok(())
@@ -230,6 +238,31 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
+        .routes(routes!(billing::terminals::list, billing::terminals::add))
+        .routes(routes!(billing::terminals::remove))
+        .routes(routes!(billing::terminals::pay))
+        .routes(routes!(billing::terminals::cancel))
+        .routes(routes!(moving_payments::charging::read, moving_payments::charging::change))
+        .routes(routes!(moving_payments::charging::billed))
+        .routes(routes!(moving_payments::ready::read))
+        .routes(routes!(moving_payments::ready::open))
+        .routes(routes!(moving_payments::ready::pays_with))
+        .routes(routes!(moving_payments::ready::exceptions, moving_payments::ready::accept))
+        .routes(routes!(moving_payments::ready::withdraw))
+        .routes(routes!(moving_payments::last_run::read))
+        .routes(routes!(moving_payments::proving::read, moving_payments::proving::act))
+        .routes(routes!(moving_payments::proving::list))
+        .routes(routes!(moving_payments::proving::download))
+        .routes(routes!(moving_payments::proving::fix))
+        .routes(routes!(moving_payments::proving::works))
+        .routes(routes!(moving_payments::proving::test_result))
+        .routes(routes!(moving_payments::history::list))
+        .routes(routes!(moving_payments::history::invoices))
+        .routes(routes!(moving_payments::history::take_on))
+        .routes(routes!(moving_payments::links::list, moving_payments::links::create))
+        .routes(routes!(moving_payments::links::read, moving_payments::links::open))
+        .routes(routes!(moving_payments::stored_file::to_send))
+        .routes(routes!(moving_payments::stored_file::read).layer(DefaultBodyLimit::max(moving_payments::stored_file::MAX_BYTES)))
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {

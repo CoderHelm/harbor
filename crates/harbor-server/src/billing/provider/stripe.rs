@@ -179,6 +179,7 @@ fn payout_line(v: &Value) -> Option<PayoutLine> {
         line_ref: text(v, "/id")?,
         kind: kind.into(),
         provider_ref: source.or_else(|| text(v, "/source/id")).or_else(|| text(v, "/source")),
+        payment_ref: text(v, "/source/payment_intent"),
         gross_minor: v.get("amount")?.as_i64()?,
         fee_minor: v.get("fee")?.as_i64()?,
     })
@@ -374,7 +375,9 @@ impl Provider for Stripe {
         }
         let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
         let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::Refused { why: "The notice has no id.".into() } };
-        or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| Answer::Notices(vec![Notice { id, kind, about }]))
+        or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| {
+            Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
+        })
     }
 }
 
@@ -409,7 +412,7 @@ mod tests {
 
     #[test]
     fn only_a_clear_no_is_a_no() {
-        let reply = |status, body| read_charge(&Reply { status, body });
+        let reply = |status, body| read_charge(&Reply { status, body, retry: false });
         let paid = reply(200, json!({ "id": "pi_1", "status": "succeeded", "amount_received": 12_900, "currency": "usd" }));
         assert_eq!(paid, Answer::Charge(Outcome::Paid { provider_ref: "pi_1".into(), amount_minor: 12_900, currency: "USD".into() }));
         let no = reply(

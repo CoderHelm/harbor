@@ -43,7 +43,7 @@ pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<(
     }
     // A payment that was turned down is a debt at once. Anything else gets the days of grace.
     let (last, collect): (Option<String>, String) = sqlx::query_as(
-        "SELECT (SELECT state FROM billing.payment WHERE account_id = a.id ORDER BY id DESC LIMIT 1), collect FROM billing.account a WHERE id = $1",
+        "SELECT (SELECT state FROM billing.payment WHERE account_id = a.id AND cause <> 'history' ORDER BY id DESC LIMIT 1), collect FROM billing.account a WHERE id = $1",
     )
     .bind(account)
     .fetch_one(&mut *tx)
@@ -322,7 +322,7 @@ fn rows() -> String {
          FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id JOIN platform.club c ON c.id = d.club_id
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
-         LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') ORDER BY id DESC LIMIT 1) l ON true
+         LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') AND cause <> 'history' ORDER BY id DESC LIMIT 1) l ON true
          LEFT JOIN LATERAL (SELECT action, after_days FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = d.id AND step_id = s.id) ORDER BY after_days, id LIMIT 1) n ON true
          WHERE d.state = 'open'"

@@ -166,6 +166,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
             harbor::billing::runs::carry_on(&app).await?;
+            harbor::moving_payments::proving::carry_on(&app).await?;
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;

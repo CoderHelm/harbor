@@ -25,6 +25,7 @@ pub mod provider;
 pub mod runs;
 pub mod settings;
 pub mod stops;
+pub mod terminals;
 
 use serde_json::{Value, json};
 

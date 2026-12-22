@@ -237,8 +237,9 @@ export function template({ version, files, source, helper, updater }) {
     // A deleted secret keeps its name for a month, so each stack has its own.
     Name: { "Fn::Join": ["-", [sub(`${NAME}-payments`), { "Fn::Select": [0, { "Fn::Split": ["-", { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] }] }] }]] }, Description: "Keys of the payment providers Harbor charges through. The Harbor docs show the shape.", SecretString: "{}", Tags: tags,
   }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
+  // Somebody may stand at a card reader for some minutes.
   fn("Teller", "payments", {
-    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
+    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), Timeout: 240, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")),
       allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),

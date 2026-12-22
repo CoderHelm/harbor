@@ -22,12 +22,13 @@ use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, Refund as RefundAsk, RefundOutcome, What};
 use super::settings::{self, Club};
-use super::{debts, harbor, matching, stops};
-use crate::app::{App, Work};
+use super::{debts, harbor, matching, stops, terminals};
+use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::moving_payments::{charging, history, proving};
 
 #[derive(FromRow, Clone)]
 pub struct Pay {
@@ -43,13 +44,15 @@ pub struct Pay {
     pub taken_minor: Option<i64>,
     pub currency: String,
     pub state: String,
+    pub cause: String,
+    pub terminal_id: Option<Uuid>,
     pub provider_ref: Option<String>,
     pub created_at: DateTime<Utc>,
     pub version: i32,
 }
 
-const PAY: &str = "SELECT id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency::text AS currency, state, provider_ref,
-   created_at, version FROM billing.payment";
+const PAY: &str = "SELECT id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency::text AS currency, state, cause, terminal_id,
+   provider_ref, created_at, version FROM billing.payment";
 
 // ------------------------------------------------------------ asking a provider
 
@@ -174,6 +177,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
                 .execute(&mut *tx)
                 .await?;
         }
+        (What::DeskCharge(_) | What::DeskState(_), said) => charge_said(&mut tx, subject, said).await?,
+        (What::Look(look), said) => proving::heard(&mut tx, subject, h.ask.id, look, said).await?,
         (What::Payouts { until, .. }, Said::Payouts(payouts)) => matching::arrived(&mut tx, h.ask.provider_account, payouts, Some(*until)).await?,
         _ => {}
     }
@@ -184,21 +189,36 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
             Outcome::Declined { .. } => "declined",
             Outcome::Never => "never",
         },
+        Said::Refund(RefundOutcome::Accepted { .. }) => "accepted",
         Said::Refund(RefundOutcome::Done { .. }) => "done",
         Said::Refund(RefundOutcome::Failed { .. }) => "failed",
         Said::Refund(RefundOutcome::Never) => "never",
         Said::Page { .. } => "page",
         Said::Payouts(_) => "payouts",
         Said::Notices(_) => "notices",
+        Said::Held(_) => "held",
+        Said::Works { .. } => "works",
         Said::Refused { .. } => "refused",
         Said::Unknown { .. } => "unknown",
     };
-    sqlx::query("UPDATE billing.provider_ask SET answer = $2, answered_at = now() WHERE id = $1").bind(h.ask.id).bind(short).execute(&mut *tx).await?;
+    let note = match &h.said {
+        Said::Works { note: why } | Said::Refused { why } | Said::Unknown { why } => Some(why),
+        _ => None,
+    };
+    sqlx::query("UPDATE billing.provider_ask SET answer = $2, note = $3, answered_at = now() WHERE id = $1")
+        .bind(h.ask.id)
+        .bind(short)
+        .bind(note)
+        .execute(&mut *tx)
+        .await?;
     stops::here().await;
     tx.commit().await?;
     stops::here().await;
     app.publish().await;
     super::runs::close_for(app, subject).await?;
+    if let (What::Look(_), Work::Queue) = (&h.ask.what, app.work) {
+        app.start(Job::Prove(subject)).await?;
+    }
     // The provider never got the first question, so it is asked again under the same key.
     if let (What::ChargeState(_) | What::RefundState(_), Said::Charge(Outcome::Never) | Said::Refund(RefundOutcome::Never)) = (&h.ask.what, &h.said) {
         Box::pin(again(app, subject, true)).await?;
@@ -209,6 +229,11 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
 pub async fn provider_account(db: &mut PgConnection, id: Uuid) -> Result<ProviderAccount> {
     let sql = format!("{PROVIDER} WHERE id = $1");
     sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("payment provider"))
+}
+
+/// Whether a charge belongs to what the payer agreed to pay at set times.
+fn scheduled(cause: &str) -> bool {
+    matches!(cause, "run" | "retry" | "installment")
 }
 
 /// Whether something was asked for so long ago that it must not be asked for again.
@@ -225,10 +250,26 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
     let open: Vec<&str> = if anew { vec!["sent"] } else { vec!["sent", "unknown", "pending"] };
     let pay: Option<Pay> = sqlx::query_as(fixed(sql)).bind(id).bind(&open).fetch_optional(&mut *tx).await?;
     let ask = if let Some(pay) = pay {
+        if let (Some(terminal), Some(account)) = (pay.terminal_id, pay.provider_account_id) {
+            // Nobody waits at the reader any more, so it is only ever asked what became of it.
+            let account = provider_account(&mut tx, account).await?;
+            let ask = question(&mut tx, &account, "desk_state", id, What::DeskState(terminals::at(&mut tx, terminal, &pay).await?)).await?;
+            tx.commit().await?;
+            return send(app, ask).await;
+        }
         let (Some(method), Some(account)) = (pay.method_id, pay.provider_account_id) else { return Ok(()) };
         let (token, payer, kind): (String, Option<String>, String) =
             sqlx::query_as("SELECT token_ref, payer_ref, kind FROM billing.payment_method WHERE id = $1").bind(method).fetch_one(&mut *tx).await?;
-        let charge = Charge { reference: pay.id, token, payer, amount_minor: pay.amount_minor, currency: pay.currency, kind, asked_at: pay.created_at };
+        let charge = Charge {
+            reference: pay.id,
+            token,
+            payer,
+            amount_minor: pay.amount_minor,
+            currency: pay.currency,
+            kind,
+            asked_at: pay.created_at,
+            scheduled: scheduled(&pay.cause),
+        };
         let account = provider_account(&mut tx, account).await?;
         let (kind, what) = if anew { ("charge", What::Charge(charge)) } else { ("charge_state", What::ChargeState(charge)) };
         question(&mut tx, &account, kind, id, what).await?
@@ -299,19 +340,26 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         token_ref: String,
         payer_ref: Option<String>,
         kind: String,
+        merchant_account: Option<String>,
     }
     let method: Option<Method> = sqlx::query_as(
-        "SELECT id, provider, token_ref, payer_ref, kind FROM billing.payment_method WHERE account_id = $1 AND ended_at IS NULL AND CASE WHEN $2::uuid IS NULL THEN is_default ELSE id = $2 END",
+        "SELECT id, provider, token_ref, payer_ref, kind, merchant_account FROM billing.payment_method WHERE account_id = $1 AND ended_at IS NULL AND CASE WHEN $2::uuid IS NULL THEN is_default ELSE id = $2 END",
     )
     .bind(payer.id)
     .bind(want.method)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(method) = method else { return Ok(Began::No("There is no way to pay on file.")) };
+    if !charging::ours(tx, payer.club_id, &method.kind).await? {
+        return Ok(Began::No("The old system still charges this club's members, so Harbor does not."));
+    }
     let sql = format!("{PROVIDER} WHERE club_id = $1 AND provider = $2 AND state = 'on' AND $3 = ANY(kinds)");
     let account: Option<ProviderAccount> =
         sqlx::query_as(fixed(sql)).bind(payer.club_id).bind(&method.provider).bind(&method.kind).fetch_optional(&mut *tx).await?;
     let Some(account) = account else { return Ok(Began::No("The payment provider for this way to pay is not switched on.")) };
+    if method.merchant_account.is_some_and(|m| account.settings.get("merchant_account").and_then(Value::as_str).is_some_and(|a| a != m)) {
+        return Ok(Began::No("This way to pay is stored in another account of the club at the provider."));
+    }
     let id = Uuid::now_v7();
     let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
         "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
@@ -341,6 +389,7 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         currency: payer.currency.clone(),
         kind: method.kind,
         asked_at,
+        scheduled: scheduled(want.cause),
     };
     let ask = question(tx, &account, "charge", id, What::Charge(charge)).await?;
     stops::here().await;
@@ -348,7 +397,7 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
 }
 
 /// Holds the payer and then the payment, always in that order.
-async fn held(tx: &mut PgConnection, id: Uuid) -> Result<(Payer, Pay)> {
+pub(crate) async fn held(tx: &mut PgConnection, id: Uuid) -> Result<(Payer, Pay)> {
     let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
     let payer = hold(tx, account.ok_or_else(|| Error::not_found("payment"))?).await?;
     let sql = format!("{PAY} WHERE id = $1 FOR UPDATE");
@@ -471,7 +520,7 @@ async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
         Outcome::Never => {
             // One that is only 'sent' is asked for again by the caller, unless it is so old that the
             // provider may have forgotten its key.
-            if pay.state != "unknown" && !(pay.state == "sent" && old(pay.created_at)) {
+            if pay.state != "unknown" && !(pay.state == "sent" && (old(pay.created_at) || pay.terminal_id.is_some())) {
                 return Ok(());
             }
             let text = "It never reached the provider, and nothing was taken.";
@@ -565,6 +614,17 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
                     .execute(&mut *tx)
                     .await?;
                 gave_back(tx, &payer, &pay, id, &back).await?;
+            }
+            return Ok(());
+        }
+        Said::Refund(RefundOutcome::Accepted { provider_ref }) => {
+            // It counts once the provider says that it went through.
+            if open {
+                sqlx::query("UPDATE billing.refund SET state = 'sent', provider_ref = $2, version = version + 1 WHERE id = $1 AND (state, provider_ref) IS DISTINCT FROM ('sent', $2)")
+                    .bind(id)
+                    .bind(provider_ref)
+                    .execute(tx)
+                    .await?;
             }
             return Ok(());
         }
@@ -677,12 +737,15 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
         return Ok(());
     }
     stops::here().await;
-    let outcome = act_on(&mut tx, account, &notice.about).await?;
+    let mut outcome = act_on(&mut tx, account, &notice.about).await?;
+    if outcome == "not_ours" && history::told(&mut tx, account, notice).await? {
+        outcome = "history";
+    }
     sqlx::query("UPDATE billing.provider_notice SET outcome = $3, about = $4 WHERE provider_account_id = $1 AND notice_id = $2")
         .bind(account)
         .bind(&id)
         .bind(outcome)
-        .bind(if outcome == "waiting" { Some(serde_json::to_value(&notice.about)?) } else { None })
+        .bind(if matches!(outcome, "waiting" | "not_ours") { Some(serde_json::to_value(&notice.about)?) } else { None })
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -724,6 +787,9 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
                 .bind(payment_ref)
                 .fetch_optional(&mut *tx)
                 .await?;
+            if ours.is_none() && history::disputed(tx, account, payment_ref, provider_ref, *amount_minor, state, reason.as_deref()).await? {
+                return Ok("history");
+            }
             // The payment itself may not have been heard of yet.
             let Some((id, _)) = ours.filter(|o| o.1 == "paid") else { return Ok("waiting") };
             let (payer, pay) = held(tx, id).await?;
@@ -732,7 +798,8 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
         About::Stored { reference, token, payer, kind, label, expires_on } => {
             return stored(tx, account, *reference, token, payer.as_deref(), kind, label, *expires_on).await;
         }
-        About::Payouts(payouts) => matching::arrived(tx, account, payouts, None).await?,
+        About::Gone { token, payer } => return gone(tx, account, token, payer.as_deref()).await,
+        About::Payouts(payouts) => matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?,
         About::PayoutReady | About::Other => return Ok("not_needed"),
     }
     Ok("taken")
@@ -759,7 +826,40 @@ async fn waiting(tx: &mut PgConnection, account: Uuid, provider_ref: &str) -> Re
     Ok(())
 }
 
-async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay, provider_ref: &str, amount: i64, state: &str, why: Option<&str>) -> Result<()> {
+/// Ends a way to pay that the provider no longer has.
+async fn gone(tx: &mut PgConnection, account: Uuid, token: &str, payer: Option<&str>) -> Result<&'static str> {
+    let row: Option<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT m.id, m.account_id, m.label FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN billing.provider_account p ON p.club_id = a.club_id AND p.provider = m.provider
+         WHERE p.id = $1 AND m.token_ref = $2 AND ($3::text IS NULL OR m.payer_ref IS NULL OR m.payer_ref = $3) AND m.ended_at IS NULL",
+    )
+    .bind(account)
+    .bind(token)
+    .bind(payer)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, account, label)) = row else { return Ok("not_needed") };
+    let payer = hold(tx, account).await?;
+    sqlx::query(
+        "UPDATE billing.payment_method SET is_default = false, ended_at = now(), proof = 'not_found', version = version + 1, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    let actor = harbor();
+    audit(tx, &actor, "payment_method.ended", ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
+    event(tx, &actor, "payment_method.ended", ("account", account), 1, json!({ "payment_method_id": id })).await?;
+    Ok("taken")
+}
+
+pub(crate) async fn dispute_said(
+    tx: &mut PgConnection,
+    payer: &Payer,
+    pay: &Pay,
+    provider_ref: &str,
+    amount: i64,
+    state: &str,
+    why: Option<&str>,
+) -> Result<()> {
     if amount <= 0 || !["open", "won", "lost"].contains(&state) {
         return Ok(());
     }
@@ -862,13 +962,14 @@ async fn stored(
         return Ok("not_needed");
     }
     let account = hold(tx, account).await?;
-    sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
+    sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default)")
         .bind(account.id)
         .execute(&mut *tx)
         .await?;
     let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO billing.payment_method AS m (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
-         ON CONFLICT (provider, token_ref) DO UPDATE SET is_default = true, ended_at = NULL, version = m.version + 1 WHERE m.account_id = $2 RETURNING id",
+        "INSERT INTO billing.payment_method AS m (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default, last_four, proof, proved_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, substring($7 from '([0-9]{4})$'), 'matched', now())
+         ON CONFLICT (provider, token_ref) DO UPDATE SET is_default = true, ended_at = NULL, ended_on = NULL, expires_on = excluded.expires_on, proof = 'matched', proved_at = now(), version = m.version + 1 WHERE m.account_id = $2 RETURNING id",
     )
     .bind(Uuid::now_v7())
     .bind(account.id)
@@ -942,7 +1043,7 @@ pub struct PaymentRow {
     pub currency: String,
     /// `sent`, `unknown`, `pending`, `paid`, `declined` or `missed`.
     pub state: String,
-    /// `run`, `retry`, `staff`, `installment` or `deposit`.
+    /// `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took.
     pub cause: String,
     pub decline_text: Option<String>,
     pub reference: Option<String>,
@@ -1181,7 +1282,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
 }
 
 /// The same answer with the payment as it stands now.
-async fn fresh(app: &App, mut answer: Answer) -> Result<Answer> {
+pub(crate) async fn fresh(app: &App, mut answer: Answer) -> Result<Answer> {
     if let Some(id) = answer.body.get("id").and_then(Value::as_str).and_then(|id| id.parse().ok()) {
         let payment = one(&mut *app.pool.acquire().await?, id).await?;
         answer.version = Some(payment.row.version);

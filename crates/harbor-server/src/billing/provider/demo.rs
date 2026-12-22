@@ -125,6 +125,7 @@ impl Demo<'_> {
                     line_ref: kept.provider_ref.clone(),
                     kind: kind.into(),
                     provider_ref: Some(kept.provider_ref),
+                    payment_ref: None,
                     gross_minor: sign * kept.amount_minor,
                     fee_minor: fee,
                 });
@@ -205,6 +206,7 @@ impl Provider for Demo<'_> {
                 id: v.get("id").and_then(Value::as_str).map_or_else(|| crate::auth::hash(&json!(v).to_string()), Into::into),
                 kind: "other".into(),
                 about: About::Other,
+                seen: Default::default(),
             }]),
         }
     }

@@ -148,7 +148,9 @@ async fn a_notice_that_is_not_from_the_provider_changes_nothing(pool: PgPool) {
     invoice(&w, 0, 5_000).await;
     charge(&w, 0, 5_000).await;
     let (payment, ..) = w.last(0).await;
-    let good = serde_json::to_vec(&harbor::billing::provider::Notice { id: "x".into(), kind: "test".into(), about: paid(payment, 5_000) }).unwrap();
+    let good =
+        serde_json::to_vec(&harbor::billing::provider::Notice { id: "x".into(), kind: "test".into(), about: paid(payment, 5_000), seen: Default::default() })
+            .unwrap();
     let signature = harbor::billing::provider::sign_demo_notice(&good);
     let mut dice = 7_u64;
     let mut roll = |n: usize| {
@@ -405,6 +407,7 @@ async fn payouts_are_matched_and_what_does_not_match_is_listed(pool: PgPool) {
         line_ref: n.into(),
         kind: "payment".into(),
         provider_ref,
+        payment_ref: None,
         gross_minor,
         fee_minor: 345,
     };

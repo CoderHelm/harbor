@@ -2,7 +2,7 @@
 
 How Harbor bills members, takes payments and proves that the money adds up.
 
-> **The Stripe adapter has not been tried with a real Stripe account.** It is written from Stripe's public documentation and tested against replies made up from it. Do not charge a member with it before you have tried it with a test account of your own. The pretend provider is what every test and the demo use.
+> **The Stripe adapter has not been tried with a real Stripe account.** It is written from Stripe's public documentation and tested against replies made up from it. Do not charge a member with it before you have tried it with a test account of your own. The same is true of [Adyen](../payments/adyen.md). The pretend provider is what the demo uses.
 
 ## What always holds
 
@@ -64,6 +64,10 @@ Payers who share a membership are billed in one step, so there is never one half
 
 When a club moves in the middle of a month, the periods its old system billed are recorded with that system's name and its bill number. They take part in the same rule as Harbor's own, so Harbor starts on the first day after them, and recording a day that Harbor has billed is refused. A credit note does not free the days again: bill the right amount as a line without dates.
 
+### Who charges a club
+
+A club that comes from another system is marked as charged by it, for cards and for bank debits on their own. Until that is handed over, the database refuses to save a charge or a billed day for it. The first run after that has to be approved by somebody else and begins with a small group. [Moving payments](../moving/payments.md) has the whole path.
+
 ### Proving a move
 
 A run made to compare works out a month as if Harbor had billed all along, and can never be started. Give it the other system's file with a payer and an amount on each row, and it lists every payer who is only here, only there or different, the largest difference first, with what Harbor counted. `POST /v1/billing/runs/{id}/comparisons`.
@@ -101,7 +105,7 @@ The functions that reach the database have no way out to the internet. A questio
 2. In **Billing**, **Settings**, add the provider and type the name you chose. Harbor never asks for the key itself.
 3. Tell the provider to send its notices to `https://<your address>/v1/payments/notices/<account id>`. The settings page shows the whole address.
 
-Cards and bank debits can go through one account or two.
+Cards and bank debits can go through one account or two. A payer whose memberships are paid with different ones gets a bill and a charge for each.
 
 ### Writing an adapter
 

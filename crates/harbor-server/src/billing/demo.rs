@@ -30,6 +30,15 @@ pub async fn fill(app: &App) -> Result<()> {
         let club = settings::club(&mut tx, id).await?;
         decide(&mut tx, &club, n).await?;
         let (this, _) = month_of(club.today);
+        // The second club is still charged by the system it comes from.
+        if n != 1 {
+            sqlx::query("UPDATE billing.charging SET owner = 'harbor', from_on = $2, set_by = $3, version = version + 1, updated_at = now() WHERE club_id = $1 AND owner = 'old'")
+                .bind(id)
+                .bind(this)
+                .bind(staff())
+                .execute(&mut *tx)
+                .await?;
+        }
         if n == 0 {
             // As if this month had not been billed by the old system.
             sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1 AND billed_through = $3")
@@ -44,12 +53,21 @@ pub async fn fill(app: &App) -> Result<()> {
         tx.commit().await?;
         if n == 0 {
             let run = a_run(app, id, this).await?;
-            sqlx::query("UPDATE billing.run SET state = 'running', started_by = $2, started_at = now(), version = version + 1 WHERE id = $1")
+            // A few first, and then the others.
+            sqlx::query("UPDATE billing.run_item SET first = true WHERE id IN (SELECT id FROM billing.run_item WHERE run_id = $1 AND state = 'new' ORDER BY id LIMIT 5)")
                 .bind(run)
-                .bind(staff())
                 .execute(&app.pool)
                 .await?;
-            runs::bill(app, run, None).await?;
+            for first in [true, false] {
+                sqlx::query("UPDATE billing.run SET state = 'running', first_only = $3, approved_by = $4, started_by = $2, started_at = coalesce(started_at, now()), version = version + 1 WHERE id = $1")
+                    .bind(run)
+                    .bind(staff())
+                    .bind(first)
+                    .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                    .execute(&app.pool)
+                    .await?;
+                runs::bill(app, run, None).await?;
+            }
             app.publish().await;
             after(app, &club).await?;
         }
@@ -294,6 +312,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
             line_ref: provider_ref.clone(),
             kind: "payment".into(),
             provider_ref: Some(provider_ref),
+            payment_ref: None,
             gross_minor: if n == 12 { amount - 500 } else { amount },
             fee_minor: harbor_core::tax::part(amount, 26, 1000) + 10,
         })
@@ -302,6 +321,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
         line_ref: "terminal_0041".into(),
         kind: "payment".into(),
         provider_ref: Some("terminal_0041".into()),
+        payment_ref: None,
         gross_minor: 4_200,
         fee_minor: 119,
     });

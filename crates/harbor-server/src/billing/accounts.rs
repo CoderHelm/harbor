@@ -526,45 +526,9 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_at("billing.write", payer.club_id)?;
-    let club = settings::club(tx, payer.club_id).await?;
-    let provider: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on' AND $2 = ANY(kinds) ORDER BY provider = 'demo', updated_at DESC LIMIT 1",
-    )
-    .bind(club.id)
-    .bind(&body.kind)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let provider = provider.ok_or_else(|| Error::conflict("This club has no payment provider switched on for this. Choose one in the billing settings."))?;
-    let provider = payments::provider_account(tx, provider).await?;
-    let known: Option<String> = sqlx::query_scalar(
-        "SELECT payer_ref FROM billing.payment_method WHERE account_id = $1 AND provider = $2 AND payer_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(id)
-    .bind(&provider.provider)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let setup = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id) VALUES ($1, $2, $3)")
-        .bind(setup)
-        .bind(id)
-        .bind(provider.id)
-        .execute(&mut **tx)
-        .await?;
     // The page sends them back to the address this was asked from.
-    let origin = headers
-        .get(header::ORIGIN)
-        .and_then(|o| o.to_str().ok())
-        .filter(|o| o.starts_with("https://") || o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost"));
-    let page = StorePage {
-        reference: setup,
-        payer: known,
-        account: id,
-        currency: payer.currency.clone(),
-        country: club.country.clone(),
-        kind: body.kind.clone(),
-        return_url: format!("{}/billing/stored/{setup}", origin.unwrap_or("http://127.0.0.1:4600")),
-    };
-    let ask = question(tx, &provider, "store_page", setup, What::StorePage(page)).await?;
+    let origin = origin(&headers);
+    let (setup, ask) = begin_store(tx, &payer, &body.kind, |setup| format!("{origin}/billing/stored/{setup}")).await?;
     let row = setup_row(tx, setup).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &row)?;
     let mut answer = change.finish(&app, answer).await?;
@@ -572,6 +536,54 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let mut db = app.pool.acquire().await?;
     answer.body = serde_json::to_value(setup_row(&mut db, setup).await?)?;
     Ok(answer)
+}
+
+/// Where the browser says it is, when that is an address a page may lead back to.
+pub(crate) fn origin(headers: &HeaderMap) -> String {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|o| o.to_str().ok())
+        .filter(|o| o.starts_with("https://") || o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost"));
+    origin.unwrap_or("http://127.0.0.1:4600").into()
+}
+
+/// Begins storing a way to pay, with the question for the provider's page. The payer must be held.
+pub(crate) async fn begin_store(tx: &mut PgConnection, payer: &Payer, kind: &str, back: impl FnOnce(Uuid) -> String) -> Result<(Uuid, Ask)> {
+    let club = settings::club(tx, payer.club_id).await?;
+    let provider: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on' AND $2 = ANY(kinds) ORDER BY provider = 'demo', updated_at DESC LIMIT 1",
+    )
+    .bind(club.id)
+    .bind(kind)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let provider = provider.ok_or_else(|| Error::conflict("This club has no payment provider switched on for this. Choose one in the billing settings."))?;
+    let provider = payments::provider_account(tx, provider).await?;
+    let known: Option<String> = sqlx::query_scalar(
+        "SELECT payer_ref FROM billing.payment_method WHERE account_id = $1 AND provider = $2 AND payer_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(payer.id)
+    .bind(&provider.provider)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let setup = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id) VALUES ($1, $2, $3)")
+        .bind(setup)
+        .bind(payer.id)
+        .bind(provider.id)
+        .execute(&mut *tx)
+        .await?;
+    let page = StorePage {
+        reference: setup,
+        payer: known,
+        account: payer.id,
+        currency: payer.currency.clone(),
+        country: club.country.clone(),
+        kind: kind.into(),
+        return_url: back(setup),
+    };
+    let ask = question(tx, &provider, "store_page", setup, What::StorePage(page)).await?;
+    Ok((setup, ask))
 }
 
 /// How far storing a way to pay is.
@@ -622,6 +634,7 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             label: format!("Visa ending {digits:04}"),
             expires_on: NaiveDate::from_ymd_opt(chrono::Datelike::year(&Utc::now()) + 3, 12, 31),
         },
+        seen: Default::default(),
     };
     let bytes = serde_json::to_vec(&notice)?;
     let mut headers = HeaderMap::new();
@@ -651,7 +664,7 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_at("billing.write", payer.club_id)?;
     let done = match body.action.as_str() {
         "use" => {
-            sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
+            sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default)")
                 .bind(account)
                 .execute(&mut **tx)
                 .await?;

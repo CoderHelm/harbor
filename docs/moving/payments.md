@@ -1,0 +1,161 @@
+# Moving payments
+
+How the cards, bank accounts, payment history and open balances of a club come into Harbor, so that nobody is charged twice and nobody is forgotten.
+
+> **This has been tested with invented clubs and a stand-in for the payment provider**, and not with a real one. Do the whole move with a test account first.
+
+## The rule everything hangs on
+
+**One system charges a club at a time.** As soon as memberships or cards from another system are loaded, Harbor marks the club as charged by the old system. Harbor then shows what it would bill, and the database refuses to save a charge or a bill. That ends when somebody hands the charging over, and never by itself.
+
+It is set for cards and for bank debits on their own, so one can move before the other.
+
+## Which of these are you
+
+| | What happens to the cards |
+| --- | --- |
+| [**A. You keep your payment provider**](#a-you-keep-your-payment-provider) | They stay where they are. You bring the list of references, and Harbor charges the same cards |
+| [**B. You change your payment provider**](#b-you-change-your-payment-provider) | The old provider sends the cards to the new one, and Harbor reads the file that comes back |
+| [**C. The cards cannot be moved**](#c-the-cards-cannot-be-moved) | Each member gets a safe link to store a card again |
+
+Many clubs are A with a few people in C.
+
+## A. You keep your payment provider
+
+Ask your old system for these, in any file it can write:
+
+1. **The list of agreements**, one row for each stored card or bank account: who pays, the provider's reference for the payer, the provider's reference for the stored card, card or bank, the last four digits, the club, whether it is the usual one, and the day the payer agreed.
+2. **The memberships**, with who pays, the card named on the membership if there is one, and the day it is paid through.
+3. **The last billing run**: every charge with the member, the membership, the days it was for, the card, the amount and the result.
+4. **What each payer owes**, open bills, freezes, free periods and prices that will change.
+
+Send them under **Move data**. Harbor works out the columns and asks about the rest. The [format](../import-format-v1.md) has a file for each: `payment_methods.csv`, `memberships.csv`, `payments.csv`, `invoices.csv`, `balances.csv`, `freezes.csv` and `price_changes.csv`.
+
+Then go on with [Proving it](#proving-it).
+
+### The number is not always the provider's
+
+Old systems often number the agreements themselves. Such a number means nothing to the provider. Harbor finds this out when it looks the cards up: the provider knows the payer and does not know the number. If the payer has exactly one stored card that fits, Harbor offers it, and you accept it for everybody at once. If there are several, somebody chooses.
+
+If you have no reference for the payer either, ask the provider for a report of stored methods with the payer's reference, and read it under **Read a file from the provider**.
+
+### Two merchant accounts
+
+A stored card works only in the merchant account it was stored in. If cards and bank debits have accounts of their own, add both under **Billing**, **Settings**. A card that is found in the wrong one is listed as such, and is not charged.
+
+## B. You change your payment provider
+
+Card numbers go from the old provider to the new one, and never through you or Harbor.
+
+1. Load the people, the memberships and the old list of agreements, as in A.
+2. Download **the list to send**. It has a reference for each payer and for each stored card, the last four digits, and no names, addresses or card numbers.
+3. Ask the old provider to export the cards to the new one, with your list. Both have a team for this, and they exchange the file encrypted. Ask for the payer reference to be the first column of your list, and for the second column to be sent along untouched. Adyen calls these `shopperReference` and `echodata`.
+4. The new provider gives you a file with its own references. Read it under **Read a file from the provider**. Harbor first shows what it would store: who was matched, who was skipped and why, and who is not in the file.
+5. Go on with [Proving it](#proving-it). The file says a card was brought in. Only the lookup shows that it is there.
+
+Plan some weeks for this. Bank debits often cannot be moved this way, because the payer agreed to be charged by a named company. Ask the new provider.
+
+## C. The cards cannot be moved
+
+1. Choose the people, or everybody without a way to pay that works, and press **Make links**.
+2. Send each link to its member yourself. A link is shown once, works for 30 days, opens the provider's own page and names the club and nobody else.
+3. Follow who has used it on the same page. Make a new link for whoever lost theirs, and the old one stops working.
+
+A card stored this way needs no proving. The provider has just said that it is there.
+
+## Which card a membership is paid with
+
+Harbor uses a rule, and shows for every membership which part of it decided:
+
+1. The card named on the membership, if it still works.
+2. If none is named, or the named one has ended or run out, the usual one of **whoever pays**, who may be another person.
+
+These are never guessed. They are listed, and stop the move until somebody settles them:
+
+- the payer has no way to pay
+- the payer has some, and none is the usual one
+- the old system marked several as the usual one
+- the membership names a card of somebody else
+
+## Proving it
+
+**1. Look every card up.** Press **Look them all up**. Harbor asks the provider about each payer, at a polite speed, and charges nothing. You can stop and carry on, and a restart does not lose anything.
+
+| Finding | What to do |
+| --- | --- |
+| Found and matched | Nothing |
+| Expired, or expires before the next run | Send a link |
+| Other last four digits | Compare with the member. It may be another person's card |
+| Another reference fits | Accept the one the provider has |
+| Several could be meant | Choose one |
+| In another merchant account | Add that account, or send a link |
+| Not allowed for subscriptions | Send a link |
+| Not found | Send a link |
+| No reference for the payer | Ask the provider for a report |
+
+Download the list, correct it in the old system, bring it in again, and look up only the ones that were open.
+
+**2. Hold it against what really happened.** Harbor works out the month of the old system's last run, membership by membership, and compares who was charged, how much, and with which card. A difference is explained when Harbor knows why: the card was changed since, a free period, a freeze, credit that was used, a payment at the desk or on joining, or days paid ahead. Every other difference is listed by person:
+
+| Difference | What it would mean |
+| --- | --- |
+| Charged there and not here | A payment you would miss |
+| Charged here and not there | A member who might pay too much |
+| Another amount | A price, a discount or a tax that did not come over |
+| Another card | The member might be surprised, or the charge might fail |
+| Charged twice there | The old system took it twice. Give one back before the move |
+
+One payer may rightly have several charges in a month. Harbor therefore looks for doubles by membership and days, and not by counting a person's charges.
+
+**3. Look at what is left.** The page says what still stands in the way. Fix it, or take it on: somebody with the right to refund accepts each person by name, with a reason, and that is kept in the activity log. There is no button for all at once.
+
+## Watching the old system
+
+Point the provider's notices at Harbor as well as at the old system. Harbor then shows the payments, refunds and failures of the old system as they happen, marked as made there. They change nothing in Harbor. A payment by somebody Harbor does not know is noted and left alone.
+
+If the provider can send its notices to only one place, leave them with the old system until the day of the switch.
+
+## The day of the switch
+
+Choose a day right after a run of the old system, never the middle of one.
+
+1. **Stop the old system's billing.** Take out its next run, its automatic retries and its payment links. This is the one step Harbor cannot check for you.
+2. Bring in the last files, look up what changed, and compare the last run once more.
+3. Press **Harbor charges from** and choose the first day. Harbor asks you to say that the old system has stopped. It refuses while anything on the list is open.
+4. Work out the run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
+5. Somebody else approves the first run. Compare it with the old system's last one on the same page.
+6. **Charge a few first.** The first run always starts with a small group you choose. Look at them in Harbor and at the provider.
+7. Press **Go on** for the rest. **Stop** works at any time: charges on their way finish, and no new ones begin.
+
+A lost connection, a restart, a second press or two people at once do not charge anybody twice. The days a membership was billed for are kept once, whichever system billed them, and the database refuses a day it already has.
+
+## The day after
+
+Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Work through the last one. It has to be empty, or explained, before you call the move done.
+
+## Going back
+
+1. Press **Old system charges again** and say why. Harbor refuses while a run is not finished or a charge has no answer, since the old system might take the same money again.
+2. Download **what Harbor billed**. It has the old numbers of the members and memberships, the days, the amounts and what became of each.
+3. Move the paid through dates in the old system by that list **before** you switch its billing on.
+
+Try this once with the test club.
+
+## History, and what people owe
+
+- **Past payments and bills are only for reading.** They never change a balance. What a payer owes comes from `balances.csv` and nothing else.
+- **They are held against each other.** If the open bills of a payer do not add up to their balance, the payer is listed, because one of the two is wrong.
+- **Parts that are due later are not late.** An installment agreed in the old system is one row in `invoices.csv` with its own day, and counts as late from that day.
+- **An old payment can be refunded from Harbor** once Harbor charges the club, if the provider's reference of the payment came along. Before that, refund it in the old system, so that both know.
+- **Steps that chase a debt start over.** Harbor does not take over at which reminder somebody was.
+- **Open disputes** come with their payment. Harbor follows them once it charges the club.
+
+## Dates
+
+A paid through date is a day at the club. Harbor reads `2030-01-31`, and also a time that stands for the start or the end of a day in the club's time zone. Any other time, such as the middle of the afternoon, is refused and named, because it could be the day before or after.
+
+## Not covered yet
+
+- A pack of visits that is bought again when it is used up cannot be moved as something Harbor renews. One that renews by date comes over as a membership.
+- Bills sent to a company rather than a person are not part of the import format.
+- What Harbor owes a member as a gift card has to be entered by hand.

@@ -2,6 +2,7 @@
 //! own calls. An adapter knows nothing of the database: it is given a question and gives an
 //! answer, so on AWS it runs in a function outside the database's network.
 
+mod adyen;
 mod demo;
 mod stripe;
 
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::paying::Listed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -18,7 +20,8 @@ use uuid::Uuid;
 use crate::files::Files;
 
 /// The adapters there are, with the settings each one needs besides its keys.
-pub const PROVIDERS: &[(&str, &str, &[(&str, &str)])] = &[("demo", "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
+pub const PROVIDERS: &[(&str, &str, &[(&str, &str)])] =
+    &[("adyen", "Adyen", &[("merchant_account", "Merchant account")]), ("demo", "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
 
 /// A question for a provider. `reference` is always Harbor's own id for the thing, and is
 /// also the key that makes the provider do it once however often it is asked.
@@ -47,6 +50,15 @@ pub enum What {
         since: NaiveDate,
         until: NaiveDate,
     },
+    /// Asks whether the provider can still stop a charge nobody heard back about.
+    Cancel(Charge),
+    /// Which ways to pay the provider holds for some payers. Charges nothing.
+    Look(Look),
+    /// Whether the keys and the account work. Charges nothing.
+    Works,
+    /// A charge by whoever holds a card to the reader at the desk.
+    DeskCharge(AtDesk),
+    DeskState(AtDesk),
     /// Something the provider sent. The signature has not been checked yet.
     Notice {
         headers: HashMap<String, String>,
@@ -65,6 +77,32 @@ pub struct Charge {
     /// `card` or `bank`.
     pub kind: String,
     pub asked_at: DateTime<Utc>,
+    /// Part of an agreed schedule, and not something charged on its own.
+    #[serde(default)]
+    pub scheduled: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct AtDesk {
+    pub device: String,
+    pub charge: Charge,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Look {
+    /// The references the provider knows the payers by.
+    pub payers: Vec<String>,
+    /// The club's other accounts with the provider, tried when the right one holds nothing.
+    #[serde(default)]
+    pub other_accounts: Vec<String>,
+}
+
+/// What a provider holds for one payer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    pub payer: String,
+    pub account: String,
+    pub methods: Vec<Listed>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -101,6 +139,11 @@ pub enum Answer {
     },
     Payouts(Vec<Payout>),
     Notices(Vec<Notice>),
+    /// Payers that are not in here have not been looked up yet.
+    Held(Vec<Held>),
+    Works {
+        note: String,
+    },
     /// The question itself could not be asked, such as with a key that is wrong. Nothing was done.
     Refused {
         why: String,
@@ -137,8 +180,17 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefundOutcome {
-    Done { provider_ref: String },
-    Failed { provider_ref: Option<String>, why: String },
+    /// The provider took the request, and says later what came of it.
+    Accepted {
+        provider_ref: String,
+    },
+    Done {
+        provider_ref: String,
+    },
+    Failed {
+        provider_ref: Option<String>,
+        why: String,
+    },
     Never,
 }
 
@@ -148,6 +200,23 @@ pub struct Notice {
     pub id: String,
     pub kind: String,
     pub about: About,
+    /// What it says besides, for a payment another system made.
+    #[serde(default)]
+    pub seen: Seen,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Seen {
+    /// How the provider knows the payer.
+    pub payer: Option<String>,
+    /// `card` or `bank`.
+    pub kind: Option<String>,
+    /// The payment that a refund is for.
+    pub payment_ref: Option<String>,
+    pub amount_minor: Option<i64>,
+    pub at: Option<DateTime<Utc>>,
+    /// Taken without the payer being there.
+    pub on_file: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -179,6 +248,11 @@ pub enum About {
         label: String,
         expires_on: Option<NaiveDate>,
     },
+    /// A stored way to pay that the provider no longer has.
+    Gone {
+        token: String,
+        payer: Option<String>,
+    },
     /// A payout is ready to be matched.
     PayoutReady,
     Payouts(Vec<Payout>),
@@ -202,6 +276,9 @@ pub struct PayoutLine {
     pub kind: String,
     /// The payment, refund or dispute the line is for.
     pub provider_ref: Option<String>,
+    /// The payment that was refunded or disputed, when the provider says so.
+    #[serde(default)]
+    pub payment_ref: Option<String>,
     /// What it added to the payout before fees. Negative for a refund.
     pub gross_minor: i64,
     pub fee_minor: i64,
@@ -214,6 +291,12 @@ pub struct Keys {
     pub api_key: String,
     #[serde(default)]
     pub notice_secret: String,
+    /// For providers that sign notices about stored cards with a key of their own.
+    #[serde(default)]
+    pub token_secret: String,
+    /// For providers that give reports to another key.
+    #[serde(default)]
+    pub report_key: String,
 }
 
 /// What an adapter has to be able to do.
@@ -227,6 +310,22 @@ pub(crate) trait Provider {
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
 
+    async fn cancel(&self, _: &Charge) -> Answer {
+        cannot()
+    }
+    async fn look(&self, _: &Look) -> Answer {
+        cannot()
+    }
+    async fn works(&self) -> Answer {
+        cannot()
+    }
+    async fn desk_charge(&self, _: &AtDesk) -> Answer {
+        cannot()
+    }
+    async fn desk_state(&self, _: &AtDesk) -> Answer {
+        cannot()
+    }
+
     async fn ask(&self, what: &What) -> Answer {
         match what {
             What::Charge(c) => self.charge(c).await,
@@ -235,6 +334,11 @@ pub(crate) trait Provider {
             What::RefundState(r) => self.refund_state(r).await,
             What::StorePage(p) => self.store_page(p).await,
             What::Payouts { since, until } => self.payouts(*since, *until).await,
+            What::Cancel(c) => self.cancel(c).await,
+            What::Look(l) => self.look(l).await,
+            What::Works => self.works().await,
+            What::DeskCharge(d) => self.desk_charge(d).await,
+            What::DeskState(d) => self.desk_state(d).await,
             What::Notice { headers, body } => {
                 use base64::Engine;
                 match base64::prelude::BASE64_STANDARD.decode(body) {
@@ -246,15 +350,23 @@ pub(crate) trait Provider {
     }
 }
 
+fn cannot() -> Answer {
+    Answer::Refused { why: "This payment provider cannot do that.".into() }
+}
+
 /// How long the same charge may be sent again under its key. Providers forget keys after some
 /// days, the soonest after one, and a charge sent then would be taken a second time.
 pub const KEYS_LAST: chrono::TimeDelta = chrono::TimeDelta::hours(20);
+
+const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 
 /// What to ask in place of a question that waited too long on its way.
 fn in_time(what: &What) -> What {
     match what {
         What::Charge(c) if Utc::now() - c.asked_at > KEYS_LAST => What::ChargeState(c.clone()),
         What::Refund(r) if Utc::now() - r.asked_at > KEYS_LAST => What::RefundState(r.clone()),
+        // Nobody stands at a reader for long, so a late question must not start a payment there.
+        What::DeskCharge(d) if Utc::now() - d.charge.asked_at > DESK_WAITS => What::DeskState(d.clone()),
         other => other.clone(),
     }
 }
@@ -267,6 +379,7 @@ pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> A
     let again = match (&first, &ask.what) {
         (Answer::Unknown { .. }, What::Charge(c)) => What::ChargeState(c.clone()),
         (Answer::Unknown { .. }, What::Refund(r)) => What::RefundState(r.clone()),
+        (Answer::Unknown { .. }, What::DeskCharge(d)) => What::DeskState(d.clone()),
         _ => return first,
     };
     if ask.provider == "demo" {
@@ -287,6 +400,11 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
     let with_keys = |name: &str| keys.get(name).filter(|k| !k.api_key.is_empty()).cloned();
     match ask.provider.as_str() {
         "demo" => demo::Demo { files }.ask(&ask.what).await,
+        "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
+            (Some(keys), Some(place)) => adyen::Adyen { keys, http: http(), place }.ask(&ask.what).await,
+            (None, _) => no_keys(&ask.key_name),
+            (_, None) => Answer::Refused { why: "The merchant account is missing, or the prefix of the live address is not right.".into() },
+        },
         "stripe" => match with_keys(&ask.key_name) {
             Some(keys) => stripe::Stripe { keys, http: http() }.ask(&ask.what).await,
             None => no_keys(&ask.key_name),
@@ -329,17 +447,71 @@ fn http() -> reqwest::Client {
 struct Reply {
     status: u16,
     body: Value,
+    /// It said that the same request may work a little later.
+    retry: bool,
+}
+
+/// A stand-in for a provider on this machine, for tests. A built release has none.
+fn pretend_host(settings: &Value) -> Option<String> {
+    text(settings, "/test_host").filter(|h| cfg!(debug_assertions) && h.starts_with("http://127.0.0.1:"))
+}
+
+fn pretend_keys(settings: &Value) -> Option<Keys> {
+    pretend_host(settings)?;
+    serde_json::from_value(settings.get("test_keys")?.clone()).ok()
+}
+
+/// Whether an address belongs to a payment provider. Nothing else is ever called with a key.
+fn known(url: &reqwest::Url) -> bool {
+    const HOSTS: &[&str] = &["api.stripe.com", "checkout-test.adyen.com", "ca-test.adyen.com", "ca-live.adyen.com", "device-api-test.adyen.com"];
+    let host = url.host_str().unwrap_or_default();
+    let ours = HOSTS.contains(&host)
+        || host.ends_with("-checkout-live.adyenpayments.com")
+        || (host.starts_with("device-api-live") && host.ends_with(".adyen.com") && host.matches('.').count() == 2);
+    (url.scheme() == "https" && url.port().is_none() && ours) || (cfg!(debug_assertions) && host == "127.0.0.1")
+}
+
+async fn reply(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Answer> {
+    let (client, request) = request.build_split();
+    let request = request.map_err(|_| Answer::Refused { why: "The request could not be written.".into() })?;
+    if !known(request.url()) {
+        return Err(Answer::Refused { why: "This address does not belong to a payment provider.".into() });
+    }
+    client.execute(request).await.map_err(unheard)
+}
+
+fn unheard(e: reqwest::Error) -> Answer {
+    Answer::Unknown { why: if e.is_timeout() { "The provider did not answer in time.".into() } else { "The provider could not be reached.".into() } }
+}
+
+/// The most a report may weigh.
+const REPORT: usize = 64 * 1024 * 1024;
+
+/// Fetches a file as it is.
+async fn fetch(request: reqwest::RequestBuilder) -> Result<Vec<u8>, Answer> {
+    let mut reply = reply(request).await?;
+    match reply.status().as_u16() {
+        200 => {}
+        status @ (401 | 403 | 404) => return Err(Answer::Refused { why: format!("The provider would not give the report. It answered {status}.") }),
+        status => return Err(Answer::Unknown { why: format!("The provider answered {status}.") }),
+    }
+    let mut out = Vec::new();
+    while let Some(part) = reply.chunk().await.map_err(unheard)? {
+        out.extend_from_slice(&part);
+        if out.len() > REPORT {
+            return Err(Answer::Refused { why: "The report is too large to read.".into() });
+        }
+    }
+    Ok(out)
 }
 
 /// Sends a request. No reply, or one that breaks off, is an unknown and never a no.
 async fn send(request: reqwest::RequestBuilder) -> Result<Reply, Answer> {
-    let unknown = |e: reqwest::Error| Answer::Unknown {
-        why: if e.is_timeout() { "The provider did not answer in time.".into() } else { "The provider could not be reached.".into() },
-    };
-    let reply = request.send().await.map_err(unknown)?;
+    let reply = reply(request).await?;
     let status = reply.status().as_u16();
-    let text = reply.text().await.map_err(unknown)?;
-    Ok(Reply { status, body: serde_json::from_str(&text).unwrap_or(Value::Null) })
+    let retry = reply.headers().get("transient-error").is_some_and(|v| v == "true");
+    let text = reply.text().await.map_err(unheard)?;
+    Ok(Reply { status, body: serde_json::from_str(&text).unwrap_or(Value::Null), retry })
 }
 
 /// Compares in the same time whatever is given, so a signature cannot be found letter by letter.
@@ -372,8 +544,35 @@ mod tests {
             currency: "USD".into(),
             kind: "card".into(),
             asked_at: Utc::now() - chrono::TimeDelta::hours(hours),
+            scheduled: false,
         };
         assert!(matches!(in_time(&What::Charge(charge(1))), What::Charge(_)));
         assert!(matches!(in_time(&What::Charge(charge(21))), What::ChargeState(_)));
+        let desk = |hours| What::DeskCharge(AtDesk { device: "S1".into(), charge: charge(hours) });
+        assert!(matches!(in_time(&desk(0)), What::DeskCharge(_)));
+        assert!(matches!(in_time(&desk(1)), What::DeskState(_)));
+    }
+
+    #[test]
+    fn a_key_is_only_ever_sent_to_a_provider() {
+        let ok = |url: &str| known(&url.parse().unwrap());
+        for good in [
+            "https://api.stripe.com/v1/x",
+            "https://checkout-test.adyen.com/v72/payments",
+            "https://1797a841fbb37ca7-Tidewater-checkout-live.adyenpayments.com/checkout/v72/payments",
+            "https://device-api-live-us.adyen.com/v1",
+        ] {
+            assert!(ok(good), "{good}");
+        }
+        for bad in [
+            "http://api.stripe.com/v1/x",
+            "https://api.stripe.com.example.com/",
+            "https://example.com/?https://api.stripe.com",
+            "https://checkout-test.adyen.com:8443/v72",
+            "https://device-api-live.example.com.adyen.com/",
+            "https://x-checkout-live.adyenpayments.com.example.com/",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
     }
 }

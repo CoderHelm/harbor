@@ -64,6 +64,8 @@ struct Terms {
     starts_on: NaiveDate,
     ends_on: Option<NaiveDate>,
     billed_through: Option<NaiveDate>,
+    /// The first day Harbor bills it, after another system did.
+    harbor_from: Option<NaiveDate>,
     person_id: Option<Uuid>,
     person: Option<String>,
 }
@@ -99,7 +101,7 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, prorate: 
     let (first, last) = month_of(month);
     let terms: Vec<Terms> = sqlx::query_as(
         "SELECT m.id, m.account_id, m.plan_id, p.name AS plan, p.billing_cadence AS cadence, a.currency::text AS currency, m.state, m.starts_on, m.ends_on,
-           greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id)) AS billed_through, w.person_id, w.person
+           greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id)) AS billed_through, billing.harbor_from(m.id) AS harbor_from, w.person_id, w.person
          FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
          LEFT JOIN LATERAL (SELECT mp.person_id, pe.first_name || ' ' || pe.last_name AS person FROM memberships.membership_person mp JOIN people.person pe ON pe.id = mp.person_id
            WHERE mp.membership_id = m.id ORDER BY mp.role DESC, mp.starts_on, mp.id LIMIT 1) w ON true
@@ -227,6 +229,10 @@ fn of(t: &Terms, prices: &[Price], freezes: &[(NaiveDate, Option<NaiveDate>)], f
         (_, Some(b)) => b + Days::new(1),
         (_, None) => t.starts_on,
     };
+    // Days before Harbor took over are never billed here. When nobody billed them, somebody has to look.
+    let ours = t.harbor_from.filter(|_| since == Since::LastBilled).unwrap_or(NaiveDate::MIN);
+    let unbilled = begins < ours && begins <= last;
+    let begins = begins.max(ours);
     let blank = |from, to, gap| Owed {
         membership_id: t.id,
         plan_id: t.plan_id,
@@ -251,7 +257,7 @@ fn of(t: &Terms, prices: &[Price], freezes: &[(NaiveDate, Option<NaiveDate>)], f
         "once" => {
             let due = t.starts_on;
             let not_yet = since == Since::Never || t.billed_through.is_none();
-            if !not_yet || due > last || due < if since == Since::Never { first } else { floor } {
+            if !not_yet || due < ours || due > last || due < if since == Since::Never { first } else { floor } {
                 return Vec::new();
             }
             let mut o = blank(due, due, false);
@@ -265,7 +271,7 @@ fn of(t: &Terms, prices: &[Price], freezes: &[(NaiveDate, Option<NaiveDate>)], f
                 |n: i32| if n < 0 { base.checked_sub_months(Months::new(n.unsigned_abs() * 12)) } else { base.checked_add_months(Months::new(n as u32 * 12)) };
             let earliest = if since == Since::Never { first } else { floor };
             let years = if since == Since::LastBilled && t.billed_through.is_some() { 0..=0 } else { -80..=80 };
-            let Some(due) = years.filter_map(year).find(|d| *d >= earliest.max(t.starts_on) && *d <= last) else { return Vec::new() };
+            let Some(due) = years.filter_map(year).find(|d| *d >= earliest.max(t.starts_on).max(ours) && *d <= last) else { return Vec::new() };
             if !running(due) {
                 return Vec::new();
             }
@@ -275,7 +281,7 @@ fn of(t: &Terms, prices: &[Price], freezes: &[(NaiveDate, Option<NaiveDate>)], f
         }
         _ => {
             let mut out = Vec::new();
-            let gap = begins < floor;
+            let gap = begins < floor || unbilled;
             let mut month = month_of(begins.max(floor)).0;
             while month <= last {
                 let end = month_of(month).1;
@@ -338,6 +344,7 @@ mod tests {
             starts_on: d(starts),
             ends_on: None,
             billed_through: billed.map(d),
+            harbor_from: None,
             person_id: None,
             person: None,
         }
@@ -395,6 +402,23 @@ mod tests {
         assert_eq!(months.iter().map(|m| m.2).collect::<Vec<_>>(), [12_900, 12_900]);
         let old = of(&terms("monthly", "2020-01-01", None), &p, &[], d("2030-03-01"), d("2030-03-31"), true, Since::LastBilled);
         assert_eq!((old.len(), old[0].gap), (2, true));
+    }
+
+    #[test]
+    fn harbor_never_bills_a_day_before_it_took_over() {
+        let p = [price(12_900, "2020-01-01", None)];
+        let from = |day: &str, billed| Terms { harbor_from: Some(d(day)), ..terms("monthly", "2029-01-15", billed) };
+        let bills = |t: &Terms| {
+            of(t, &p, &[], d("2030-03-01"), d("2030-03-31"), true, Since::LastBilled).iter().map(|o| (o.from, o.amount(), o.gap)).collect::<Vec<_>>()
+        };
+        assert_eq!(bills(&from("2030-03-01", Some("2030-02-28"))), [(d("2030-03-01"), 12_900, false)]);
+        // February was billed by nobody, and that is said.
+        assert_eq!(bills(&from("2030-03-01", Some("2030-01-31"))), [(d("2030-03-01"), 12_900, true)]);
+        // The old system was paid further ahead than the day of the switch.
+        assert_eq!(bills(&from("2030-03-01", Some("2030-03-31"))), []);
+        assert_eq!(bills(&from("9999-12-31", Some("2030-02-28"))), []);
+        let yearly = Terms { harbor_from: Some(d("2030-03-15")), ..terms("yearly", "2027-03-10", Some("2030-03-09")) };
+        assert_eq!(bills(&yearly), []);
     }
 
     #[test]

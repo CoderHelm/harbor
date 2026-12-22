@@ -1,0 +1,189 @@
+//! Links with which members store a card or bank account themselves, on the provider's own
+//! page, when what they had cannot be moved.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{FromRow, PgConnection};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::App;
+use crate::auth::{self, Caller};
+use crate::billing::accounts::{begin_store, origin};
+use crate::billing::invoices::hold;
+use crate::billing::ledger::PAYER;
+use crate::billing::payments::send;
+use crate::change::{Answer, audit, event};
+use crate::db::fixed;
+use crate::error::{Error, Problem, Result};
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewLinks {
+    /// Payers to make a link for. Empty for everybody who has no way to pay that works.
+    #[serde(default)]
+    pub account_ids: Vec<Uuid>,
+    /// `card` or `bank`.
+    pub kind: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MadeLink {
+    pub account_id: Uuid,
+    pub payer: Option<String>,
+    pub email: Option<String>,
+    /// Shown this once. Harbor keeps only what it takes to recognize it.
+    pub url: String,
+}
+
+/// Make a link for each payer. A link replaces the ones made for them before, and works for 30 days.
+#[utoipa::path(post, path = "/v1/clubs/{id}/method-links", operation_id = "makeMethodLinks", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = NewLinks,
+    responses((status = 201, body = [MadeLink]), (status = 422, body = Problem)))]
+pub async fn create(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<NewLinks>,
+) -> Result<(StatusCode, Json<Vec<MadeLink>>)> {
+    caller.need_at("billing.write", id)?;
+    if !["card", "bank"].contains(&body.kind.as_str()) {
+        return Err(Error::invalid("kind", "Choose a card or a bank account."));
+    }
+    let mut tx = app.pool.begin().await?;
+    let sql = format!(
+        "SELECT a.id, {PAYER}, (SELECT value FROM people.person_contact WHERE person_id = a.person_id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) FROM billing.account a
+         WHERE a.club_id = $1 AND CASE WHEN cardinality($2::uuid[]) > 0 THEN a.id = ANY($2)
+           ELSE a.collect = 'charge' AND EXISTS (SELECT 1 FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w LEFT JOIN billing.payment_method x ON x.id = w.method_id
+             WHERE m.account_id = a.id AND m.state <> 'ended' AND (w.method_id IS NULL OR x.proof IN ('not_found', 'expired', 'not_for_subscriptions'))) END ORDER BY 2, 1 LIMIT 5000"
+    );
+    let payers: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).bind(&body.account_ids).fetch_all(&mut *tx).await?;
+    if payers.is_empty() {
+        return Err(Error::invalid("account_ids", "Nobody here needs a link."));
+    }
+    let (origin, actor) = (origin(&headers), caller.actor());
+    let mut out = Vec::with_capacity(payers.len());
+    for (account_id, payer, email) in payers {
+        let secret = auth::secret();
+        sqlx::query("UPDATE billing.method_link SET expires_at = now() WHERE account_id = $1 AND expires_at > now()")
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO billing.method_link (id, account_id, kind, secret_hash, expires_at, made_by) VALUES ($1, $2, $3, $4, now() + interval '30 days', $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(account_id)
+        .bind(&body.kind)
+        .bind(auth::hash(&secret))
+        .bind(&actor)
+        .execute(&mut *tx)
+        .await?;
+        out.push(MadeLink { account_id, payer, email, url: format!("{origin}/pay/{secret}") });
+    }
+    audit(&mut tx, &actor, "method_links.made", ("club", id), None, None, Some(json!({ "links": out.len(), "kind": body.kind }))).await?;
+    event(&mut tx, &actor, "method_links.made", ("club", id), 1, json!({ "links": out.len() })).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct LinkRow {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub person_id: Option<Uuid>,
+    pub payer: Option<String>,
+    pub kind: String,
+    /// `made`, `opened`, `done` or `expired`.
+    pub state: String,
+    pub created_at: DateTime<Utc>,
+    pub opened_at: Option<DateTime<Utc>>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Who has a link, and who has used it.
+#[utoipa::path(get, path = "/v1/clubs/{id}/method-links", operation_id = "listMethodLinks", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = [LinkRow])))]
+pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<LinkRow>>> {
+    caller.need_at("billing.read", id)?;
+    let sql = format!(
+        "SELECT * FROM (SELECT DISTINCT ON (l.account_id) l.id, l.account_id, a.person_id, {PAYER} AS payer, l.kind,
+             CASE WHEN s.state = 'done' THEN 'done' WHEN l.expires_at < now() THEN 'expired' WHEN l.opened_at IS NOT NULL THEN 'opened' ELSE 'made' END AS state, l.created_at, l.opened_at, l.expires_at
+           FROM billing.method_link l JOIN billing.account a ON a.id = l.account_id LEFT JOIN billing.method_setup s ON s.id = l.setup_id WHERE a.club_id = $1
+           ORDER BY l.account_id, s.state = 'done' DESC NULLS LAST, l.created_at DESC) x ORDER BY state = 'done', payer, id LIMIT 5000"
+    );
+    Ok(Json(sqlx::query_as(fixed(sql)).bind(id).fetch_all(&app.pool).await?))
+}
+
+/// What the page behind a link shows. It names the club and nobody else.
+#[derive(Serialize, ToSchema)]
+pub struct LinkPage {
+    pub club: String,
+    pub kind: String,
+    /// `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`.
+    pub state: String,
+    pub url: Option<String>,
+}
+
+#[derive(FromRow)]
+struct Behind {
+    id: Uuid,
+    account_id: Uuid,
+    club: String,
+    kind: String,
+    state: Option<String>,
+    url: Option<String>,
+    stale: bool,
+}
+
+async fn behind(db: &mut PgConnection, secret: &str) -> Result<Behind> {
+    sqlx::query_as(
+        "SELECT l.id, l.account_id, c.name AS club, l.kind, s.state, s.url, coalesce(s.created_at < now() - interval '30 minutes', false) AS stale FROM billing.method_link l JOIN billing.account a ON a.id = l.account_id
+         JOIN platform.club c ON c.id = a.club_id LEFT JOIN billing.method_setup s ON s.id = l.setup_id WHERE l.secret_hash = $1 AND (l.expires_at > now() OR s.state = 'done')",
+    )
+    .bind(auth::hash(secret))
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| Error::not_found("link"))
+}
+
+fn page(b: Behind) -> LinkPage {
+    LinkPage { club: b.club, kind: b.kind, state: b.state.unwrap_or_else(|| "new".into()), url: b.url }
+}
+
+/// Read a link. Whoever has it needs no sign in.
+#[utoipa::path(get, path = "/v1/method-links/{secret}", operation_id = "readMethodLink", tag = "Moving payments", params(("secret" = String, Path)), responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
+pub async fn read(State(app): State<App>, Path(secret): Path<String>) -> Result<Json<LinkPage>> {
+    Ok(Json(page(behind(&mut *app.pool.acquire().await?, &secret).await?)))
+}
+
+/// Go to the provider's page from a link. Asking twice gives the same page while it is fresh.
+#[utoipa::path(post, path = "/v1/method-links/{secret}", operation_id = "openMethodLink", tag = "Moving payments", params(("secret" = String, Path)),
+    responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn open(State(app): State<App>, Path(secret): Path<String>, headers: HeaderMap) -> Result<Answer> {
+    let mut tx = app.pool.begin().await?;
+    let link = behind(&mut tx, &secret).await?;
+    let payer = hold(&mut tx, link.account_id).await?;
+    // Read again now that nobody else can open it.
+    let link = behind(&mut tx, &secret).await?;
+    let mut ask = None;
+    if !matches!((link.state.as_deref(), link.stale), (Some("done"), _) | (Some("asked" | "ready"), false)) {
+        let origin = origin(&headers);
+        let (setup, question) = begin_store(&mut tx, &payer, &link.kind, |_| format!("{origin}/pay/{secret}")).await?;
+        sqlx::query("UPDATE billing.method_link SET setup_id = $2, opened_at = coalesce(opened_at, now()) WHERE id = $1")
+            .bind(link.id)
+            .bind(setup)
+            .execute(&mut *tx)
+            .await?;
+        ask = Some(question);
+    }
+    tx.commit().await?;
+    if let Some(ask) = ask {
+        send(&app, ask).await?;
+    }
+    let shown = page(behind(&mut *app.pool.acquire().await?, &secret).await?);
+    Ok(Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(shown)? })
+}

@@ -32,7 +32,7 @@ Values that look like a password or a card number are hidden on this page and ne
 
 ## The format
 
-A folder, or a zip of it, with a small `harbor.json` and up to fourteen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
+A folder, or a zip of it, with a small `harbor.json` and up to seventeen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
 
 | File | What it brings |
 | --- | --- |
@@ -46,7 +46,9 @@ A folder, or a zip of it, with a small `harbor.json` and up to fourteen CSV file
 | `memberships.csv` | Each membership with its payer, state, dates and price |
 | `membership_people.csv` | Everyone a membership covers |
 | `freezes.csv` | Past, current and coming freezes |
+| `price_changes.csv` | Free periods and prices that change on a day |
 | `payment_methods.csv` | References held by the payment provider |
+| `invoices.csv`, `payments.csv` | What was billed and paid before, only to read |
 | `balances.csv` | What each payer owes, or has in credit, on a date |
 | `notes.csv` | Staff notes with their dates |
 
@@ -71,6 +73,8 @@ Choose the smallest or newest club to go first. Move billing on its own date, ri
 ### Switching back
 
 Until step 9, switching back must stay possible. Export from Harbor writes the same files, including everything changed since the switch, so the old system can be brought up to date. Rehearse this once. A plan to go back that has not been tried is not a plan.
+
+Payments have [a guide of their own](../moving/payments.md).
 
 ## How a load works
 
