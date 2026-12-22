@@ -124,7 +124,7 @@ pub struct Effect {
     pub terms: Vec<Says>,
     /// Whether the terms have to be set aside to do this.
     pub needs_waiver: bool,
-    /// Already paid for days this makes cheaper, to be given back. Below zero is still to be paid.
+    /// Billed too much for days that cost less now. It is not given back by itself and does not come off the next payment. Below zero, too little was billed.
     pub paid_ahead_minor: i64,
     /// Owed once because of this change.
     pub fee_minor: i64,

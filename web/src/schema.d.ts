@@ -1303,7 +1303,7 @@ export interface components {
             on: string;
             /**
              * Format: int64
-             * @description Already paid for days this makes cheaper, to be given back. Below zero is still to be paid.
+             * @description Billed too much for days that cost less now. It is not given back by itself and does not come off the next payment. Below zero, too little was billed.
              */
             paid_ahead_minor: number;
             /** @description Planned changes that will not happen any more. */

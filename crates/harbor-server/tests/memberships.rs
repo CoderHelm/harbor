@@ -435,6 +435,46 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
     assert!(past.contains("\"undone\"") && past.contains("Walked in") && past.contains("Knee"), "{past}");
 }
 
+/// Said at the desk and owed for the month are one sum. What was billed too much is said beside it and is no part of it.
+#[sqlx::test]
+async fn the_next_payment_is_what_the_month_then_owes(pool: PgPool) {
+    let c = open(pool).await;
+    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&c.pool).await.unwrap();
+    let today: chrono::NaiveDate = day(0).parse().unwrap();
+    let next = today.with_day0(0).unwrap() + chrono::Months::new(1);
+    let (gone, whole) = (i64::from(today.day0()), (next - today.with_day0(0).unwrap()).num_days());
+    // The month from today to its end, at a price.
+    let rest = |price: i64| price - price * gone / whole;
+    for (change, too_much) in [
+        (json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(0), "until": day(30) }), rest(12900) - rest(1500)),
+        (json!({ "kind": "change_plan", "plan_id": SOLO, "on": day(0) }), rest(12900) - rest(4900)),
+        (json!({ "kind": "price", "price_minor": 15900, "price_reason": "staff_override", "on": day(0) }), rest(12900) - rest(15900)),
+        (json!({ "kind": "cancel", "last_day": day(0) }), 12900 - 12900 * (gone + 1) / whole),
+    ] {
+        let id = c.old(FAMILY, ADA, 12900, -200, None).await;
+        sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE id = $1::uuid")
+            .bind(&id)
+            .bind(next.pred_opt())
+            .execute(&c.pool)
+            .await
+            .unwrap();
+        let mut ask = change.clone();
+        ask["reason"] = json!("Asked at the desk");
+        let seen = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await.body;
+        assert_eq!(seen["paid_ahead_minor"], json!(too_much), "{seen}");
+        c.made(&id, change).await;
+        let due = harbor::memberships::due(&mut c.pool.acquire().await.unwrap(), next, next + chrono::Months::new(1) - chrono::Days::new(1), 1, None, 100)
+            .await
+            .unwrap();
+        let owed: i64 = due.iter().filter(|d| d.membership_id.to_string() == id).flat_map(|d| &d.periods).map(|p| p.total()).sum();
+        let said = &seen["after"]["next_payment"];
+        assert_eq!(said["amount_minor"].as_i64().unwrap_or(0), owed, "{seen}");
+        let parts: i64 = said["parts"].as_array().into_iter().flatten().map(|p| p["amount_minor"].as_i64().unwrap()).sum();
+        assert_eq!(parts, owed, "the parts come to the sum");
+        assert_eq!(c.read(&id).await["outlook"]["next_payment"], *said, "it says the same once it is saved");
+    }
+}
+
 #[sqlx::test]
 async fn what_is_owed_adds_up_across_pages(pool: PgPool) {
     let c = open(pool).await;

@@ -184,6 +184,7 @@ const opened: Record<string, (page: Page) => Promise<void>> = {
   "freezing": async (page) => {
     await page.getByRole("button", { name: "Freeze", exact: true }).first().click();
     await expect(page.getByRole("dialog").getByRole("heading", { name: "What changes" })).toBeVisible();
+    await expect(page.getByRole("dialog").getByText("It does not come off the next payment")).toBeVisible();
   },
   "changing the plan": async (page) => {
     await page.getByRole("button", { name: "Change plan" }).first().click();
