@@ -390,9 +390,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     }
     let id = was.as_ref().map_or_else(Uuid::now_v7, |w| w.id);
     let sealed = match typed {
-        Some(password) => {
-            Some(when_ready(async || outside::seal(&app.files, id, password).await, async || app.read(Uuid::now_v7(), Question::Ready).await).await?)
-        }
+        Some(password) => Some(when_ready(|| outside::seal(&app.files, id, password), || app.read(Uuid::now_v7(), Question::Ready)).await?),
         None => None,
     };
     // The password is not part of what is compared for a repeat, not even as a fingerprint.
