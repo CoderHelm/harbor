@@ -6,7 +6,7 @@
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
 | Who is calling | A staff session cookie, or a key in `X-Api-Key`. Member tokens arrive with member sign-in |
-| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer |
+| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
@@ -26,12 +26,12 @@ A key names what it may do. Staff roles use the same names.
 | `imports.run` | Checking and running imports |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
-| `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
-| `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
-| `bookings.write` | Booking, cancelling, checking in and enrolling |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off |
 | `settings.manage` | Changing how a club bills |
+| `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
+| `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
+| `bookings.write` | Booking, cancelling, checking in and enrolling |
 
 ## Events
 
@@ -56,6 +56,21 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
+### Events about memberships and people
+
+| Type | When |
+| --- | --- |
+| `membership.joined` | One was sold |
+| `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
+| `membership.change_applied` | Its day came |
+| `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
+| `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
+| `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
+| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both |
+| `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
+
+A reader that keeps its own copy of members needs `person.merged`.
+
 ### What a move tells
 
 | Event | Written when |
@@ -75,27 +90,13 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
+| `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
 | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
 | `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
 
 Harbor does not send messages yet. These events are what a message will start from.
-
-### Events about memberships and people
-
-| Type | When |
-| --- | --- |
-| `membership.joined` | One was sold |
-| `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
-| `membership.change_applied` | Its day came |
-| `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
-| `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
-| `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
-| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both |
-| `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
-
-A reader that keeps its own copy of members needs `person.merged`.
 
 ### Webhooks
 

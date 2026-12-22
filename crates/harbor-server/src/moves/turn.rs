@@ -209,7 +209,11 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             match live {
                 Some(true) => return Err(Error::conflict("A rehearsal is still open. Go back with it first.")),
                 Some(false) => return Err(Error::conflict("This club is switching already.")),
-                None if !body.rehearsal => Box::pin(closed_gates(tx, &about)).await?,
+                None if !body.rehearsal => {
+                    // Named first, because it is what somebody has to do now.
+                    left_open(tx, &about, "club", &[]).await?;
+                    Box::pin(closed_gates(tx, &about)).await?;
+                }
                 None => {}
             }
             about.name.clone()
@@ -227,6 +231,9 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .await?;
             if let Some(name) = already {
                 return Err(Error::conflict(format!("{name} is run by Harbor already.")));
+            }
+            if !body.rehearsal {
+                left_open(tx, &about, "people", &ids).await?;
             }
             let short: Vec<String> = joins::payers(tx, club, id)
                 .await?
@@ -253,13 +260,13 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             if let Some(k) = chosen.iter().find(|k| k.runner.as_deref() != Some("there")) {
                 return Err(Error::conflict(format!("{} is run by Harbor already.", k.name)));
             }
+            if !body.rehearsal {
+                left_open(tx, &about, "classes", &[]).await?;
+            }
             chosen.iter().map(|k| k.name.as_str()).collect::<Vec<_>>().join(", ")
         }
         _ => return Err(Error::invalid("what", "Say club, people or classes.")),
     };
-    if !body.rehearsal {
-        left_open(tx, &about, &body.what, &people.iter().map(|p| p.person_id).collect::<Vec<_>>()).await?;
-    }
     sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, rehearsal, activities, started_by) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(new)
         .bind(id)

@@ -183,6 +183,7 @@ fn line(description: &str, amount_minor: i64, ledger_code: &str) -> Line {
         period: None,
         days: None,
         once_key: None,
+        fixed: None,
     }
 }
 

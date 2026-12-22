@@ -32,6 +32,10 @@ No. No system can hand over passwords, and one that could would not be safe. Mem
 
 Harbor is built so that it cannot do its part of that. It charges nobody until a person confirms that the old system has stopped. It keeps every day a membership was billed for, whichever system billed it, and the database refuses to bill a day twice. What it cannot do is stop your old system. That is your part, and it has a line on the [run sheet](run-sheet.md).
 
+### Who charges for a missed class or a late cancel from around the switch?
+
+Whoever charged that member on the day it happened. Harbor never bills a fee from before its own first day, nor from a time it has given back. It lists such a fee on the page of the payer with the reason. Somebody then looks in the current system and either bills it once in Harbor or lets it go.
+
 ### Will somebody be forgotten?
 
 After the switch Harbor lists every day nobody billed. The move cannot close while that list is open, unless somebody writes why.

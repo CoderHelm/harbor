@@ -499,6 +499,21 @@ async fn a_schedule_kept_elsewhere_is_copied_quietly_and_then_carried_on_here(po
     let booking = copy["roster"][0]["id"].as_str().unwrap();
     t.refused(&format!("/v1/bookings/{booking}/cancel"), json!({}), 409).await;
 
+    // It is gone there, and publishing here does not bring it back.
+    let mut tx = t.app.pool.begin().await.unwrap();
+    outside::gone(&mut tx, &by, "session", session).await.unwrap();
+    tx.commit().await.unwrap();
+    let mine = t.add(&at(1, "20:00"), json!({ "publish": false })).await;
+    let done = t.made("/v1/schedule/publish", json!({ "club_id": t.club, "from": today(), "to": day(2) })).await;
+    let public: Vec<_> = done["items"].as_array().unwrap().iter().map(|i| i["session"]["id"].clone()).collect();
+    assert_eq!(public, [mine["id"].clone()]);
+    assert_eq!(t.get(&path).await["state"], "planned");
+    let mut tx = t.app.pool.begin().await.unwrap();
+    outside::put_session(&mut tx, &by, &site, r("C1"), &later, None).await.unwrap();
+    tx.commit().await.unwrap();
+    let copy = t.get(&path).await;
+    assert_eq!(copy["state"], "published");
+
     let mut tx = t.app.pool.begin().await.unwrap();
     let here = By::from(json!({ "kind": "staff", "name": "Grace" }));
     let (made, gaps) = outside::take_over(&mut tx, &here, &site, pattern).await.unwrap();
@@ -507,4 +522,43 @@ async fn a_schedule_kept_elsewhere_is_copied_quietly_and_then_carried_on_here(po
     tx.commit().await.unwrap();
     assert_eq!(t.change("PATCH", &path, &copy["version"], json!({ "minutes": 45 })).await.status, 200);
     t.made(&format!("/v1/bookings/{booking}/cancel"), json!({})).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_single_class_kept_elsewhere_is_changed_only_there_until_harbor_runs_it(pool: PgPool) {
+    let t = Town::new(pool.clone()).await;
+    let by = By::quietly(json!({ "kind": "import", "name": "Copy" }));
+    let mut tx = pool.begin().await.unwrap();
+    let site = harbor::schedule::site(&mut tx, t.club).await.unwrap();
+    let starts = time::moment(site.zone, format!("{}T18:00:00", today() + chrono::Duration::days(1)).parse().unwrap());
+    let class = Make { publish: true, ..Make::new(t.class.parse().unwrap(), starts) };
+    let one = Ref { system: "old", value: "C1" };
+    let session = outside::put_session(&mut tx, &by, &site, one, &class, None).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let path = format!("/v1/schedule/sessions/{session}");
+    let copy = t.get(&path).await;
+    let refused = t.change("PATCH", &path, &copy["version"], json!({ "minutes": 45 })).await;
+    assert_eq!((refused.status.as_u16(), refused.body["detail"].clone()), (409, json!("This class is still kept in old. Change it there.")));
+    let person = t.members(1).await[0];
+    t.refused("/v1/bookings", json!({ "session_id": session, "person_id": person }), 409).await;
+    t.refused(&format!("{path}/cancel"), json!({ "reason": "Low season" }), 409).await;
+
+    let mut tx = pool.begin().await.unwrap();
+    outside::gone(&mut tx, &by, "session", session).await.unwrap();
+    tx.commit().await.unwrap();
+    let publish = json!({ "club_id": t.club, "from": today(), "to": today() + chrono::Duration::days(3) });
+    assert_eq!(t.made("/v1/schedule/publish", publish).await["items"], json!([]));
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(outside::put_session(&mut tx, &by, &site, one, &class, None).await.unwrap(), session);
+    tx.commit().await.unwrap();
+
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'classes', 'here')")
+        .bind(t.club)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let copy = t.get(&path).await;
+    assert_eq!(t.change("PATCH", &path, &copy["version"], json!({ "minutes": 45 })).await.status, 200);
+    t.made("/v1/bookings", json!({ "session_id": session, "person_id": person })).await;
 }

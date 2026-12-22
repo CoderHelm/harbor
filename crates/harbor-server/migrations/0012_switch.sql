@@ -372,6 +372,23 @@ CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happe
     FROM platform.club c WHERE c.id = club), true)
 $$;
 
+-- Why Harbor bills nobody for something that happened at a moment, or NULL when it does. A person decides what becomes of it.
+-- before_harbor: Harbor did not charge this payer yet. went_back: it did, and the payer went back since.
+-- theirs: the current system ran it then and charges now.
+CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
+  WITH ours AS (
+    SELECT t.switched_at, t.returned_at, (t.confirmed_at AT TIME ZONE c.time_zone)::date <= (happened_at AT TIME ZONE c.time_zone)::date AS charged
+    FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id JOIN platform.club c ON c.id = m.club_id
+    WHERE m.club_id = club AND NOT t.rehearsal AND t.switched_at IS NOT NULL AND (t.returned_at IS NULL OR happened_at <= t.returned_at)
+      AND (t.what = 'club' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = t.id AND h.person_id = person AND h.club_id = club)))
+  SELECT CASE
+    WHEN platform.may_charge_for(club, person, happened_at) THEN NULL
+    WHEN EXISTS (SELECT 1 FROM ours WHERE charged AND returned_at IS NOT NULL) THEN 'went_back'
+    WHEN platform.may_charge(club, person) OR EXISTS (SELECT 1 FROM ours WHERE switched_at <= happened_at) THEN 'before_harbor'
+    ELSE 'theirs'
+  END
+$$;
+
 -- An import says so in its own transaction. Everything else is a person or a program at work in Harbor.
 CREATE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
 DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';
@@ -469,8 +486,13 @@ END $$;
 
 -- A class, its times and its places belong to whoever runs that type of class at that club.
 CREATE FUNCTION platform.guard_classes() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE r jsonb := to_jsonb(NEW);
+DECLARE r jsonb := to_jsonb(NEW); own text[] := ARRAY['penalty', 'fee_minor', 'reason', 'version', 'updated_at'];
 BEGIN
+  -- Letting go of a fee is about what Harbor would bill, whoever runs the class today.
+  IF TG_TABLE_NAME = 'booking' AND TG_OP = 'UPDATE' AND r ->> 'penalty' IS DISTINCT FROM 'fee' AND r - own = to_jsonb(OLD) - own
+    AND coalesce(current_setting('harbor.follows', true), '') <> 'on' THEN
+    RETURN NEW;
+  END IF;
   PERFORM platform.steady();
   IF NOT r ? 'activity_id' THEN
     IF r ? 'session_id' THEN

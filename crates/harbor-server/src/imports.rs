@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
@@ -181,6 +181,16 @@ impl Links {
             }
             out.insert(file, rows.into_iter().collect());
         }
+        let removed: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT id::text, id FROM billing.payment_method WHERE ended_at IS NOT NULL AND $1 = $2
+             UNION ALL SELECT r.source_key, p.id FROM platform.import_record r JOIN billing.payment_method p ON p.id = r.target_id
+             WHERE r.source = $1 AND r.file = 'payment_methods' AND p.ended_at IS NOT NULL AND $1 <> $2",
+        )
+        .bind(source)
+        .bind(HARBOR_SOURCE)
+        .fetch_all(db)
+        .await?;
+        out.insert(check::REMOVED, removed.into_iter().collect());
         Ok(Self(out))
     }
 
@@ -294,8 +304,8 @@ impl Counts {
     }
 }
 
-/// People who were made one from two records, and memberships with changes of their own. For the
-/// people and freezes of a membership, that membership counts.
+/// People who were made one from two records, ways to pay that were removed, and memberships with
+/// changes of their own. For the people and freezes of a membership, that membership counts.
 async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
@@ -304,6 +314,7 @@ async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<Stri
             "SELECT p.id FROM memberships.membership_person p JOIN memberships.membership_start s USING (membership_id) WHERE p.id = ANY($1)"
         }
         "freezes" => "SELECT f.id FROM memberships.membership_freeze f JOIN memberships.membership_start s USING (membership_id) WHERE f.id = ANY($1)",
+        "payment_methods" => "SELECT id FROM billing.payment_method WHERE id = ANY($1) AND ended_at IS NOT NULL",
         _ => return Ok(()),
     };
     let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
@@ -1498,8 +1509,8 @@ fn yes() -> bool {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SendTo {
     pub name: String,
-    /// Send the file here with PUT within 15 minutes.
-    pub url: String,
+    /// Send the file here with PUT within 15 minutes. None when the request is repeated: start another import then.
+    pub url: Option<Secret>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1564,7 +1575,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             Upload::Url(url) => url,
             Upload::Here => format!("/v1/imports/{id}/files/{n}"),
         };
-        files.push(SendTo { name: f.name.clone(), url });
+        files.push(SendTo { name: f.name.clone(), url: Some(Secret(url)) });
     }
     audit(tx, &actor, "import.started", ("import", id), None, None, Some(json!({ "files": body.files.len() }))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &Receiving { id, files })?;

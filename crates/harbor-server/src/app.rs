@@ -2,10 +2,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, header};
 use axum::routing::get;
+use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
@@ -20,7 +20,9 @@ use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::moves::{self, after, feeds, look, owner, proof, sheet, steps, turn};
-use crate::{billing, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
+use crate::{
+    billing, blocks, change, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web,
+};
 
 #[derive(Clone)]
 pub struct App {
@@ -194,7 +196,7 @@ async fn tidy(app: &App) -> Result<()> {
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Harbor",
-    description = "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice.",
+    description = "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice. What moves money or changes what is owed is refused without one.",
     license(name = "Apache-2.0", identifier = "Apache-2.0")
 ))]
 struct Api;
@@ -332,11 +334,14 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::pretend))
         .routes(routes!(billing::accounts::method))
         .routes(routes!(billing::accounts::credit))
+        .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
         .routes(routes!(billing::accounts::sell_gift_card))
         .routes(routes!(billing::accounts::companies))
         .routes(routes!(billing::accounts::company_billing))
         .routes(routes!(billing::accounts::split))
+        .routes(routes!(billing::fees::waive))
+        .routes(routes!(billing::fees::bill))
         .routes(routes!(billing::accounts::end_split))
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))
@@ -350,7 +355,24 @@ fn api() -> OpenApiRouter<App> {
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().split_for_parts().1
+    described().1
+}
+
+/// The routes and their description, which says where a key is needed.
+fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
+    let (routes, mut spec) = api().split_for_parts();
+    for (method, path) in change::NEEDS_KEY {
+        let Some(item) = spec.paths.paths.get_mut(*path) else { continue };
+        let of = match *method {
+            "PATCH" => &mut item.patch,
+            "PUT" => &mut item.put,
+            _ => &mut item.post,
+        };
+        if let Some(of) = of {
+            of.description = Some("Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.".into());
+        }
+    }
+    (routes, spec)
 }
 
 /// Whether Harbor and its database answer.
@@ -367,13 +389,14 @@ struct Health {
 
 pub fn router(app: App) -> Router {
     let calls = app.may_call.clone();
-    dress(routes(), &calls).with_state(app)
+    dress(routes(), &calls).layer(Extension(app.clone())).with_state(app)
 }
 
-/// Every route, before it is said which database they work on.
+/// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
-    let (routes, spec) = api().split_for_parts();
+    let (routes, spec) = described();
     routes
+        .route_layer(axum::middleware::from_fn(change::needs_key))
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         // Called by payment providers, who sign what they send.

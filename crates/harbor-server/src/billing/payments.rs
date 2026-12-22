@@ -888,6 +888,15 @@ async fn stored(
         return Ok("not_needed");
     }
     let account = hold(tx, account).await?;
+    let theirs: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.payment_method WHERE provider = $1 AND token_ref = $2 AND account_id <> $3")
+        .bind(&provider)
+        .bind(token)
+        .bind(account.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if theirs.is_some() {
+        return Ok("not_ours");
+    }
     sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
         .bind(account.id)
         .execute(&mut *tx)
