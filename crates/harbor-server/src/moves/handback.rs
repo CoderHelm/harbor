@@ -370,7 +370,11 @@ impl Open {
                 }
                 let Some([row]) = rows.get(&key).map(Vec::as_slice) else { continue };
                 pair(db, &checked.source, file, &row.id, l.harbor_id, batch).await?;
-                sqlx::query("UPDATE platform.move_change SET source_key = $2, version = version + 1 WHERE id = $1").bind(l.id).bind(&row.id).execute(&mut *db).await?;
+                sqlx::query("UPDATE platform.move_change SET source_key = $2, version = version + 1 WHERE id = $1")
+                    .bind(l.id)
+                    .bind(&row.id)
+                    .execute(&mut *db)
+                    .await?;
                 self.keys.insert(l.harbor_id, row.id.clone());
                 self.by.remove(&(file.to_string(), l.harbor_id.to_string()));
                 self.by.insert((file.to_string(), row.id.clone()), Live { source_key: Some(row.id.clone()), ..l.clone() });

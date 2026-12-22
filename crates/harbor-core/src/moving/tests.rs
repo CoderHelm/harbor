@@ -131,7 +131,8 @@ fn nobody_is_parted_from_who_pays_for_them() {
 
 #[test]
 fn thousands_of_differences_become_a_few_causes() {
-    let d = |payer: &str, here, there, facts| Differs { key: payer.into(), payer: payer.into(), here_minor: here, there_minor: there, facts, ..Default::default() };
+    let d =
+        |payer: &str, here, there, facts| Differs { key: payer.into(), payer: payer.into(), here_minor: here, there_minor: there, facts, ..Default::default() };
     let on = |plan: &str| Facts { plan: Some(plan.into()), ..Default::default() };
     let mut all = vec![
         d("nobody", 0, 5_000, Facts { unknown: true, ..Default::default() }),

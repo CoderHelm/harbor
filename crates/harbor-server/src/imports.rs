@@ -1042,8 +1042,15 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, reach: &Reach) 
     let mut money = Vec::new();
     for file in &checked.files {
         let name = file.spec.name;
-        let mut proof =
-            FileProof { file: name.into(), rows: file.total as i64, loaded: 0, kept: 0, refused: (file.total - file.rows.len()) as i64, unaccounted: 0, left: 0 };
+        let mut proof = FileProof {
+            file: name.into(),
+            rows: file.total as i64,
+            loaded: 0,
+            kept: 0,
+            refused: (file.total - file.rows.len()) as i64,
+            unaccounted: 0,
+            left: 0,
+        };
         let mut expected: HashMap<(String, String), i64> = HashMap::new();
         let mut targets: Vec<Uuid> = Vec::new();
         // Rows that passed the check and were refused by the database while loading.

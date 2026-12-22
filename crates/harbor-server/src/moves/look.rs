@@ -21,13 +21,28 @@ const EACH: i64 = 2;
 
 /// Kinds of members that are easy to bring over wrong, and how to find them at a club.
 const KINDS: &[(&str, &str)] = &[
-    ("In a family", "EXISTS (SELECT 1 FROM people.household_member h JOIN people.household_member o USING (household_id) WHERE h.person_id = p.id AND o.person_id <> p.id AND h.left_on IS NULL AND o.left_on IS NULL)"),
+    (
+        "In a family",
+        "EXISTS (SELECT 1 FROM people.household_member h JOIN people.household_member o USING (household_id) WHERE h.person_id = p.id AND o.person_id <> p.id AND h.left_on IS NULL AND o.left_on IS NULL)",
+    ),
     ("Frozen", "EXISTS (SELECT 1 FROM ms m WHERE m.person_id = p.id AND m.state = 'frozen')"),
-    ("Owes money", "(SELECT sum(e.amount_minor) FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = p.id AND a.club_id = $1 AND e.ledger_code = 'receivable') > 0"),
-    ("Has a credit", "(SELECT sum(e.amount_minor) FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = p.id AND a.club_id = $1 AND e.ledger_code = 'receivable') < 0"),
+    (
+        "Owes money",
+        "(SELECT sum(e.amount_minor) FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = p.id AND a.club_id = $1 AND e.ledger_code = 'receivable') > 0",
+    ),
+    (
+        "Has a credit",
+        "(SELECT sum(e.amount_minor) FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = p.id AND a.club_id = $1 AND e.ledger_code = 'receivable') < 0",
+    ),
     ("A child with two payers", "(SELECT count(DISTINCT m.payer) FROM ms m WHERE m.person_id = p.id AND m.state <> 'ended' AND m.payer <> p.id) > 1"),
-    ("Ended and came back", "EXISTS (SELECT 1 FROM ms a JOIN ms b USING (person_id) WHERE a.person_id = p.id AND a.state = 'ended' AND b.state <> 'ended' AND b.starts_on > a.starts_on)"),
-    ("Pays for somebody and is not a member", "EXISTS (SELECT 1 FROM ms m WHERE m.payer = p.id AND m.state <> 'ended') AND NOT EXISTS (SELECT 1 FROM ms m WHERE m.person_id = p.id AND m.state <> 'ended')"),
+    (
+        "Ended and came back",
+        "EXISTS (SELECT 1 FROM ms a JOIN ms b USING (person_id) WHERE a.person_id = p.id AND a.state = 'ended' AND b.state <> 'ended' AND b.starts_on > a.starts_on)",
+    ),
+    (
+        "Pays for somebody and is not a member",
+        "EXISTS (SELECT 1 FROM ms m WHERE m.payer = p.id AND m.state <> 'ended') AND NOT EXISTS (SELECT 1 FROM ms m WHERE m.person_id = p.id AND m.state <> 'ended')",
+    ),
     ("Has not started yet", "EXISTS (SELECT 1 FROM ms m WHERE m.person_id = p.id AND m.state = 'pending')"),
     ("Is leaving", "EXISTS (SELECT 1 FROM ms m WHERE m.person_id = p.id AND m.state = 'active' AND m.ends_on IS NOT NULL)"),
 ];
@@ -175,20 +190,27 @@ pub async fn pick(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "imports.run", id).await?;
     let club = about.club()?;
-    let mut picked: Vec<(Uuid, Vec<String>)> = sqlx::query_as("SELECT person_id, why FROM platform.move_look WHERE move_id = $1 ORDER BY position").bind(id).fetch_all(&mut **tx).await?;
+    let mut picked: Vec<(Uuid, Vec<String>)> =
+        sqlx::query_as("SELECT person_id, why FROM platform.move_look WHERE move_id = $1 ORDER BY position").bind(id).fetch_all(&mut **tx).await?;
     let before = picked.len();
     for (kind, test) in KINDS {
         let have = picked.iter().filter(|p| p.1.iter().any(|w| w == kind)).count() as i64;
         // The order looks random and stays the same, so picking again gives the same people.
         let sql = format!("{FROM} WHERE {test} AND p.id <> ALL($2) ORDER BY md5(p.id::text || $3), p.id LIMIT $4");
         let ids: Vec<Uuid> = picked.iter().map(|p| p.0).collect();
-        let more: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(&ids).bind(id.to_string()).bind((EACH - have).max(0)).fetch_all(&mut **tx).await?;
+        let more: Vec<Uuid> =
+            sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(&ids).bind(id.to_string()).bind((EACH - have).max(0)).fetch_all(&mut **tx).await?;
         picked.extend(more.into_iter().map(|p| (p, vec![(*kind).to_string()])));
     }
     let ids: Vec<Uuid> = picked.iter().map(|p| p.0).collect();
     let sql = format!("{FROM} WHERE p.status = 'active' AND p.id <> ALL($2) ORDER BY md5(p.id::text || $3), p.id LIMIT $4");
-    let rest: Vec<Uuid> =
-        sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(&ids).bind(id.to_string()).bind((i64::from(about.sample) - ids.len() as i64).max(0)).fetch_all(&mut **tx).await?;
+    let rest: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql))
+        .bind(club)
+        .bind(&ids)
+        .bind(id.to_string())
+        .bind((i64::from(about.sample) - ids.len() as i64).max(0))
+        .fetch_all(&mut **tx)
+        .await?;
     picked.extend(rest.into_iter().map(|p| (p, vec!["An ordinary member".to_string()])));
     for (n, (person, why)) in picked.iter().enumerate().skip(before) {
         sqlx::query("INSERT INTO platform.move_look (id, move_id, person_id, position, why) VALUES ($1, $2, $3, $4, $5)")
@@ -216,7 +238,13 @@ pub struct Verdict {
 /// Say whether a member is the same here as in the current system.
 #[utoipa::path(put, path = "/v1/moves/{id}/sample/{person}", operation_id = "markSample", tag = "Moving data", params(("id" = Uuid, Path), ("person" = Uuid, Path)), request_body = Verdict,
     responses((status = 200, body = Looked), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn mark(State(app): State<App>, caller: Caller, Path((id, person)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<Verdict>) -> Result<Answer> {
+pub async fn mark(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, person)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<Verdict>,
+) -> Result<Answer> {
     caller.need("people.write")?;
     if !matches!(body.state.as_str(), "right" | "wrong") {
         return Err(Error::invalid("state", "Say right or wrong."));

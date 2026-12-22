@@ -51,7 +51,11 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
             left.push(format!("The first billing day was {day}, and Harbor has billed nobody."));
         }
     }
-    let evidence = if left.is_empty() { "Everything is done. Somebody can close the move.".into() } else { format!("Switched {} days ago.", (Utc::now() - since).num_days()) };
+    let evidence = if left.is_empty() {
+        "Everything is done. Somebody can close the move.".into()
+    } else {
+        format!("Switched {} days ago.", (Utc::now() - since).num_days())
+    };
     Ok((left, evidence))
 }
 
@@ -99,18 +103,26 @@ pub struct Looked {
 
 /// Say that you looked at a day.
 #[utoipa::path(put, path = "/v1/moves/{id}/days/{day}", operation_id = "lookAtDay", tag = "Moving data", params(("id" = Uuid, Path), ("day" = String, Path)), request_body = Looked, responses((status = 200, body = Looked), (status = 409, body = Problem)))]
-pub async fn look(State(app): State<App>, caller: Caller, Path((id, day)): Path<(Uuid, NaiveDate)>, headers: HeaderMap, Json(body): Json<Looked>) -> Result<Answer> {
+pub async fn look(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, day)): Path<(Uuid, NaiveDate)>,
+    headers: HeaderMap,
+    Json(body): Json<Looked>,
+) -> Result<Answer> {
     caller.need("imports.run")?;
     let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/days/{day}"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "imports.run", id).await?;
     let fits: bool = match (about.state.as_str(), about.club_id, about.switched_at) {
-        ("switched", Some(club), Some(since)) => sqlx::query_scalar("SELECT $2::date BETWEEN ($3::timestamptz AT TIME ZONE time_zone)::date AND (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1")
-            .bind(club)
-            .bind(day)
-            .bind(since)
-            .fetch_one(&mut **tx)
-            .await?,
+        ("switched", Some(club), Some(since)) => sqlx::query_scalar(
+            "SELECT $2::date BETWEEN ($3::timestamptz AT TIME ZONE time_zone)::date AND (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1",
+        )
+        .bind(club)
+        .bind(day)
+        .bind(since)
+        .fetch_one(&mut **tx)
+        .await?,
         _ => false,
     };
     if !fits {
@@ -142,7 +154,10 @@ pub async fn close(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     if let (Some(first), true) = (left.first(), body.reason.trim().chars().count() < 10) {
         return Err(Error::conflict(format!("Something is left: {first} Say why the move can close all the same.")));
     }
-    sqlx::query("UPDATE platform.move SET state = 'closed', closed_at = now(), version = version + 1, updated_at = now() WHERE id = $1").bind(id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE platform.move SET state = 'closed', closed_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query("UPDATE platform.move_turn SET state = 'closed' WHERE move_id = $1 AND state = 'switched'").bind(id).execute(&mut **tx).await?;
     let told: Value = json!({ "reason": body.reason.trim(), "left": left });
     audit(tx, &caller.actor(), "move.closed", ("move", id), None, None, Some(told)).await?;

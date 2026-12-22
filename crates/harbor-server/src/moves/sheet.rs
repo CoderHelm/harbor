@@ -117,7 +117,9 @@ pub async fn file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut db = app.pool.acquire().await?;
     one(&mut db, &caller, "imports.run", id).await?;
     let lines = lines(&mut db, id, q.rehearsal).await?;
-    let rows = lines.into_iter().map(|l| vec![l.day.to_string(), l.starts_at.format("%H:%M").to_string(), l.minutes.to_string(), l.owner, l.title, l.detail, String::new()]);
+    let rows = lines
+        .into_iter()
+        .map(|l| vec![l.day.to_string(), l.starts_at.format("%H:%M").to_string(), l.minutes.to_string(), l.owner, l.title, l.detail, String::new()]);
     csv_file("run-sheet.csv", &["day", "at", "minutes", "who", "what", "how", "done"], rows)
 }
 
@@ -147,37 +149,50 @@ impl LineChoice {
         if !(1..=1440).contains(&self.minutes) {
             return Err(Error::invalid("minutes", "Say how many minutes it may take."));
         }
-        ["%H:%M", "%H:%M:%S"].iter().find_map(|f| NaiveTime::parse_from_str(&self.starts_at, f).ok()).ok_or_else(|| Error::invalid("starts_at", "Write the time as 06:30."))
+        ["%H:%M", "%H:%M:%S"]
+            .iter()
+            .find_map(|f| NaiveTime::parse_from_str(&self.starts_at, f).ok())
+            .ok_or_else(|| Error::invalid("starts_at", "Write the time as 06:30."))
     }
 }
 
 async fn line(db: &mut PgConnection, move_id: Uuid, id: Uuid) -> Result<SheetLine> {
-    let rehearsal: Option<bool> = sqlx::query_scalar("SELECT rehearsal FROM platform.move_line WHERE id = $1 AND move_id = $2").bind(id).bind(move_id).fetch_optional(&mut *db).await?;
+    let rehearsal: Option<bool> =
+        sqlx::query_scalar("SELECT rehearsal FROM platform.move_line WHERE id = $1 AND move_id = $2").bind(id).bind(move_id).fetch_optional(&mut *db).await?;
     let missing = || Error::not_found("line");
     lines(db, move_id, rehearsal.ok_or_else(missing)?).await?.into_iter().find(|l| l.id == id).ok_or_else(missing)
 }
 
 /// Add a line of your own.
 #[utoipa::path(post, path = "/v1/moves/{id}/sheet", operation_id = "addSheetLine", tag = "Moving data", params(("id" = Uuid, Path), Which), request_body = LineChoice, responses((status = 201, body = SheetLine), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Which>, headers: HeaderMap, Json(body): Json<LineChoice>) -> Result<Answer> {
+pub async fn add(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    Query(q): Query<Which>,
+    headers: HeaderMap,
+    Json(body): Json<LineChoice>,
+) -> Result<Answer> {
     caller.need("imports.run")?;
     let at = body.at()?;
     let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/sheet {}", q.rehearsal));
     let tx = &mut change.tx;
     hold(tx, &caller, "imports.run", id).await?;
     let new = Uuid::now_v7();
-    sqlx::query("INSERT INTO platform.move_line (id, move_id, rehearsal, title, detail, day, starts_at, minutes, owner) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
-        .bind(new)
-        .bind(id)
-        .bind(q.rehearsal)
-        .bind(body.title.trim())
-        .bind(body.detail.trim())
-        .bind(body.day)
-        .bind(at)
-        .bind(body.minutes)
-        .bind(body.owner.trim())
-        .execute(&mut **tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO platform.move_line (id, move_id, rehearsal, title, detail, day, starts_at, minutes, owner) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(new)
+    .bind(id)
+    .bind(q.rehearsal)
+    .bind(body.title.trim())
+    .bind(body.detail.trim())
+    .bind(body.day)
+    .bind(at)
+    .bind(body.minutes)
+    .bind(body.owner.trim())
+    .execute(&mut **tx)
+    .await?;
     audit(tx, &caller.actor(), "move.sheet_changed", ("move", id), None, None, Some(json!(body))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &line(tx, id, new).await?)?;
     change.finish(&app, answer).await
@@ -185,7 +200,13 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Q
 
 /// Give a line its owner and time, or tick it.
 #[utoipa::path(put, path = "/v1/moves/{id}/sheet/{line}", operation_id = "changeSheetLine", tag = "Moving data", params(("id" = Uuid, Path), ("line" = Uuid, Path)), request_body = LineChoice, responses((status = 200, body = SheetLine), (status = 204), (status = 412, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path((id, at_line)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<LineChoice>) -> Result<Answer> {
+pub async fn update(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, at_line)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<LineChoice>,
+) -> Result<Answer> {
     caller.need("imports.run")?;
     let at = body.at()?;
     let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/sheet/{at_line}"));

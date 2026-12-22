@@ -187,10 +187,12 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let mut people = Vec::new();
     let name = match body.what.as_str() {
         "club" => {
-            let live: Option<bool> = sqlx::query_scalar("SELECT rehearsal FROM platform.move_turn WHERE move_id = $1 AND what = 'club' AND state IN ('switching', 'switched', 'returning')")
-                .bind(id)
-                .fetch_optional(&mut **tx)
-                .await?;
+            let live: Option<bool> = sqlx::query_scalar(
+                "SELECT rehearsal FROM platform.move_turn WHERE move_id = $1 AND what = 'club' AND state IN ('switching', 'switched', 'returning')",
+            )
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
             match live {
                 Some(true) => return Err(Error::conflict("A rehearsal is still open. Go back with it first.")),
                 Some(false) => return Err(Error::conflict("This club is switching already.")),
@@ -212,7 +214,12 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             if let Some(name) = already {
                 return Err(Error::conflict(format!("{name} is run by Harbor already.")));
             }
-            let short: Vec<String> = joins::payers(tx, club, id).await?.into_iter().filter(|p| ids.contains(&p.person_id) && p.state != "matched" && p.reason.is_none()).map(|p| p.name).collect();
+            let short: Vec<String> = joins::payers(tx, club, id)
+                .await?
+                .into_iter()
+                .filter(|p| ids.contains(&p.person_id) && p.state != "matched" && p.reason.is_none())
+                .map(|p| p.name)
+                .collect();
             if !body.rehearsal && !short.is_empty() {
                 let shown = short.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
                 let more = if short.len() > 3 { format!(" and {} more", short.len() - 3) } else { String::new() };
@@ -247,9 +254,23 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .execute(&mut **tx)
         .await?;
     for p in &people {
-        sqlx::query("INSERT INTO platform.person_here (turn_id, person_id, why) VALUES ($1, $2, $3)").bind(new).bind(p.person_id).bind(&p.why).execute(&mut **tx).await?;
+        sqlx::query("INSERT INTO platform.person_here (turn_id, person_id, why) VALUES ($1, $2, $3)")
+            .bind(new)
+            .bind(p.person_id)
+            .bind(&p.why)
+            .execute(&mut **tx)
+            .await?;
     }
-    audit(tx, &caller.actor(), "move.switch_started", ("move", id), None, None, Some(json!({ "turn": new, "what": body.what, "rehearsal": body.rehearsal, "people": people.len() }))).await?;
+    audit(
+        tx,
+        &caller.actor(),
+        "move.switch_started",
+        ("move", id),
+        None,
+        None,
+        Some(json!({ "turn": new, "what": body.what, "rehearsal": body.rehearsal, "people": people.len() })),
+    )
+    .await?;
     let answer = Answer::new(StatusCode::ACCEPTED, 1, &turn(tx, id, new).await?)?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Turn(new)).await?;
@@ -276,7 +297,11 @@ pub async fn stop(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
 }
 
 async fn stop_now(db: &mut PgConnection, id: Uuid, why: &str) -> Result<bool> {
-    let stopped = sqlx::query("UPDATE platform.move_turn SET state = 'stopped', failure = $2 WHERE id = $1 AND state = 'switching'").bind(id).bind(why).execute(&mut *db).await?;
+    let stopped = sqlx::query("UPDATE platform.move_turn SET state = 'stopped', failure = $2 WHERE id = $1 AND state = 'switching'")
+        .bind(id)
+        .bind(why)
+        .execute(&mut *db)
+        .await?;
     if stopped.rows_affected() == 0 {
         return Ok(false);
     }
@@ -305,7 +330,11 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
             let mut tx = app.pool.begin().await?;
             alone(&mut tx, false).await?;
             if !stop_now(&mut tx, id, &p.detail).await? {
-                sqlx::query("UPDATE platform.move_turn SET failure = $2 WHERE id = $1 AND state = 'returning'").bind(id).bind(&p.detail).execute(&mut *tx).await?;
+                sqlx::query("UPDATE platform.move_turn SET failure = $2 WHERE id = $1 AND state = 'returning'")
+                    .bind(id)
+                    .bind(&p.detail)
+                    .execute(&mut *tx)
+                    .await?;
             }
             tx.commit().await?;
             Ok(())
@@ -317,15 +346,21 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
 async fn run_now(app: &App, id: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     alone(&mut tx, false).await?;
-    let work: Option<Work> =
-        sqlx::query_as("SELECT move_id, what, rehearsal, activities, state, snapshot_key, started_by, returned_by FROM platform.move_turn WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;
+    let work: Option<Work> = sqlx::query_as(
+        "SELECT move_id, what, rehearsal, activities, state, snapshot_key, started_by, returned_by FROM platform.move_turn WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some(work) = work else { return Ok(()) };
     let about: MoveRow = sqlx::query_as(crate::db::fixed(format!("{} WHERE id = $1 FOR UPDATE", super::MOVE))).bind(work.move_id).fetch_one(&mut *tx).await?;
     let (club, source) = (about.club()?, about.source()?.to_string());
     let scope = match work.what.as_str() {
         "club" => Scope::Club(club),
         "classes" => Scope::Classes(club, work.activities.clone()),
-        _ => Scope::People(sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1 ORDER BY person_id").bind(id).fetch_all(&mut *tx).await?),
+        _ => Scope::People(
+            sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1 ORDER BY person_id").bind(id).fetch_all(&mut *tx).await?,
+        ),
     };
     match work.state.as_str() {
         "switching" => {
@@ -368,14 +403,21 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
                 .execute(&mut *tx)
                 .await?;
             if work.what == "club" && !work.rehearsal {
-                sqlx::query("UPDATE platform.move SET state = 'switched', switched_at = now(), version = version + 1, updated_at = now() WHERE id = $1").bind(work.move_id).execute(&mut *tx).await?;
+                sqlx::query("UPDATE platform.move SET state = 'switched', switched_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
+                    .bind(work.move_id)
+                    .execute(&mut *tx)
+                    .await?;
                 sqlx::query("UPDATE platform.club SET state = 'open' WHERE id = $1").bind(club).execute(&mut *tx).await?;
             }
             told(&mut tx, &work.started_by, if work.rehearsal { "move.rehearsed" } else { "move.switched" }, &work, id, club, 0).await?;
         }
         "returning" => {
             let key = work.snapshot_key.as_deref().unwrap_or_default();
-            let before = app.files.get(key).await?.ok_or_else(|| Error::conflict("What this club was at the switch cannot be read, so going back is on hold. Nothing is lost."))?;
+            let before = app
+                .files
+                .get(key)
+                .await?
+                .ok_or_else(|| Error::conflict("What this club was at the switch cannot be read, so going back is on hold. Nothing is lost."))?;
             let before: Snapshot = serde_json::from_slice(&before)?;
             let now = handback::snapshot(&mut tx, &scope, &source, Some(&before)).await?;
             let changes = handback::diff(&before, &now);
@@ -392,7 +434,10 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
                     .await?;
                 sqlx::query("UPDATE platform.club SET state = 'planned' WHERE id = $1").bind(club).execute(&mut *tx).await?;
                 if !work.rehearsal {
-                    sqlx::query("UPDATE platform.move_pass SET ended_at = now() WHERE move_id = $1 AND ended_at IS NULL").bind(work.move_id).execute(&mut *tx).await?;
+                    sqlx::query("UPDATE platform.move_pass SET ended_at = now() WHERE move_id = $1 AND ended_at IS NULL")
+                        .bind(work.move_id)
+                        .execute(&mut *tx)
+                        .await?;
                 }
             }
             let actor = work.returned_by.clone().unwrap_or_else(|| work.started_by.clone());
@@ -412,7 +457,8 @@ async fn told(db: &mut PgConnection, actor: &Value, action: &str, work: &Work, i
 
 /// Copies the files of the last import to where they stay.
 async fn keep_files(app: &App, db: &mut PgConnection, about: &MoveRow) -> Result<()> {
-    let files: Vec<(String, String)> = sqlx::query_as("SELECT name, object_key FROM platform.import_file WHERE batch_id = $1").bind(about.last_import_id).fetch_all(db).await?;
+    let files: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, object_key FROM platform.import_file WHERE batch_id = $1").bind(about.last_import_id).fetch_all(db).await?;
     for (name, key) in files {
         if let Some(bytes) = app.files.get(&key).await? {
             app.files.put(&format!("moves/{}/last-import/{name}", about.id), bytes).await?;
@@ -423,7 +469,13 @@ async fn keep_files(app: &App, db: &mut PgConnection, about: &MoveRow) -> Result
 
 /// Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/back", operation_id = "switchBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = super::Why, responses((status = 202, body = Turn), (status = 409, body = Problem)))]
-pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<super::Why>) -> Result<Answer> {
+pub async fn back(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, at)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<super::Why>,
+) -> Result<Answer> {
     caller.need("imports.run")?;
     let why = body.text()?.to_string();
     let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
@@ -438,7 +490,10 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
         _ => return Err(Error::conflict("Harbor does not run this, so there is nothing to give back.")),
     }
     no_load(tx, about.source()?).await?;
-    let whole: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move_turn WHERE move_id = $1 AND what = 'club' AND state = 'switched')").bind(id).fetch_one(&mut **tx).await?;
+    let whole: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move_turn WHERE move_id = $1 AND what = 'club' AND state = 'switched')")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?;
     if now.what != "club" && whole {
         return Err(Error::conflict("Harbor runs the whole club now. Go back with the club."));
     }
@@ -448,7 +503,12 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
         .execute(&mut **tx)
         .await?;
     sqlx::query("UPDATE platform.person_here SET ended_at = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
-    sqlx::query("UPDATE platform.move_turn SET state = 'returning', returned_by = $2, why_back = $3 WHERE id = $1").bind(at).bind(caller.actor()).bind(&why).execute(&mut **tx).await?;
+    sqlx::query("UPDATE platform.move_turn SET state = 'returning', returned_by = $2, why_back = $3 WHERE id = $1")
+        .bind(at)
+        .bind(caller.actor())
+        .bind(&why)
+        .execute(&mut **tx)
+        .await?;
     audit(tx, &caller.actor(), "move.return_started", ("move", id), None, None, Some(json!({ "turn": at, "reason": why }))).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, 1, &turn(tx, id, at).await?)?;
     let answer = change.finish(&app, answer).await?;
@@ -511,7 +571,13 @@ pub struct Confirm {
 
 /// Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/confirm", operation_id = "confirmOffBilling", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = Confirm, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<Confirm>) -> Result<Answer> {
+pub async fn confirm(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, at)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<Confirm>,
+) -> Result<Answer> {
     caller.need("billing.write")?;
     let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
@@ -524,11 +590,21 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     if now.confirmed_at.is_none() {
         let listed = off_payers(tx, &about, &now).await?.len() as i64;
         if listed != body.payers {
-            return Err(Error::invalid("payers", format!("There are {listed} payers on the list now, not {}. Open the list again and go through what is new.", body.payers)));
+            return Err(Error::invalid(
+                "payers",
+                format!("There are {listed} payers on the list now, not {}. Open the list again and go through what is new.", body.payers),
+            ));
         }
-        sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1").bind(at).bind(caller.actor()).execute(&mut **tx).await?;
+        sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1")
+            .bind(at)
+            .bind(caller.actor())
+            .execute(&mut **tx)
+            .await?;
         if now.what == "club" {
-            sqlx::query("UPDATE platform.run_by SET charge_from = now(), version = version + 1 WHERE club_id = $1 AND area = 'payments' AND runner = 'here'").bind(about.club_id).execute(&mut **tx).await?;
+            sqlx::query("UPDATE platform.run_by SET charge_from = now(), version = version + 1 WHERE club_id = $1 AND area = 'payments' AND runner = 'here'")
+                .bind(about.club_id)
+                .execute(&mut **tx)
+                .await?;
         } else {
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
         }
@@ -596,23 +672,39 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "people.read", id).await?;
     turn(&mut db, id, at).await?;
-    let numbers: HashMap<Uuid, String> = sqlx::query_as("SELECT target_id, source_key FROM platform.import_record WHERE source = $1 AND file = 'people'").bind(&about.source).fetch_all(&mut *db).await?.into_iter().collect();
+    let numbers: HashMap<Uuid, String> = sqlx::query_as("SELECT target_id, source_key FROM platform.import_record WHERE source = $1 AND file = 'people'")
+        .bind(&about.source)
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .collect();
     let mut rows = Vec::new();
     for c in changes_of(&mut db, id, at).await? {
         let row = if c.kind == "removed" { &c.before } else { &c.after };
-        let names: Vec<&String> = if c.kind == "changed" { &c.before } else { row }.as_object().into_iter().flat_map(|m| m.keys()).filter(|k| *k != "id").collect();
+        let names: Vec<&String> =
+            if c.kind == "changed" { &c.before } else { row }.as_object().into_iter().flat_map(|m| m.keys()).filter(|k| *k != "id").collect();
         // A changed amount is written in the currency of its row, which did not change itself.
         let mut was = c.before.clone();
         if let (Some(was), Some(currency)) = (was.as_object_mut(), c.after.get("currency")) {
             was.entry("currency").or_insert_with(|| currency.clone());
         }
         for name in names {
-            let (old, new) = (if c.kind == "added" { String::new() } else { shown(&was, name) }, if c.kind == "removed" { String::new() } else { shown(&c.after, name) });
+            let (old, new) =
+                (if c.kind == "added" { String::new() } else { shown(&was, name) }, if c.kind == "removed" { String::new() } else { shown(&c.after, name) });
             if old == new {
                 continue;
             }
             let number = c.person_id.and_then(|p| numbers.get(&p).cloned()).unwrap_or_default();
-            rows.push(vec![number, c.person.clone().unwrap_or_default(), c.file.replace('_', " "), c.kind.clone(), name.replace('_', " "), old, new, c.state.clone()]);
+            rows.push(vec![
+                number,
+                c.person.clone().unwrap_or_default(),
+                c.file.replace('_', " "),
+                c.kind.clone(),
+                name.replace('_', " "),
+                old,
+                new,
+                c.state.clone(),
+            ]);
         }
     }
     csv_file("changed-in-harbor.csv", &["number", "name", "kind", "what happened", "field", "was", "now", "state"], rows.into_iter())
@@ -625,7 +717,8 @@ pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at))
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;
     let folder = handback::folder(&mut db, at, about.source()?).await?;
-    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip_up(&folder)?).into_response())
+    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip_up(&folder)?)
+        .into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -638,7 +731,13 @@ pub struct Settle {
 
 /// Deal with a change. Harbor marks it entered by itself once an export from the current system has it.
 #[utoipa::path(put, path = "/v1/moves/{id}/changes/{change}", operation_id = "settleChangeBack", tag = "Moving data", params(("id" = Uuid, Path), ("change" = Uuid, Path)), request_body = Settle, responses((status = 200, body = ChangeBack), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<Settle>) -> Result<Answer> {
+pub async fn settle(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, at)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(body): Json<Settle>,
+) -> Result<Answer> {
     caller.need("people.write")?;
     let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/changes/{at}"));
     let tx = &mut change.tx;
@@ -664,7 +763,11 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path
         if before.source_key.is_some() || before.kind != "added" || class {
             return Err(Error::invalid("source_key", "Only something that was added in Harbor needs its number."));
         }
-        let batch: Option<Uuid> = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' ORDER BY finished_at DESC LIMIT 1").bind(source).fetch_optional(&mut **tx).await?;
+        let batch: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' ORDER BY finished_at DESC LIMIT 1")
+                .bind(source)
+                .fetch_optional(&mut **tx)
+                .await?;
         let batch = batch.ok_or_else(|| Error::conflict("Nothing was imported from this system yet."))?;
         handback::pair(tx, source, &before.file, key, before.harbor_id, batch).await?;
     }
@@ -675,7 +778,16 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.change_settled", ("move", id), before.person_id, Some(json!({ "state": before.state })), Some(json!({ "change": at, "state": body.state }))).await?;
+    audit(
+        tx,
+        &caller.actor(),
+        "move.change_settled",
+        ("move", id),
+        before.person_id,
+        Some(json!({ "state": before.state })),
+        Some(json!({ "change": at, "state": body.state })),
+    )
+    .await?;
     let now = read().fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, now.version, &now)?;
     change.finish(&app, answer).await

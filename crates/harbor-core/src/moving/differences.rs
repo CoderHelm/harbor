@@ -51,12 +51,24 @@ pub struct Cause {
 }
 
 const TITLES: &[(&str, &str, &str)] = &[
-    ("unknown", "Harbor does not know these payers", "Compare the member numbers in both files. Often the payer is a parent or a company that was not in the export of people."),
+    (
+        "unknown",
+        "Harbor does not know these payers",
+        "Compare the member numbers in both files. Often the payer is a parent or a company that was not in the export of people.",
+    ),
     ("unreadable", "The amount could not be read", "Open the file at these lines and correct the amount."),
-    ("paid_by_other", "Somebody else pays for them in Harbor", "Look at who is the payer in your present system. If a parent pays, the membership needs the parent's member number."),
+    (
+        "paid_by_other",
+        "Somebody else pays for them in Harbor",
+        "Look at who is the payer in your present system. If a parent pays, the membership needs the parent's member number.",
+    ),
     ("frozen", "Frozen in Harbor", "See whether the freeze is still on in your present system, and whether you bill a small amount while a member is frozen."),
     ("ended", "Ended in Harbor", "See whether the membership ended in your present system. A last bill after the end is a common reason."),
-    ("part_of_month", "Started, ended or paused within the month", "Your present system may bill part of a month another way than by the day. Decide which way Harbor should follow."),
+    (
+        "part_of_month",
+        "Started, ended or paused within the month",
+        "Your present system may bill part of a month another way than by the day. Decide which way Harbor should follow.",
+    ),
     ("yearly", "Pays once a year", "A yearly payer is billed only in the month it falls due. Compare the last day already billed."),
     ("tax", "The amounts there have tax in them", "Send the same report without tax, or note the rate here."),
     ("plan", "Everyone on one plan differs by the same amount", "The price of this plan changed on one side, or a fee is part of the price there."),
@@ -70,7 +82,9 @@ const TITLES: &[(&str, &str, &str)] = &[
 /// Sorts differences into causes, the largest first. Each payer is in exactly one.
 pub fn causes(differ: Vec<Differs>) -> Vec<Cause> {
     // The same ratio for many payers is tax. For one it is a coincidence.
-    let ratio = |d: &Differs| (d.here_minor > 0 && d.there_minor > d.here_minor).then(|| (d.there_minor - d.here_minor) * 1000 / d.here_minor).filter(|r| (10..=300).contains(r));
+    let ratio = |d: &Differs| {
+        (d.here_minor > 0 && d.there_minor > d.here_minor).then(|| (d.there_minor - d.here_minor) * 1000 / d.here_minor).filter(|r| (10..=300).contains(r))
+    };
     let mut ratios: BTreeMap<i64, (usize, Vec<i64>)> = BTreeMap::new();
     let mut by_plan: BTreeMap<(String, i64), usize> = BTreeMap::new();
     for d in &differ {

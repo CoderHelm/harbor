@@ -112,7 +112,14 @@ pub const ASKS: &[Ask] = &[
         "Key tags, access cards, barcode list",
         &["old_ids"],
     ),
-    ask_for("notes", "Notes staff wrote", "Member number, date, author and text.", "What the desk knows about people is usually nowhere else.", "Member notes, comments, contact log", &["notes"]),
+    ask_for(
+        "notes",
+        "Notes staff wrote",
+        "Member number, date, author and text.",
+        "What the desk knows about people is usually nowhere else.",
+        "Member notes, comments, contact log",
+        &["notes"],
+    ),
     later(ask_for(
         "bookings",
         "Bookings already made, and the class schedule",
@@ -129,7 +136,14 @@ pub const ASKS: &[Ask] = &[
         "Document export, signed waivers, contract archive",
         &[],
     )),
-    later(ask_for("entries", "Visits", "Member number, club, date and time.", "Useful for reports, and for finding members who stopped coming.", "Check in history, attendance", &[])),
+    later(ask_for(
+        "entries",
+        "Visits",
+        "Member number, club, date and time.",
+        "Useful for reports, and for finding members who stopped coming.",
+        "Check in history, attendance",
+        &[],
+    )),
     later(ask_for(
         "packs",
         "Packs and lessons left",
@@ -138,7 +152,14 @@ pub const ASKS: &[Ask] = &[
         "Session packs, credits, unused visits",
         &[],
     )),
-    later(ask_for("gifts", "Gift cards", "The code, what is left on it, and when it expires.", "It is money you owe to whoever holds the card.", "Gift card balances, stored value", &[])),
+    later(ask_for(
+        "gifts",
+        "Gift cards",
+        "The code, what is left on it, and when it expires.",
+        "It is money you owe to whoever holds the card.",
+        "Gift card balances, stored value",
+        &[],
+    )),
 ];
 
 /// What no provider can hand over, or must not.

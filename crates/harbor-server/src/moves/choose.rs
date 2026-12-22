@@ -159,7 +159,13 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
 }
 
 /// Everyone who comes when these people of a club are moved, from what Harbor holds.
-pub async fn in_harbor(db: &mut PgConnection, club: Uuid, people: &[Uuid], plans: &[Uuid], leave_out: &[Uuid]) -> Result<std::result::Result<Vec<Comes>, Split>> {
+pub async fn in_harbor(
+    db: &mut PgConnection,
+    club: Uuid,
+    people: &[Uuid],
+    plans: &[Uuid],
+    leave_out: &[Uuid],
+) -> Result<std::result::Result<Vec<Comes>, Split>> {
     let ties: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
         "SELECT p.person_id, a.person_id, 'paid_by' FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id
            JOIN billing.account a ON a.id = m.account_id WHERE a.person_id <> p.person_id AND m.state <> 'ended' AND p.ends_on IS NULL

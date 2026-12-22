@@ -121,10 +121,11 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
 
 /// Loads a delivery by itself once it was checked, unless something is odd about it.
 pub async fn arrived(app: &App, batch: Uuid) -> Result<()> {
-    let ready: Option<Value> = sqlx::query_scalar("SELECT started_by FROM platform.import_batch WHERE id = $1 AND feed_id IS NOT NULL AND state = 'ready' AND held_why = '{}'")
-        .bind(batch)
-        .fetch_optional(&app.pool)
-        .await?;
+    let ready: Option<Value> =
+        sqlx::query_scalar("SELECT started_by FROM platform.import_batch WHERE id = $1 AND feed_id IS NOT NULL AND state = 'ready' AND held_why = '{}'")
+            .bind(batch)
+            .fetch_optional(&app.pool)
+            .await?;
     let Some(actor) = ready else { return Ok(()) };
     let mut tx = app.pool.begin().await?;
     let why = odd(&mut tx, batch).await?;
@@ -246,12 +247,14 @@ async fn collect(app: &App) -> Result<()> {
 async fn take(app: &App, id: Uuid, name: &str, delivery: &Delivery, files: Vec<(String, Vec<u8>)>) -> Result<bool> {
     let actor = json!({ "kind": "system", "name": "Regular update" });
     let mut tx = app.pool.begin().await?;
-    let new = sqlx::query("INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, $2, 'checking', $3, '[]') ON CONFLICT (id) DO NOTHING")
-        .bind(id)
-        .bind(name)
-        .bind(actor)
-        .execute(&mut *tx)
-        .await?;
+    let new = sqlx::query(
+        "INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, $2, 'checking', $3, '[]') ON CONFLICT (id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(actor)
+    .execute(&mut *tx)
+    .await?;
     if new.rows_affected() == 0 {
         return Ok(false);
     }
@@ -340,7 +343,8 @@ pub async fn deliveries(State(app): State<App>, caller: Caller, Path(source): Pa
     responses((status = 200, body = Feed), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<FeedChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
-    let sound = !source.is_empty() && source.len() <= 60 && source != "harbor" && source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let sound =
+        !source.is_empty() && source.len() <= 60 && source != "harbor" && source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     if !sound {
         return Err(Error::invalid("source", "Use the short name of the system, as in its imports: small letters, digits and hyphens."));
     }

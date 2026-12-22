@@ -6,8 +6,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
-use harbor_core::moving::{Cause, Differs, Facts, causes};
 use harbor_core::money;
+use harbor_core::moving::{Cause, Differs, Facts, causes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -78,7 +78,8 @@ async fn latest(db: &mut PgConnection, about: &MoveRow) -> Result<Vec<Proof>> {
                     let all: Option<Vec<_>> = c.payers.iter().map(|p| said.get(&format!("payer {}", p.key))).collect();
                     all.and_then(|a| a.first().map(|r| (*r).clone()))
                 };
-                (c.reason, c.reason_by) = said.get(&format!("{} {month}", c.key)).or_else(|| said.get(&c.key).filter(|_| lasting(&c.key))).cloned().or_else(one_by_one).unzip();
+                (c.reason, c.reason_by) =
+                    said.get(&format!("{} {month}", c.key)).or_else(|| said.get(&c.key).filter(|_| lasting(&c.key))).cloned().or_else(one_by_one).unzip();
             }
             let explained = causes.iter().all(|c| c.reason.is_some());
             let by = actor["name"].as_str().unwrap_or("Harbor").into();
@@ -102,14 +103,19 @@ pub struct Standing {
 pub async fn standing(db: &mut PgConnection, about: &MoveRow) -> Result<Standing> {
     let all = latest(db, about).await?;
     let say = |p: &Proof| {
-        let open: Vec<String> = p.causes.iter().filter(|c| c.reason.is_none()).map(|c| format!("{}: {} ({} payers).", month_name(p.month), c.title, c.payers.len())).collect();
+        let open: Vec<String> =
+            p.causes.iter().filter(|c| c.reason.is_none()).map(|c| format!("{}: {} ({} payers).", month_name(p.month), c.title, c.payers.len())).collect();
         open
     };
     let (proved, evidence) = match all.as_slice() {
         [] => (false, "No month was compared yet.".to_string()),
         [one] => (false, format!("{} was compared. The month before or after it is still to come.", month_name(one.month))),
-        [a, b, ..] if b.month + Months::new(1) != a.month => (false, format!("{} and {} were compared, and they do not follow each other.", month_name(b.month), month_name(a.month))),
-        [a, b, ..] if a.explained && b.explained => (true, format!("{} and {} have no difference left that nobody explained.", month_name(b.month), month_name(a.month))),
+        [a, b, ..] if b.month + Months::new(1) != a.month => {
+            (false, format!("{} and {} were compared, and they do not follow each other.", month_name(b.month), month_name(a.month)))
+        }
+        [a, b, ..] if a.explained && b.explained => {
+            (true, format!("{} and {} have no difference left that nobody explained.", month_name(b.month), month_name(a.month)))
+        }
         _ => (false, "Two months in a row were compared, and some differences have no reason yet.".into()),
     };
     Ok(Standing { proved, evidence, open: all.iter().take(2).flat_map(say).collect() })
@@ -255,7 +261,14 @@ async fn compare(db: &mut PgConnection, about: &MoveRow, body: &NewProof) -> Res
         });
     }
     for e in here.into_values().filter(|e| e.minor != 0) {
-        differ.push(Differs { key: e.person.to_string(), person_id: Some(e.person.to_string()), payer: e.name, here_minor: e.minor, facts: e.facts, ..Differs::default() });
+        differ.push(Differs {
+            key: e.person.to_string(),
+            person_id: Some(e.person.to_string()),
+            payer: e.name,
+            here_minor: e.minor,
+            facts: e.facts,
+            ..Differs::default()
+        });
     }
     sums.differ = differ.len() as i64;
     Ok((sums, causes(differ)))
@@ -290,7 +303,16 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.billing_compared", ("move", id), None, None, Some(json!({ "month": body.month, "same": sums.same, "differ": sums.differ }))).await?;
+    audit(
+        tx,
+        &caller.actor(),
+        "move.billing_compared",
+        ("move", id),
+        None,
+        None,
+        Some(json!({ "month": body.month, "same": sums.same, "differ": sums.differ })),
+    )
+    .await?;
     event(tx, &caller.actor(), "move.billing_compared", ("move", id), 1, json!({ "month": body.month, "same": sums.same, "differ": sums.differ })).await?;
     let made = latest(tx, &about).await?.into_iter().find(|p| p.id == new).ok_or_else(|| Error::not_found("month"))?;
     let answer = Answer::new(StatusCode::CREATED, 1, &made)?;

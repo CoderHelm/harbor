@@ -62,7 +62,12 @@ fn sums(i: &Import) -> (i64, i64, i64, i64) {
 }
 
 async fn id(pool: &PgPool, file: &str, key: &str) -> Uuid {
-    sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source = 'old' AND file = $1 AND source_key = $2").bind(file).bind(key).fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source = 'old' AND file = $1 AND source_key = $2")
+        .bind(file)
+        .bind(key)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn start(boss: &Client, name: &str) -> String {
@@ -155,7 +160,10 @@ async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
         ("people", "UPDATE people.person_contact SET value = 'x' WHERE value = '+12025550101'"),
         ("people", "UPDATE people.household SET name = 'x'"),
         ("people", "UPDATE people.household_member SET role = 'other'"),
-        ("memberships", "UPDATE memberships.membership SET billed_through = '2030-01-31' WHERE club_id = (SELECT id FROM platform.club WHERE name = 'Tidewater North')"),
+        (
+            "memberships",
+            "UPDATE memberships.membership SET billed_through = '2030-01-31' WHERE club_id = (SELECT id FROM platform.club WHERE name = 'Tidewater North')",
+        ),
         ("memberships", "UPDATE memberships.membership_person SET role = 'covered' WHERE person_id = (SELECT id FROM people.person WHERE first_name = 'Ben')"),
         ("payments", "UPDATE billing.payment_method SET label = 'x' WHERE token_ref = 'tok_ada'"),
         ("payments", "UPDATE billing.opening_balance SET amount_minor = 1 WHERE amount_minor = 2000"),
@@ -199,7 +207,11 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
         let before: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.import_batch WHERE name = $1").bind(name).fetch_one(&pool).await.unwrap();
         app.files.put(&format!("incoming/old/{name}/ready.json"), ready.to_string().into_bytes()).await.unwrap();
         app.run(Job::Follow, None).await.unwrap();
-        let batch: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE name = $1 ORDER BY created_at DESC LIMIT 1").bind(name).fetch_one(&pool).await.unwrap();
+        let batch: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE name = $1 ORDER BY created_at DESC LIMIT 1")
+            .bind(name)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(before, 0, "{name}");
         app.run(Job::Check(batch), None).await.unwrap();
         app.run(Job::Load(batch), None).await.unwrap();
@@ -225,13 +237,18 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     }
     let short = send("4", short, json!({ "taken_at": "2030-01-01T10:10:00Z" })).await;
     assert_eq!((&short["state"], short["held_why"].as_array().unwrap().len()), (&json!("ready"), 3), "{short}");
-    let phone: String = sqlx::query_scalar("SELECT value FROM people.person_contact c JOIN people.person p ON p.id = c.person_id WHERE p.first_name = 'Ada'").fetch_one(&pool).await.unwrap();
+    let phone: String = sqlx::query_scalar("SELECT value FROM people.person_contact c JOIN people.person p ON p.id = c.person_id WHERE p.first_name = 'Ada'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(phone, "+12025550177");
     let feed = &boss.get("/v1/feeds").await.body[0];
     assert_eq!((&feed["waiting"], &feed["late"], &feed["data_from"]), (&json!(2), &json!(false), &json!("2030-01-01T10:05:00Z")), "{feed}");
 
     // Somebody who is gone from a complete export is marked and stays.
-    let gone = send("5", clubs(&[("contacts", "k2,di,phone,+12025550102,true\n", ""), ("contacts", "0101", "0177")]), json!({ "taken_at": "2030-01-01T10:15:00Z" })).await;
+    let gone =
+        send("5", clubs(&[("contacts", "k2,di,phone,+12025550102,true\n", ""), ("contacts", "0101", "0177")]), json!({ "taken_at": "2030-01-01T10:15:00Z" }))
+            .await;
     assert_eq!(gone["state"], "ready", "one of two phones is more than a fifth");
     let batch = gone["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(boss.send("POST", &format!("/v1/imports/{batch}/load"), Some(json!({}))).await.status, 202);
@@ -266,10 +283,17 @@ async fn gates_hold_a_club_until_someone_with_the_right_says_why(pool: PgPool) {
     assert_eq!(clerk.send("PUT", &over, Some(json!({ "reason": "I would rather not wait." }))).await.status, 403);
     assert_eq!(boss.send("PUT", &over, Some(json!({ "reason": "because" }))).await.status, 422);
     pass(&boss, &north).await;
-    let logged: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.gate_passed_over' AND after ->> 'reason' = 'This is only a test club.'").fetch_one(&pool).await.unwrap();
+    let logged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM platform.audit_log WHERE action = 'move.gate_passed_over' AND after ->> 'reason' = 'This is only a test club.'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(logged, 5);
     assert_eq!(boss.send("DELETE", &over, None).await.status, 204);
-    assert!(clerk.send("POST", &path, Some(json!({ "what": "club" }))).await.body["detail"].as_str().unwrap().starts_with("This club cannot switch yet. Billing"));
+    assert!(
+        clerk.send("POST", &path, Some(json!({ "what": "club" }))).await.body["detail"].as_str().unwrap().starts_with("This club cannot switch yet. Billing")
+    );
     pass(&boss, &north).await;
     assert_eq!(turn(&app, &clerk, &north, json!({ "what": "club" })).await["state"], "switched");
 
@@ -344,7 +368,12 @@ async fn there_and_back_loses_no_change_and_doubles_no_money(pool: PgPool) {
     assert_eq!(note.status, 201, "{}", note.body);
     sqlx::query("UPDATE people.person_contact SET ended_at = now() WHERE person_id = $1").bind(ada).execute(&pool).await.unwrap();
     // A member who moves to another club has not been removed.
-    sqlx::query("UPDATE people.person SET home_club_id = $2, version = version + 1 WHERE id = $1").bind(fay).bind(id(&pool, "clubs", "S").await).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE people.person SET home_club_id = $2, version = version + 1 WHERE id = $1")
+        .bind(fay)
+        .bind(id(&pool, "clubs", "S").await)
+        .execute(&pool)
+        .await
+        .unwrap();
     // Ada pays 15.00 of the 20.00 owed.
     sqlx::query(
         "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
@@ -372,7 +401,8 @@ async fn there_and_back_loses_no_change_and_doubles_no_money(pool: PgPool) {
     assert_eq!((zip.status, &zip.bytes[..2]), (StatusCode::OK, &b"PK"[..]));
 
     // The current system does not have the changes yet. Its export must not undo them.
-    let owes = "SELECT coalesce(sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = $1";
+    let owes =
+        "SELECT coalesce(sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = $1";
     let next = load(&app, &clubs(&[])).await;
     let name: Option<String> = sqlx::query_scalar("SELECT preferred_name FROM people.person WHERE id = $1").bind(ada).fetch_one(&pool).await.unwrap();
     assert_eq!(name.as_deref(), Some("Addie"));
@@ -391,7 +421,10 @@ async fn there_and_back_loses_no_change_and_doubles_no_money(pool: PgPool) {
         ("contacts", "k1,ada,phone,+12025550101,true\n", ""),
         ("balances", "ada,N,20.00", "ada,N,5.00"),
     ]);
-    let written: String = sqlx::query_scalar("SELECT to_char(written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM people.person_note").fetch_one(&pool).await.unwrap();
+    let written: String = sqlx::query_scalar("SELECT to_char(written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM people.person_note")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     typed.insert("notes.csv".into(), format!("id,person_id,body,author,written_at\nn9,fay,Lost a glove.,test,{written}\n").into_bytes());
     load(&app, &typed).await;
     let left = boss.get(&changes).await.body;
@@ -411,13 +444,18 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     let boss = with_key(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
-    let (ada, ben, cy, fay) = (id(&pool, "people", "ada").await, id(&pool, "people", "ben").await, id(&pool, "people", "cy").await, id(&pool, "people", "fay").await);
+    let (ada, ben, cy, fay) =
+        (id(&pool, "people", "ada").await, id(&pool, "people", "ben").await, id(&pool, "people", "cy").await, id(&pool, "people", "fay").await);
     let who = format!("/v1/moves/{north}/people");
     let along = boss.send("POST", &who, Some(json!({ "people": [ben] }))).await.body;
-    let named: Vec<_> = along.as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["why"].as_str().unwrap_or("chosen"), p["must"].as_bool().unwrap())).collect();
+    let named: Vec<_> =
+        along.as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["why"].as_str().unwrap_or("chosen"), p["must"].as_bool().unwrap())).collect();
     assert_eq!(named, [("Ben Moss", "chosen", false), ("Ada Moss", "Pays for Ben Moss", true), ("Cy Moss", "Same household as Ben Moss", false)]);
     let split = boss.send("POST", &who, Some(json!({ "people": [ben], "leave_out": [ada] }))).await;
-    assert_eq!((split.status.as_u16(), split.body["detail"].as_str().unwrap()), (422, "Ada Moss cannot stay behind while Ben Moss comes. The reason: Pays for Ben Moss."));
+    assert_eq!(
+        (split.status.as_u16(), split.body["detail"].as_str().unwrap()),
+        (422, "Ada Moss cannot stay behind while Ben Moss comes. The reason: Pays for Ben Moss.")
+    );
 
     let body = json!({ "what": "people", "who": { "people": [ben], "leave_out": [cy] } });
     let refused = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(body.clone())).await;
@@ -498,7 +536,11 @@ async fn only_the_last_import_changes_a_club_that_is_frozen(pool: PgPool) {
 
     let held = load(&app, &clubs(&[("contacts", "0101", "0133"), ("contacts", "0102", "0134")])).await;
     assert_eq!((sums(&held).1, sums(&held).3), (1, 1));
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.incoming_change").fetch_one(&pool).await.unwrap(), 0, "a frozen club gets it with the last import");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.incoming_change").fetch_one(&pool).await.unwrap(),
+        0,
+        "a frozen club gets it with the last import"
+    );
     assert_eq!(boss.send("POST", &load_last, Some(json!({ "last_for": north }))).await.status, 202);
     app.run(Job::Load(last), None).await.unwrap();
     let phones: Vec<String> = sqlx::query_scalar("SELECT value FROM people.person_contact ORDER BY 1").fetch_all(&pool).await.unwrap();
@@ -547,7 +589,10 @@ async fn a_rehearsal_goes_there_and_back_and_the_sample_is_fair(pool: PgPool) {
     let there = turn(&app, &boss, &north, json!({ "what": "club", "rehearsal": true })).await;
     assert_eq!(rename(&boss, id(&pool, "people", "fay").await, "Fee").await.status, 200);
     assert!(!may_charge(&pool, club, id(&pool, "people", "fay").await).await);
-    assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/turns/{}/confirm", there["id"].as_str().unwrap()), Some(json!({ "payers": 2 }))).await.status, 409);
+    assert_eq!(
+        boss.send("POST", &format!("/v1/moves/{north}/turns/{}/confirm", there["id"].as_str().unwrap()), Some(json!({ "payers": 2 }))).await.status,
+        409
+    );
     assert_eq!(sqlx::query_scalar::<_, String>("SELECT state FROM platform.club WHERE id = $1").bind(club).fetch_one(&pool).await.unwrap(), "planned");
     let gone = back(&app, &boss, &north, &there).await;
     assert_eq!(gone["open_changes"], 1);
@@ -585,13 +630,21 @@ async fn billing_is_proved_by_two_months_with_every_difference_explained(pool: P
     month("2030-06-01", "Member ID,Name,Billed\nada,Ada,130.00\nfay,Fay,80.00\n").await;
     assert_eq!(gate().await["passed"], false);
     for key in ["other 2030-05-01", "unknown 2030-05-01"] {
-        assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/reasons"), Some(json!({ "about": "billing", "key": key, "reason": "A one time fee in May." }))).await.status, 201);
+        assert_eq!(
+            boss.send("POST", &format!("/v1/moves/{north}/reasons"), Some(json!({ "about": "billing", "key": key, "reason": "A one time fee in May." })))
+                .await
+                .status,
+            201
+        );
     }
     assert_eq!(gate().await["passed"], true, "{}", gate().await);
     // A newer file for the same month takes the place of the older one, and a reason for May says nothing about June.
     month("2030-06-01", "Member ID,Name,Billed\nada,Ada,130.00\nfay,Fay,91.00\n").await;
     assert_eq!(gate().await["passed"], false);
-    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.ledger_entry WHERE memo IS NOT NULL AND memo LIKE '%May%'").fetch_one(&pool).await.unwrap(), 0);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.ledger_entry WHERE memo IS NOT NULL AND memo LIKE '%May%'").fetch_one(&pool).await.unwrap(),
+        0
+    );
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

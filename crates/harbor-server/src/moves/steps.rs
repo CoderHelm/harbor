@@ -126,16 +126,19 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let asks = asks_now(db, about).await?;
     let wanted: Vec<&str> = asks.iter().filter(|a| a.needed && !matches!(a.state.as_str(), "here" | "none")).map(|a| a.label.as_str()).collect();
     let here = asks.iter().filter(|a| a.state == "here").count();
-    let mut collect = found(wanted.is_empty(), if here == 0 { "Nothing has come in yet.".into() } else { format!("{here} of {} kinds of data are here.", asks.len()) });
+    let mut collect =
+        found(wanted.is_empty(), if here == 0 { "Nothing has come in yet.".into() } else { format!("{here} of {} kinds of data are here.", asks.len()) });
     if !wanted.is_empty() {
         way(&mut collect, "collect", format!("Still needed: {}.", wanted.join(", ")));
     }
     steps.push(collect);
 
-    let latest = sqlx::query("SELECT id, name, state, failure, reconcile FROM platform.import_batch WHERE source = $1 AND state <> 'receiving' ORDER BY created_at DESC LIMIT 1")
-        .bind(&about.source)
-        .fetch_optional(&mut *db)
-        .await?;
+    let latest = sqlx::query(
+        "SELECT id, name, state, failure, reconcile FROM platform.import_batch WHERE source = $1 AND state <> 'receiving' ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(&about.source)
+    .fetch_optional(&mut *db)
+    .await?;
     let state = latest.as_ref().map(|r| r.get::<String, _>("state")).unwrap_or_default();
     let mut matched = match state.as_str() {
         "" => found(false, "No file was sent yet."),
@@ -153,15 +156,24 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
 
     let refused = refused_groups(db, about).await?;
     let open: Vec<&Refused> = refused.iter().filter(|r| r.reason.is_none()).collect();
-    let last = sqlx::query("SELECT reconcile, finished_at FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1")
-        .bind(&about.source)
-        .fetch_optional(&mut *db)
-        .await?;
+    let last = sqlx::query(
+        "SELECT reconcile, finished_at FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1",
+    )
+    .bind(&about.source)
+    .fetch_optional(&mut *db)
+    .await?;
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
         (_, 0) if refused.is_empty() => found(true, "No row was refused."),
         (_, 0) => found(true, format!("{} refused, each with a reason.", count(refused.iter().map(|r| r.rows).sum(), "row was", "rows were"))),
-        (_, n) => found(false, format!("{} refused for {}.", count(open.iter().map(|r| r.rows).sum(), "row was", "rows were"), count(n as i64, "reason nobody has looked at", "reasons nobody has looked at"))),
+        (_, n) => found(
+            false,
+            format!(
+                "{} refused for {}.",
+                count(open.iter().map(|r| r.rows).sum(), "row was", "rows were"),
+                count(n as i64, "reason nobody has looked at", "reasons nobody has looked at")
+            ),
+        ),
     };
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
@@ -187,11 +199,12 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let trial_done = trial.done;
     steps.push(trial);
 
-    let (picked, right, wrong): (i64, i64, i64) =
-        sqlx::query_as("SELECT count(*), count(*) FILTER (WHERE state = 'right'), count(*) FILTER (WHERE state = 'wrong') FROM platform.move_look WHERE move_id = $1")
-            .bind(about.id)
-            .fetch_one(&mut *db)
-            .await?;
+    let (picked, right, wrong): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE state = 'right'), count(*) FILTER (WHERE state = 'wrong') FROM platform.move_look WHERE move_id = $1",
+    )
+    .bind(about.id)
+    .fetch_one(&mut *db)
+    .await?;
     let mut look = found(picked > 0 && right == picked, if picked == 0 { "Nobody was picked yet.".into() } else { format!("{right} of {picked} are right.") });
     if wrong > 0 {
         way(&mut look, "look", format!("{} still wrong.", count(wrong, "member is", "members are")));
@@ -250,7 +263,11 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .bind(about.id)
     .fetch_one(&mut *db)
     .await?;
-    let staff = if staff == 0 { found(false, "Nobody is on the list of desk staff yet.") } else { found(staff == ready, format!("{ready} of {staff} are trained and have signed in.")) };
+    let staff = if staff == 0 {
+        found(false, "Nobody is on the list of desk staff yet.")
+    } else {
+        found(staff == ready, format!("{ready} of {staff} are trained and have signed in."))
+    };
     let passes: Vec<(String, String, Value)> =
         sqlx::query_as("SELECT gate, reason, actor FROM platform.move_pass WHERE move_id = $1 AND ended_at IS NULL").bind(about.id).fetch_all(&mut *db).await?;
     let gates: Vec<Gate> = GATES
@@ -270,7 +287,13 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         .collect();
 
     let switched = matches!(about.state.as_str(), "switched" | "closed");
-    let mut switch = found(switched, about.switched_at.filter(|_| switched).map_or("Your present system is still in charge.".into(), |t| format!("Harbor runs this club since {}.", t.format("%Y-%m-%d %H:%M UTC"))));
+    let mut switch = found(
+        switched,
+        about
+            .switched_at
+            .filter(|_| switched)
+            .map_or("Your present system is still in charge.".into(), |t| format!("Harbor runs this club since {}.", t.format("%Y-%m-%d %H:%M UTC"))),
+    );
     if !switched {
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
@@ -291,7 +314,13 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         .zip(steps)
         .map(|(s, f)| {
             // Steps after the first open one can be worked on already, but only that one is called next.
-            let state = if f.done { "done" } else if reached { "waiting" } else { "doing" };
+            let state = if f.done {
+                "done"
+            } else if reached {
+                "waiting"
+            } else {
+                "doing"
+            };
             reached |= !f.done;
             StepNow {
                 key: s.key.into(),
@@ -323,7 +352,10 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
     .await?;
     let good = runs.iter().filter(|r| r.0 == "done").count();
     let old = feed.data_from.map_or("Nothing came yet.".into(), |t| format!("The newest data is from {}.", t.format("%Y-%m-%d %H:%M UTC")));
-    let mut out = found(good == 3 && !feed.late && !feed.full_late && feed.stopped_at.is_none() && explained, format!("{good} of the last three deliveries went through. {old}"));
+    let mut out = found(
+        good == 3 && !feed.late && !feed.full_late && feed.stopped_at.is_none() && explained,
+        format!("{good} of the last three deliveries went through. {old}"),
+    );
     if feed.late {
         way(&mut out, "current", "The next delivery is overdue.");
     }
@@ -365,7 +397,13 @@ pub struct PassOver {
 
 /// Let a club switch although this gate is not passed.
 #[utoipa::path(put, path = "/v1/moves/{id}/gates/{gate}/pass", operation_id = "passGateOver", tag = "Moving data", params(("id" = Uuid, Path), ("gate" = String, Path)), request_body = PassOver, responses((status = 200, body = PassOver), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path<(Uuid, String)>, headers: HeaderMap, Json(body): Json<PassOver>) -> Result<Answer> {
+pub async fn pass(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, gate)): Path<(Uuid, String)>,
+    headers: HeaderMap,
+    Json(body): Json<PassOver>,
+) -> Result<Answer> {
     caller.need("settings.manage")?;
     if !GATES.iter().any(|g| g.0 == gate) {
         return Err(Error::not_found("gate"));
@@ -376,7 +414,11 @@ pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path
     let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/gates/{gate}/pass"));
     let tx = &mut change.tx;
     hold(tx, &caller, "settings.manage", id).await?.preparing()?;
-    sqlx::query("UPDATE platform.move_pass SET ended_at = now() WHERE move_id = $1 AND gate = $2 AND ended_at IS NULL").bind(id).bind(&gate).execute(&mut **tx).await?;
+    sqlx::query("UPDATE platform.move_pass SET ended_at = now() WHERE move_id = $1 AND gate = $2 AND ended_at IS NULL")
+        .bind(id)
+        .bind(&gate)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query("INSERT INTO platform.move_pass (id, move_id, gate, reason, actor) VALUES ($1, $2, $3, $4, $5)")
         .bind(Uuid::now_v7())
         .bind(id)
@@ -396,7 +438,11 @@ pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path
 pub async fn unpass(State(app): State<App>, caller: Caller, Path((id, gate)): Path<(Uuid, String)>) -> Result<StatusCode> {
     let mut tx = app.pool.begin().await?;
     hold(&mut tx, &caller, "settings.manage", id).await?.preparing()?;
-    let ended = sqlx::query("UPDATE platform.move_pass SET ended_at = now() WHERE move_id = $1 AND gate = $2 AND ended_at IS NULL").bind(id).bind(&gate).execute(&mut *tx).await?;
+    let ended = sqlx::query("UPDATE platform.move_pass SET ended_at = now() WHERE move_id = $1 AND gate = $2 AND ended_at IS NULL")
+        .bind(id)
+        .bind(&gate)
+        .execute(&mut *tx)
+        .await?;
     if ended.rows_affected() > 0 {
         audit(&mut tx, &caller.actor(), "move.gate_kept", ("move", id), None, None, Some(json!({ "gate": gate }))).await?;
     }
@@ -436,7 +482,13 @@ pub async fn staff(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 
 /// Say who works the desk on the first day. Whoever is not in the list is taken off it.
 #[utoipa::path(put, path = "/v1/moves/{id}/staff", operation_id = "saveDeskStaff", tag = "Moving data", params(("id" = Uuid, Path)), request_body = [DeskStaffChoice], responses((status = 200, body = [DeskStaff]), (status = 422, body = Problem)))]
-pub async fn save_staff(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Vec<DeskStaffChoice>>) -> Result<Answer> {
+pub async fn save_staff(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<Vec<DeskStaffChoice>>,
+) -> Result<Answer> {
     caller.need("imports.run")?;
     if let Some(s) = body.iter().find(|s| s.name.trim().is_empty() || !s.email.contains('@')) {
         return Err(Error::invalid("email", format!("{} needs a name and the email they sign in with.", if s.name.is_empty() { "Everyone" } else { &s.name })));
@@ -445,7 +497,11 @@ pub async fn save_staff(State(app): State<App>, caller: Caller, Path(id): Path<U
     let tx = &mut change.tx;
     hold(tx, &caller, "imports.run", id).await?;
     let emails: Vec<String> = body.iter().map(|s| s.email.trim().to_lowercase()).collect();
-    sqlx::query("UPDATE platform.move_staff SET ended_at = now() WHERE move_id = $1 AND ended_at IS NULL AND lower(email) <> ALL($2)").bind(id).bind(&emails).execute(&mut **tx).await?;
+    sqlx::query("UPDATE platform.move_staff SET ended_at = now() WHERE move_id = $1 AND ended_at IS NULL AND lower(email) <> ALL($2)")
+        .bind(id)
+        .bind(&emails)
+        .execute(&mut **tx)
+        .await?;
     for s in &body {
         sqlx::query(
             "INSERT INTO platform.move_staff AS m (id, move_id, name, email, trained_at, trained_by) VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() END, CASE WHEN $5 THEN $6::jsonb END)
@@ -461,7 +517,16 @@ pub async fn save_staff(State(app): State<App>, caller: Caller, Path(id): Path<U
         .execute(&mut **tx)
         .await?;
     }
-    audit(tx, &caller.actor(), "move.staff_listed", ("move", id), None, None, Some(json!({ "people": body.len(), "trained": body.iter().filter(|s| s.trained).count() }))).await?;
+    audit(
+        tx,
+        &caller.actor(),
+        "move.staff_listed",
+        ("move", id),
+        None,
+        None,
+        Some(json!({ "people": body.len(), "trained": body.iter().filter(|s| s.trained).count() })),
+    )
+    .await?;
     let now: Vec<DeskStaff> = sqlx::query_as(STAFF).bind(id).fetch_all(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, 1, &now)?;
     change.finish(&app, answer).await

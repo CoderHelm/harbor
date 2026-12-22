@@ -33,7 +33,10 @@ pub fn area_name(area: &str) -> &'static str {
 }
 
 fn there(area: &str) -> Error {
-    Error::run_there(format!("{} at this club are still run by your current system. Make the change there, and it shows here after the next update.", area_name(area)))
+    Error::run_there(format!(
+        "{} at this club are still run by your current system. Make the change there, and it shows here after the next update.",
+        area_name(area)
+    ))
 }
 
 /// Refuses a change to something the current system still runs. Every write of a club's own data asks this.
@@ -157,11 +160,18 @@ pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uu
     .bind(last_for)
     .fetch_all(&mut *db)
     .await?;
-    let here: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE ended_at IS NULL AND since IS NOT NULL").fetch_all(&mut *db).await?;
+    let here: Vec<Uuid> =
+        sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE ended_at IS NULL AND since IS NOT NULL").fetch_all(&mut *db).await?;
     let runs: HashMap<(Uuid, String), Stand> = runs
         .into_iter()
         .filter_map(|(club, area, here, frozen)| {
-            let stand = if here { Stand::Here } else if frozen { Stand::Frozen } else { return None };
+            let stand = if here {
+                Stand::Here
+            } else if frozen {
+                Stand::Frozen
+            } else {
+                return None;
+            };
             Some(((club, area), stand))
         })
         .collect();
@@ -227,7 +237,8 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
     let of_membership = |club: Option<Uuid>, payer_here: bool| if payer_here { Stand::Here } else { known.at(club, "memberships") };
     for r in rows("memberships") {
         let new = of_membership(r.text("club_id").and_then(|c| known.club(c)), known.is_here(r.text("payer_person_id")));
-        let old = known.memberships.get(&r.id).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))));
+        let old =
+            known.memberships.get(&r.id).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))));
         membership.insert(&r.id, if old.is_some_and(|o| o != Stand::Take) { old.unwrap_or(new) } else { new });
     }
     for r in rows("membership_people") {
@@ -235,7 +246,9 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
             needed.insert(p);
         }
     }
-    let stored = |key: &str| known.memberships.get(key).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))));
+    let stored = |key: &str| {
+        known.memberships.get(key).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))))
+    };
     let person = |r: &Row, column: &str| r.text(column).map_or(Stand::Take, |p| known.person(p, "people", &in_file));
     for f in &checked.files {
         let name = f.spec.name;

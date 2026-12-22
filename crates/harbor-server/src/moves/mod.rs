@@ -377,10 +377,17 @@ pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     alone(tx, false).await?;
     let about = hold(tx, &caller, "settings.manage", id).await?;
     about.preparing()?;
-    if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move_turn WHERE move_id = $1 AND state IN ('switching', 'switched', 'returning'))").bind(id).fetch_one(&mut **tx).await? {
+    if sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move_turn WHERE move_id = $1 AND state IN ('switching', 'switched', 'returning'))")
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?
+    {
         return Err(Error::conflict("Harbor runs some of this club already. Go back with that first."));
     }
-    sqlx::query("UPDATE platform.move SET state = 'dropped', closed_at = now(), version = version + 1, updated_at = now() WHERE id = $1").bind(id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE platform.move SET state = 'dropped', closed_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
     audit(tx, &caller.actor(), "move.dropped", ("move", id), None, None, Some(json!({ "reason": why }))).await?;
     let about = one(tx, &caller, "settings.manage", id).await?;
     let answer = Answer::new(StatusCode::OK, about.version, &whole(tx, about).await?)?;
@@ -468,7 +475,13 @@ pub struct AskChoice {
 }
 
 #[utoipa::path(put, path = "/v1/moves/{id}/asks/{kind}", operation_id = "saveAsk", tag = "Moving data", params(("id" = Uuid, Path), ("kind" = String, Path)), request_body = AskChoice, responses((status = 200, body = AskChoice), (status = 422, body = Problem)))]
-pub async fn save_ask(State(app): State<App>, caller: Caller, Path((id, kind)): Path<(Uuid, String)>, headers: HeaderMap, Json(body): Json<AskChoice>) -> Result<Answer> {
+pub async fn save_ask(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, kind)): Path<(Uuid, String)>,
+    headers: HeaderMap,
+    Json(body): Json<AskChoice>,
+) -> Result<Answer> {
     caller.need("imports.run")?;
     if moving::ask(&kind).is_none() {
         return Err(Error::not_found("kind of data"));
@@ -574,7 +587,8 @@ pub(crate) fn csv_file(name: &str, head: &[&str], rows: impl Iterator<Item = Vec
         out.write_record(row.into_iter().map(plain)).map_err(broken)?;
     }
     let bytes = out.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
-    Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], bytes).into_response())
+    Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], bytes)
+        .into_response())
 }
 
 /// The plan of a move as a spreadsheet: every step with its dates, who does it and what proves it.

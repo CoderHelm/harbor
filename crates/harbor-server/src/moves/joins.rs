@@ -57,14 +57,20 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
     let mut out: HashMap<Uuid, Expected> = HashMap::new();
     let mut plans: HashMap<Uuid, Vec<String>> = HashMap::new();
     for h in held {
-        let e = out.entry(h.person).or_insert_with(|| Expected { person: h.person, name: h.name.clone(), minor: 0, facts: Facts { owed_minor: h.owed, ..Facts::default() } });
+        let e = out.entry(h.person).or_insert_with(|| Expected {
+            person: h.person,
+            name: h.name.clone(),
+            minor: 0,
+            facts: Facts { owed_minor: h.owed, ..Facts::default() },
+        });
         let f = &mut e.facts;
         let over = h.starts_on >= end || h.ends_on.is_some_and(|d| d < month) || h.cadence == "once";
         if over {
             f.ended |= h.ends_on.is_some_and(|d| d < month);
             continue;
         }
-        let whole_freeze = h.state == "frozen" && h.frozen_from.is_none() || h.frozen_from.is_some_and(|d| d <= month) && h.frozen_to.is_none_or(|d| d + chrono::Days::new(1) >= end);
+        let whole_freeze = h.state == "frozen" && h.frozen_from.is_none()
+            || h.frozen_from.is_some_and(|d| d <= month) && h.frozen_to.is_none_or(|d| d + chrono::Days::new(1) >= end);
         if whole_freeze {
             f.frozen = true;
             continue;
@@ -77,7 +83,8 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
             }
         }
         let inside = |d: NaiveDate| (d > month && d < end).then_some(d);
-        f.part_of_month = f.part_of_month.or(inside(h.starts_on)).or(h.ends_on.and_then(inside)).or(h.frozen_from.and_then(inside)).or(h.frozen_to.and_then(inside));
+        f.part_of_month =
+            f.part_of_month.or(inside(h.starts_on)).or(h.ends_on.and_then(inside)).or(h.frozen_from.and_then(inside)).or(h.frozen_to.and_then(inside));
         e.minor += h.minor;
     }
     for (person, mut plans) in plans {
