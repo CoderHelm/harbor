@@ -4,13 +4,18 @@
  */
 import { mark } from "./shell.mjs";
 
-/** What works today is drawn as it is in Harbor now, with the areas it has now. */
-const NOW = ["Today", "Schedule", "Members", "Plans"], NEXT = ["Today", "Schedule", "Members", "Billing", "Plans"];
-/** One screen: the black bar, the name of the area, the page, and a line under it that says whether it exists. */
-const screen = (area, says, body, { building = true, cls = "" } = {}) => `<figure class="screen ${cls}"><div class="glass">
-<div class="ui-bar" aria-hidden="true"><b>${mark}Harbor</b>${(building ? NEXT : NOW).map((a) => `<span${a === area ? ' class="on"' : ""}>${a}</span>`).join("")}<span class="far">Settings</span><i>MM</i></div>
+const AREAS = ["Today", "Schedule", "Members", "Billing", "Plans"];
+/** The pages of an area, as the second bar shows them. */
+const PAGES = {
+  Schedule: ["Classes", "Weekly plan", "Programs", "Courts and pools", "Coaches"], Members: ["Everyone", "Coming changes", "Companies"],
+  Billing: ["Runs", "Owed", "Invoices", "Payments", "Matching"], Settings: ["Users", "Roles", "Sign-in", "API keys", "Move data", "Activity"],
+};
+/** One screen: the black bar with the areas, the bar with the pages of one, the page, and a line under it. */
+const screen = (area, page, says, body) => `<figure class="screen"><div class="glass">
+<div class="ui-bar" aria-hidden="true"><b>${mark}Harbor</b>${AREAS.map((a) => `<span${a === area ? ' class="on"' : ""}>${a}</span>`).join("")}<span class="far">Search</span><span${area === "Settings" ? ' class="on"' : ""}>Settings</span><i>GL</i></div>
+<div class="ui-pages" aria-hidden="true"><b>${area}</b>${PAGES[area].map((a) => `<span${a === page ? ' class="on"' : ""}>${a}</span>`).join("")}</div>
 <div class="ui">${body}</div></div>
-<figcaption>${building ? "<strong>Being built.</strong>" : "<strong>Works today.</strong>"} ${says}</figcaption></figure>`;
+<figcaption>${says}</figcaption></figure>`;
 const top = (title, sub, buttons = "") => `<div class="ui-top"><div><p class="ui-title">${title}</p><p class="ui-sub">${sub}</p></div>${buttons ? `<p class="ui-go">${buttons}</p>` : ""}</div>`;
 const pill = (text, kind = "") => `<span class="pill ${kind}">${text}</span>`;
 const bad = (text) => `<strong class="bad">${text}</strong>`;
@@ -19,47 +24,73 @@ const cell = (c) => (Array.isArray(c) ? `<b>${c[0]}</b>${c[1] ? `<small>${c[1]}<
 const list = (label, heads, rows, cls = "") => `<div class="ui-list ${cls}"><table aria-label="${label}"><thead><tr>${heads.map((h) => (h ? `<th>${h}</th>` : "<td></td>")).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${cell(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 const facts = (pairs) => `<dl class="ui-facts">${pairs.map(([k, v, small]) => `<div><dt>${k}</dt><dd>${v}${small ? `<small>${small}</small>` : ""}</dd></div>`).join("")}</dl>`;
 
-export const members = screen("Members", "Find anybody by name, email, phone or card number.", top("Members", "818 people in 3 clubs.", pill("Sell a membership") + pill("Add a member", "black"))
-  + `<p class="ui-views"><b>All 818</b><span>Owing 25</span><span>Frozen 26</span></p>`
-  + list("Members", ["Name", "Plan", "Club", "Account"], [
-    [["Bartholomew Lindqvist", "b.lindqvist@example.com"], "All Clubs", "Tidewater Harbour", "Nothing due"],
-    [["Hugo Ito", "hugo.ito@example.com"], "Off Peak", "Tidewater Harbour", bad("Owes $79.00")],
-    [["Jon Bell", "jon.bell@example.com"], "One Club<small>Frozen</small>", "Tidewater Lakeside", "Nothing due"],
-    [["Junia Okafor", "9 years old"], "Junior Swim Team", "Tidewater North Shore", "Nothing due"],
-    [["Mira Solberg", "mira@example.com"], "All Clubs", "Tidewater Harbour", "Nothing due"],
-  ], "first"), { building: false });
+const owes = (sum) => bad(`Owes ${sum}`);
 
-export const junia = screen("Members", "Everything about one person on one page.", `<div class="ui-top"><div class="ui-who"><span class="face" aria-hidden="true">JO</span><div><p class="ui-title">Junia Okafor</p><p class="ui-sub">Junior Swim Team member since November 2025</p></div></div><p class="ui-go">${pill("More")}${pill("Edit details", "black")}</p></div>
-<div class="ui-two"><div><p class="ui-head">Membership</p>${facts([["Plan", "Junior Swim Team, $145.00 a month"], ["Status", "Active since Nov 15, 2025"], ["Covers", "Junia Okafor"], ["Next payment", "$145.00 on Jan 1, 2027"], ["Paid by", "<u>Amara Okafor</u>"], ["Club", "Tidewater North Shore"]])}</div>
-<div class="ui-aside"><p><b>Household</b></p><p><u>Amara Okafor</u><br><u>Emeka Okafor</u><br><u>Theo Okafor</u>, 13<small>Amara can book, pay, pick up, and sign for Junia</small><small>Emeka can book and pick up for Junia</small></p>
-<p><b>Notes</b></p><p>Allergic to latex. Swim caps are in the drawer under the desk.<small>Front desk, Sep 17, 2026</small></p></div></div>`, { building: false });
+export const members = screen("Members", "Everyone", "One list for all clubs. Find anybody by name, email, phone or card number.", top("Members", "1,205 people in 4 clubs.", pill("Sell a membership") + pill("Add a member", "black"))
+  + `<p class="ui-views"><span>All 1,205</span><b>Owing 21</b><span>Frozen 80</span><span>Leaving soon 11</span></p>`
+  + list("Members who owe", ["Name", "Plan", "Club", "Account"], [
+    [["Hugo Ito", "hugo.ito@example.com"], "Off Peak", "Tidewater Harbour", owes("$79.00")],
+    [["Bartholomew Lindqvist", "b.lindqvist@example.com"], "All Clubs", "Tidewater Harbour", owes("$189.00")],
+    [["Petra Moss", "petra.moss@example.com"], "One Club", "Tidewater Lakeside", owes("$129.00")],
+    [["Omar Seaborne", "omar.seaborne@example.com"], "Family", "Tidewater North Shore", owes("$24.50")],
+  ], "first"));
 
-export const schedule = screen("Schedule", "Members cannot book for themselves yet.", top("Tuesday, December 22", "9 classes, 128 people booked.", pill("Add a class", "black"))
-  + `<p class="ui-days" aria-hidden="true">${["Mon 21", "Tue 22", "Wed 23", "Thu 24", "Fri 25", "Sat 26", "Sun 27"].map((d) => { const [a, b] = d.split(" "); return `<span${b === "22" ? ' class="on"' : ""}>${a}<b>${b}</b></span>`; }).join("")}</p>`
+export const schedule = screen("Schedule", "Classes", "Coaches, rooms and places, for one club or all of them.", top("Tuesday, December 22", "14 classes, 163 people booked at Tidewater Harbour.", pill("Publish") + pill("Add a class", "black"))
+  + `<p class="ui-days" aria-hidden="true">${["Monday 21", "Tuesday 22", "Wednesday 23", "Thursday 24", "Friday 25", "Saturday 26", "Sunday 27"].map((d) => { const [a, b] = d.split(" "); return `<span${b === "22" ? ' class="on"' : ""}><em>${a.slice(0, 3)}<i>${a.slice(3)}</i></em><b>${b}</b></span>`; }).join("")}</p>`
   + list("Classes on Tuesday", ["Time", "Class", "Coach", "Room", "Booked", ""], [
-    [["7:00 AM", "60 min"], ["Morning Flow", "Yoga"], "Ines", "Studio 1", "14 of 16", pill("View")],
-    [["10:00 AM", "50 min"], ["Mat Pilates", "Pilates"], bad("Needs cover"), "Studio 2", "10 of 14", pill("Find cover")],
-    [["5:15 PM", "45 min"], ["Swimmers", "Swimming"], "Rafael", "Small Pool", "7 of 8", pill("View")],
-    [["6:30 PM", "45 min"], ["Row 45", "Rowing"], "Maya", "Rowing Loft", "12 of 12<small>3 waiting</small>", pill("View")],
-  ], "times"), { building: false });
+    [["9:30 AM", "45 min"], ["Aqua Fit", "Swimming"], "Rafael Moss", "Small Pool", "12 of 24", pill("View")],
+    [["10:15 AM", "50 min"], ["Slow Yoga", "Yoga"], bad("Needs cover"), "Studio 1", "8 of 22", pill("Find cover")],
+    [["5:15 PM", "45 min"], ["Swimmers", "Swimming"], "Rafael Moss", "Small Pool", "7 of 8", pill("View")],
+    [["6:30 PM", "45 min"], ["Row 45", "Rowing"], "Maya Lindqvist", "Rowing Loft", "12 of 12<small>3 waiting</small>", pill("View")],
+  ], "times"));
 
-export const freeze = screen("Members", "Every change is shown like this first, and can be undone before its day.", top("Freeze", "Off Peak, $71.00 a month")
-  + facts([["First day", "Jan 1, 2027"], ["Last day", "Jan 31, 2027"], ["Reason", "Working abroad for a month"]])
-  + `<p class="ui-head">What changes</p>` + facts([["Jan 1, 2027", "Frozen, $15.00 a month"], ["Feb 1, 2027", "$71.00 a month"], ["Next payment", "$15.00 on Jan 1, 2027", "It was $71.00 on Jan 1, 2027."]])
-  + `<p class="ui-go ui-end">${pill("Cancel")}${pill("Freeze until Jan 31, 2027", "black")}</p>`, { building: false });
+export const freeze = screen("Members", "Everyone", "Every change is shown like this first, and can be undone before its day.", top("Freeze", "Off Peak, $79.00 a month")
+  + `<div class="ui-half"><div><p class="ui-head">The freeze</p>${facts([["First day", "Jan 1, 2027"], ["Last day", "Jan 31, 2027"], ["Reason", "Working abroad for a month"]])}</div>`
+  + `<div><p class="ui-head">What changes</p>${facts([["Jan 1, 2027", "Frozen, $15.00 a month"], ["Feb 1, 2027", "$79.00 a month"], ["Next payment", "$15.00 on Jan 1, 2027", "It was $79.00 on Jan 1, 2027."]])}</div></div>`
+  + `<p class="ui-go ui-end">${pill("Cancel")}${pill("Freeze until Jan 31, 2027", "black")}</p>`);
 
-export const desk = `<figure class="screen desk-screen"><div class="glass"><div class="ui ui-desk"><p class="ui-find">theo</p><div class="ui-who"><span class="face big" aria-hidden="true">TO</span><div><p class="ui-name">Theo Okafor</p><p class="ui-answer good">Come in</p><p class="ui-sub">One Club. Booked for Row 45 at 18:30, Studio 2.</p></div></div><p class="ui-go">${pill("Check in", "black")}${pill("Somebody else")}</p></div></div>
-<figcaption><strong>Being built.</strong> The front desk gives one of three answers, as words: Come in, Ask first, Please wait.</figcaption></figure>`;
+/** What the desk shows when a card is scanned. `under` is what stands below the answer. */
+const person = (under) => `<div class="ui-who"><span class="face big" aria-hidden="true">TO</span><div><p class="ui-name">Theo Okafor</p><p class="ui-sub">One Club</p><p class="ui-answer good">Come in</p>${under}</div></div>`;
+export const desk = `<figure class="screen"><div class="glass"><div class="ui-top-bar" aria-hidden="true"><b>${mark}Harbor</b><span>Tidewater Harbour</span><time>6:25 PM</time></div>
+<div class="ui ui-desk"><p class="ui-find">theo</p>${person("<p>Booked for Row 45 at 6:30 PM, Rowing Loft.</p>")}<p class="ui-go">${pill("Check in", "black")}${pill("Sell")}</p></div></div>
+<figcaption>Three answers, always as words: Come in, Ask first, Please wait.</figcaption></figure>`;
 
-export const billing = screen("Billing", "Read the run before it happens. Nothing is charged until somebody approves it.", top("$77,515.00", "January run. 439 people will be charged on Jan 1", pill("Approve the run", "blue"))
-  + `<p class="ui-head">Why it changed</p>` + `<dl class="ui-sum">${[["December", "$74,180.00"], ["31 joined", "$4,126.00"], ["14 left", "-$1,806.00"], ["9 back from a freeze", "$1,161.00"], ["New price for Off Peak", "$612.50"], ["Fewer one time charges", "-$758.50"], ["January", "$77,515.00"]].map(([k, v], n, all) => `<div${n === 0 || n === all.length - 1 ? ' class="sum"' : ""}><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`
-  + `<p class="ui-head">Look at first</p>` + list("People to look at", ["Who", "Why", ""], [[["12 people", ""], "No way to pay on file", pill("Send a link")], [["Hugo Ito", ""], "Refused twice in December", pill("Open")]], "short"));
+/** The same scan before and after a club switches. Only who was asked is different. */
+const scan = (when, head, asked) => `<figure class="scan"><figcaption><strong>${when}</strong><span>${head}</span></figcaption><div class="glass"><div class="ui">${person("")}${facts([["Card scanned", "6:25 PM"], ["Decided by", `<b>${asked}</b>`]])}</div></div></figure>`;
+export const twice = `<div class="twice">${scan("Today", "Harbor asks your current system.", "Your current system")}${scan("After the switch", "Harbor decides.", "Harbor")}</div>`;
 
-const pick = (text) => `<span class="ui-pick">${text}</span>`;
-export const match = `<figure class="screen"><div class="glass"><div class="ui">${top("Agreements.csv", "602 rows.")}${list("Columns of a file", ["In your file", "In Harbor"], [
-  [["Agreement No", "A70000, A70007, A70014"], pick("Membership number")], [["Member No", "10403, 10406, 10409"], pick("Person")], [["Payer No", "10400, 10406, 10409"], pick("Who pays")], [["Begin Date", "11/15/2025, 6/7/2026"], pick("Start date")],
-], "match")}<p class="ui-head">What the files do not say</p>${list("Words to settle", ["In your file", "In Harbor"], [[["Status “Winter pause”", "12 rows"], pick("Means frozen")]], "match")}</div></div><figcaption><strong>Works today.</strong> Harbor guesses, and you correct it.</figcaption></figure>`;
+const panel = (says, body) => `<figure class="screen"><div class="glass"><div class="ui">${body}</div></div><figcaption>${says}</figcaption></figure>`;
+export const proof = panel("Balances are compared the same way.", top("Every row is accounted for and all money agrees", "Four clubs, 1,205 people.") + list("Money, in your files and in Harbor", ["Membership prices", "Your files", "Harbor"], [
+  [["Tidewater Foundry", ""], "$24,310.00", "$24,310.00"], [["Tidewater Harbour", ""], "$43,995.00", "$43,995.00"], [["Tidewater Lakeside", ""], "$19,768.00", "$19,768.00"], [["Tidewater North Shore", ""], "$30,439.00", "$30,439.00"],
+], "money"));
 
-export const proof = `<figure class="screen"><div class="glass"><div class="ui">${top("Every row is accounted for and all money agrees", "6 rows were refused. They are listed below.")}${list("Money, in your files and in Harbor", ["Membership prices", "Your files", "Harbor"], [
-  [["Tidewater Harbour", ""], "$43,995.00", "$43,995.00"], [["Tidewater Lakeside", ""], "$19,768.00", "$19,768.00"], [["Tidewater North Shore", ""], "$30,439.00", "$30,439.00"],
-], "money")}</div></div><figcaption><strong>Works today.</strong> Balances are compared the same way.</figcaption></figure>`;
+export const charges = panel("Whoever waits is on the list with the days and the amount.", top("Who charges whom", "Tidewater Lakeside, January 2027") + list("Members and who charges them", ["Member", "Charged by", "January"], [
+  [["Amara Okafor", ""], "Your current system", "$145.00"], [["Mira Solberg", ""], "Harbor", "$189.00"], [["Jon Bell", ""], `${bad("Nobody yet")}<small>The last payment has no certain end</small>`, "$129.00"],
+], "short"));
+
+const sum = (title, lines) => `<div><p class="ui-head">${title}</p><dl class="ui-sum">${lines.map(([k, v], n) => `<div${n === lines.length - 1 ? ' class="sum"' : ""}><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>`;
+export const billing = screen("Billing", "Runs", "Nothing is charged until somebody starts it.", top("$47,889.74", "January 2027 at Tidewater Harbour. Nobody has been billed yet.", pill("More") + pill("Start billing", "blue"))
+  + `<div class="ui-half">${sum("Why it changed", [["Last month before tax", "$41,180.00"], ["31 memberships started", "+$4,126.00"], ["14 memberships ended", "-$1,806.00"], ["9 back from a freeze", "+$1,161.00"], ["22 prices changed", "+$612.50"], ["3 corrected for days billed before", "-$94.50"], ["Tax", "+$2,710.74"], ["This month", "$47,889.74"]])}${sum("How it is paid", [["Card, 402 payers", "$42,315.20"], ["Bank account, 31 payers", "$3,488.54"], ["Sent an invoice, 6 payers", "$1,247.00"], ["No way to pay, 7 payers", "$839.00"], ["Total", "$47,889.74"]])}</div>`);
+
+export const who = panel("Every change has its line, with who made it.", top("Jon Bell", "What was done") + list("What was done", ["When", "What", "By"], [
+  ["Dec 22, 9:41 AM", ["Cancelled the One Club membership of Jon Bell", "Ends Jan 31, 2027. Reason: Moving away"], "Lena Marsh"],
+  ["Nov 3, 5:12 PM", ["Froze the One Club membership of Jon Bell", "From Nov 10, 2026. Reason: Knee surgery"], "Lena Marsh"],
+  ["Mar 9, 8:30 AM", ["Sold a One Club membership to Jon Bell", "Starts Mar 9, 2026. $129.00 a month"], "Rafael Moss"],
+], "log"));
+
+/** A club's own website and app, in its own colors, with Harbor's elements in them. They look the same by day and by night, as the club made them. */
+const button = (text, main = false) => `<span class="own-button${main ? " main" : ""}">${text}</span>`;
+const plan = (name, says, price, last) => `<li><div><b>${name}</b><small>${says}</small></div><div><b>${price}</b><small>a month</small></div>${last}</li>`;
+export const website = `<div class="own"><div class="own-bar" aria-hidden="true"><b>Tidewater</b><span>Classes</span><span class="on">Memberships</span><span>Your account</span></div>
+<div class="own-page"><p class="own-title">Memberships</p><ul class="own-plans">
+${plan("All Clubs", "Every club, every day, with pool and courts.", "$189.00", button("Join"))}
+<li class="open"><div><b>One Club</b><small>Your home club, every day.</small></div><div><b>$129.00</b><small>a month</small></div>
+<dl><div><dt>First day</dt><dd>Jan 4, 2027</dd></div><div><dt>Due now</dt><dd>$129.00</dd></div><div><dt>To leave</dt><dd>30 days notice</dd></div></dl>${button("Join and pay $129.00", true)}</li>
+${plan("Off Peak", "Weekdays between ten and four.", "$79.00", button("Join"))}</ul></div></div>`;
+const lesson = (time, name, room, last) => `<li><b>${time}</b><div><b>${name}</b><small>${room}</small></div>${last}</li>`;
+export const phone = `<div class="own phone"><div class="own-bar" aria-hidden="true"><b>Tidewater</b></div>
+<div class="own-page"><p class="own-title">Tuesday, Dec 29</p><p class="own-days" aria-hidden="true">${["Tue 29", "Wed 30", "Thu 31", "Fri 1"].map((d, n) => { const [a, b] = d.split(" "); return `<span${n ? "" : ' class="on"'}>${a}<b>${b}</b></span>`; }).join("")}</p><ul class="own-classes">
+${lesson("7:15 AM", "Morning Flow", "Studio 1, 7 of 22 left", button("Book"))}
+${lesson("5:15 PM", "Swimmers", "Small Pool, 1 of 8 left", button("Book"))}
+${lesson("6:30 PM", "Row 45", "Booked: Noor", button("Cancel"))}
+${lesson("7:30 PM", "Slow Yoga", "Studio 1, 14 of 22 left", button("Book"))}</ul></div></div>`;

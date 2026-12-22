@@ -22,7 +22,7 @@ The host name has to be in a public Route 53 zone of the same account. You need 
 node infra/deploy-demo.mjs --host demo.example.com --email you@example.com
 ```
 
-That takes the newest release. To deploy something that is not released, build it first and give the folder. Each deploy needs a higher version than the one before:
+That takes the newest release. To deploy something that is not released, build it first and give the folder. Each deploy needs another version than the one that runs:
 
 ```sh
 npm --prefix web ci && npm --prefix web run build
@@ -31,6 +31,8 @@ node infra/deploy-demo.mjs --host demo.example.com --email you@example.com --dis
 ```
 
 The stack is `harbor-demo` in `us-east-1`. It makes its certificate and its records itself. If you already have a certificate for the name in `us-east-1`, add `--certificate` and its ARN. A deploy ends every copy that is open.
+
+GitHub can do this by itself every night: [Deploying from GitHub](running/from-github.md).
 
 The same can be done in the CloudFormation console with `Demo` set to `on`, and `Hostname` and `HostedZone` filled in.
 

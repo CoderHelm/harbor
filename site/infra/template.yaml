@@ -3,7 +3,9 @@ Description: The public website of Harbor. A private bucket behind CloudFront, a
 
 Parameters:
   HostedZoneId:
-    Type: AWS::Route53::HostedZone::Id
+    # Plain text, because AWS checks its own type by listing every zone of the account, and the role that deploys may not.
+    Type: String
+    AllowedPattern: "^Z[A-Z0-9]{1,31}$"
     Description: The Route 53 hosted zone of the domain.
   DomainName:
     Type: String

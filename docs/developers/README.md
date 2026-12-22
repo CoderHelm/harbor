@@ -30,7 +30,9 @@ It is ready when it prints a link. Leave it running.
     <script defer src="http://127.0.0.1:4600/elements/harbor.js" data-key="hbp_tidewater_demo"></script>
   </head>
   <body>
-    <harbor-schedule level="1"></harbor-schedule>
+    <main>
+      <harbor-schedule level="1"></harbor-schedule>
+    </main>
   </body>
 </html>
 ```

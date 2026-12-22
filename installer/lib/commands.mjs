@@ -172,29 +172,41 @@ async function update(io, o) {
   const parts = (v) => (v ?? "v0.0.0").slice(1).split(".").map(Number);
   const [a, b] = [parts(release.version), parts(now)];
   if ((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) < 0) throw new Error(`${release.version} is older than ${now}. Harbor only moves forward.`);
+  const after = await change(io, at, stack, release, { sure: () => yes(io, o, "Update") });
+  if (!after) { io.say("Nothing was changed."); return 1; }
+  if (after.StackStatus !== "UPDATE_COMPLETE") throw new Error(`The update was taken back. Harbor ${now} is still running.\n${await why(io, at.name, at.region)}`);
+  io.say(`Harbor is now ${release.version}.`);
+  return 0;
+}
+
+/**
+ * Puts another release in a stack that is there, and waits until it has settled. AWS takes it back
+ * by itself when requests start to fail within ten minutes. Answers with the stack, or with nothing
+ * when the person says no. `given` are settings to change, and `role` is what CloudFormation works with.
+ */
+export async function change(io, at, stack, release, { sure, role, given = {} }) {
   return withTemplate(io, { ...at, template: release.template }, async (url) => {
     const { Parameters: known } = await io.aws(["cloudformation", "get-template-summary", "--template-url", url], { region: at.region });
-    const kept = stack.Parameters.filter((p) => known.some((k) => k.ParameterKey === p.ParameterKey)).map((p) => ({ ParameterKey: p.ParameterKey, UsePreviousValue: true }));
-    const change = `to-${release.version.replaceAll(".", "-")}-${Date.now().toString(36)}`;
+    const has = (name) => known.some((k) => k.ParameterKey === name);
+    const kept = stack.Parameters.filter((p) => has(p.ParameterKey) && !(p.ParameterKey in given)).map((p) => ({ ParameterKey: p.ParameterKey, UsePreviousValue: true }));
+    const set = Object.entries(given).filter(([name]) => has(name)).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }));
+    const name = `to-${release.version.replaceAll(".", "-")}-${Date.now().toString(36)}`;
     const alarm = output(stack, "FailingAlarm");
-    const on = ["--stack-name", at.name, "--change-set-name", change];
-    await io.aws(["cloudformation", "create-change-set", ...on, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", "--parameters", JSON.stringify(kept),
+    const on = ["--stack-name", at.name, "--change-set-name", name];
+    await io.aws(["cloudformation", "create-change-set", ...on, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", "--parameters", JSON.stringify([...kept, ...set]), ...(role ? ["--role-arn", role] : []),
       ...(alarm ? ["--rollback-configuration", JSON.stringify({ MonitoringTimeInMinutes: 10, RollbackTriggers: [{ Arn: alarm, Type: "AWS::CloudWatch::Alarm" }] })] : [])], { region: at.region });
-    let set;
-    do { await io.wait(5); set = await io.aws(["cloudformation", "describe-change-set", ...on], { region: at.region }); } while (/PENDING|IN_PROGRESS/.test(set.Status));
+    let made;
+    do { await io.wait(5); made = await io.aws(["cloudformation", "describe-change-set", ...on], { region: at.region }); } while (/PENDING|IN_PROGRESS/.test(made.Status));
     const drop = () => io.aws(["cloudformation", "delete-change-set", ...on], { region: at.region });
-    if (set.Status !== "CREATE_COMPLETE") { await drop(); throw new Error(`AWS did not accept the update: ${set.StatusReason}`); }
-    const changes = set.Changes.map((c) => c.ResourceChange);
+    if (made.Status !== "CREATE_COMPLETE") { await drop(); throw new Error(`AWS did not accept the update: ${made.StatusReason}`); }
+    const changes = made.Changes.map((c) => c.ResourceChange);
     const lost = changes.filter((c) => HOLDS_DATA.has(c.ResourceType) && (c.Action === "Remove" || (c.Action === "Modify" && c.Replacement === "True")));
     if (lost.length) { await drop(); throw new Error(`This update would replace ${lost.map((c) => c.LogicalResourceId).join(", ")}, which holds your data, so it was not applied.`); }
-    io.say(`Harbor ${now} to ${release.version}: ${changes.length} changes. It keeps running, and is taken back if requests start to fail within ten minutes.`);
-    if (!await yes(io, o, "Update")) { await drop(); io.say("Nothing was changed."); return 1; }
+    io.say(`Harbor ${output(stack, "Version")} to ${release.version}: ${changes.length} changes. It keeps running, and is taken back if requests start to fail within ten minutes.`);
+    if (!await sure()) { await drop(); return undefined; }
     await io.aws(["cloudformation", "execute-change-set", ...on], { region: at.region });
     await io.wait(5);
-    const after = await settle(io, at.name, at.region);
-    if (after.StackStatus !== "UPDATE_COMPLETE") throw new Error(`The update was taken back. Harbor ${now} is still running.\n${await why(io, at.name, at.region)}`);
-    io.say(`Harbor is now ${release.version}.`);
-    return 0;
+    return settle(io, at.name, at.region);
   });
 }
 

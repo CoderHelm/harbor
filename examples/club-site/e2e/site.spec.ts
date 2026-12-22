@@ -85,6 +85,10 @@ test.describe("the docs", () => {
     await page.getByRole("button", { name: "Later" }).click();
     const book = page.getByRole("button", { name: /^Book / }).first();
     await expect(book).toBeVisible();
+    // The landmarks belong to the page, so an element brings none.
+    for (const role of ["main", "region", "navigation", "banner", "contentinfo", "complementary"] as const) {
+      await expect(page.locator("harbor-schedule").getByRole(role)).toHaveCount(0);
+    }
     await look(page, "five-minutes");
     writeFileSync(first, html.replace("</style>", `${css}\n</style>`));
     await page.reload();
