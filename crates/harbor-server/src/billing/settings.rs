@@ -165,7 +165,7 @@ pub struct ProviderAccount {
     pub name: Option<String>,
     pub kinds: Vec<String>,
     pub key_name: String,
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, String>)]
     pub settings: Value,
     pub state: String,
     pub version: i32,
@@ -433,7 +433,7 @@ pub enum SettingsPart {
         /// `card`, `bank` or both, which is what it is when left out.
         kinds: Option<Vec<String>>,
         key_name: String,
-        #[schema(value_type = Object)]
+        #[schema(value_type = HashMap<String, String>)]
         settings: Value,
         on: bool,
     },
