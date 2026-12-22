@@ -18,7 +18,7 @@ use crate::billing::invoices::hold;
 use crate::billing::ledger::PAYER;
 use crate::billing::payments;
 use crate::billing::provider::{About, Notice, Outcome, RefundOutcome};
-use crate::change::{Answer, audit, begin};
+use crate::change::{Answer, audit, begin_change};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -238,7 +238,7 @@ pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             .await?;
     let (club, account, person) = row.ok_or_else(|| Error::not_found("payment"))?;
     caller.need_at("billing.write", club)?;
-    let mut change = begin!(app, caller, headers, json!({}), &format!("POST /v1/old-payments/{id}/take-on"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/old-payments/{id}/take-on"));
     let tx = &mut change.tx;
     if !payments::may_charge(tx, account).await? {
         return Err(Error::conflict("The old system still charges this payer. Give the money back there, so that both know of it."));

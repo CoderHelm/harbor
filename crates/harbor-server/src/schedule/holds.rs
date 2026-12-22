@@ -10,10 +10,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{By, Said, Site, event, filled, lock_schedule, optional, sessions, site, time, within};
+use super::{By, Said, Site, begin, event, filled, lock_schedule, optional, sessions, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin};
+use crate::change::{Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -62,7 +62,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     caller.need("schedule.write")?;
     let title = filled("title", &body.title)?;
     within("minutes", body.minutes, 5, 60 * 24 * 60)?;
-    let mut change = begin!(app, caller, headers, body, "POST /v1/schedule/holds");
+    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/holds");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = club_of(tx, body.space_id).await?;
     caller.need_at("schedule.write", club)?;
@@ -92,7 +92,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     responses((status = 200, body = Held), (status = 404, body = Problem)))]
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("schedule.write")?;
-    let mut change = begin!(app, caller, headers, id, "POST /v1/schedule/holds/{id}/remove");
+    let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/schedule/holds/{id}/remove");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
         "SELECT h.space_id, s.club_id, h.title FROM bookings.space_hold h JOIN bookings.space s ON s.id = h.space_id WHERE h.id = $1 AND h.removed_at IS NULL",
@@ -177,7 +177,7 @@ pub async fn ask_rental(State(app): State<App>, caller: Caller, headers: HeaderM
     if let Some(n) = body.people {
         within("people", n, 1, 100_000)?;
     }
-    let mut change = begin!(app, caller, headers, body, "POST /v1/rentals");
+    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/rentals");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = club_of(tx, body.space_id).await?;
     caller.need_at("bookings.write", club)?;
@@ -235,7 +235,7 @@ pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Pat
         "declined" => {}
         _ => return Err(Error::invalid("state", "Answer with approved, declined or withdrawn.")),
     }
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/rentals/{id}/answer"));
+    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/rentals/{id}/answer"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = rental(tx, id).await?.club_id;
     caller.need_at("schedule.write", club)?;

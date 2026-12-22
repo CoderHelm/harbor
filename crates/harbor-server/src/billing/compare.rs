@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::ledger::PAYER;
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin};
+use crate::change::{Answer, audit, begin_change};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -110,7 +110,7 @@ fn amount(text: &str, currency: &str) -> Result<i64, String> {
     responses((status = 201, body = Comparison), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewComparison>) -> Result<Answer> {
     caller.need("billing.write")?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id}/comparisons"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id}/comparisons"));
     let tx = &mut change.tx;
     let run: Option<(Uuid, String, String)> =
         sqlx::query_as("SELECT r.club_id, r.state, c.currency::text FROM billing.run r JOIN platform.club c ON c.id = r.club_id WHERE r.id = $1")

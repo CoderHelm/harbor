@@ -17,7 +17,7 @@ use super::last_run;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::PAYER;
-use crate::change::{Answer, audit, begin};
+use crate::change::{Answer, audit, begin_change};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -418,7 +418,7 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if note.is_empty() {
         return Err(Error::invalid("note", "Say why this is fine, or who takes care of it."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/moving/exceptions"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/moving/exceptions"));
     let tx = &mut change.tx;
     let payers = of_turn(tx, body.turn).await?;
     let (_, found) = look(tx, id, payers.as_deref()).await?;

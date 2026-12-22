@@ -28,7 +28,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin, event, expected_version};
+use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::{fixed, lock_key};
 use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
@@ -313,7 +313,7 @@ async fn begin_move(db: &mut PgConnection, actor: &Value, id: Uuid, body: &MoveC
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<MoveChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
     sound(&body)?;
-    let mut change = begin!(app, caller, headers, body, "POST /v1/moves");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/moves");
     let tx = &mut change.tx;
     alone(tx, false).await?;
     if let Some(club) = body.club_id {
@@ -332,7 +332,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MoveChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
     sound(&body)?;
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}"));
     let tx = &mut change.tx;
     let before = hold(tx, &caller, "imports.run", id).await?;
     if expected_version(&headers)? != before.version {
@@ -375,7 +375,7 @@ impl Why {
 pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
     let why = body.text()?.to_string();
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/drop"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/drop"));
     let tx = &mut change.tx;
     alone(tx, false).await?;
     let about = hold(tx, &caller, "settings.manage", id).await?;
@@ -493,7 +493,7 @@ pub async fn save_ask(
     if body.state == "none" && body.note.as_deref().is_none_or(|n| n.trim().is_empty()) {
         return Err(Error::invalid("note", "Say why you do without it."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/asks/{kind}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/asks/{kind}"));
     let tx = &mut change.tx;
     one(tx, &caller, "imports.run", id).await?;
     sqlx::query(
@@ -533,7 +533,7 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
     if body.reason.trim().len() < 3 {
         return Err(Error::invalid("reason", "Say why, in a few words."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/moves/{id}/reasons"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/reasons"));
     let tx = &mut change.tx;
     hold(tx, &caller, permission, id).await?;
     sqlx::query("UPDATE platform.move_reason SET ended_at = now() WHERE move_id = $1 AND about = $2 AND key = $3 AND ended_at IS NULL")

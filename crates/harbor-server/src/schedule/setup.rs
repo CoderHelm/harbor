@@ -9,10 +9,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, Said, differences, event, filled, optional, within};
+use super::{By, Said, begin, differences, event, filled, optional, within};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, audit, begin};
+use crate::change::{self, Answer, audit};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -227,7 +227,7 @@ async fn save_group(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
     caller.need("schedule.write")?;
     let name = filled("name", &body.name)?;
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
-    let mut change = begin!(app, caller, headers, body, &format!("activity-groups {id:?} {expected:?}"));
+    let mut change = begin!(&app, &caller, &headers, &body, &format!("activity-groups {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = match id {
         Some(id) => Some(group(tx, id).await?),
@@ -341,7 +341,7 @@ async fn save_activity(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     within("qualification_level", body.qualification_level.unwrap_or(1), 1, 9)?;
     ages(body.min_age, body.max_age)?;
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
-    let mut change = begin!(app, caller, headers, body, &format!("activities {id:?} {expected:?}"));
+    let mut change = begin!(&app, &caller, &headers, &body, &format!("activities {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = match id {
         Some(id) => {
@@ -427,7 +427,7 @@ pub async fn set_activity_club(
         }
     }
     ages(body.min_age, body.max_age)?;
-    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/activities/{id}/club"));
+    let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/activities/{id}/club"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = activity(tx, id).await?;
     if let Some(rule) = body.rule_id {
@@ -504,7 +504,7 @@ async fn save_space(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderM
         return Err(Error::invalid("spots", "Give every spot a label, and use at most 40 rows and 40 columns."));
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
-    let mut change = begin!(app, caller, headers, body, &format!("spaces {id:?} {expected:?}"));
+    let mut change = begin!(&app, &caller, &headers, &body, &format!("spaces {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = match id {
         Some(id) => {
@@ -609,7 +609,7 @@ async fn save_rule(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMa
         return Err(Error::invalid("fee_minor", "Say how much the fee is."));
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
-    let mut change = begin!(app, caller, headers, body, &format!("booking-rules {id:?} {expected:?}"));
+    let mut change = begin!(&app, &caller, &headers, &body, &format!("booking-rules {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = match id {
         Some(id) => Some(rule(tx, id).await?),
@@ -656,7 +656,7 @@ pub struct QualificationForm {
 pub async fn add_qualification(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<QualificationForm>) -> Result<Answer> {
     caller.need("schedule.write")?;
     let name = filled("name", &body.name)?;
-    let mut change = begin!(app, caller, headers, body, "POST /v1/qualifications");
+    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/qualifications");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let made: Qualification = sqlx::query_as("INSERT INTO bookings.qualification_kind (id, name) VALUES ($1, $2) RETURNING id, name")
         .bind(Uuid::now_v7())
@@ -680,7 +680,7 @@ pub struct LevelForm {
 pub async fn add_level(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<LevelForm>) -> Result<Answer> {
     caller.need("schedule.write")?;
     let name = filled("name", &body.name)?;
-    let mut change = begin!(app, caller, headers, body, "POST /v1/levels");
+    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/levels");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     known(tx, "group_id", "activity_group", "id", &body.group_id.to_string()).await?;
     let made: Level = sqlx::query_as(

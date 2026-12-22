@@ -22,7 +22,7 @@ use crate::billing::owed::month_of;
 use crate::billing::payments::{provider_account, question, send};
 use crate::billing::provider::{Answer as Said, Look, What};
 use crate::billing::settings;
-use crate::change::{Answer, audit, begin, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -272,7 +272,7 @@ pub struct ProvingAction {
     responses((status = 202, body = Proving), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ProvingAction>) -> Result<Answer> {
     caller.need_at("billing.write", id)?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving"));
     let tx = &mut change.tx;
     let club = settings::club(tx, id).await?;
     let live: Option<(Uuid, String)> =
@@ -466,7 +466,7 @@ pub struct Fixed {
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
 pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Fixes>) -> Result<Answer> {
     caller.need_at("billing.write", id)?;
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
     let tx = &mut change.tx;
     let next_run: Option<NaiveDate> = sqlx::query_scalar("SELECT next_run FROM billing.proof_run WHERE club_id = $1 ORDER BY created_at DESC LIMIT 1")
         .bind(id)

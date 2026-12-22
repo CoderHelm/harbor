@@ -16,7 +16,7 @@ use super::payments::{self, Pay, Payment, fresh, provider_account, question, sen
 use super::provider::{AtDesk, Charge, What};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin};
+use crate::change::{Answer, audit, begin_change};
 use crate::error::{Error, Problem, Result};
 
 /// The question about a payment at a reader.
@@ -79,7 +79,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if name.is_empty() {
         return Err(Error::invalid("name", "Give it a name staff will recognize."));
     }
-    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/terminals"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/terminals"));
     let tx = &mut change.tx;
     let account = provider_account(tx, body.provider_account_id).await?;
     if account.club_id != id || account.provider != "adyen" {

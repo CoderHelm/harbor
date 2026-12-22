@@ -13,17 +13,6 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::error::{Error, Result};
 
-/// Begins a change, or gives back the answer a repeat already got.
-macro_rules! begin {
-    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
-        match $crate::change::begin(&$app, &$caller, &$headers, &$body, $route).await? {
-            $crate::change::Begin::New(change) => change,
-            $crate::change::Begin::Repeat(answer) => return Ok(answer),
-        }
-    };
-}
-pub(crate) use begin;
-
 /// The answer to a change, kept so a repeat gets the same one.
 pub struct Answer {
     pub status: StatusCode,
@@ -106,6 +95,17 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
     let status = StatusCode::from_u16(status as u16).unwrap_or(StatusCode::OK);
     Ok(Begin::Repeat(Answer { status, version, body }))
 }
+
+/// Begins a change, or answers with what the same request got before.
+macro_rules! begin_change {
+    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
+        match $crate::change::begin(&$app, &$caller, &$headers, &$body, $route).await? {
+            $crate::change::Begin::New(change) => change,
+            $crate::change::Begin::Repeat(answer) => return Ok(answer),
+        }
+    };
+}
+pub(crate) use begin_change;
 
 impl Change {
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
