@@ -119,7 +119,7 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
   const { shown, error, ready } = usePreview(wish);
   const name = part?.payer ?? (kind === "person" ? person?.name : companies.data?.find((c) => c.id === company)?.name) ?? "They";
   const save = useDo((w: Wish, key) => (w.change
-    ? sure(() => api.POST("/v1/billing/splits/{id}", { params: { path: { id: part!.id }, header: { "If-Match": `"${part!.version}"` } }, headers: key, body: w.change }))
+    ? sure(() => api.POST("/v1/billing/splits/{id}", { params: { path: { id: part!.id }, header: { "If-Match": `"${part!.version}"` } }, headers: key, body: w.change! }))
     : sure(() => api.POST("/v1/billing/splits", { headers: key, body: w.add! }))), () => { toast(`${name} pays ${way === "rest" ? "the rest" : "a part"} from ${date(from!)}.`); onClose(); });
   const failed = save.error ?? error;
   const wrong = (...at: string[]) => (failed instanceof Failure && failed.field && at.includes(failed.field) ? local(failed.message) : undefined);
