@@ -38,6 +38,7 @@ flowchart LR
 - It goes only to the server it was typed for. Change the server, the user, the database or the certificates, and Harbor asks for it again.
 - Saving, changing or removing it takes somebody who may run imports and has just signed in. The activity page says who did it and when.
 - If your provider says it is wrong, Harbor stops trying until you correct it, so that the account there is not locked.
+- Harbor opens every connection for reading only, and says whether the user you were given could also change data, or that it could not tell. Ask your provider for one who cannot.
 - Harbor forgets it when you press **Remove the connection**, and by itself 30 days after the updates were stopped.
 
 ### An address of your own

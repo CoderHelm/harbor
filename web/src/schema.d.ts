@@ -9435,6 +9435,8 @@ export interface components {
             host: string;
             /** @description Harbor reads there again and again by itself. */
             keeps: boolean;
+            /** @description The user could change data there, though Harbor only reads. Null when Harbor could not tell. */
+            may_write?: boolean | null;
             /** Format: date-time */
             next_at?: string | null;
             /** Format: int32 */

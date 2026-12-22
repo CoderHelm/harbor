@@ -141,6 +141,8 @@ CREATE TABLE platform.connection (
   proposed       text,
   -- what the last trial found
   found          jsonb,
+  -- the user could change data there. Null when Harbor could not tell
+  may_write      boolean,
   -- read again and again, and not only when somebody asks
   keeps          boolean NOT NULL DEFAULT false CHECK (NOT keeps OR recipe IS NOT NULL),
   -- the question that has no answer yet, and whether it is a trial

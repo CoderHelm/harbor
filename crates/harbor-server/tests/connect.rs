@@ -365,6 +365,9 @@ async fn nothing_can_be_written_there(pool: PgPool) {
         ),
     )
     .await;
+    let ada = p.admin().await;
+    assert_eq!(ada.send("PUT", THERE, None, Some(p.typed())).await.status, 200);
+    assert_eq!(ada.get("/v1/connections").await.body[0]["may_write"], true);
     p.recipe("FROM desk.products", "FROM desk.trap").await;
     p.fails(|c| c, "read-only transaction").await;
     assert_eq!(p.count("desk.products").await, 3);
@@ -443,6 +446,19 @@ async fn a_mariadb_is_read_the_same_way(pool: PgPool) {
     p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", "not-it"), "The name or the password is wrong").await;
     p.fails(|c| c.env("HARBOR_SOURCE_DATABASE", "elsewhere"), "There is no database called elsewhere").await;
     p.fails(|c| c.env_remove("HARBOR_SOURCE_CERTIFICATES"), "It is not from a public authority").await;
+
+    let writes = "This user could also change data there";
+    let (good, last) = p.run(|c| c.args(["--write", "first-look"])).await;
+    assert!(good && !last.contains(writes), "{last}");
+    let name = &p.user;
+    let role = format!("DROP ROLE IF EXISTS {name}_desk; CREATE ROLE {name}_desk; GRANT UPDATE ON {name}.* TO {name}_desk; GRANT {name}_desk TO {name}");
+    sqlx::raw_sql(AssertSqlSafe(role)).execute(&theirs).await.unwrap();
+    let (good, last) = p.run(|c| c.args(["--write", "a-look-with-a-role"])).await;
+    assert!(good && last.contains("Harbor could not tell whether this user can change data there"), "{last}");
+    sqlx::raw_sql(AssertSqlSafe(format!("GRANT UPDATE ON {name}.* TO {name}"))).execute(&theirs).await.unwrap();
+    let (good, last) = p.run(|c| c.args(["--write", "second-look"])).await;
+    assert!(good && last.contains(writes), "{last}");
+
     sqlx::raw_sql("ALTER TABLE player DROP COLUMN family").execute(&theirs).await.unwrap();
     p.fails(|c| c, "people: a table or a column in the recipe is not there any more").await;
 }
@@ -526,7 +542,7 @@ async fn harbor_reads_a_saved_connection_by_itself(pool: PgPool) {
     assert_eq!((&there["doing"], &there["problem"], &there["keeps"]), (&json!("quiet"), &Value::Null, &json!(false)), "{there}");
     let rows = |file: &str| there["found"]["files"].as_array().unwrap().iter().find(|f| f["file"] == file).unwrap()["rows"].as_i64().unwrap();
     assert_eq!((rows("people"), rows("memberships")), (p.count("desk.folk").await, p.count("desk.agreements").await));
-    assert_eq!(there["found"]["refreshed"], true);
+    assert_eq!((&there["found"]["refreshed"], &there["may_write"]), (&json!(true), &json!(false)));
     assert!(p.follow().await.is_empty());
 
     assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);

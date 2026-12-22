@@ -61,8 +61,8 @@ pub async fn fill(app: &App) -> Result<()> {
     imports::run_folder(app, &exports(&example(today)), "Exports of the old system", false, &actor).await?;
     // Tried and not started, because there is no such server.
     sqlx::query(
-        "INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name, recipe, found)
-         SELECT gen_random_uuid(), f.id, 'postgres', 'reports.old-system.example', 5432, 'reports', 'harbor_reader', $2,
+        "INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name, recipe, may_write, found)
+         SELECT gen_random_uuid(), f.id, 'postgres', 'reports.old-system.example', 5432, 'reports', 'harbor_reader', $2, false,
            jsonb_build_object('at', now() - interval '20 minutes', 'refreshed', true, 'whole', true, 'files',
              (SELECT coalesce(jsonb_agg(jsonb_build_object('file', r.file, 'rows', r.rows) ORDER BY r.rows DESC, r.file), '[]')
               FROM (SELECT file, count(*) AS rows FROM platform.import_record WHERE source = $1 GROUP BY file) r))

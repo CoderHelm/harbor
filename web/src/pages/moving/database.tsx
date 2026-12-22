@@ -36,7 +36,7 @@ export function Database({ move: m, source }: { move: Move; source: string }) {
           {c.problem && c.doing === "quiet" && <Now problem title="Harbor could not read it"><p>{c.problem}</p>{c.read_at && <p>What was brought before is still in Harbor.</p>}</Now>}
           <Section title="Connect" aside={<TextButton onClick={() => setChanging(true)}>Change</TextButton>}>
             <Facts rows={[
-              ["Database", kinds[c.engine as keyof typeof kinds] ?? c.engine], ["Server", <>{c.host}, port {c.port}</>], ["Name", c.database], ["User", c.user], ["Password", "Kept encrypted, and never shown"],
+              ["Database", kinds[c.engine as keyof typeof kinds] ?? c.engine], ["Server", <>{c.host}, port {c.port}</>], ["Name", c.database], ["User", c.user], ["Rights", rights(c)], ["Password", "Kept encrypted, and never shown"],
               ["Certificates", c.certificates && "Their own, besides the public ones"],
             ]} />
           </Section>
@@ -53,6 +53,14 @@ export function Database({ move: m, source }: { move: Move; source: string }) {
     </Columns>
   );
 }
+
+/** Said in every case, also when the server does not answer that question. */
+const rights = (c: Connection) => {
+  if (c.doing === "trying") return "Harbor is looking";
+  if (c.may_write === false) return "Can only read";
+  if (c.may_write) return <Problem>This user can also change data there. Harbor only reads, but ask for one who can do nothing else</Problem>;
+  return "Harbor could not tell whether this user can change data. It only reads";
+};
 
 function Found({ connection: c }: { connection: Connection }) {
   const attempt = useDo((_: void, key) => use(c, "try", key));

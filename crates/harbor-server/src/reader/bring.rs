@@ -206,8 +206,13 @@ impl Work {
                 bail!("{} is not empty. Choose a new folder.", folder.display());
             }
             let mut reader = Reader::open(self.recipe.engine, &self.from).await?;
+            let rights = match reader.may_write().await? {
+                Some(true) => " This user could also change data there. Harbor only reads, but ask for a user who can do nothing else.",
+                Some(false) => "",
+                None => " Harbor could not tell whether this user can change data there. It only reads.",
+            };
             let taken = reader.read(&self.recipe, Ask::Everything, None, folder).await?.context("There was nothing to read.")?;
-            return Ok(format!("{} are in {}.", counted(&taken), folder.display()));
+            return Ok(format!("{} are in {}.{rights}", counted(&taken), folder.display()));
         }
         let harbor = self.harbor.as_ref().context("The address of Harbor is missing.")?;
         let source = &self.recipe.source;

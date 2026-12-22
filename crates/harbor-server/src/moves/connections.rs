@@ -44,6 +44,8 @@ pub struct Connection {
     /// What the last trial found. Nothing of it was kept.
     #[sqlx(json(nullable))]
     pub found: Option<FoundThere>,
+    /// The user could change data there, though Harbor only reads. Null when Harbor could not tell.
+    pub may_write: Option<bool>,
     /// `trying`, `reading` or `quiet`.
     pub doing: String,
     /// Harbor reads there again and again by itself.
@@ -54,7 +56,7 @@ pub struct Connection {
     pub version: i32,
 }
 
-const ROW: &str = "SELECT f.source, c.engine, c.host, c.port, c.database_name AS database, c.user_name AS \"user\", c.certificates IS NOT NULL AS certificates, c.recipe, c.proposed, c.found,
+const ROW: &str = "SELECT f.source, c.engine, c.host, c.port, c.database_name AS database, c.user_name AS \"user\", c.certificates IS NOT NULL AS certificates, c.recipe, c.proposed, c.found, c.may_write,
       CASE WHEN c.asked IS NULL THEN 'quiet' WHEN c.trial THEN 'trying' ELSE 'reading' END AS doing, c.keeps, c.problem, c.read_at,
       CASE WHEN c.keeps AND f.stopped_at IS NULL THEN coalesce(c.read_at + make_interval(mins => f.every_minutes), now()) END AS next_at, c.version
     FROM platform.connection c JOIN platform.feed f ON f.id = c.feed_id";
@@ -130,7 +132,8 @@ pub async fn settle(app: &App) -> Result<bool> {
         let pause = answer.trouble.as_ref().is_some_and(|t| t.pause);
         let trial: Option<bool> = sqlx::query_scalar(
             "UPDATE platform.connection SET asked = NULL, asked_at = NULL, problem = $3, keeps = keeps AND NOT $4, proposed = coalesce($5, proposed),
-               found = CASE WHEN trial THEN $6 ELSE found END, read_at = CASE WHEN trial THEN read_at ELSE now() END WHERE id = $1 AND asked = $2 RETURNING trial",
+               found = CASE WHEN trial THEN $6 ELSE found END, read_at = CASE WHEN trial THEN read_at ELSE now() END,
+               may_write = CASE WHEN trial AND $3::text IS NULL THEN $7 ELSE coalesce($7, may_write) END WHERE id = $1 AND asked = $2 RETURNING trial",
         )
         .bind(id)
         .bind(asked)
@@ -138,6 +141,7 @@ pub async fn settle(app: &App) -> Result<bool> {
         .bind(pause)
         .bind(answer.proposed)
         .bind(answer.found.as_ref().map(|f| json!(f)))
+        .bind(answer.may_write)
         .fetch_optional(&app.pool)
         .await?;
         arrived |= trial == Some(false) && answer.found.is_some();
@@ -414,7 +418,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     sqlx::query(
         "INSERT INTO platform.connection AS c (id, feed_id, engine, host, port, database_name, user_name, certificates, recipe) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (feed_id) DO UPDATE SET engine = excluded.engine, host = excluded.host, port = excluded.port, database_name = excluded.database_name, user_name = excluded.user_name,
-           certificates = excluded.certificates, recipe = excluded.recipe, keeps = c.keeps AND excluded.recipe IS NOT NULL, found = NULL, version = c.version + 1, updated_at = now()",
+           certificates = excluded.certificates, recipe = excluded.recipe, keeps = c.keeps AND excluded.recipe IS NOT NULL, found = NULL, may_write = NULL, version = c.version + 1, updated_at = now()",
     )
     .bind(id)
     .bind(feed.id)

@@ -29526,6 +29526,13 @@
             "type": "boolean",
             "description": "Harbor reads there again and again by itself."
           },
+          "may_write": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The user could change data there, though Harbor only reads. Null when Harbor could not tell."
+          },
           "next_at": {
             "type": [
               "string",

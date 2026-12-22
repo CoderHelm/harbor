@@ -160,6 +160,16 @@ impl Source {
         }
     }
 
+    async fn may_write(&mut self) -> Result<Option<String>> {
+        let at = "the rights of the reader";
+        let mut one = One { at, columns: 0, rows: 0, value: None };
+        match self {
+            Self::Postgres(s) => s.read(at, postgres::Source::MAY_WRITE, &mut one).await?,
+            Self::Mysql(s) => s.read(at, mysql::Source::MAY_WRITE, &mut one).await?,
+        }
+        Ok(one.value)
+    }
+
     /// The only value of an answer with one row and one column.
     async fn one(&mut self, at: &str, select: &Select) -> Result<Option<String>> {
         let mut one = One { at, columns: 0, rows: 0, value: None };
@@ -251,6 +261,18 @@ pub struct Reader {
 impl Reader {
     pub async fn open(engine: Engine, to: &Connection) -> Result<Self> {
         Ok(Self { source: Source::open(engine, to).await? })
+    }
+
+    /// Whether the user could change data there. None when the server does not say. Harbor only reads either way.
+    pub async fn may_write(&mut self) -> Result<Option<bool>> {
+        self.source.begin().await?;
+        let told = self.source.may_write().await;
+        self.source.end().await?;
+        match told {
+            Ok(count) => Ok(count.and_then(|c| c.trim().parse::<u64>().ok()).map(|c| c > 0)),
+            Err(Failure::Said { .. } | Failure::NoRight { .. } | Failure::Lost { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Writes one file for each SELECT of the recipe into an empty folder. Nothing at all when the data

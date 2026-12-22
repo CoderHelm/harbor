@@ -64,6 +64,9 @@ pub struct Answer {
     pub found: Option<FoundThere>,
     /// A first recipe, when none was sent.
     pub proposed: Option<String>,
+    /// The user could change data there. Nothing when the server did not say.
+    #[serde(default)]
+    pub may_write: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -166,6 +169,7 @@ impl Outside {
                     self.keep.put(&connection.to_string(), &serde_json::to_string(&kept).map_err(anyhow::Error::from)?, true).await?;
                 }
                 let mut reader = opened.map_err(|f| said(f, &to))?;
+                answer.may_write = reader.may_write().await.map_err(|f| said(f, &to))?;
                 match recipe {
                     Some(recipe) => {
                         let folder = self.folder(connection)?;
