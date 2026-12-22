@@ -3,9 +3,10 @@ code = "harbour-cloud"
 name = "Harbour Cloud"
 key = "API key"
 guide = [
-  "In Harbour Cloud, open Settings, then API keys.",
+  "This app is invented, to try the way with. Its key is harbour-key, and its account name is tidewater.",
+  "In a real one, open Settings, then API keys.",
   "Make a key called Harbor that can only read.",
-  "Copy the key and your account name.",
+  "Copy the key and the account name.",
 ]
 
 [[lacks]]

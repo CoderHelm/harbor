@@ -115,8 +115,11 @@ jobs:
       - name: In a browser, with the invented demo club
         run: |
           ./target/debug/harbor demo
-          ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
+          HARBOR_CONNECTORS=crates/harbor-core/src/connectors/pretend ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
           curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          psql "$DATABASE_URL" -qc "CREATE DATABASE harbor_demo"
+          DATABASE_URL="${DATABASE_URL%/*}/harbor_demo" HARBOR_FILES="$RUNNER_TEMP/demo-files" ./target/debug/harbor serve --demo --listen 127.0.0.1:4617 > "$RUNNER_TEMP/demo.log" 2>&1 &
+          curl --retry 90 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4617/v1/health
           npm --prefix web test
       - name: Every page as a picture
         if: ${{ !cancelled() }}
@@ -128,7 +131,7 @@ jobs:
           if-no-files-found: ignore
       - name: What Harbor said
         if: failure()
-        run: cat "$RUNNER_TEMP/harbor.log"
+        run: tail -n 200 "$RUNNER_TEMP/harbor.log" "$RUNNER_TEMP/demo.log"
 
   infra:
     name: Infrastructure

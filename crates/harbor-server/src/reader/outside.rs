@@ -19,7 +19,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{Ask, Connection, Failure, Reader, Secret, Taken, clear, own_folder};
-use crate::connectors::read::{self, AppFound, Asked, Went};
+use crate::connectors::read::{self, AppFound, Asked};
+use crate::connectors::{PRETEND_CODE, PRETEND_KEY};
 use crate::directory::Keep;
 use crate::files::Files;
 use crate::moves::feeds::{self, Ready};
@@ -184,40 +185,19 @@ impl Outside {
                     None => None,
                 };
                 let key = self.key(connection, &place, typed.clone()).await?;
-                let recorded = read::recorded(&connector)?;
                 let asked = Asked { connection, it: &*it, settings: &settings, place: place.clone(), since: None, go_on, until };
-                let went = match read::way(&*it, &settings, &key, &recorded) {
-                    Ok(mut wire) => asked.read(files, &mut *wire).await?,
-                    Err(stop) => Err(stop),
-                };
-                if let Some(password) = typed.filter(|_| !matches!(went, Err(Stop::Key))) {
+                let went = asked.answer(files, &key, None).await?;
+                if let Some(password) = typed.filter(|_| went != Err(Stop::Key)) {
                     let kept = serde_json::to_string(&Kept { place, password }).map_err(anyhow::Error::from)?;
                     self.keep.put(&connection.to_string(), &kept, true).await?;
                 }
-                match went.map_err(|s| stopped(&s, &key))? {
-                    Went::More => answer.more = true,
-                    Went::Done { at, whole, so_far } => {
-                        let rows = so_far.counts();
-                        let folder = so_far.folder(&*it, &connector, whole).map_err(|s| stopped(&s, &key))?;
-                        answer.in_app = Some(read::found(at, whole, &folder, rows)?);
-                    }
-                }
+                (answer.in_app, answer.more) = went.map_err(|s| stopped(&s, &key))?;
             }
             Question::ReadApp { connection, source, connector, settings, since, go_on } => {
                 let (it, place) = app_at(&connector, &settings)?;
                 let key = self.key(connection, &place, None).await?;
-                let recorded = read::recorded(&connector)?;
-                let mut wire = read::way(&*it, &settings, &key, &recorded).map_err(|s| stopped(&s, &key))?;
                 let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on, until };
-                match asked.read(files, &mut *wire).await?.map_err(|s| stopped(&s, &key))? {
-                    Went::More => answer.more = true,
-                    Went::Done { at, whole, so_far } => {
-                        let rows = so_far.counts();
-                        let folder = so_far.folder(&*it, &source, whole).map_err(|s| stopped(&s, &key))?;
-                        answer.in_app = Some(read::found(at, whole, &folder, rows)?);
-                        read::deliver(files, &source, at, whole, folder).await?;
-                    }
-                }
+                (answer.in_app, answer.more) = asked.answer(files, &key, Some(&source)).await?.map_err(|s| stopped(&s, &key))?;
             }
             Question::Look { connection, place, password, source, time_zone, recipe } => {
                 let sent = match password {
@@ -332,6 +312,29 @@ impl Outside {
         self.act(files, id, serde_json::from_slice(&file)?, Some(time)).await?;
         files.remove(key).await
     }
+}
+
+/// Reads the invented app for a visitor's copy of the demo. It answers from this program, so nothing is called and no
+/// key is kept. Everything else is refused.
+pub async fn act_in_the_demo(files: &Files, id: Uuid, question: Question) -> anyhow::Result<bool> {
+    let (connection, connector, settings, since, source, key) = match question {
+        Question::LookAtApp { connection, connector, settings, key, .. } => (connection, connector, settings, None, None, key),
+        Question::ReadApp { connection, source, connector, settings, since, .. } => (connection, connector, settings, since, Some(source), None),
+        _ => return Ok(false),
+    };
+    if connector != PRETEND_CODE {
+        return Ok(false);
+    }
+    let key = Secret::new(key.unwrap_or_else(|| PRETEND_KEY.into()));
+    let read = async || -> Told<Answer> {
+        let (it, place) = app_at(&connector, &settings)?;
+        let asked = Asked { connection, it: &*it, settings: &settings, place, since, go_on: false, until: None };
+        let (in_app, more) = asked.answer(files, &key, source.as_deref()).await?.map_err(|s| stopped(&s, &key))?;
+        Ok(Answer { in_app, more, ..Answer::default() })
+    };
+    let answer = read().await.unwrap_or_else(|t| Answer { trouble: Some(t), ..Answer::default() });
+    files.put(&reply(id), serde_json::to_vec(&answer)?).await?;
+    Ok(true)
 }
 
 /// The connector for an app, and a print of the only place its key may go to.

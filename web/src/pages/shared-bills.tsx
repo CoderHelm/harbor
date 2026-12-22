@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, once, type Schemas } from "../api";
+import api, { once, type Schemas, sure } from "../api";
 import { ago } from "../format";
 import { Button, Dialog, Failed, Field, Problem, Section } from "../ui";
 import { failure, other } from "./moving/use";
@@ -39,7 +39,7 @@ function Say({ id, onClose }: { id: string; onClose: () => void }) {
   const [key] = useState(once);
   const [name, setName] = useState("");
   const say = useMutation({
-    mutationFn: () => ask(api.POST("/v1/imports/{id}/nobody-shares", { params: { path: { id } }, headers: key, body: { name: name.trim() } })),
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/nobody-shares", { params: { path: { id } }, headers: key, body: { name: name.trim() } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const k of ["move", "moves"]) client.invalidateQueries({ queryKey: [k] }); onClose(); },
   });
   const send = (e: FormEvent) => { e.preventDefault(); say.mutate(); };

@@ -43,6 +43,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 
 - **Off unless asked for**, and refused where the database holds a real club or person. None of its routes exist in a normal install.
 - **A database for each visitor.** Which one a request or a job belongs to is decided in one place, from a secret cookie or a file name only the program writes. A session or API key of one copy is unknown in every other, and files are kept apart too.
+- **Who comes in cannot be changed.** Users, roles, sign-in, API keys and updates can be looked at. The program refuses every change to them, and the database of each copy does too.
 - **Nothing goes out.** A copy sends no events, takes no updates and calls nobody.
 - **The program that answers visitors cannot make or remove databases.** Another one does, and it alone may.
 - **Limits** on copies, addresses, uploads and requests. An address is stored as a hash until its copy ends.

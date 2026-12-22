@@ -101,7 +101,7 @@ Resources:
           StrictTransportSecurity: { Override: true, AccessControlMaxAgeSec: 63072000, IncludeSubdomains: true }
         CustomHeadersConfig:
           Items:
-            - { Header: Permissions-Policy, Override: true, Value: "camera=(), geolocation=(), microphone=(), payment=(), usb=(), browsing-topics=()" }
+            - { Header: Permissions-Policy, Override: true, Value: "camera=(), geolocation=(), microphone=(), payment=(), usb=()" }
             - { Header: Cross-Origin-Opener-Policy, Override: true, Value: same-origin }
 
   Distribution:

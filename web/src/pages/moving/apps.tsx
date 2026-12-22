@@ -32,7 +32,7 @@ export function Apps({ move: m, source, code }: { move: Move; source: string; co
   const wanted = apps.data.find((a) => a.code === code);
   if (code && !wanted) return <Empty title="This app is not in the list" action={<LinkButton to={`${to}/app`}>All apps</LinkButton>} />;
   if (wanted) return <Connect app={wanted} source={source} saved={app.data} files={to} />;
-  const now = app.data && apps.data.find((a) => a.code === app.data?.connector);
+  const now = apps.data.find((a) => a.code === app.data?.connector);
   return app.data ? <Connected key={app.data.version} app={now} connection={app.data} files={to} /> : <Pick apps={apps.data} to={to} />;
 }
 
@@ -87,7 +87,7 @@ function Connect({ app: a, source, saved, files }: { app: App; source: string; s
       <Columns aside={<Beside app={a} />}>
         <Section title={`Export from ${a.name}`}>
           <Guide app={a} />
-          {a.reports.map((r) => <p key={r.name}><strong>{r.name}</strong>{r.headings.length > 0 && <>, with {listed(r.headings)}</>}</p>)}
+          {a.reports.map((r) => <p key={r.name}><strong>{r.name}</strong>{Boolean(r.headings?.length) && <>, with {listed(r.headings ?? [])}</>}</p>)}
           <div className="actions"><LinkButton to={files} kind="main">Send the files</LinkButton></div>
         </Section>
       </Columns>

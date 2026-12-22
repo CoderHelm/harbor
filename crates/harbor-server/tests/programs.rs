@@ -249,3 +249,20 @@ async fn a_league_has_teams_games_and_a_table(pool: PgPool) {
     let teams = t.get(&path).await["teams"].clone();
     assert_eq!((teams[0]["name"].clone(), teams[0]["points"].clone(), teams[1]["lost"].clone()), (json!("Rovers"), json!(3), json!(1)));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_game_needs_no_coach(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let with = json!({ "name": "Futsal", "capacity": 20, "team_size": 2, "timing": "rolling", "state": "planned" });
+    let p = program(&t, &season(&t, 0, json!({ "kind": "league" })).await, with).await;
+    let path = format!("/v1/programs/{}", id(&p));
+    t.made(&format!("{path}/teams"), json!({ "name": "Rovers" })).await;
+    let table = t.made(&format!("{path}/teams"), json!({ "name": "Tide" })).await;
+    let game = json!({ "home_team_id": table[0]["id"], "away_team_id": table[1]["id"], "starts_local": at(2, "19:00"), "space_id": t.room });
+    let g = t.made(&format!("{path}/games"), game).await;
+    assert_eq!((g["state"].clone(), g["staff"].clone(), g["needs_coach"].clone()), (json!("planned"), json!([]), json!(false)));
+    let look = t.made("/v1/schedule/publish", json!({ "club_id": t.club, "from": today(), "to": today() + Duration::days(7), "dry_run": true })).await;
+    assert_eq!(look["items"][0]["concerns"], json!(["Its program is still planned"]));
+    // The same activity as a class still asks for one.
+    assert_eq!(t.add(&at(3, "19:00"), json!({})).await["needs_coach"], true);
+}

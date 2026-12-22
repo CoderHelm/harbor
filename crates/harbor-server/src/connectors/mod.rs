@@ -26,7 +26,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, expected_version};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result};
-use crate::moves::connections::{ConnectionAct, DoConnection, admin, hidden, not_the_demo, password, unsaid};
+use crate::moves::connections::{ConnectionAct, DoConnection, admin, hidden, password, unsaid};
 use crate::moves::feeds;
 use crate::providers::when_ready;
 use crate::reader::outside::{self, Question};
@@ -84,9 +84,10 @@ pub struct Listed {
 
 /// The apps Harbor knows how to read.
 #[utoipa::path(get, path = "/v1/connectors", operation_id = "listConnectors", tag = "Moving data", responses((status = 200, body = [Listed])))]
-pub async fn list(caller: Caller) -> Result<Json<Vec<Listed>>> {
+pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Listed>>> {
     caller.need("imports.run")?;
-    let listed = connectors::all().into_iter().map(|c| {
+    let shown = connectors::all().into_iter().filter(|c| allowed(&app, &c.about().code).is_ok());
+    let listed = shown.map(|c| {
         let a = c.about();
         Listed {
             code: a.code.clone(),
@@ -103,6 +104,20 @@ pub async fn list(caller: Caller) -> Result<Json<Vec<Listed>>> {
         }
     });
     Ok(Json(listed.collect()))
+}
+
+/// A copy of the demo knows the invented app, and no other.
+fn allowed(app: &App, code: &str) -> Result<()> {
+    if app.place.is_some() && code != PRETEND_CODE { Err(Error::conflict("The demo reads no other system.")) } else { Ok(()) }
+}
+
+/// No key of value can be typed into the demo, so nobody has to sign in again there.
+fn may_change(app: &App, caller: &Caller, code: &str) -> Result<()> {
+    if app.place.is_none() {
+        return admin(app, caller);
+    }
+    caller.need("imports.run")?;
+    allowed(app, code)
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -254,6 +269,9 @@ async fn catch_up(app: &App) -> Result<()> {
 
 /// Reads wherever it is time to, and forgets the key of a system that was stopped a month ago.
 pub async fn upkeep(app: &App) -> Result<()> {
+    if app.place.is_some() {
+        return Ok(());
+    }
     let due: Vec<String> = sqlx::query_scalar(
         "SELECT f.source FROM platform.app_connection c JOIN platform.feed f ON f.id = c.feed_id WHERE c.keeps AND c.asked IS NULL AND f.stopped_at IS NULL
            AND (c.read_at IS NULL OR c.read_at + make_interval(mins => f.every_minutes) <= now())",
@@ -311,7 +329,7 @@ pub struct ConnectApp {
 #[utoipa::path(put, path = "/v1/feeds/{source}/app", operation_id = "saveAppConnection", tag = "Moving data", request_body = ConnectApp, params(("source" = String, Path)),
     responses((status = 200, body = AppConnection), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<ConnectApp>) -> Result<Answer> {
-    admin(&app, &caller)?;
+    may_change(&app, &caller, &body.connector)?;
     feeds::named_well(&source)?;
     catch_up(&app).await?;
     let it = connectors::find(&body.connector).ok_or_else(|| Error::invalid("connector", "Harbor has no connector for this app."))?;
@@ -335,6 +353,8 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     }
     let id = was.as_ref().map_or_else(Uuid::now_v7, |w| w.id);
     let sealed = match typed {
+        // Nothing of a copy is kept outside of it, and its key goes nowhere.
+        Some(key) if app.place.is_some() => Some(key.to_string()),
         Some(key) => Some(when_ready(async || outside::seal_key(&app.files, id, key).await, async || app.read(Uuid::now_v7(), Question::Ready).await).await?),
         None => None,
     };
@@ -394,11 +414,11 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     responses((status = 200, body = AppConnection), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<DoConnection>) -> Result<Answer> {
     caller.need("imports.run")?;
-    not_the_demo(&app)?;
     settle(&app).await?;
     let mut change = begin_change!(app, caller, headers, (&source, &body), "useAppConnection");
     let tx = &mut change.tx;
     let kept = Kept::of(tx, &source).await?.ok_or_else(|| Error::not_found("app"))?;
+    allowed(&app, &kept.connector)?;
     let feed = feeds::fetch(tx, &source).await?.ok_or_else(|| Error::not_found("source"))?;
     if kept.busy && body.act != ConnectionAct::Stop {
         return Err(Error::conflict("Harbor is still reading there. Wait until it is done."));
@@ -430,7 +450,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<Stri
 #[utoipa::path(delete, path = "/v1/feeds/{source}/app", operation_id = "forgetAppConnection", tag = "Moving data", params(("source" = String, Path)),
     responses((status = 200), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn remove(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap) -> Result<Answer> {
-    admin(&app, &caller)?;
+    may_change(&app, &caller, PRETEND_CODE)?;
     catch_up(&app).await?;
     let mut change = begin_change!(app, caller, headers, &source, "forgetAppConnection");
     let tx = &mut change.tx;
@@ -445,6 +465,8 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(source): Path<S
     }
     forget(tx, kept.id, feed.id, &source, &caller.actor()).await?;
     let answer = change.finish(&app, Answer::unversioned(StatusCode::OK, &json!({}))?).await?;
-    app.read(Uuid::now_v7(), Question::Forget { connection: kept.id }).await?;
+    if app.place.is_none() {
+        app.read(Uuid::now_v7(), Question::Forget { connection: kept.id }).await?;
+    }
     Ok(answer)
 }

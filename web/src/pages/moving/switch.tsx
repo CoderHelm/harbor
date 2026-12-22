@@ -81,7 +81,7 @@ export function Switch({ move: m }: { move: Move }) {
 
 function Gates({ move: m }: { move: Move }) {
   const [over, setOver] = useState<Gate>();
-  const pass = useDo((reason: string, key) => ask(api.PUT("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate: over!.key } }, headers: key, body: { reason } })), () => setOver(undefined));
+  const pass = useDo((reason: string, key) => sure(() => api.PUT("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate: over!.key } }, headers: key, body: { reason } })), () => setOver(undefined));
   const keep = useDo((gate: string) => ask(api.DELETE("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate } } })));
   const open = m.state === "preparing";
   return (
@@ -90,7 +90,7 @@ function Gates({ move: m }: { move: Move }) {
         label="Five questions before the switch" first="Question" rows={m.gates} id={(g) => g.key} name={(g) => g.title} sub={(g) => local(g.evidence)}
         columns={[
           { name: "Answer", phone: true, cell: (g) => (g.passed ? "Yes" : g.passed_over ? <>Passed over<small>{g.passed_over}, {g.passed_over_by}</small></> : <Problem>No</Problem>) },
-          { name: "Pass over", quiet: true, right: true, cell: (g) => open && !g.passed && (g.passed_over ? <TextButton onClick={() => keep.mutate(g.key)}>Ask it again<span className="hidden">, {g.title}</span></TextButton> : <TextButton onClick={() => setOver(g)}>Go without<span className="hidden">, {g.title}</span></TextButton>) },
+          { name: "Pass over", quiet: true, right: true, cell: (g) => open && !g.passed && (g.passed_over ? <TextButton onClick={() => keep.mutate(g.key)}>Ask it again<span className="hidden"> {g.title}</span></TextButton> : <TextButton onClick={() => setOver(g)}>Go without<span className="hidden"> {g.title}</span></TextButton>) },
         ]}
       />
       {keep.error && <Failed error={keep.error} />}

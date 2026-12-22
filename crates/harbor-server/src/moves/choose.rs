@@ -188,8 +188,10 @@ pub async fn in_harbor(
         links.push(Link { from: from.to_string(), to: to.to_string(), tie: serde_json::from_value(tie.into())? });
     }
     let on_plans: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT a.person_id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
-         WHERE m.club_id = $1 AND m.plan_id = ANY($2) AND m.state <> 'ended' AND a.person_id IS NOT NULL",
+        // Where a company pays, the members are chosen, so that nobody on a plan is left out without a word.
+        "SELECT DISTINCT coalesce(a.person_id, p.person_id) FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+         LEFT JOIN memberships.membership_person p ON p.membership_id = m.id AND p.ends_on IS NULL AND a.person_id IS NULL
+         WHERE m.club_id = $1 AND m.plan_id = ANY($2) AND m.state <> 'ended' AND coalesce(a.person_id, p.person_id) IS NOT NULL",
     )
     .bind(club)
     .bind(plans)

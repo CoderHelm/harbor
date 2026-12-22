@@ -27,7 +27,7 @@ Send the exports without touching them: Excel, OpenDocument, CSV or a zip of the
 3. **Look.** A few people from your file are shown the way they will look in Harbor, and change as you answer.
 4. **Check, load and prove**, as below. A problem names the line in the file you sent, not one of Harbor's.
 
-Nobody is lost on the way. An agreement listed twice with another payer, price or date is refused the second time, not merged. A file with a quotation mark that is never closed, which would hide the rows after it, is sent back with the line to correct.
+Nobody is lost on the way. An agreement listed twice with another payer, price or date is refused the second time, not merged. A person listed on several rows is one person: the first row is kept, and the check names everybody whose home club, status or joining day another row has differently. A file with a quotation mark that is never closed, which would hide the rows after it, is sent back with the line to correct.
 
 Harbor remembers the answers, so the next export of the same shape needs no questions. The answers can be downloaded as `mapping.json`. Put that file in the folder and the command line and a scheduled import use them too.
 

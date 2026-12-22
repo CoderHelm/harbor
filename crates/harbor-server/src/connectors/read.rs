@@ -25,7 +25,7 @@ const LOOK_BACK: chrono::Duration = chrono::Duration::days(1);
 const SHOWN: usize = 5;
 
 /// What a read of an app found.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct AppFound {
     /// When the read began. No app here says how old its data is.
     pub at: DateTime<Utc>,
@@ -35,7 +35,7 @@ pub struct AppFound {
     pub problems: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct AppFoundFile {
     pub file: String,
     pub rows: u64,
@@ -74,7 +74,7 @@ pub(crate) struct Asked<'a> {
     pub until: Option<Instant>,
 }
 
-pub(crate) enum Went {
+enum Went {
     Done {
         at: DateTime<Utc>,
         whole: bool,
@@ -85,7 +85,31 @@ pub(crate) enum Went {
 }
 
 impl Asked<'_> {
-    pub async fn read(&self, files: &Files, wire: &mut dyn Wire) -> anyhow::Result<Result<Went, Stop>> {
+    /// Reads and says what was found, or that there is more. With a source, what came is left as a delivery of it.
+    pub async fn answer(&self, files: &Files, key: &Secret, source: Option<&str>) -> anyhow::Result<Result<(Option<AppFound>, bool), Stop>> {
+        let recorded = recorded(&self.it.about().code)?;
+        let mut wire = match way(self.it, self.settings, key, &recorded) {
+            Ok(wire) => wire,
+            Err(stop) => return Ok(Err(stop)),
+        };
+        let (at, whole, so_far) = match self.read(files, &mut *wire).await? {
+            Ok(Went::Done { at, whole, so_far }) => (at, whole, so_far),
+            Ok(Went::More) => return Ok(Ok((None, true))),
+            Err(stop) => return Ok(Err(stop)),
+        };
+        let rows = so_far.counts();
+        let folder = match so_far.folder(self.it, source.unwrap_or("trial"), whole) {
+            Ok(folder) => folder,
+            Err(stop) => return Ok(Err(stop)),
+        };
+        let found = found(at, whole, &folder, rows)?;
+        if let Some(source) = source {
+            deliver(files, source, at, whole, folder).await?;
+        }
+        Ok(Ok((Some(found), false)))
+    }
+
+    async fn read(&self, files: &Files, wire: &mut dyn Wire) -> anyhow::Result<Result<Went, Stop>> {
         let before = match self.go_on {
             true => files.get(&kept_at(self.connection)).await?.map(|k| serde_json::from_slice::<Kept>(&k)).transpose()?.filter(|k| k.place == self.place),
             false => None,
@@ -113,7 +137,7 @@ impl Asked<'_> {
 }
 
 /// The way to the app. The invented one answers from this program.
-pub(crate) fn way<'a>(it: &'a dyn Connector, settings: &'a Settings, key: &'a Secret, recorded: &'a Option<Recorded>) -> Result<Box<dyn Wire + 'a>, Stop> {
+fn way<'a>(it: &'a dyn Connector, settings: &'a Settings, key: &'a Secret, recorded: &'a Option<Recorded>) -> Result<Box<dyn Wire + 'a>, Stop> {
     match recorded {
         Some(recorded) if key.open() == PRETEND_KEY => Ok(Box::new(Pretend::new(it, recorded))),
         Some(_) => Err(Stop::Key),
@@ -121,12 +145,12 @@ pub(crate) fn way<'a>(it: &'a dyn Connector, settings: &'a Settings, key: &'a Se
     }
 }
 
-pub(crate) fn recorded(code: &str) -> anyhow::Result<Option<Recorded>> {
+fn recorded(code: &str) -> anyhow::Result<Option<Recorded>> {
     (code == PRETEND_CODE).then(|| Ok(serde_json::from_str(PRETEND_ANSWERS)?)).transpose()
 }
 
 /// Counts what came and checks it as an import would. Only a whole read can be checked by itself.
-pub(crate) fn found(at: DateTime<Utc>, whole: bool, folder: &Folder, rows: Vec<(String, u64)>) -> anyhow::Result<AppFound> {
+fn found(at: DateTime<Utc>, whole: bool, folder: &Folder, rows: Vec<(String, u64)>) -> anyhow::Result<AppFound> {
     let checked = whole.then(|| check(folder, &Known::new())).transpose()?;
     let refused = |file: &str| {
         let count = |c: &Checked| c.files.iter().find(|f| f.spec.name == file).map(|f| (f.total - f.rows.len()) as u64);
@@ -138,7 +162,7 @@ pub(crate) fn found(at: DateTime<Utc>, whole: bool, folder: &Folder, rows: Vec<(
     Ok(AppFound { at, whole, files, problems })
 }
 
-pub(crate) async fn deliver(files: &Files, source: &str, at: DateTime<Utc>, whole: bool, folder: Folder) -> anyhow::Result<()> {
+async fn deliver(files: &Files, source: &str, at: DateTime<Utc>, whole: bool, folder: Folder) -> anyhow::Result<()> {
     let name = format!("{}-{}", at.format("%Y%m%dT%H%M%S%3fZ"), Uuid::new_v4().simple());
     for (file, bytes) in folder {
         files.put(&feeds::key(source, &name, &file), bytes).await?;

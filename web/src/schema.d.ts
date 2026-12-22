@@ -123,6 +123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The apps Harbor reads by itself. */
+        get: operations["listAppConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/audit-log": {
         parameters: {
             query?: never;
@@ -1115,6 +1132,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The apps Harbor knows how to read. */
+        get: operations["listConnectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cover": {
         parameters: {
             query?: never;
@@ -1279,6 +1313,25 @@ export interface paths {
         put: operations["saveFeed"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Connect the app a club uses today, or change how. Harbor tries it at once and keeps nothing of what it reads. */
+        put: operations["saveAppConnection"];
+        /** Try an app, start reading, or stop. */
+        post: operations["useAppConnection"];
+        /** Take an app and its key away. What was brought stays. */
+        delete: operations["forgetAppConnection"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2886,10 +2939,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Memberships on which Harbor and the last complete import do not agree who pays, to set right in Harbor or to explain. */
+        /** Memberships on which Harbor and the last complete import do not agree who pays or how much, to set right in Harbor or to explain. */
         get: operations["listPayersApart"];
         put?: never;
-        post?: never;
+        /** Say for these memberships that Harbor is right and the import is not. Each is kept by itself, with your name and the reason. A key cannot say it. */
+        post: operations["sayHarborIsRight"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4473,6 +4527,13 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
+        /** @description Where Harbor and the last complete import do not agree. */
+        Apart: {
+            compared_with?: null | components["schemas"]["ComparedImport"];
+            memberships: components["schemas"]["PayersApart"][];
+            /** @description The newest of each kind. */
+            newer: components["schemas"]["NewerImport"][];
+        };
         ApiKey: {
             /** @description Null is every club. */
             clubs?: string[] | null;
@@ -4491,6 +4552,51 @@ export interface components {
             permissions: string[];
             /** Format: date-time */
             revoked_at?: string | null;
+        };
+        AppConnection: {
+            /** @description The code of its connector. */
+            connector: string;
+            /** @description `trying`, `reading` or `quiet`. */
+            doing: string;
+            found?: components["schemas"]["AppFound"] | null;
+            /** @description Harbor reads there again and again by itself. */
+            keeps: boolean;
+            name: string;
+            /** Format: date-time */
+            next_at?: string | null;
+            problem?: string | null;
+            /** Format: date-time */
+            read_at?: string | null;
+            /** @description What was typed in besides the key. */
+            settings: {
+                [key: string]: string;
+            };
+            /** @description The short name of the system. */
+            source: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description What a read of an app found. */
+        AppFound: {
+            /**
+             * Format: date-time
+             * @description When the read began. No app here says how old its data is.
+             */
+            at: string;
+            files: components["schemas"]["AppFoundFile"][];
+            /** @description The first rows that the import would refuse, and why. */
+            problems: string[];
+            whole: boolean;
+        };
+        AppFoundFile: {
+            file: string;
+            /**
+             * Format: int64
+             * @description How many of them the import would refuse.
+             */
+            refused: number;
+            /** Format: int64 */
+            rows: number;
         };
         Approver: {
             /** Format: uuid */
@@ -4549,6 +4655,8 @@ export interface components {
             /** @description A letter to the current provider with what is still wanted. */
             letter: string;
         };
+        /** @enum {string} */
+        AsksFor: "name" | "currency" | "country" | "time_zone";
         Assign: {
             /** Format: uuid */
             instructor_id: string;
@@ -4873,7 +4981,11 @@ export interface components {
             settled_by?: string | null;
             /** @description Its number in the current system. Empty while only Harbor has it. */
             source_key?: string | null;
-            /** @description `open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts). */
+            /**
+             * @description `open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts).
+             *     For `debts`, what a company or somebody outside the group owes on a bill of Harbor: `harbor` stays owed here, and `theirs`
+             *     was given to that system, which takes it off Harbor's books.
+             */
             state: string;
             /** Format: int32 */
             version: number;
@@ -4971,6 +5083,8 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             name: string;
+            /** @description Someone has to teach it. A game or open time needs nobody. */
+            needs_coach: boolean;
             note?: string | null;
             /** Format: uuid */
             offering_id?: string | null;
@@ -5125,6 +5239,19 @@ export interface components {
             there_minor: number;
             with_tax: boolean;
         };
+        /** @description The import that Harbor was held against. */
+        ComparedImport: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            loaded_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the export was made, or when it came where that is not known.
+             */
+            taken_at: string;
+        };
         Comparison: {
             by?: string | null;
             /** Format: date-time */
@@ -5140,6 +5267,16 @@ export interface components {
              * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
              */
             payers: number;
+        };
+        ConnectApp: {
+            /** @description The code in the list of connectors. */
+            connector: string;
+            /** @description Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is. */
+            key?: string | null;
+            /** @description What the connector asks for besides the key. */
+            settings?: {
+                [key: string]: string;
+            };
         };
         ConnectTo: {
             /** @description Certificates to trust besides the public ones, as PEM. Leave it out to keep them, and send nothing in it to remove them. */
@@ -5160,6 +5297,47 @@ export interface components {
         };
         /** @enum {string} */
         ConnectionAct: "try" | "keep" | "read" | "stop";
+        /** @description An app in the list. */
+        Connector: {
+            /** @description It also passes on what people do in Harbor. */
+            acts: boolean;
+            /** @description What to type in besides the key. */
+            asks: components["schemas"]["ConnectorAsks"][];
+            /** @description `api` or `files`. */
+            by: string;
+            code: string;
+            /** @description The files of the import format it brings. */
+            gives: string[];
+            /** @description How to get the key or the exports, step by step. */
+            guide: string[];
+            /** @description What the app calls its key. */
+            key: string;
+            /** @description What it cannot give, and why. */
+            lacks: components["schemas"]["ConnectorLacks"][];
+            /** @description The plain name of the app it reads from. */
+            name: string;
+            /** @description The reports to export, when the app is read from its files. */
+            reports: components["schemas"]["ConnectorReport"][];
+            /** @description The month a real club was brought over with it. Nothing when it was tried with test data only. */
+            tried?: string | null;
+        };
+        /** @description Something the club types in besides the key. */
+        ConnectorAsks: {
+            hint?: string;
+            kind: components["schemas"]["AsksFor"];
+            label: string;
+            name: string;
+        };
+        /** @description Something the app does not give, and why. The move asks for it in another way. */
+        ConnectorLacks: {
+            what: string;
+            why: string;
+        };
+        /** @description A report the app can export, and the headings it is known by. */
+        ConnectorReport: {
+            headings?: string[];
+            name: string;
+        };
         Contact: {
             city?: string | null;
             country?: string | null;
@@ -5909,6 +6087,16 @@ export interface components {
             role: string;
             /** Format: uuid */
             role_id: string;
+        };
+        HarborIsRight: {
+            /** @description The `key` of each membership. Several have to differ for the same cause. */
+            keys: string[];
+            reason: string;
+            /**
+             * Format: uuid
+             * @description The switch whose list they are on, as in the question. Without it, the whole club.
+             */
+            turn?: string | null;
         };
         Health: {
             version: string;
@@ -6724,6 +6912,14 @@ export interface components {
              */
             take?: string[];
         };
+        /** @description Something that has to be put right first, and the record where that is done. */
+        MergeStop: {
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: uuid */
+            program_id?: string | null;
+            text: string;
+        };
         Merged: {
             /** Format: uuid */
             id: string;
@@ -7363,8 +7559,7 @@ export interface components {
         NewReason: {
             /**
              * @description `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
-             *     needs no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a
-             *     membership where Harbor is right about who pays and the last import is not.
+             *     needs no payment method, `gone` for a record that is missing from a complete export.
              */
             about: string;
             key: string;
@@ -7510,6 +7705,16 @@ export interface components {
              */
             amount_minor?: number | null;
             reason: string;
+        };
+        /** @description An import that came later and was not compared. */
+        NewerImport: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            taken_at: string;
+            /** @description `not_loaded` when it is complete and was only checked, `changes` when it holds only what changed. */
+            why: string;
         };
         NextDelivery: {
             /**
@@ -7776,8 +7981,10 @@ export interface components {
             /** @description The record that would be kept. */
             keep: components["schemas"]["Side"];
             other: components["schemas"]["Side"];
+            /** @description What both have, and how it becomes once. */
+            settles: string[];
             /** @description What has to be put right first. Empty when they can be made one. */
-            stops: string[];
+            stops: components["schemas"]["MergeStop"][];
         };
         PartForm: {
             /** Format: int32 */
@@ -7825,6 +8032,8 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             name: string;
+            /** @description Someone has to teach it. A game or open time needs nobody. */
+            needs_coach: boolean;
             /** Format: uuid */
             offering_id?: string | null;
             /** Format: uuid */
@@ -7913,7 +8122,7 @@ export interface components {
              */
             state: string;
         };
-        /** @description A membership that Harbor would bill to others than the last complete import says. */
+        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says. */
         PayersApart: {
             currency: string;
             /**
@@ -7921,13 +8130,23 @@ export interface components {
              * @description The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
              */
             from: string;
+            /** @description By Harbor, from its own price. */
             harbor: components["schemas"]["WhoPays"][];
-            /** @description By the import. Empty when it does not say. */
-            import: components["schemas"]["WhoPays"][];
             /**
-             * @description Send this as the key of a reason about `who_pays` to say that Harbor is right. It is another one as soon as
-             *     either side changes.
+             * Format: int64
+             * @description What a whole period costs in Harbor.
              */
+            harbor_minor: number;
+            /** @description By the import, from its own price. Empty when it does not say. */
+            import: components["schemas"]["WhoPays"][];
+            /** @description In what the import counts. Nothing when it does not say. */
+            import_currency?: string | null;
+            /**
+             * Format: int64
+             * @description What a whole period costs by the import, whoever pays it. Nothing when it does not say.
+             */
+            import_minor?: number | null;
+            /** @description Names it when somebody says that Harbor is right. It is another one as soon as either side changes. */
             key: string;
             /** Format: uuid */
             membership_id: string;
@@ -7945,15 +8164,11 @@ export interface components {
             reason?: string | null;
             reason_by?: string | null;
             /**
-             * @description `other` when the import names other payers or parts, `unclear` when it does not say clearly who pays,
-             *     `unread` when it has the membership and Harbor could not read it, and `missing` when it does not have it.
+             * @description What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
+             *     the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
+             *     could not read it, and `missing` when it does not have it.
              */
             says: string;
-            /**
-             * Format: int64
-             * @description What Harbor charges for a whole period, whoever pays it.
-             */
-            whole_minor: number;
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -10470,6 +10685,25 @@ export interface operations {
             };
         };
     };
+    listAppConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnection"][];
+                };
+            };
+        };
+    };
     readAuditLog: {
         parameters: {
             query?: {
@@ -12659,6 +12893,25 @@ export interface operations {
             };
         };
     };
+    listConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connector"][];
+                };
+            };
+        };
+    };
     listCover: {
         parameters: {
             query?: {
@@ -12935,6 +13188,147 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveAppConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectApp"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnection"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    useAppConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DoConnection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppConnection"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    forgetAppConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16323,7 +16717,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PayersApart"][];
+                    "application/json": components["schemas"]["Apart"];
+                };
+            };
+        };
+    };
+    sayHarborIsRight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarborIsRight"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Apart"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
