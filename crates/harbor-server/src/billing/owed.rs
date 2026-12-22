@@ -124,24 +124,7 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
     let mut out = Vec::new();
     for some in ids.chunks(500) {
         let all = known(db, some).await?;
-        let mut billed: HashMap<Uuid, Vec<Billed>> = HashMap::new();
-        let mut done = HashSet::new();
-        if since != Since::Never {
-            let rows: Vec<(Uuid, Option<Uuid>, NaiveDate, NaiveDate)> =
-                sqlx::query_as("SELECT membership_id, addon_id, first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)")
-                    .bind(some)
-                    .fetch_all(&mut *db)
-                    .await?;
-            for (id, addon_id, from, to) in rows {
-                billed.entry(id).or_default().push(Billed { addon_id, from, to });
-            }
-            for k in &all {
-                if let Some(to) = k.billed_through {
-                    billed.entry(k.membership_id).or_default().push(Billed { addon_id: None, from: NaiveDate::MIN, to });
-                }
-            }
-            done = billed_once(db, all.iter().flat_map(|k| k.life.charges.iter().map(|c| c.change_id))).await?;
-        }
+        let (billed, done) = if since == Since::Never { Default::default() } else { behind(db, &all).await? };
         let holders: Vec<Uuid> = all.iter().flat_map(|k| k.life.people.iter().map(|p| p.person_id)).collect();
         let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)")
             .bind(holders)
@@ -154,6 +137,27 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
         }
     }
     Ok(out)
+}
+
+/// What is behind each membership and never billed again: the days, and the keys of what is owed once.
+async fn behind(db: &mut PgConnection, all: &[Known]) -> Result<(HashMap<Uuid, Vec<Billed>>, HashSet<String>)> {
+    let ids: Vec<Uuid> = all.iter().map(|k| k.membership_id).collect();
+    let mut days: HashMap<Uuid, Vec<Billed>> = HashMap::new();
+    let rows: Vec<(Uuid, Option<Uuid>, NaiveDate, NaiveDate)> =
+        sqlx::query_as("SELECT membership_id, addon_id, first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)")
+            .bind(ids)
+            .fetch_all(&mut *db)
+            .await?;
+    for (id, addon_id, from, to) in rows {
+        days.entry(id).or_default().push(Billed { addon_id, from, to });
+    }
+    for k in all {
+        if let Some(to) = k.billed_through {
+            days.entry(k.membership_id).or_default().push(Billed { addon_id: None, from: NaiveDate::MIN, to });
+        }
+    }
+    let once = billed_once(db, all.iter().flat_map(|k| k.life.charges.iter().map(|c| c.change_id))).await?;
+    Ok((days, once))
 }
 
 #[allow(clippy::too_many_arguments)]

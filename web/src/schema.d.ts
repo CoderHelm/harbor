@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/blocks/{id}/lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lift a block now. */
+        post: operations["liftBlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs": {
         parameters: {
             query?: never;
@@ -31,6 +48,115 @@ export interface paths {
         get: operations["listClubs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listCompanies"];
+        put?: never;
+        /** Add a company. */
+        post: operations["addCompany"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readCompany"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a company's name or who to talk to there. */
+        patch: operations["changeCompany"];
+        trace?: never;
+    };
+    "/v1/companies/{id}/agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write down what a company agreed to pay, and for whom. */
+        post: operations["addAgreement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. */
+        post: operations["addEmployees"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/company-agreements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
+         *     for another one, end this and add a new one. Memberships under it lose the company's part on the
+         *     day after a new, sooner last day.
+         */
+        patch: operations["changeAgreement"];
+        trace?: never;
+    };
+    "/v1/company-people/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take someone off a company's list. The company stops paying its part tomorrow, for them and for
+         *     family who only qualified through them.
+         */
+        post: operations["removeEmployee"];
         delete?: never;
         options?: never;
         head?: never;
@@ -98,6 +224,91 @@ export interface paths {
         get: operations["health"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/household-people/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change someone's role in a household. Making someone the main contact replaces the one before. */
+        patch: operations["changeHouseholdRole"];
+        trace?: never;
+    };
+    "/v1/household-people/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take someone out of a household. Their memberships, ties and rights stay as they are. */
+        post: operations["leaveHousehold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/households": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a household. */
+        post: operations["startHousehold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/households/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename a household. */
+        patch: operations["renameHousehold"];
+        trace?: never;
+    };
+    "/v1/households/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add someone to a household, or move them into it. */
+        post: operations["addToHousehold"];
         delete?: never;
         options?: never;
         head?: never;
@@ -275,6 +486,141 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/membership-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every planned change, soonest first. */
+        get: operations["listUpcomingChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership-changes/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. */
+        post: operations["undoMembershipChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readMembershipChoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sell a membership. */
+        post: operations["joinMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See what a membership would cost and mean. Nothing is saved. */
+        post: operations["previewMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One membership. */
+        get: operations["readMembership"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make or schedule a change. Needs `If-Match` with the version its preview gave. */
+        post: operations["changeMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}/changes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See exactly what a change would do. Nothing is saved. */
+        post: operations["previewMembershipChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/overview": {
         parameters: {
             query?: never;
@@ -328,6 +674,91 @@ export interface paths {
         patch: operations["changePerson"];
         trace?: never;
     };
+    "/v1/people/{id}/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a person from coming in, booking, buying or signing in. */
+        post: operations["blockPerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/family": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A person's homes, ties, blocks and companies. */
+        get: operations["readFamily"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/memberships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every membership of a person, with what is planned for each. */
+        get: operations["readPersonMemberships"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make two records one. Everything of the other record moves to this one, and its id goes on working. */
+        post: operations["mergePeople"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/merge/{other}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Two records side by side, before they are made one. */
+        get: operations["comparePeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/people/{id}/notes": {
         parameters: {
             query?: never;
@@ -345,6 +776,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/people/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everything that was done to a person's memberships, household and record, and what is planned. */
+        get: operations["readTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plans": {
         parameters: {
             query?: never;
@@ -355,6 +803,142 @@ export interface paths {
         get: operations["listPlans"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPriceIncreases"];
+        put?: never;
+        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. */
+        post: operations["draftPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readPriceIncrease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Schedule a drafted increase for everyone in it. */
+        post: operations["commitPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}/drop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Drop a drafted increase. Nothing changes for anyone. */
+        post: operations["dropPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The members in a price increase. */
+        get: operations["listPriceIncreaseMembers"];
+        put?: never;
+        /** Leave one member out of a drafted increase, or put them back. */
+        post: operations["leaveOutOfPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/relationships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give one person rights for another. */
+        post: operations["addRelationship"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/relationships/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change what one person may do for another, or until when. */
+        patch: operations["changeRelationship"];
+        trace?: never;
+    };
+    "/v1/relationships/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a tie now. Its rights stop at once. */
+        post: operations["endRelationship"];
         delete?: never;
         options?: never;
         head?: never;
@@ -447,6 +1031,49 @@ export interface components {
             /** Format: date */
             pays_with_expires_on?: string | null;
         };
+        Agreement: {
+            /**
+             * Format: int32
+             * @description The part it pays, in hundredths of a percent.
+             */
+            basis_points: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /**
+             * Format: int32
+             * @description How many memberships of family it helps to pay for each employee.
+             */
+            family_allowed: number;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description None is any plan. */
+            plan?: string | null;
+            /** Format: uuid */
+            plan_id?: string | null;
+            /** Format: date */
+            starts_on: string;
+            /**
+             * Format: int64
+             * @description Memberships under it today.
+             */
+            used_by: number;
+            /** Format: int32 */
+            version: number;
+            who_qualifies: string;
+        };
+        AgreementChange: {
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: int32 */
+            family_allowed: number;
+            who_qualifies: string;
+        };
+        Approver: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         Attention: {
             code: string;
             /** Format: int64 */
@@ -478,6 +1105,33 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        Block: {
+            by: string;
+            /** @description None is every club. */
+            club?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            lifted_at?: string | null;
+            reason: string;
+            /** @description Any of `enter`, `book`, `buy` and `sign_in`. */
+            scope: string[];
+            /** Format: date */
+            starts_on: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description What staff choose from when they change a membership. */
+        Choices: {
+            addons: components["schemas"]["KnownAddon"][];
+            approvers: components["schemas"]["Approver"][];
+            freeze_kinds: components["schemas"]["FreezeKind"][];
+            price_reasons: components["schemas"]["PriceReason"][];
+        };
         Club: {
             currency: string;
             /** Format: uuid */
@@ -500,6 +1154,39 @@ export interface components {
              */
             monthly_minor: number;
             name: string;
+        };
+        Company: components["schemas"]["CompanyRow"] & {
+            agreements_list: components["schemas"]["Agreement"][];
+            people: components["schemas"]["Employee"][];
+        };
+        CompanyRow: {
+            /**
+             * Format: int64
+             * @description Agreements that hold today or are still to begin.
+             */
+            agreements: number;
+            contact_email?: string | null;
+            contact_name?: string | null;
+            /**
+             * Format: int64
+             * @description People on its list now.
+             */
+            employees: number;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Of those, the ones who are in Harbor.
+             */
+            members: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Memberships it helps to pay today.
+             */
+            shares: number;
+            /** Format: int32 */
+            version: number;
         };
         Contact: {
             city?: string | null;
@@ -578,10 +1265,104 @@ export interface components {
             label: string;
             value: string;
         };
+        /** @description Exactly what a change would do. */
+        Effect: {
+            after: components["schemas"]["Outlook"];
+            before?: components["schemas"]["Outlook"] | null;
+            currency: string;
+            /**
+             * Format: int64
+             * @description Owed once because of this change.
+             */
+            fee_minor: number;
+            /** @description What the member no longer has. */
+            lost: string[];
+            /** @description Whether the terms have to be set aside to do this. */
+            needs_waiver: boolean;
+            /**
+             * Format: date
+             * @description The day it takes effect.
+             */
+            on: string;
+            /**
+             * Format: int64
+             * @description Already paid for days this makes cheaper, to be given back. Below zero is still to be paid.
+             */
+            paid_ahead_minor: number;
+            /** @description Planned changes that will not happen any more. */
+            set_aside: components["schemas"]["Set"][];
+            terms: components["schemas"]["Says"][];
+            text: string;
+            title: string;
+            /**
+             * Format: int32
+             * @description Send this in `If-Match` to save. It no longer fits if anything changed in between.
+             */
+            version: number;
+        };
+        Employee: {
+            /** Format: date */
+            added_on: string;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            number?: string | null;
+            /**
+             * Format: uuid
+             * @description None when they are not in Harbor yet.
+             */
+            person_id?: string | null;
+            /** @description The plan the company helps to pay for them. */
+            plan?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
+        EmployeeList: {
+            people: components["schemas"]["NewEmployee"][];
+        };
+        Employment: {
+            company: string;
+            /** Format: uuid */
+            company_id: string;
+            number?: string | null;
+        };
         /** @description A person as they will be in Harbor. */
         Example: {
             details: components["schemas"]["Detail"][];
             name: string;
+        };
+        ExpectedPart: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description What a company pays on top of it.
+             */
+            company_minor: number;
+            /**
+             * Format: int64
+             * @description Set when the days are only part of a whole month or year.
+             */
+            days?: number | null;
+            /**
+             * Format: date
+             * @description The days it is for. None for something owed once.
+             */
+            from?: string | null;
+            /** Format: int64 */
+            of_days?: number | null;
+            text: string;
+            /** Format: date */
+            to?: string | null;
+        };
+        ExpectedPayment: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date */
+            on: string;
+            /** @description What the sum is made of, line by line. They add up to it. */
+            parts: components["schemas"]["ExpectedPart"][];
         };
         Export: {
             /** Format: date-time */
@@ -596,6 +1377,15 @@ export interface components {
             state: string;
             /** @description Where to get the zip, once it is done. Good for a day. */
             url?: string | null;
+        };
+        Family: {
+            blocks: components["schemas"]["Block"][];
+            companies: components["schemas"]["Employment"][];
+            homes: components["schemas"]["Home"][];
+            kinds: components["schemas"]["TieKind"][];
+            /** @description Other records that were made one with this. */
+            merged: components["schemas"]["MergedRecord"][];
+            ties: components["schemas"]["PersonTie"][];
         };
         FieldChoice: {
             kind: components["schemas"]["FieldKind"];
@@ -640,8 +1430,164 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        FreezeKind: {
+            /** Format: int32 */
+            backdate_days: number;
+            code: string;
+            counts: boolean;
+            has_fee: boolean;
+            name: string;
+        };
         Health: {
             version: string;
+        };
+        HeldAddon: {
+            cadence: string;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int64 */
+            price_minor: number;
+            /** Format: date */
+            to?: string | null;
+            while_frozen: boolean;
+        };
+        HeldBy: {
+            /** Format: date */
+            from: string;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            role: string;
+            /** Format: date */
+            to?: string | null;
+        };
+        HeldFreeze: {
+            /** Format: int64 */
+            fee_minor: number;
+            /** Format: date */
+            from: string;
+            name?: string | null;
+            note?: string | null;
+            /** Format: date */
+            to?: string | null;
+        };
+        /** @description One membership, with everything about it that staff act on. */
+        HeldMembership: {
+            addons: components["schemas"]["HeldAddon"][];
+            /** @description What is planned, soonest first. */
+            ahead: components["schemas"]["MembershipEntry"][];
+            /** Format: date */
+            billed_through?: string | null;
+            cadence: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date
+             * @description The last day it can be taken back at no cost, while there is one.
+             */
+            cool_off_until?: string | null;
+            /** Format: int32 */
+            covers: number;
+            currency: string;
+            /**
+             * Format: date
+             * @description The first last day the terms allow, for someone who asks today.
+             */
+            earliest_end: string;
+            freezes: components["schemas"]["HeldFreeze"][];
+            /** Format: uuid */
+            holder_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            notice_days: number;
+            outlook: components["schemas"]["Outlook"];
+            payer: string;
+            /** Format: uuid */
+            payer_id: string;
+            people: components["schemas"]["HeldBy"][];
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** Format: int64 */
+            price_minor: number;
+            prices: components["schemas"]["HeldPrice"][];
+            shares: components["schemas"]["HeldShare"][];
+            /** Format: date */
+            starts_on: string;
+            state: string;
+            /**
+             * Format: date
+             * @description Today at its club.
+             */
+            today: string;
+            /** Format: int32 */
+            version: number;
+            /** @description Called off or taken back, so nothing is owed for it. */
+            void: boolean;
+        };
+        HeldPrice: {
+            approved_by?: string | null;
+            for_a_while: boolean;
+            /** Format: date */
+            from: string;
+            note?: string | null;
+            /**
+             * Format: int64
+             * @description The whole price while this holds. For a price for a while, with the one under it.
+             */
+            price_minor: number;
+            reason: string;
+            /** Format: date */
+            to?: string | null;
+        };
+        HeldShare: {
+            /** Format: int32 */
+            basis_points: number;
+            company: string;
+            /** Format: uuid */
+            company_id: string;
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to?: string | null;
+        };
+        Home: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            people: components["schemas"]["HomePerson"][];
+            /** Format: uuid */
+            primary_person_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        HomeChange: {
+            name: string;
+        };
+        HomePerson: {
+            /** Format: date */
+            birth_date?: string | null;
+            /**
+             * Format: uuid
+             * @description This place in the household, to change or end.
+             */
+            id: string;
+            /** Format: date */
+            joined_on?: string | null;
+            membership_state?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            plan?: string | null;
+            /** @description `primary`, `partner`, `child` or `other`. */
+            role: string;
+            /** Format: int32 */
+            version: number;
         };
         HouseholdPerson: {
             /** Format: date */
@@ -698,13 +1644,136 @@ export interface components {
             /** Format: int64 */
             their_line?: number | null;
         };
+        Increase: components["schemas"]["IncreaseRow"] & {
+            left_out_because: components["schemas"]["LeftOut"][];
+            /** @description How many members go from each price to which. */
+            steps: components["schemas"]["PriceStep"][];
+        };
+        IncreaseItem: {
+            /** @description Left out by staff, so it can be put back. */
+            by_hand: boolean;
+            club: string;
+            currency: string;
+            /** Format: date */
+            effective_on: string;
+            /** Format: int64 */
+            from_minor: number;
+            /** Format: uuid */
+            membership_id: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** @description `waiting`, `left_out`, `done` or `refused`. */
+            state: string;
+            /** Format: int64 */
+            to_minor: number;
+            why?: string | null;
+        };
+        IncreaseRow: {
+            /** Format: int64 */
+            amount: number;
+            by: string;
+            cadence: string;
+            club?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            currency?: string | null;
+            /** Format: int64 */
+            done: number;
+            /** Format: date */
+            effective_on: string;
+            how: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            left_out: number;
+            /**
+             * Format: int64
+             * @description What it adds for one period of everyone together.
+             */
+            more_minor: number;
+            own_prices: boolean;
+            plan: string;
+            reason: string;
+            /** Format: int64 */
+            refused: number;
+            /** @description `draft` until it is committed, then `scheduling` and `done`. `dropped` when nobody wanted it. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        Joined: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            starts_on: string;
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
+        KindCount: {
+            /** Format: int64 */
+            count: number;
+            kind: string;
+        };
+        /** @description An extra that members have now, to offer again. */
+        KnownAddon: {
+            cadence: string;
+            currency: string;
+            name: string;
+            /** Format: int64 */
+            price_minor: number;
+            while_frozen: boolean;
+        };
+        LeaveOut: {
+            /** @description False puts them back in. */
+            left_out: boolean;
+            /** Format: uuid */
+            membership_id: string;
+            why?: string | null;
+        };
+        LeftOut: {
+            /** Format: int64 */
+            count: number;
+            why: string;
+        };
         LinkSignIn: {
             /** @description The code from the link. */
             token: string;
         };
+        ListAdded: {
+            added: number;
+            /** @description On the list already, so left as they were. */
+            already: number;
+            company: components["schemas"]["Company"];
+            /** @description Of those, how many were found in Harbor by their email. */
+            matched: number;
+        };
         LoadChoice: {
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
+        };
+        Made: {
+            /**
+             * Format: uuid
+             * @description The change, which can be undone until its day has passed.
+             */
+            id: string;
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: date */
+            on: string;
+            /** @description `done` when it is in effect already, else `scheduled`. */
+            state: string;
+            text: string;
+            title: string;
+            /**
+             * Format: int32
+             * @description The membership's version now.
+             */
+            version: number;
         };
         Mapping: {
             /** @description What a table can be, and what its columns can be. */
@@ -722,6 +1791,38 @@ export interface components {
         Membership: components["schemas"]["MembershipTerms"] & {
             freezes: components["schemas"]["Freeze"][];
             people: components["schemas"]["Covered"][];
+        };
+        MembershipEntry: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who did it. "Harbor" when it happened by itself. */
+            by: string;
+            can_undo: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** Format: uuid */
+            membership_id?: string | null;
+            /**
+             * Format: date
+             * @description The day it takes or took effect.
+             */
+            on: string;
+            plan?: string | null;
+            reason?: string | null;
+            /** @description `scheduled`, `done`, `undone`, or `passed_over` when it never got to happen. */
+            state: string;
+            text: string;
+            title: string;
+            undone_by?: string | null;
+            /**
+             * Format: int32
+             * @description The version to send in `If-Match` to undo it.
+             */
+            version?: number | null;
+            waived: boolean;
+            /** @description Why it will not happen, for one that is set aside. */
+            why_not?: string | null;
         };
         MembershipTerms: {
             /** Format: int64 */
@@ -743,6 +1844,52 @@ export interface components {
             plan: string;
             /** Format: date */
             starts_on: string;
+            state: string;
+        };
+        Merge: {
+            /** Format: uuid */
+            other_id: string;
+            /**
+             * Format: int32
+             * @description The version of the other record that was looked at.
+             */
+            other_version: number;
+            reason: string;
+            /**
+             * @description What to take from the other record. Any of `first_name`, `last_name`, `preferred_name`,
+             *     `birth_date`, `category`, `home_club`, `email`, `phone` and `address`.
+             */
+            take?: string[];
+        };
+        Merged: {
+            /** Format: uuid */
+            id: string;
+            /** @description How many rows moved, by table. */
+            moved: Record<string, never>;
+            /** Format: int32 */
+            version: number;
+        };
+        MergedRecord: {
+            /** Format: date-time */
+            at: string;
+            by: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            reason: string;
+        };
+        /** @description A day on which something about the membership changes, and how it stands from then on. */
+        Moment: {
+            cadence: string;
+            free: boolean;
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description What is paid for one period from that day: the price, the fee of a freeze, or zero for free days.
+             */
+            pays_minor: number;
+            plan: string;
             state: string;
         };
         MoneyProof: {
@@ -773,6 +1920,78 @@ export interface components {
             /** @description The table it is about. Empty for the whole move. */
             table: string;
         };
+        NewAgreement: {
+            /** Format: int32 */
+            basis_points: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: int32 */
+            family_allowed?: number;
+            name: string;
+            /** Format: uuid */
+            plan_id?: string | null;
+            /** Format: date */
+            starts_on: string;
+            who_qualifies: string;
+        };
+        NewBlock: {
+            /**
+             * Format: uuid
+             * @description Leave out for every club.
+             */
+            club_id?: string | null;
+            /**
+             * Format: date
+             * @description The last day. Leave out to hold until someone lifts it.
+             */
+            ends_on?: string | null;
+            reason: string;
+            /** @description Any of `enter`, `book`, `buy` and `sign_in`. */
+            scope: string[];
+        };
+        NewChange: components["schemas"]["Wanted"] & {
+            /**
+             * Format: date
+             * @description The day it takes effect. Leave out for today. A cancel goes by its last day instead.
+             */
+            on?: string | null;
+            /** @description Why. Needed to save, and kept for good. */
+            reason?: string;
+            /** @description Set the terms aside where they say no. */
+            waive?: boolean;
+        };
+        NewCompany: {
+            contact_email?: string | null;
+            contact_name?: string | null;
+            name: string;
+        };
+        NewEmployee: {
+            email?: string | null;
+            name?: string | null;
+            number?: string | null;
+            /**
+             * Format: uuid
+             * @description Someone who is in Harbor already.
+             */
+            person_id?: string | null;
+        };
+        NewHome: {
+            /** @description Leave the household they are in now. */
+            leave_others?: boolean;
+            name: string;
+            /**
+             * Format: uuid
+             * @description The first person in it, who becomes its main contact.
+             */
+            person_id: string;
+        };
+        NewHomePerson: {
+            /** @description Move them here: they leave the household they are in now. */
+            leave_others?: boolean;
+            /** Format: uuid */
+            person_id: string;
+            role: string;
+        };
         NewImport: {
             /** @description Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either. */
             files: components["schemas"]["NewImportFile"][];
@@ -781,6 +2000,54 @@ export interface components {
             name: string;
             /** Format: int64 */
             size: number;
+        };
+        NewIncrease: {
+            /**
+             * Format: int64
+             * @description The price or the amount in the smallest unit, or hundredths of a percent.
+             */
+            amount: number;
+            /**
+             * Format: uuid
+             * @description Leave out for every club.
+             */
+            club_id?: string | null;
+            /** Format: date */
+            effective_on: string;
+            /** @description `to` a new price, `by` an amount, or by a `percent`. */
+            how: string;
+            /** @description Raise prices that were set for one member too. */
+            own_prices?: boolean;
+            /** Format: uuid */
+            plan_id: string;
+            reason: string;
+        };
+        NewMembership: (components["schemas"]["SetPrice"] | null) & {
+            /** Format: uuid */
+            agreement_id?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Everyone else it covers. */
+            covers?: string[];
+            /**
+             * Format: uuid
+             * @description Who holds it.
+             */
+            holder_id: string;
+            /**
+             * Format: uuid
+             * @description Who pays. They need not be covered.
+             */
+            payer_id: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** @description Why they join, or how they found the club. Needed to save. */
+            reason?: string;
+            /**
+             * Format: date
+             * @description Leave out for today.
+             */
+            starts_on?: string | null;
         };
         NewNote: {
             body: string;
@@ -796,6 +2063,23 @@ export interface components {
             phone?: string | null;
             preferred_name?: string | null;
         };
+        NewTie: {
+            /** Format: date */
+            ends_on?: string | null;
+            /**
+             * Format: uuid
+             * @description Who gets the rights.
+             */
+            from_person_id: string;
+            kind: string;
+            /** @description Leave out for what is usual for the kind. */
+            rights?: string[] | null;
+            /**
+             * Format: uuid
+             * @description Who they are about.
+             */
+            to_person_id: string;
+        };
         Note: {
             author?: string | null;
             body: string;
@@ -808,12 +2092,31 @@ export interface components {
             system: string;
             value: string;
         };
+        /** @description Where a membership stands, before or after a change. */
+        Outlook: {
+            /** Format: date */
+            commitment_ends_on?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description From today on, one entry for each day something changes. */
+            moments: components["schemas"]["Moment"][];
+            next_payment?: components["schemas"]["ExpectedPayment"] | null;
+        };
         Overview: {
             /** @description Only what needs someone. Empty when all is well. */
             attention: components["schemas"]["Attention"][];
             clubs: components["schemas"]["ClubStanding"][];
             months: components["schemas"]["Month"][];
             totals: components["schemas"]["Totals"];
+        };
+        Pair: {
+            /** @description Worth a second look, such as two different birth dates. */
+            doubts: string[];
+            /** @description The record that would be kept. */
+            keep: components["schemas"]["Side"];
+            other: components["schemas"]["Side"];
+            /** @description What has to be put right first. Empty when they can be made one. */
+            stops: string[];
         };
         Person: components["schemas"]["Profile"] & {
             accounts: components["schemas"]["Account"][];
@@ -868,6 +2171,25 @@ export interface components {
             preferred_name?: string | null;
             status: string;
         };
+        PersonTie: {
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description Whether this person holds the rights, or the other one does. */
+            holds: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description How it reads from this person, such as "Guardian of". */
+            reads: string;
+            rights: string[];
+            /** Format: date */
+            starts_on?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
         Plan: {
             billing_cadence: string;
             /** Format: int32 */
@@ -896,6 +2218,20 @@ export interface components {
              */
             usual_minor?: number | null;
         };
+        PriceReason: {
+            code: string;
+            /** @description A membership at no cost, which someone has to approve. */
+            is_free: boolean;
+            name: string;
+        };
+        PriceStep: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            from_minor: number;
+            /** Format: int64 */
+            to_minor: number;
+        };
         Problem: {
             /** @description What happened and what to do, in a plain sentence. */
             detail: string;
@@ -923,6 +2259,49 @@ export interface components {
             status: string;
             /** Format: int32 */
             version: number;
+        };
+        /** @description What selling it would mean. */
+        Quote: {
+            cadence: string;
+            /** Format: date */
+            commitment_ends_on?: string | null;
+            company?: string | null;
+            /**
+             * Format: int64
+             * @description What a company pays of the first period.
+             */
+            company_minor: number;
+            /**
+             * Format: date
+             * @description The last day it can be taken back at no cost.
+             */
+            cool_off_until: string;
+            currency: string;
+            /**
+             * Format: int64
+             * @description What the payer pays for the first period, which may be only the rest of a month.
+             */
+            first_minor: number;
+            /** Format: date */
+            first_until?: string | null;
+            /**
+             * Format: int64
+             * @description The plan's own price, to see a price set by hand against.
+             */
+            list_minor?: number | null;
+            /** Format: int32 */
+            notice_days: number;
+            outlook: components["schemas"]["Outlook"];
+            plan: string;
+            /**
+             * Format: int64
+             * @description The whole price of a period.
+             */
+            price_minor: number;
+            /** Format: date */
+            starts_on: string;
+            /** @description Worth a look before saving. None of these stop it. */
+            warnings: string[];
         };
         Receiving: {
             files: components["schemas"]["SendTo"][];
@@ -971,6 +2350,15 @@ export interface components {
             needs: components["schemas"]["Need"][];
             unknown: components["schemas"]["Unknown"][];
         };
+        RoleChange: {
+            role: string;
+        };
+        /** @description One thing the terms say about it. */
+        Says: {
+            /** @description False when the change goes against it, and saving needs `waive`. */
+            ok: boolean;
+            text: string;
+        };
         SendTo: {
             name: string;
             /** @description Send the file here with PUT within 15 minutes. */
@@ -979,6 +2367,58 @@ export interface components {
         Session: {
             email: string;
             name: string;
+        };
+        Set: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            on: string;
+            text: string;
+            title: string;
+            why: string;
+        };
+        /** @description A price set by hand. */
+        SetPrice: {
+            /**
+             * Format: uuid
+             * @description The staff member who approved it. Needed for a membership at no cost.
+             */
+            approved_by?: string | null;
+            /** Format: int64 */
+            price_minor: number;
+            /** @description A code from the list of price reasons, such as `staff_override`. */
+            price_reason: string;
+        };
+        Side: {
+            address?: string | null;
+            /** Format: date */
+            birth_date?: string | null;
+            category?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            email?: string | null;
+            first_name: string;
+            home_club?: string | null;
+            household?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            joined_on?: string | null;
+            last_name: string;
+            /** Format: int64 */
+            live_memberships: number;
+            /** Format: int64 */
+            memberships: number;
+            /** Format: int64 */
+            notes: number;
+            /** Format: int64 */
+            old_ids: number;
+            phone?: string | null;
+            preferred_name?: string | null;
+            /** Format: int64 */
+            ties: number;
+            /** Format: int32 */
+            version: number;
         };
         /** @description How this install signs staff in. */
         SignInOptions: {
@@ -1025,6 +2465,40 @@ export interface components {
             name: string;
             subject: components["schemas"]["Subject"];
         };
+        TieChange: {
+            /**
+             * Format: date
+             * @description The last day they hold. Null for no end.
+             */
+            ends_on?: string | null;
+            rights: string[];
+        };
+        TieKind: {
+            code: string;
+            default_rights: string[];
+            inverse_name: string;
+            name: string;
+        };
+        TieMade: {
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            from_person_id: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            rights: string[];
+            /** Format: uuid */
+            to_person_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        Timeline: {
+            /** @description What is ahead, soonest first. */
+            ahead: components["schemas"]["MembershipEntry"][];
+            /** @description What was done, latest first. */
+            past: components["schemas"]["MembershipEntry"][];
+        };
         Totals: {
             /** Format: int64 */
             active: number;
@@ -1048,6 +2522,19 @@ export interface components {
             rows: number;
             value: string;
         };
+        Upcoming: components["schemas"]["MembershipEntry"] & {
+            club: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+        };
+        UpcomingPage: {
+            changes: components["schemas"]["Upcoming"][];
+            /** @description How many there are by kind, for the same club. */
+            kinds: components["schemas"]["KindCount"][];
+            /** @description Send this back as `after` for more. */
+            next?: string | null;
+        };
         UpdateTo: {
             /** @description The release you looked at. Refused when a newer one has come out since. */
             version: string;
@@ -1063,6 +2550,128 @@ export interface components {
             /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
+        };
+        /** @description What to change. Days are days at the club. */
+        Wanted: {
+            /**
+             * Format: int64
+             * @description Leave out for what the terms say. Zero for no fee.
+             */
+            fee_minor?: number | null;
+            /** @description A code from the list of freeze kinds, such as `medical`. */
+            freeze_kind: string;
+            /** @enum {string} */
+            kind: "freeze";
+            /** Format: date */
+            until?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "unfreeze";
+        } | {
+            /** @enum {string} */
+            kind: "cancel";
+            /** Format: date */
+            last_day?: string | null;
+        } | {
+            /**
+             * Format: int64
+             * @description Leave out for what the terms say.
+             */
+            fee_minor?: number | null;
+            /** @enum {string} */
+            kind: "buy_out";
+            /** Format: date */
+            last_day?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "cool_off";
+        } | ((components["schemas"]["SetPrice"] | null) & {
+            /** @description Who stays covered, when the new plan covers fewer people. */
+            keep?: string[] | null;
+            /** Format: uuid */
+            plan_id: string;
+        } & {
+            /** @enum {string} */
+            kind: "change_plan";
+        }) | {
+            /** Format: uuid */
+            club_id: string;
+            /** @enum {string} */
+            kind: "transfer_club";
+            /**
+             * Format: int64
+             * @description Leave out to keep the price, or for the new club's own when its currency is another one.
+             */
+            price_minor?: number | null;
+        } | {
+            /** @enum {string} */
+            kind: "transfer_person";
+            /**
+             * Format: uuid
+             * @description Leave out to have the new holder pay when the old one did.
+             */
+            payer_id?: string | null;
+            /** Format: uuid */
+            person_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "change_payer";
+            /** Format: uuid */
+            payer_id: string;
+        } | {
+            /** Format: date */
+            ends_on?: string | null;
+            /** @enum {string} */
+            kind: "extend";
+        } | {
+            /** @enum {string} */
+            kind: "free_days";
+            /** Format: date */
+            until: string;
+        } | (components["schemas"]["SetPrice"] & {
+            /**
+             * Format: date
+             * @description The last day of a price for a while. The usual price comes back after it.
+             */
+            until?: string | null;
+        } & {
+            /** @enum {string} */
+            kind: "price";
+        }) | {
+            /** @enum {string} */
+            kind: "add_person";
+            /** Format: uuid */
+            person_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "remove_person";
+            /** Format: uuid */
+            person_id: string;
+        } | {
+            /** @description `once`, `monthly` or `yearly`. */
+            cadence: string;
+            /** @enum {string} */
+            kind: "add_addon";
+            name: string;
+            /** Format: int64 */
+            price_minor: number;
+            /** Format: date */
+            until?: string | null;
+            /** @description Whether it goes on, and is paid for, during a freeze. */
+            while_frozen: boolean;
+        } | {
+            /** Format: uuid */
+            addon_id: string;
+            /** @enum {string} */
+            kind: "end_addon";
+        } | {
+            /** Format: uuid */
+            agreement_id: string;
+            /** @enum {string} */
+            kind: "start_share";
+        } | {
+            /** @enum {string} */
+            kind: "end_share";
         };
         WordChoice: {
             label: string;
@@ -1101,6 +2710,45 @@ export interface operations {
             };
         };
     };
+    liftBlock: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Block"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listClubs: {
         parameters: {
             query?: never;
@@ -1116,6 +2764,280 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Club"][];
+                };
+            };
+        };
+    };
+    listCompanies: {
+        parameters: {
+            query?: {
+                search?: string;
+                /** @description Only companies this person, or someone in their household, works for. */
+                person_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyRow"][];
+                };
+            };
+        };
+    };
+    addCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCompany"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeCompany: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCompany"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addAgreement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAgreement"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addEmployees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeList"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAdded"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeAgreement: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgreementChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeEmployee: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -1219,6 +3141,213 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    changeHouseholdRole: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leaveHousehold: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startHousehold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHome"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameHousehold: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addToHousehold: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHomePerson"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -1553,6 +3682,297 @@ export interface operations {
             };
         };
     };
+    listUpcomingChanges: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Such as `cancel` or `freeze`. */
+                kind?: string;
+                until?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpcomingPage"];
+                };
+            };
+        };
+    };
+    undoMembershipChange: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Made"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMembershipChoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Choices"];
+                };
+            };
+        };
+    };
+    joinMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMembership"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Joined"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMembership"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quote"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldMembership"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMembership: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewChange"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Made"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewMembershipChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Effect"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readOverview: {
         parameters: {
             query?: never;
@@ -1705,6 +4125,186 @@ export interface operations {
             };
         };
     };
+    blockPerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBlock"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Block"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readFamily: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Family"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPersonMemberships: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldMembership"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mergePeople: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Merge"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Merged"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    comparePeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                other: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pair"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addNote: {
         parameters: {
             query?: never;
@@ -1738,6 +4338,35 @@ export interface operations {
             };
         };
     };
+    readTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Timeline"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPlans: {
         parameters: {
             query?: never;
@@ -1753,6 +4382,356 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"][];
+                };
+            };
+        };
+    };
+    listPriceIncreases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncreaseRow"][];
+                };
+            };
+        };
+    };
+    draftPriceIncrease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIncrease"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPriceIncrease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    commitPriceIncrease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dropPriceIncrease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPriceIncreaseMembers: {
+        parameters: {
+            query?: {
+                /** @description `waiting`, `left_out`, `done` or `refused`. */
+                state?: string;
+                /** @description Part of a name. */
+                search?: string;
+                /** @description The last membership id you have. */
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncreaseItem"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leaveOutOfPriceIncrease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveOut"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addRelationship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTie"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TieMade"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRelationship: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TieChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TieMade"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endRelationship: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TieMade"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

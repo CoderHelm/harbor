@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, moment, today } from "../format";
+import { clock, count, date, dayOf, local, moment, today } from "../format";
 import { Empty, Failed, Loading, More, Page } from "../ui";
 
 type AuditEntry = Schemas["AuditEntry"];
@@ -19,9 +19,21 @@ function sentence(e: AuditEntry) {
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
     case "export.started": return "Took a copy of everything";
     case "update.asked": return `Asked for the update to ${after.version}`;
-    default: return e.action;
+    case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
+    case "membership.changed": return "Changed the membership of";
+    case "membership.change_undone": return "Took back a change for";
+    case "membership.state_changed": return `Membership ${String(after.state) === "frozen" ? "frozen" : after.state === "ended" ? "ended" : "active"} for`;
+    case "price_increase.drafted": return `Prepared a price increase for ${after.plan}`;
+    case "price_increase.committed": return `Planned a price increase on ${after.plan} for ${count(Number(after.count ?? 0))} members`;
+    case "price_increase.dropped": return `Dropped a price increase for ${after.plan}`;
+    case "price_increase.left_out": return "Left a member out of a price increase";
+    case "price_increase.put_back": return "Put a member back into a price increase";
+    default: return typeof after.title === "string" ? after.title : e.action;
   }
 }
+
+/** What a change to a membership said it would do. */
+const says = (after: unknown) => (after && typeof after === "object" && "says" in after && typeof after.says === "string" ? after.says : undefined);
 
 /** The audit log in words, one row for each change. `own` leaves out the person when the page is about them. */
 export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean }) {
@@ -38,6 +50,7 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
                 {own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e) : sentence(e)}
                 {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}>{e.person_name ?? "someone"}</Link></>}
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
+                {says(e.after) && <small>{local(says(e.after)!)}</small>}
                 {changed.map((f) => <small key={f}>{fields[f] ?? f}: {show(f, (e.before as Record<string, unknown>)?.[f])}, now {show(f, (e.after as Record<string, unknown>)?.[f])}</small>)}
               </td>
               <td>{String((e.actor as { name?: string }).name ?? "Harbor")}</td>

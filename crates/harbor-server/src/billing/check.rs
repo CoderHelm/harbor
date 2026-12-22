@@ -27,8 +27,11 @@ pub struct RunCheck {
     pub memberships: i64,
     /// Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later.
     pub billed: Vec<Tally>,
-    /// Nothing to bill, for a reason: `frozen`, `free`, `paid_ahead`, or `billed_before` by another system.
+    /// Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or
+    /// `billed_before` by another system.
     pub excused: Vec<Tally>,
+    /// The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too.
+    pub endless_freezes: Vec<LeftOver>,
     /// Somebody has to look at these.
     pub listed: Vec<LeftOver>,
 }
@@ -101,7 +104,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     let mut abouts: HashMap<Uuid, About> =
         rows.into_iter().map(|(id, account_id, person_id, payer, note)| (id, About { account_id, person_id, payer, note })).collect();
     let mut by: HashMap<Uuid, Vec<Stretch>> = HashMap::new();
-    let mut out = RunCheck { memberships: 0, billed: Vec::new(), excused: Vec::new(), listed: Vec::new() };
+    let mut out = RunCheck { memberships: 0, billed: Vec::new(), excused: Vec::new(), endless_freezes: Vec::new(), listed: Vec::new() };
     let (mut billed, mut excused) = (BTreeMap::new(), BTreeMap::new());
     for some in ids.chunks(500) {
         let found = stretches(db, some).await?;
@@ -111,6 +114,12 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         }
         let all = known(db, some).await?;
         let done = billed_once(db, all.iter().flat_map(|k| k.life.charges.iter().map(|c| c.change_id))).await?;
+        let endless: HashSet<Uuid> = sqlx::query_scalar("SELECT membership_id FROM memberships.endless_freeze WHERE membership_id = ANY($1)")
+            .bind(some)
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .collect();
         for k in all {
             let days: Vec<NaiveDate> =
                 first.iter_days().take_while(|d| *d <= last).filter(|d| runs(&k.life, *d) && k.life.term_on(*d).club_id == club).collect();
@@ -124,24 +133,33 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
             let Some(place) = place(&m, &known, &standings, (first, last)) else { continue };
             let Some(about) = abouts.remove(&k.membership_id) else { continue };
             out.memberships += 1;
+            let left = |reason: &str, days: i64, amount_minor: i64| LeftOver {
+                membership_id: k.membership_id,
+                account_id: about.account_id,
+                person_id: about.person_id,
+                payer: about.payer.clone(),
+                plan: k.life.term_on(last).plan.clone(),
+                reason: reason.into(),
+                days,
+                amount_minor,
+                note: about.note.clone(),
+            };
+            let frozen = days.iter().filter(|d| k.life.freeze_on(**d).is_some()).count() as i64;
+            let endless = frozen > 0 && endless.contains(&k.membership_id);
+            if endless {
+                out.endless_freezes.push(left("endless_freeze", frozen, 0));
+            }
             match place {
+                Place::Excused("frozen") if endless => tally(&mut excused, "endless_freeze", 0),
                 Place::Billed(key, amount) => tally(&mut billed, key, amount),
                 Place::Excused(key) => tally(&mut excused, key, 0),
-                Place::Listed(reason, days, amount_minor) => out.listed.push(LeftOver {
-                    membership_id: k.membership_id,
-                    account_id: about.account_id,
-                    person_id: about.person_id,
-                    payer: about.payer,
-                    plan: k.life.term_on(last).plan.clone(),
-                    reason: reason.into(),
-                    days,
-                    amount_minor,
-                    note: about.note,
-                }),
+                Place::Listed(reason, days, amount_minor) => out.listed.push(left(reason, days, amount_minor)),
             }
         }
     }
-    out.listed.sort_by(|a, b| (&a.payer, a.membership_id).cmp(&(&b.payer, b.membership_id)));
+    for names in [&mut out.listed, &mut out.endless_freezes] {
+        names.sort_by(|a, b| (&a.payer, a.membership_id).cmp(&(&b.payer, b.membership_id)));
+    }
     let listed = |all: BTreeMap<&str, (i64, i64)>| all.into_iter().map(|(key, (count, amount_minor))| Tally { key: key.into(), count, amount_minor }).collect();
     out.billed = listed(billed);
     out.excused = listed(excused);

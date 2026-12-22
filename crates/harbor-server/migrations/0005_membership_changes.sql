@@ -80,6 +80,7 @@ INSERT INTO memberships.price_reason VALUES
   ('scheduled_increase', 'Price increase', false, false, 5),
   ('transfer', 'Moved from another club', false, false, 6),
   ('imported', 'As it was moved in', false, false, 7),
+  ('set_before', 'Set before it was moved in', false, false, 10),
   ('complimentary', 'Complimentary', true, true, 8),
   ('employee', 'Employee', true, true, 9);
 
@@ -92,6 +93,25 @@ ALTER TABLE memberships.membership_price_line
   ADD CONSTRAINT membership_price_line_free CHECK (reason NOT IN ('complimentary', 'employee') OR (note IS NOT NULL AND approved_by IS NOT NULL)),
   ADD CONSTRAINT membership_price_line_one EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&) WHERE (NOT for_a_while),
   ADD CONSTRAINT membership_price_line_one_while EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&) WHERE (for_a_while);
+
+-- Prices with dates that were set before a membership was moved in, as whole amounts for one period. One
+-- without a last day is the usual price from then on, and one with a last day is for a while. They count
+-- until the first change made in Harbor, which starts from them.
+CREATE TABLE memberships.brought_price (
+  id            uuid PRIMARY KEY,
+  membership_id uuid NOT NULL REFERENCES memberships.membership (id),
+  starts_on     date NOT NULL,
+  ends_on       date,
+  amount_minor  bigint NOT NULL CHECK (amount_minor >= 0),
+  version       int NOT NULL DEFAULT 1,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  CHECK (ends_on >= starts_on),
+  -- looked at after a whole statement, so dates can move past each other
+  CONSTRAINT brought_price_once EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&) WHERE (ends_on IS NOT NULL) DEFERRABLE,
+  CONSTRAINT brought_price_from_once EXCLUDE USING gist (membership_id WITH =, starts_on WITH =) WHERE (ends_on IS NULL) DEFERRABLE
+);
+CREATE INDEX brought_price_membership ON memberships.brought_price (membership_id);
 
 ALTER TABLE memberships.membership_person
   ADD CONSTRAINT membership_person_once EXCLUDE USING gist (membership_id WITH =, person_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&);
@@ -116,7 +136,21 @@ INSERT INTO memberships.freeze_kind VALUES
 ALTER TABLE memberships.membership_freeze
   ADD COLUMN code text REFERENCES memberships.freeze_kind (code),
   ADD COLUMN fee_minor bigint NOT NULL DEFAULT 0 CHECK (fee_minor >= 0),
+  -- the membership was moved in as frozen and without dates, so it began when Harbor first saw it
+  ADD COLUMN undated boolean NOT NULL DEFAULT false,
   ADD CONSTRAINT membership_freeze_once EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&);
+
+-- Frozen now, and nothing says when that ends, so nobody pays for the plan until somebody looks.
+CREATE VIEW memberships.endless_freeze AS
+  SELECT m.id AS membership_id, m.club_id, m.account_id,
+    -- null when it was moved in as frozen and nothing said since when
+    CASE WHEN NOT f.undated THEN f.starts_on END AS since,
+    coalesce(f.fee_minor, 0) AS fee_minor,
+    -- it came from another system, and was not made in Harbor
+    f.code IS NULL AS moved_in
+  FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
+  LEFT JOIN memberships.membership_freeze f ON f.membership_id = m.id AND f.starts_on <= t.today AND (f.ends_on IS NULL OR f.ends_on >= t.today)
+  WHERE m.state = 'frozen' AND f.ends_on IS NULL;
 
 CREATE TABLE memberships.membership_addon (
   id            uuid PRIMARY KEY,

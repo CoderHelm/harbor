@@ -256,6 +256,31 @@ impl Life {
         Some(end)
     }
 
+    /// Adds prices that were set before it was moved in, as whole amounts. One without a last day
+    /// is the usual price from then on, and one with a last day is for a while.
+    pub fn with_dated_prices(mut self, mut dated: Vec<Price>) -> Life {
+        dated.sort_by_key(|p| p.from);
+        let (usual, whiles): (Vec<Price>, Vec<Price>) = dated.into_iter().partition(|p| p.to.is_none());
+        for p in usual {
+            let from = p.from.max(self.starts_on);
+            self.prices.retain(|x| x.from < from);
+            self.prices.iter_mut().filter(|x| within(x.from, x.to, from)).for_each(|x| x.to = Some(before(from)));
+            self.prices.push(Price { from, ..p });
+        }
+        for p in whiles {
+            let Some(last) = p.to else { continue };
+            // The usual price may change under it, and then the difference does too.
+            for under in &self.prices {
+                let (from, to) = (p.from.max(under.from).max(self.starts_on), under.to.map_or(last, |t| t.min(last)));
+                if from <= to && under.amount_minor != p.amount_minor {
+                    self.extras.push(Price { from, to: Some(to), amount_minor: p.amount_minor - under.amount_minor, ..p.clone() });
+                }
+            }
+        }
+        self.extras.sort_by_key(|p| p.from);
+        self
+    }
+
     /// Every day on which something about it is different from the day before.
     pub fn turns(&self) -> Vec<Day> {
         let mut out = vec![self.starts_on];

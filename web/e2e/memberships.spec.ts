@@ -1,0 +1,181 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test as plain } from "@playwright/test";
+import { link } from "./sign-in";
+
+/** Each worker signs in once and keeps the session for its tests. */
+const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
+  session: [async ({ browser }, use) => {
+    const page = await browser.newPage();
+    await page.goto(link());
+    await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+    await use(await page.context().storageState());
+    await page.close();
+  }, { scope: "worker" }],
+  storageState: ({ session }, use) => use(session),
+});
+
+type Row = { id: string; first_name: string; last_name: string };
+const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
+const accessible = async (page: Page) => expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+
+/** Somebody new without a past, so a test never meets what another one did. */
+async function someone(page: Page, last: string) {
+  const [club] = await read<Row[]>(page, "/v1/clubs");
+  const reply = await page.request.post("/v1/people", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { first_name: "Wren", last_name: `${last} ${Date.now()}`, home_club_id: club!.id } });
+  expect(reply.ok()).toBe(true);
+  return (await reply.json()) as Row;
+}
+async function sell(page: Page, person: Row) {
+  await page.goto(`/members/join?person=${person.id}`);
+  await page.locator(".plans").getByText("One Club", { exact: true }).click();
+  await page.getByLabel("Why they join").fill("Walked in");
+  await expect(page.getByText("First payment")).toBeVisible();
+  await page.getByRole("button", { name: "Start the membership" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Freeze", exact: true })).toBeVisible();
+}
+
+test("a membership is sold, frozen, seen ahead and the freeze is undone", async ({ page }) => {
+  const person = await someone(page, "Holt");
+  await sell(page, person);
+
+  await page.getByRole("button", { name: "Freeze", exact: true }).click();
+  const box = page.getByRole("dialog");
+  await box.getByLabel("Kind").selectOption({ label: "Medical" });
+  await box.getByRole("button", { name: "2 months" }).click();
+  await expect(box.getByRole("heading", { name: "What changes" })).toBeVisible();
+  await expect(box.getByText(/^Frozen, /)).toBeVisible();
+  await accessible(page);
+  // A reason is always asked for.
+  await box.getByRole("button", { name: /^Freeze until/ }).click();
+  await expect(box.getByLabel("Reason")).toHaveAttribute("aria-invalid", "true");
+  await box.getByLabel("Reason").fill("Broken wrist");
+  await box.getByRole("button", { name: /^Freeze until/ }).click();
+  await expect(box).toBeHidden();
+  await expect(page.getByText(/^Frozen until/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Undo", exact: true }).first().click();
+  await expect(page.getByText(/^Active since/)).toBeVisible();
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page.getByText("Reason: Broken wrist")).toBeVisible();
+  await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
+});
+
+test("the terms are said before somebody leaves early", async ({ page }) => {
+  await sell(page, await someone(page, "Marsh"));
+  await page.getByRole("button", { name: "End", exact: true }).click();
+  const box = page.getByRole("dialog");
+  await box.getByRole("button", { name: "Today" }).click();
+  await box.getByLabel("Reason").fill("Moving away");
+  const terms = box.getByLabel("Do it anyway, against the terms");
+  await expect(terms).toBeVisible();
+  await box.getByRole("button", { name: "End the membership" }).click();
+  await expect(box.getByText("Tick this to go ahead.")).toBeVisible();
+  await terms.check();
+  await box.getByRole("button", { name: "End the membership" }).click();
+  await expect(box).toBeHidden();
+  await expect(page.getByText(/^Cancel/).or(page.getByText(/: Cancel/)).first()).toBeVisible();
+});
+
+test("a household is started, somebody joins it and gets rights", async ({ page }) => {
+  const parent = await someone(page, "Alder"), child = await someone(page, "Birch");
+  await page.goto(`/members/${parent.id}/household`);
+  await page.getByRole("button", { name: "Start a household" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Add a person" }).click();
+  let box = page.getByRole("dialog");
+  await box.getByLabel("Who").fill(child.last_name);
+  await page.getByRole("option", { name: child.last_name }).click();
+  await box.getByRole("button", { name: /^Add Wren/ }).click();
+  await expect(page.getByRole("link", { name: `Wren ${child.last_name}` })).toBeVisible();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  box = page.getByRole("dialog");
+  await box.getByLabel("Other person").click();
+  await page.getByRole("option", { name: child.last_name }).click();
+  await box.getByLabel("Who gets the rights").selectOption("own");
+  await box.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText(new RegExp(`Wren ${parent.last_name} may .* for Wren ${child.last_name}`))).toBeVisible();
+  await accessible(page);
+});
+
+test("two records of one person become one and the old address still works", async ({ page }) => {
+  const keep = await someone(page, "Dell"), gone = await someone(page, "Dell");
+  await page.goto(`/members/${keep.id}/merge?with=${gone.id}`);
+  await accessible(page);
+  await page.getByLabel("How do you know it is one person?").fill("Same card");
+  await page.getByRole("button", { name: "Make one record" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: keep.last_name })).toBeVisible();
+  await page.goto(`/members/${gone.id}`);
+  await expect(page.getByRole("heading", { level: 1, name: keep.last_name })).toBeVisible();
+});
+
+test("somebody is blocked and the block is lifted", async ({ page }) => {
+  const person = await someone(page, "Thorn");
+  await page.goto(`/members/${person.id}`);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Block" }).click();
+  await page.getByRole("dialog").getByLabel("Reason").fill("Unpaid damage");
+  await page.getByRole("dialog").getByRole("button", { name: "Block", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Blocked from/ })).toBeVisible();
+  await accessible(page);
+  await page.getByRole("button", { name: "Lift the block" }).click();
+  await expect(page.getByRole("heading", { name: /^Blocked from/ })).toBeHidden();
+});
+
+test("a price increase is looked at, one member is left out, and it is planned", async ({ page }) => {
+  await page.goto("/price-increases");
+  await page.getByRole("button", { name: "New price increase" }).click();
+  const box = page.getByRole("dialog");
+  await box.getByLabel("Plan").selectOption({ index: 1 });
+  await box.getByLabel("How").selectOption("percent");
+  await box.getByLabel("Percent").fill("5");
+  await box.getByRole("button", { name: /20\d\d/ }).last().click();
+  await box.getByLabel("Reason").fill("Costs went up");
+  await box.getByRole("button", { name: "See who it is for" }).click();
+  await expect(page.getByRole("heading", { name: "Who pays what" })).toBeVisible();
+  await page.getByRole("button", { name: /^Leave out/ }).first().click();
+  await expect(page.getByRole("button", { name: /^Put back/ })).toHaveCount(1);
+  await accessible(page);
+  await page.getByRole("button", { name: "Plan the increase" }).click();
+  await expect(page.getByText(/^Planned, from/)).toBeVisible({ timeout: 30_000 });
+});
+
+test("a company is added with an agreement and its people", async ({ page }) => {
+  const name = `Heron Rope Works ${Date.now()}`;
+  await page.goto("/companies");
+  await page.getByRole("button", { name: "Add a company" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill(name);
+  await page.getByRole("dialog").getByRole("button", { name: "Add company" }).click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Staff");
+  await page.getByRole("dialog").getByLabel("Who qualifies").fill("Everyone on the payroll");
+  await page.getByRole("dialog").getByRole("button", { name: "Add agreement" }).click();
+  await expect(page.getByText("50% of any plan")).toBeVisible();
+  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("dialog").getByLabel("One person on each line").fill("Dana Whitlock, dana.whitlock@example.com, 1042\nOla Fenn, 1043");
+  await page.getByRole("dialog").getByRole("button", { name: "Add 2 people" }).click();
+  await expect(page.getByText("Ola Fenn")).toBeVisible();
+  await accessible(page);
+});
+
+const places: Record<string, string | ((page: Page) => Promise<string>)> = {
+  "coming changes": "/coming", companies: "/companies", "price increases": "/price-increases", "selling a membership": "/members/join",
+  "a household": async (page) => `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}/household`,
+  "a company": async (page) => `/companies/${(await read<Row[]>(page, "/v1/companies"))[0]!.id}`,
+};
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [name, place] of Object.entries(places)) {
+    test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.goto(typeof place === "string" ? place : await place(page));
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.locator(".loading")).toHaveCount(0);
+      for (const width of [1440, 1024, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        if (width !== 1024) await accessible(page);
+      }
+    });
+  }
+}

@@ -50,11 +50,10 @@ async fn one(app: &App, id: Uuid, now: DateTime<Utc>) -> Result<()> {
         return Ok(());
     }
     let built = r.built()?;
-    let version = rewrite(&mut tx, &r, &built).await?;
     let life = &built.life;
+    let version = if r.row.how.is_none() { store::write_brought(&mut tx, &r, life).await? } else { rewrite(&mut tx, &r, &built).await? };
     if new && r.changes.is_empty() && life.state_on(r.today).text() == r.row.state {
         // Only its next day was worked out. Nothing about it is different.
-        sqlx::query("UPDATE memberships.membership SET version = version - 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
         return Ok(());
     }

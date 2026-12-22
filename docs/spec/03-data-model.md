@@ -57,6 +57,8 @@ When versioned products arrive, each existing plan becomes version one of a prod
 | `membership_freeze` | A freeze and its dates | built |
 | `membership_addon` | An extra with its own price and dates | built |
 | `membership_share` | The part of a membership a company pays | built |
+| `endless_freeze` | A view: a membership that is frozen now with nothing that says until when, so nobody pays for the plan | built |
+| `brought_price` | A price with dates that was set before the membership was moved in | built |
 | `membership_start`, `membership_change` | How a membership stood at first, and each dated change since | built |
 | `freeze_kind`, `price_reason` | The kinds of freeze and the reasons for a price a club uses | built |
 | `policy` | What the terms allow, for all, for a club, for a plan, or for both | built, and moves to the catalog with versioned products |
@@ -64,6 +66,8 @@ When versioned products arrive, each existing plan becomes version one of a prod
 | `entitlement_grant`, `entitlement_usage` | What a person may use, and each use | |
 
 **How changes work.** A change is a record with a day, a reason and who made it, and it is never edited. What a membership is on any day is worked out from how it started and the changes since, in the order of their days. The tables above it, such as `membership_freeze`, hold what that gives for today, so that lists are quick to read. An undone change stays on record and is left out of the sum. A change that does not fit with the others is refused with the reason. A job in every hour brings each membership to today in its club's time zone. It does one membership in one transaction, so it can stop anywhere, and it makes up for days it missed in their order.
+
+A membership that was moved in and never changed in Harbor has no start of its own yet. The rows from the files say how it stands and what is ahead, and a later file may still correct them. The first change made in Harbor keeps how it stood, and from then on a file no longer touches it.
 
 **What is owed.** `memberships::due` says what each live membership owes for the periods that begin in given dates, line by line: the price and its reason, frozen and free days, extras, the company's part, and anything owed once. Part of a period is counted by the day in whole cents, and the parts always add up to the whole. A billing run leaves out what was billed already, see [Billing](10-billing.md).
 
