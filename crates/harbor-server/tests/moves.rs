@@ -181,6 +181,17 @@ async fn may_charge(pool: &PgPool, club: Uuid, person: Uuid) -> bool {
     sqlx::query_scalar("SELECT platform.may_charge($1, $2)").bind(club).bind(person).fetch_one(pool).await.unwrap()
 }
 
+/// Whether Harbor may bill a fee for something that happened at this time by the clock of the club.
+async fn may_bill_fee(pool: &PgPool, club: Uuid, person: Uuid, at: &str) -> bool {
+    sqlx::query_scalar("SELECT platform.may_charge_for(id, $2, $3::text::timestamp AT TIME ZONE time_zone) FROM platform.club WHERE id = $1")
+        .bind(club)
+        .bind(person)
+        .bind(at)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_club_that_is_followed_is_read_only_and_says_where_to_change_it(pool: PgPool) {
     let app = app(pool.clone());
@@ -891,6 +902,14 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     assert_eq!(off, "number,name,stop billing,goes on there\nada,Ada Moss,Solo,\n");
     stopped(&boss, &north, &moved, 1).await;
     assert!(may_charge(&pool, club, ada).await && !may_charge(&pool, club, fay).await);
+    let from = async |at: &str| {
+        let sql = "UPDATE platform.person_here h SET ended_at = NULL, charge_from = $2::text::timestamp AT TIME ZONE c.time_zone FROM platform.club c WHERE c.id = h.club_id AND h.person_id = $1";
+        sqlx::query(sql).bind(ada).bind(at).execute(&pool).await.unwrap();
+    };
+    from("2025-03-10 15:00").await;
+    assert!(!may_bill_fee(&pool, club, ada, "2025-03-09 23:59").await, "the other system charged on that day");
+    assert!(may_bill_fee(&pool, club, ada, "2025-03-10 00:00").await && may_bill_fee(&pool, club, ada, "2025-04-01 09:00").await);
+    assert!(!may_bill_fee(&pool, club, fay, "2025-04-01 09:00").await, "Fay is charged there");
 
     let next = load(&app, &clubs(&[("contacts", "0101", "0198"), ("memberships", "fay,active,2020-01-01,80.00", "fay,active,2020-01-01,85.00")])).await;
     assert_eq!((sums(&next).1, sums(&next).3), (1, 1), "{:?}", next.counts);
@@ -901,7 +920,10 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     let only: Vec<_> = list.as_array().unwrap().iter().map(|c| (c["file"].as_str().unwrap(), c["person"].as_str().unwrap(), c["lines"].clone())).collect();
     // The days the current system billed itself are not on the list.
     assert_eq!(only, [("people", "Ada Moss", json!([{ "field": "preferred name", "was": "", "now": "Addie" }]))]);
-    assert!(!may_charge(&pool, club, ada).await);
+    assert!(!may_charge(&pool, club, ada).await && !may_bill_fee(&pool, club, ada, "2025-04-01 09:00").await);
+    // Harbor charges Ada again later. What happened in between was the other system's to charge.
+    from("2025-06-02 08:00").await;
+    assert!(!may_bill_fee(&pool, club, ada, "2025-06-01 23:59").await && may_bill_fee(&pool, club, ada, "2025-06-02 00:00").await);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

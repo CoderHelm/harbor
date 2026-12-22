@@ -362,6 +362,16 @@ CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS b
   END
 $$;
 
+-- The same for something that happened at a moment, such as a late cancel. Harbor's part begins with the day it
+-- began to charge this payer, by the clock of the club. Anything from before belongs to whoever charged then.
+CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT platform.may_charge(club, person) AND coalesce((
+    SELECT (happened_at AT TIME ZONE c.time_zone)::date >= (coalesce(
+        (SELECT h.charge_from FROM platform.person_here h WHERE h.person_id = person AND h.club_id = club AND h.ended_at IS NULL AND h.since IS NOT NULL),
+        (SELECT r.charge_from FROM platform.run_by r WHERE r.club_id = club AND r.area = 'payments')) AT TIME ZONE c.time_zone)::date
+    FROM platform.club c WHERE c.id = club), true)
+$$;
+
 -- An import says so in its own transaction. Everything else is a person or a program at work in Harbor.
 CREATE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
 DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';
