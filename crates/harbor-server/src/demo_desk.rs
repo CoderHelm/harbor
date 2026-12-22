@@ -1,9 +1,9 @@
 //! Tidewater's front desk: entries, stock, papers, messages and machines, all invented.
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::access::Club;
@@ -63,7 +63,6 @@ pub async fn front_desk(app: &App) -> anyhow::Result<()> {
         sales(db, club, *desk).await?;
     }
     sending(db).await?;
-    println!("The front desk is set up, with entries, stock, papers and messages.");
     Ok(())
 }
 
@@ -218,6 +217,35 @@ async fn papers(db: &PgPool) -> anyhow::Result<Uuid> {
     Ok(made[0].1)
 }
 
+fn signed(title: &str, club: &str, body: &str, print: &str, name: &str, at: DateTime<Utc>) -> anyhow::Result<Vec<u8>> {
+    pdf::write(&Paper {
+        title,
+        club,
+        body,
+        answers: vec![("How well do they swim?".into(), "Several lengths".into())],
+        signing: vec![
+            ("Signed by".into(), name.into()),
+            ("When".into(), at.format("%Y-%m-%d %H:%M UTC").to_string()),
+            ("How".into(), "With a link that Harbor sent by email".into()),
+        ],
+        signature: Some((name, None)),
+        made_at: at,
+        foot: &format!("Text fingerprint {print}"),
+    })
+}
+
+/// The file of an invented paper, as it was first written.
+pub async fn paper(db: &mut PgConnection, id: Uuid) -> anyhow::Result<Option<Vec<u8>>> {
+    let row: Option<(String, String, String, String, String, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT d.title, coalesce(c.name, ''), d.body, d.text_sha256, d.signed_name, d.created_at FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id
+         WHERE d.id = $1 AND d.kind = 'waiver' AND d.sign_link_id IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    row.map(|(title, club, body, print, name, at)| signed(&title, &club, &body, &print, &name, at)).transpose()
+}
+
 /// Parents signed for most of the children. A few did not yet.
 async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
     let db = &app.pool;
@@ -239,21 +267,7 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
         let filled = fill(&body, &values(&mut conn, child, Some(parent), None, club).await?);
         let print = print_of(&title, &filled, &[])?;
         let id = Uuid::now_v7();
-        let paper = Paper {
-            title: &title,
-            club: club.map_or("", |c| &c.name),
-            body: &filled,
-            answers: vec![("How well do they swim?".into(), "Several lengths".into())],
-            signing: vec![
-                ("Signed by".into(), name.clone()),
-                ("When".into(), at.format("%Y-%m-%d %H:%M UTC").to_string()),
-                ("How".into(), "With a link that Harbor sent by email".into()),
-            ],
-            signature: Some((&name, None)),
-            made_at: at,
-            foot: &format!("Text fingerprint {print}"),
-        };
-        let bytes = pdf::write(&paper)?;
+        let bytes = signed(&title, club.map_or("", |c| &c.name), &filled, &print, &name, at)?;
         let key = format!("documents/signed/{id}.pdf");
         app.files.keep(&key, bytes.clone(), at + Duration::days(7 * 365)).await?;
         sqlx::query(

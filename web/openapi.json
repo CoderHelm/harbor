@@ -1669,7 +1669,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": " list companies.",
+        "summary": "List companies.",
         "operationId": "listCompanies",
         "parameters": [
           {
@@ -1808,7 +1808,7 @@
         "tags": [
           "Companies"
         ],
-        "summary": " read company.",
+        "summary": "Read company.",
         "operationId": "readCompany",
         "parameters": [
           {
@@ -5260,7 +5260,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": " list keys.",
+        "summary": "List keys.",
         "operationId": "listKeys",
         "responses": {
           "200": {
@@ -7078,55 +7078,60 @@
     },
     "/v1/membership-changes": {
       "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Every planned change, soonest first.",
         "operationId": "listUpcomingChanges",
         "parameters": [
           {
-            "in": "query",
             "name": "club_id",
+            "in": "query",
             "required": false,
             "schema": {
-              "format": "uuid",
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           },
           {
-            "description": "Such as `cancel` or `freeze`.",
-            "in": "query",
             "name": "kind",
+            "in": "query",
+            "description": "Such as `cancel` or `freeze`.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "until",
+            "in": "query",
             "required": false,
             "schema": {
-              "format": "date",
-              "type": "string"
+              "type": "string",
+              "format": "date"
             }
           },
           {
-            "in": "query",
             "name": "after",
+            "in": "query",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "limit",
+            "in": "query",
             "required": false,
             "schema": {
-              "format": "int64",
-              "type": "integer"
+              "type": "integer",
+              "format": "int64"
             }
           }
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -7134,30 +7139,58 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
-        "summary": "Every planned change, soonest first.",
-        "tags": [
-          "Memberships"
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
         ]
       }
     },
     "/v1/membership-changes/{id}/undo": {
       "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.",
         "operationId": "undoMembershipChange",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
+            "in": "path",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           },
           {
-            "in": "header",
             "name": "If-Match",
+            "in": "header",
             "required": true,
             "schema": {
               "type": "string"
@@ -7166,6 +7199,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -7174,9 +7208,30 @@
               }
             }
           },
-          "404": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7184,8 +7239,9 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7193,8 +7249,9 @@
             }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7202,9 +7259,13 @@
             }
           }
         },
-        "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.",
-        "tags": [
-          "Memberships"
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
         ]
       }
     },
@@ -7213,10 +7274,11 @@
         "tags": [
           "Memberships"
         ],
-        "summary": " read membership choices.",
+        "summary": "Read membership choices.",
         "operationId": "readMembershipChoices",
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -7224,12 +7286,44 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/memberships": {
       "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Sell a membership.",
         "operationId": "joinMembership",
         "requestBody": {
           "content": {
@@ -7243,6 +7337,7 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
@@ -7251,9 +7346,30 @@
               }
             }
           },
-          "409": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7261,8 +7377,9 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7270,14 +7387,22 @@
             }
           }
         },
-        "summary": "Sell a membership.",
-        "tags": [
-          "Memberships"
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
         ]
       }
     },
     "/v1/memberships/preview": {
       "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "See what a membership would cost and mean. Nothing is saved.",
         "operationId": "previewMembership",
         "requestBody": {
           "content": {
@@ -7291,6 +7416,7 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -7299,9 +7425,30 @@
               }
             }
           },
-          "409": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7309,8 +7456,9 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7318,28 +7466,37 @@
             }
           }
         },
-        "summary": "See what a membership would cost and mean. Nothing is saved.",
-        "tags": [
-          "Memberships"
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
         ]
       }
     },
     "/v1/memberships/{id}": {
       "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "One membership.",
         "operationId": "readMembership",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
+            "in": "path",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           }
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -7348,9 +7505,30 @@
               }
             }
           },
-          "404": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7358,28 +7536,36 @@
             }
           }
         },
-        "summary": "One membership.",
-        "tags": [
-          "Memberships"
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
         ]
       }
     },
     "/v1/memberships/{id}/changes": {
       "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Make or schedule a change. Needs `If-Match` with the version its preview gave.",
         "operationId": "changeMembership",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
+            "in": "path",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           },
           {
-            "in": "header",
             "name": "If-Match",
+            "in": "header",
             "required": true,
             "schema": {
               "type": "string"
@@ -7398,6 +7584,7 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
@@ -7406,9 +7593,30 @@
               }
             }
           },
-          "409": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7416,8 +7624,9 @@
             }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7425,8 +7634,9 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7434,23 +7644,31 @@
             }
           }
         },
-        "summary": "Make or schedule a change. Needs `If-Match` with the version its preview gave.",
-        "tags": [
-          "Memberships"
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
         ]
       }
     },
     "/v1/memberships/{id}/changes/preview": {
       "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "See exactly what a change would do. Nothing is saved.",
         "operationId": "previewMembershipChange",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
+            "in": "path",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           }
         ],
@@ -7466,6 +7684,7 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -7474,9 +7693,30 @@
               }
             }
           },
-          "409": {
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
             "content": {
-              "application/json": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7484,8 +7724,9 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
@@ -7493,9 +7734,13 @@
             }
           }
         },
-        "summary": "See exactly what a change would do. Nothing is saved.",
-        "tags": [
-          "Memberships"
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
         ]
       }
     },
@@ -9245,7 +9490,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": " list price increases.",
+        "summary": "List price increases.",
         "operationId": "listPriceIncreases",
         "responses": {
           "200": {
@@ -9364,7 +9609,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": " read price increase.",
+        "summary": "Read price increase.",
         "operationId": "readPriceIncrease",
         "parameters": [
           {
@@ -11256,7 +11501,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": " list roles.",
+        "summary": "List roles.",
         "operationId": "listRoles",
         "responses": {
           "200": {
@@ -11303,7 +11548,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": " add role.",
+        "summary": "Add role.",
         "operationId": "addRole",
         "requestBody": {
           "content": {
@@ -13175,14 +13420,7 @@
             "description": "Signed in, but not allowed to do this"
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       }
     },
     "/v1/session/begin": {
@@ -14047,7 +14285,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": " read sign in settings.",
+        "summary": "Read sign in settings.",
         "operationId": "readSignInSettings",
         "responses": {
           "200": {
@@ -14094,7 +14332,7 @@
         "tags": [
           "Administration"
         ],
-        "summary": " save sign in settings.",
+        "summary": "Save sign in settings.",
         "operationId": "saveSignInSettings",
         "parameters": [
           {
@@ -20695,7 +20933,7 @@
     },
     "/v1/webhooks/{id}/deliveries": {
       "get": {
-        "operationId": "listDeliveries",
+        "operationId": "listWebhookDeliveries",
         "parameters": [
           {
             "in": "path",

@@ -672,6 +672,7 @@ pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String
     let Caller::Staff { email, .. } = &caller else {
         return Err(Error::forbidden("Only a person who signed in can do this. It goes to their own address."));
     };
+    app.may_send()?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-kinds/{key}/test"));
     let tx = &mut change.tx;
     let made = preview_of(tx, &key, &body).await?;

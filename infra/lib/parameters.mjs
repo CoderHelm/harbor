@@ -10,11 +10,15 @@ export const parameters = {
   },
   Hostname: {
     Type: "String", Default: "", AllowedPattern: "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
-    Description: "Your own address, such as harbor.example.com. Empty for a free CloudFront address. Needs the certificate below.",
+    Description: "Your own address, such as harbor.example.com. Empty for a free CloudFront address. Needs the zone or the certificate below.",
+  },
+  HostedZone: {
+    Type: "String", Default: "", AllowedPattern: "^$|^Z[A-Z0-9]{1,31}$", ConstraintDescription: "the id of a hosted zone, such as Z followed by letters and digits",
+    Description: "The id of the public Route 53 zone in this account that Hostname is in. Harbor then makes the certificate and the records itself. Works only for installs in us-east-1.",
   },
   DomainCertificateArn: {
     Type: "String", Default: "", AllowedPattern: "^$|^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]+$",
-    Description: "The certificate for Hostname, from AWS Certificate Manager in us-east-1. Empty when Hostname is empty.",
+    Description: "Your own certificate for Hostname, from AWS Certificate Manager in us-east-1. Empty when HostedZone is filled in.",
   },
   DatabaseMin: {
     Type: "String", Default: "0", AllowedValues: ["0", "0.5", "1", "2", "4", "8"],
@@ -44,6 +48,10 @@ export const parameters = {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "off: an admin presses Update in Harbor. on: Harbor also updates itself in the hour below.",
   },
+  Demo: {
+    Type: "String", Default: "off", AllowedValues: ["off", "on"],
+    Description: "on makes this a public demo that anyone can enter without a login, with invented members and nothing kept. Never for a club: Harbor refuses it when the database holds a real one.",
+  },
   UpdateDay: { Type: "String", Default: "sun", AllowedValues: ["daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun"], Description: "The day for automatic updates." },
   UpdateHour: { Type: "Number", Default: 3, MinValue: 0, MaxValue: 23, Description: "The hour for automatic updates, in the time zone below." },
   UpdateTimezone: { Type: "String", Default: "UTC", AllowedPattern: "^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+-]+)+)$", Description: "Such as America/New_York." },
@@ -51,10 +59,11 @@ export const parameters = {
 
 const groups = [
   ["You", ["AdminEmail", "Stage"]],
-  ["Address", ["Hostname", "DomainCertificateArn", "Firewall"]],
+  ["Address", ["Hostname", "HostedZone", "DomainCertificateArn", "Firewall"]],
   ["Database", ["DatabaseMin", "DatabaseMax", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone"]],
   ["Deleting", ["KeepFilesOnDelete"]],
+  ["Public demo", ["Demo"]],
 ];
 
 export const metadata = {
@@ -64,7 +73,12 @@ export const metadata = {
 const is = (name, value) => ({ "Fn::Equals": [{ Ref: name }, value] });
 const not = (condition) => ({ "Fn::Not": [condition] });
 export const conditions = {
-  HasHostname: { "Fn::And": [not(is("Hostname", "")), not(is("DomainCertificateArn", ""))] },
+  HasHostname: { "Fn::And": [not(is("Hostname", "")), { "Fn::Or": [not(is("DomainCertificateArn", "")), not(is("HostedZone", ""))] }] },
+  HasZone: { "Fn::And": [not(is("Hostname", "")), not(is("HostedZone", ""))] },
+  MakesCertificate: { "Fn::And": [{ Condition: "HasZone" }, is("DomainCertificateArn", "")] },
+  PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
+  IsDemo: is("Demo", "on"),
+  IsForAClub: is("Demo", "off"),
   Sleeps: is("DatabaseMin", "0"),
   HasStandby: is("Standby", "on"),
   HasFirewall: { "Fn::And": [is("Firewall", "on"), is("AWS::Region", "us-east-1")] },
@@ -74,8 +88,11 @@ export const conditions = {
 export const rules = {
   HostnameNeedsItsCertificate: {
     Assertions: [{
-      Assert: { "Fn::Or": [{ "Fn::And": [is("Hostname", ""), is("DomainCertificateArn", "")] }, { "Fn::And": [not(is("Hostname", "")), not(is("DomainCertificateArn", ""))] }] },
-      AssertDescription: "Fill in both Hostname and DomainCertificateArn, or neither.",
+      Assert: { "Fn::Or": [
+        { "Fn::And": [is("Hostname", ""), is("HostedZone", ""), is("DomainCertificateArn", "")] },
+        { "Fn::And": [not(is("Hostname", "")), { "Fn::Or": [not(is("HostedZone", "")), not(is("DomainCertificateArn", ""))] }] },
+      ] },
+      AssertDescription: "Fill in Hostname together with HostedZone or DomainCertificateArn, or none of the three.",
     }],
   },
 };

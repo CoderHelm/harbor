@@ -249,10 +249,15 @@ async fn a_member_token_reaches_no_staff_route(pool: PgPool) {
     let token = ada["access_token"].as_str().unwrap();
     let (bearer, mut tried) = (format!("Bearer {token}"), 0);
     let session = format!("harbor={token}; __Host-harbor={token}");
+    // What needs nobody signed in. The table in tests/routes says which those are.
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut open = Vec::new();
+    for (path, item) in spec["paths"].as_object().unwrap() {
+        open.extend(item.as_object().unwrap().iter().filter(|o| o.1["security"] == json!([])).map(|o| (o.0.to_uppercase(), path.clone())));
+    }
     for (method, path) in routes() {
         let theirs = path.starts_with("/v1/oauth/") || path == "/v1/me" || path.starts_with("/v1/me/");
-        let open = matches!((method.as_str(), path.as_str()), ("GET", "/v1/health" | "/v1/session/options") | ("POST", "/v1/session"));
-        if theirs || open {
+        if theirs || open.contains(&(method.clone(), path.clone())) {
             continue;
         }
         for headers in [&[("authorization", bearer.as_str())][..], &[("x-api-key", token)], &[("cookie", &session), ("x-harbor-request", "1")]] {
@@ -712,6 +717,10 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
             .unwrap();
     assert_eq!((log.len(), &log[0].0), (4, &json!("test")));
     assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "how": "A parent called" })));
+    let told = with_key(&w.app, &["people.read", "memberships.read"]).await.get(&format!("/v1/people/{gus}/timeline")).await.body;
+    let told: Vec<_> = told["past"].as_array().unwrap().iter().filter(|e| e["kind"] == "person").map(|e| (e["title"].clone(), e["text"].clone())).collect();
+    assert_eq!(told[0], (json!("Took back whether they are an adult"), json!("Said by mistake")));
+    assert_eq!(told[2], (json!("Said they are a child"), json!("A parent called")));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

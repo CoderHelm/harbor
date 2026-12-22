@@ -7,9 +7,11 @@ use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
+use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
 use harbor::signin::Install;
-use harbor::{auth, db, demo, demo_staff, export, seal};
+use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
 use serde_json::json;
@@ -43,8 +45,12 @@ enum Command {
         #[arg(long)]
         allow_private_webhooks: bool,
         /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "demo")]
         sample_parts: bool,
+        /// Run as a public demo: every visitor gets a copy of Tidewater, thrown away after three hours.
+        /// Refused when the database holds a real club.
+        #[arg(long)]
+        demo: bool,
     },
     /// Apply database changes.
     Migrate {
@@ -154,6 +160,7 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
+        place: None,
     })
 }
 
@@ -172,10 +179,13 @@ fn main() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, allow_private_webhooks, sample_parts } => {
+        Command::Serve { store, listen, allow_private_webhooks, sample_parts, demo } => {
             harbor::outside::ALLOW_PRIVATE.store(allow_private_webhooks, std::sync::atomic::Ordering::Relaxed);
             let app = open(&store, Work::Here).await?;
             db::migrate(&app.pool).await?;
+            if demo {
+                return serve_demo(app, &listen).await;
+            }
             // A load cut off by a stop carries on where it was.
             let left: Vec<(uuid::Uuid, String)> =
                 sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
@@ -225,23 +235,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("The database is up to date.");
         }
         Command::Demo { store, write, people, mistakes } => {
-            let folder = demo::tidewater(people, mistakes, chrono::Utc::now().date_naive());
             if let Some(path) = write {
-                write_folder(&path, &folder)?;
+                write_folder(&path, &demo::tidewater(people, mistakes, chrono::Utc::now().date_naive()))?;
                 println!("Wrote the files to {}.", path.display());
                 return Ok(());
             }
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
-            load(&app, &folder, "Tidewater demo", false).await?;
-            demo_staff::load(&app.pool).await?;
-            if !mistakes {
-                harbor::demo_memberships::more(&app).await?;
-            }
-            harbor::demo_desk::front_desk(&app).await?;
-            harbor::schedule::demo::seed(&app).await?;
-            harbor::developer::demo::add(&app.pool).await?;
-            demo_staff::coach(&app.pool).await?;
+            show_done(demo::fill(&app, people, mistakes).await?)?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {
@@ -279,6 +280,33 @@ async fn run(command: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
+    let limits = Limits::default();
+    keeper::keep(&app, &limits, true).await?;
+    let demo = Demo::new(app.clone(), limits.clone(), 4, 8);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if let Err(e) = keeper::keep(&app, &limits, false).await {
+                tracing::error!(error = %e, "the demo could not be kept in order");
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
+    tracing::info!("The demo is running at http://{}", listener.local_addr()?);
+    let routes = front::router(demo).layer(axum::middleware::from_fn(
+        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
+         mut request: axum::extract::Request,
+         next: axum::middleware::Next| async move {
+            request.extensions_mut().insert(Address(from.ip().to_string()));
+            next.run(request).await
+        },
+    ));
+    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+    Ok(())
+}
+
 async fn run_import(import: Import) -> anyhow::Result<()> {
     match import {
         Import::Format => print!("{}", format::reference()),
@@ -287,8 +315,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             println!("Wrote blank files to {}.", folder.display());
         }
         Import::Check { folder } => {
-            let checked = check::check(&imports::read_own(&folder)?, &Known::new())?;
-            show_problems(&checked);
+            let (files, told) = imports::read_own(&folder)?;
+            let checked = check::check(&files, &Known::new())?;
+            show_problems(&checked, &told);
             println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
             for f in checked.summary() {
                 println!("{:<20}{:>10}{:>10}{:>10}{:>10}", f.file, f.rows, f.accepted, f.refused, f.warnings);
@@ -299,8 +328,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Preview { store, folder, overwrite } => {
             let app = open(&store, Work::Caller).await?;
-            let (checked, counts) = imports::preview_folder(&app, &imports::read_own(&folder)?, overwrite).await?;
-            show_problems(&checked);
+            let (files, told) = imports::read_own(&folder)?;
+            let (checked, counts) = imports::preview_folder(&app, &files, overwrite).await?;
+            show_problems(&checked, &told);
             show_counts(&counts);
         }
         Import::Run { store, folder, overwrite } => {
@@ -311,7 +341,7 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Reconcile { store, folder } => {
             let app = open(&store, Work::Caller).await?;
-            show_proof(&imports::reconcile_folder(&app, &imports::read_own(&folder)?).await?)?;
+            show_proof(&imports::reconcile_folder(&app, &imports::read_own(&folder)?.0).await?)?;
         }
     }
     Ok(())
@@ -319,7 +349,10 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
 
 async fn load(app: &App, folder: &Folder, name: &str, overwrite: bool) -> anyhow::Result<()> {
     let actor = json!({ "kind": "command", "name": "Command line" });
-    let done = imports::run_folder(app, folder, name, overwrite, &actor).await?;
+    show_done(imports::run_folder(app, folder, name, overwrite, &actor).await?)
+}
+
+fn show_done(done: imports::Import) -> anyhow::Result<()> {
     if let Some(why) = done.failure {
         bail!(why);
     }
@@ -330,7 +363,7 @@ async fn load(app: &App, folder: &Folder, name: &str, overwrite: bool) -> anyhow
     }
 }
 
-fn show_problems(checked: &Checked) {
+fn show_problems(checked: &Checked, told: &[String]) {
     const SHOWN: usize = 200;
     for p in checked.problems.iter().take(SHOWN) {
         let place = p.line.map(|l| format!(" line {l}")).unwrap_or_default();
@@ -339,6 +372,12 @@ fn show_problems(checked: &Checked) {
     }
     if checked.problems.len() > SHOWN {
         println!("and {} more", checked.problems.len() - SHOWN);
+    }
+    for why in told.iter().take(SHOWN) {
+        println!("{why}");
+    }
+    if told.len() > SHOWN {
+        println!("and {} more", told.len() - SHOWN);
     }
 }
 

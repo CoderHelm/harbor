@@ -17,7 +17,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begun, event};
 use crate::db::{fixed, lock_key};
-use crate::documents::{of_person, paper_of};
+use crate::documents::{self, of_person, paper_of};
 use crate::error::{Error, Problem, Result};
 use crate::export::Export;
 use crate::merge::pointing_at;
@@ -739,6 +739,9 @@ pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let tx = &mut change.tx;
     let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::not_found("person"))?;
+    if let Some(place) = &app.place {
+        place.allow_export(tx).await?;
+    }
     let (export, actor) = (Uuid::now_v7(), caller.actor());
     let created_at = sqlx::query_scalar("INSERT INTO platform.export (id, state, started_by, person_id) VALUES ($1, 'writing', $2, $3) RETURNING created_at")
         .bind(export)
@@ -814,7 +817,7 @@ pub async fn everything(app: &App, person: Uuid) -> anyhow::Result<(Folder, i64)
         folder.insert(format!("{table}.json"), serde_json::to_vec_pretty(&rows)?);
     }
     for (id, name, key) in files {
-        match app.files.get(&key).await? {
+        match documents::stored(app, id, &key).await? {
             Some(bytes) => drop(folder.insert(name, bytes)),
             None => tracing::error!(file = %id, "a file of an export is missing"),
         }

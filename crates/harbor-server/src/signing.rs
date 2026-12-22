@@ -242,6 +242,9 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         "by_hand"
     };
     let club_rule = rule(tx, club.id).await?;
+    if handed == "email" {
+        app.may_send()?;
+    }
     if handed == "by_hand" && !club_rule.links_by_hand {
         return Err(Error::conflict("This club lets Harbor send every link. Send it by email, or let them sign at the desk."));
     }
@@ -712,6 +715,7 @@ pub async fn send_code(State(app): State<App>, link: SignLink) -> Result<Json<Si
     if !row.asks_code {
         return Err(Error::conflict("This link asks for no code."));
     }
+    app.may_send()?;
     limits::count(&app.pool, None, &CODES, &link.token).await?;
     let code = format!("{:06}", rand::random_range(0..1_000_000u32));
     let mut facts = Facts::new(club_of(&mut tx, &row).await?, To::Person(row.signer_person_id), None);

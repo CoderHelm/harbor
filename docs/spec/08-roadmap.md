@@ -19,6 +19,8 @@ Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought ou
 
 Milestone 1 is built and is being proven. Parts of 6 and 7 are built: check in, desk sales, codes and cards, the desk service, signing, letters, email and webhooks. The desk service is proven with a scanner and a door made of software, and no real door relay has an adapter yet. Messages ship with their texts in English only, and the kinds about payments wait for billing. Nothing has sent email through Amazon SES in a real account, or read what comes back from it. It can be tried on your own machine. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, and a fee or a program is noted but not charged. [What works today](../status.md) says what has been proven on AWS. Milestones ship when their "done when" is true, so there are no dates here.
 
+A public demo with a copy for each visitor is built and tested on one machine, and has not run on AWS yet. Hosting many clubs in one install is [a plan](09-hosted-clubs.md) and not a milestone.
+
 ## How to help
 
 The most useful thing today is trying the import with the shape of data your system exports. Open an issue with the column names and what did not fit. **Never attach real member data.**

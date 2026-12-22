@@ -166,7 +166,7 @@ fn messages() -> Vec<Route> {
         ("addWebhook", May("webhooks.manage", Every), json!({ "name": "x", "url": "x" })),
         ("changeWebhook", May("webhooks.manage", Every), json!({ "name": "x", "url": "x" })),
         ("changeWebhookSecret", May("webhooks.manage", Every), none()),
-        ("listDeliveries", May("webhooks.manage", Every), none()),
+        ("listWebhookDeliveries", May("webhooks.manage", Every), none()),
         ("readDelivery", May("webhooks.manage", Every), none()),
         ("resendDelivery", May("webhooks.manage", Every), none()),
         ("testWebhook", May("webhooks.manage", Every), none()),

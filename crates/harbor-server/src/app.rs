@@ -18,8 +18,9 @@ use uuid::Uuid;
 
 use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::files::Files;
+use crate::hosted::Place;
 use crate::signin::{self, Install};
 use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
 use crate::{
@@ -39,6 +40,8 @@ pub struct App {
     pub directory: Option<Arc<Directory>>,
     /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
+    /// Set when this is one visitor's copy of the demo. Nothing leaves it.
+    pub place: Option<Arc<Place>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +84,12 @@ pub enum Job {
 impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if self.place.is_some() {
+            if let Err(e) = routing::stay(&self.pool).await {
+                tracing::error!(error = %e, "messages of a demo are still waiting");
+            }
+            return;
+        }
         match events::publish(&self.pool, &self.files).await {
             Ok(0) => {}
             Ok(_) => {
@@ -116,7 +125,23 @@ impl App {
 
     /// Whether this program may call other addresses itself.
     pub fn calls_out(&self) -> bool {
-        self.work != Work::Queue
+        self.work != Work::Queue && self.place.is_none()
+    }
+
+    /// Refuses to send something from a copy of the demo.
+    pub fn may_send(&self) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("Nothing is sent from the demo. Your own Harbor sends it."));
+        }
+        Ok(())
+    }
+
+    /// Refuses somebody's photo or paper in a copy of the demo.
+    pub fn may_keep_files(&self) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("The demo takes no photos or papers. Your own Harbor does."));
+        }
+        Ok(())
     }
 
     /// Asks to be woken when the next thing is due, so that the database can sleep until then.
@@ -171,6 +196,8 @@ impl App {
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
         let deadline = time.map(|t| Instant::now() + t);
         match job {
+            // In a copy of the demo nothing is sent, nobody is reminded and nothing outside is asked.
+            Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => {}
             Job::Check(id) => imports::check(self, id).await?,
             Job::Load(id) => {
                 if !imports::load(self, id, deadline).await? {
@@ -478,23 +505,33 @@ pub fn router(app: App) -> Router {
 
 /// The same, with what answers for classes, prices and bills on a club's own site.
 pub fn router_with(app: App, parts: parts::Shared) -> Router {
+    let calls = app.may_call.clone();
+    let routes = routes().layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand)).layer(axum::Extension(parts));
+    dress(routes, &calls).with_state(app)
+}
+
+/// Every route, before it is said which database they work on.
+pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = api().split_for_parts();
     let spec = developer::describe::finish(spec);
-    let calls = app.may_call.iter().map(|a| format!(" {a}")).collect::<String>();
-    let policy = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
-         manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    );
-    let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
-    let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
-        .layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand))
-        .layer(axum::Extension(parts))
+}
+
+/// What every answer carries, whoever gives it.
+pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_call: &[String]) -> Router<S> {
+    let calls = may_call.iter().map(|a| format!(" {a}")).collect::<String>();
+    let policy = format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
+         manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
+    let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
+    routes
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         // The sign-in pages of members set their own, stricter one.
         .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))
@@ -503,5 +540,4 @@ pub fn router_with(app: App, parts: parts::Shared) -> Router {
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
         .layer(CompressionLayer::new())
-        .with_state(app)
 }

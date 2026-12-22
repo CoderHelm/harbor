@@ -19,10 +19,11 @@ use tokio::sync::Mutex;
 
 use crate::app::{App, Job, Work, router};
 use crate::db;
-use crate::developer::door::Address;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
+use crate::hosted::front::{self, Address, Demo};
+use crate::hosted::{Limits, keeper};
 use crate::messages::setup::{MessageWord, look_up};
 use crate::outside::{End, Outcome, Parcel, Way};
 use crate::routing::{Lookup, Word};
@@ -42,11 +43,17 @@ pub async fn run() -> anyhow::Result<()> {
         "worker" => worker().await,
         "migrate" => migrate().await,
         "relay" => relay().await,
+        "keeper" => keeper().await,
         "directory" => directory().await,
         "courier" => courier().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
     ended.map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Whether this install is the public demo.
+fn is_demo() -> bool {
+    std::env::var("HARBOR_DEMO").is_ok_and(|v| v == "on")
 }
 
 /// Signs in to the database with the function's own role, so there is no password anywhere.
@@ -61,7 +68,16 @@ impl Database {
         let (host, user) = (var("HARBOR_DB_HOST")?, var("HARBOR_DB_USER")?);
         let request = aws_sdk_rds::auth_token::Config::builder().hostname(&host).port(5432).username(&user).build().map_err(|e| anyhow::anyhow!("{e}"))?;
         let pass = aws_sdk_rds::auth_token::AuthTokenGenerator::new(request).auth_token(config).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        // A function put to sleep between requests cannot close its connections, and one left open
+        // keeps the database awake. The demo's database closes them itself. A worker may be quiet
+        // for as long as it runs.
+        let quiet = match var("HARBOR_ROLE")?.as_str() {
+            "api" if is_demo() => "60s",
+            "worker" if is_demo() => "20min",
+            _ => "0",
+        };
         Ok(PgConnectOptions::new()
+            .options([("idle_session_timeout", quiet)])
             .host(&host)
             .username(&user)
             .password(pass.as_str())
@@ -87,11 +103,20 @@ impl Database {
     }
 }
 
+fn store(config: &aws_config::SdkConfig) -> anyhow::Result<Files> {
+    Ok(Files::Bucket { client: aws_sdk_s3::Client::new(config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? })
+}
+
 async fn open(connections: u32) -> anyhow::Result<(Arc<Database>, App)> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
+    let files = store(&config)?;
     let database = Arc::new(Database::open(config, connections).await?);
-    let app = App {
+    let app = app_of(&database, files)?;
+    Ok((database, app))
+}
+
+fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
+    Ok(App {
         pool: database.pool.clone(),
         files,
         work: Work::Queue,
@@ -100,8 +125,8 @@ async fn open(connections: u32) -> anyhow::Result<(Arc<Database>, App)> {
         // A function outside this network does it.
         directory: None,
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
-    };
-    Ok((database, app))
+        place: None,
+    })
 }
 
 /// Where the caller is. The edge writes the caller's address after anything the caller wrote, and
@@ -114,7 +139,9 @@ fn viewer(headers: &axum::http::HeaderMap) -> String {
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
-    let service = router(app).layer(axum::middleware::from_fn(move |request: Request, next: Next| {
+    let demo = is_demo();
+    let routes = if demo { front::router(Demo::new(app, Limits::default(), 2, 2)) } else { router(app) };
+    let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
         let database = database.clone();
         let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
         async move {
@@ -124,8 +151,13 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
-            let address = viewer(request.headers());
-            request.extensions_mut().insert(Address(address));
+            // Only the edge of a demo writes this header over whatever the caller sent. Elsewhere anyone may have sent it.
+            let from = if demo {
+                request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+            } else {
+                viewer(request.headers())
+            };
+            request.extensions_mut().insert(Address(from));
             next.run(request).await
         }
     }));
@@ -135,7 +167,8 @@ async fn api() -> Result<(), lambda_http::Error> {
 /// Runs the jobs whose files woke it, or the hourly tidy when it is called by the schedule.
 async fn worker() -> Result<(), lambda_runtime::Error> {
     let (database, app) = open(4).await?;
-    let (database, app) = (&database, &app);
+    let demo = is_demo().then(|| Demo::new(app.clone(), Limits::default(), 4, 1));
+    let (database, app, demo) = (&database, &app, &demo);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
         database.renew().await?;
         let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
@@ -146,7 +179,14 @@ async fn worker() -> Result<(), lambda_runtime::Error> {
         for key in keys {
             // No file means the job was already done, and this is a second notice of it.
             let Some(job) = app.files.get(&key).await? else { continue };
-            app.run(serde_json::from_slice(&job)?, Some(time)).await.map_err(anyhow::Error::from)?;
+            let place = match demo {
+                Some(demo) => demo.of_job(&key).await.map_err(anyhow::Error::from)?,
+                None => Some(app.clone()),
+            };
+            // No place means the visitor's time was up and their copy is gone.
+            if let Some(place) = place {
+                place.run(serde_json::from_slice(&job)?, Some(time)).await.map_err(anyhow::Error::from)?;
+            }
             app.files.remove(&key).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
@@ -174,9 +214,39 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
         let database = Database::open(config, 1).await?;
         db::migrate(&database.pool).await?;
-        sqlx::raw_sql(include_str!("grants.sql")).execute(&database.pool).await?;
+        db::grant(&database.pool).await?;
+        if is_demo() {
+            // Refuses when there is a real club here, and with it the change that turned the demo on.
+            let app = app_of(&database, store(&database.config)?)?;
+            let next = keeper::keep(&app, &Limits::default(), true).await.map_err(anyhow::Error::from)?;
+            app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
+        }
         database.pool.close().await;
         Ok::<_, lambda_runtime::Error>(json!({ "version": env!("CARGO_PKG_VERSION") }))
+    }))
+    .await
+}
+
+/// When the demo has something to throw away or renew. Kept in the bucket, so looking does not wake the database.
+const NEXT: &str = "demo/next.json";
+
+/// Makes and throws away copies of the demo: when a visitor took one, and on the clock when one has ended.
+async fn keeper() -> Result<(), lambda_runtime::Error> {
+    lambda_runtime::run(service_fn(|event: LambdaEvent<Value>| async move {
+        let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+        let files = store(&config)?;
+        if event.payload.get("Records").is_none() {
+            let next = files.get(NEXT).await?.and_then(|n| serde_json::from_slice::<keeper::Next>(&n).ok());
+            if next.is_some_and(|n| !n.is_due(chrono::Utc::now())) {
+                return Ok(json!({}));
+            }
+        }
+        let database = Database::open(config, 4).await?;
+        let app = app_of(&database, files)?;
+        let next = keeper::keep(&app, &Limits::default(), false).await.map_err(anyhow::Error::from)?;
+        app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
+        database.pool.close().await;
+        Ok::<_, lambda_runtime::Error>(json!({}))
     }))
     .await
 }
@@ -184,7 +254,7 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
 /// Speaks to the directories staff sign in with. Runs outside the database's network and cannot reach the database.
 async fn directory() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let files = store(&config)?;
     let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
     let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::new(&config), pool: var("HARBOR_POOL")? };
     let password: Kept = serde_json::from_str(&var("HARBOR_PASSWORD_PAGE")?).context("HARBOR_PASSWORD_PAGE could not be read")?;
@@ -202,7 +272,7 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
 /// Puts saved events on the event bus. Runs outside the database's network and cannot reach the database.
 async fn relay() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
+    let files = store(&config)?;
     let (bus, name) = (aws_sdk_eventbridge::Client::new(&config), var("HARBOR_BUS")?);
     let (files, bus, name) = (&files, &bus, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {

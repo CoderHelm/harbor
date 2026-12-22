@@ -20,6 +20,7 @@ use crate::access::{AtClub, Club, need_for};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begun, event, expected_version, refused};
+use crate::demo_desk;
 use crate::error::{Error, Problem, Result};
 use crate::keeping::{self, Signer};
 use crate::pdf;
@@ -750,9 +751,17 @@ pub(crate) async fn locked_file(app: &App, id: Uuid) -> Result<(String, Vec<u8>)
     Ok((title, same(app, id, &key, &print).await?))
 }
 
+/// A file as it was stored. The invented papers a demo starts with are written again, since each copy keeps only its own.
+pub(crate) async fn stored(app: &App, id: Uuid, key: &str) -> Result<Option<Vec<u8>>> {
+    match app.files.get(key).await? {
+        None if app.place.is_some() => Ok(demo_desk::paper(&mut *app.pool.acquire().await?, id).await?),
+        found => Ok(found),
+    }
+}
+
 /// The file, when it is still the one whose fingerprint was taken.
 async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
-    let bytes = app.files.get(key).await?.ok_or_else(|| Error::not_found("file"))?;
+    let bytes = stored(app, id, key).await?.ok_or_else(|| Error::not_found("file"))?;
     if hex::encode(Sha256::digest(&bytes)) != print {
         tracing::error!(file = %id, "a file does not match its fingerprint");
         return Err(Error::conflict("This file is not the one that was filed. Tell whoever looks after Harbor before anyone relies on it."));
@@ -848,6 +857,7 @@ pub struct FileName {
     request_body(content = Vec<u8>, content_type = "application/octet-stream"), responses((status = 201, body = Attachment), (status = 422, body = Problem)))]
 pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<FileName>, bytes: Bytes) -> Result<Answer> {
     let clubs = caller.clubs("documents.write")?;
+    app.may_keep_files()?;
     let name = q.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "The file needs a name."));

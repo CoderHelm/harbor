@@ -125,6 +125,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    if let Some(place) = &app.place {
+        place.allow_export(tx).await?;
+    }
     let id = Uuid::now_v7();
     let actor = caller.actor();
     let (created_at,): (DateTime<Utc>,) = sqlx::query_as("INSERT INTO platform.export (id, state, started_by) VALUES ($1, 'writing', $2) RETURNING created_at")

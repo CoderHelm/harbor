@@ -76,6 +76,6 @@ for (const colorScheme of ["light", "dark"] as const) {
     await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
     await expect(page.getByRole("heading", { name: "Signed in on" })).toHaveCount(0);
     await page.getByRole("link", { name: "History" }).click();
-    await expect(page.getByText("Said they are a child. A parent called")).toBeVisible();
+    await expect(page.getByRole("row", { name: /Said they are a child.*A parent called/ })).toBeVisible();
   });
 }
