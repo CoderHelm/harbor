@@ -274,7 +274,8 @@ export function template({ version, files, source, helper, updater }) {
   };
   // A demo has nothing to tidy and calls nobody. Its own clock looks in the bucket first, so it wakes the database only when a copy has ended.
   const State = when("IsDemo", "DISABLED", "ENABLED");
-  clock("Tidy", "tidy", "Worker", "cron(20 9 * * ? *)", { State });
+  // Every hour, because midnight comes at another hour for each club, and changes to memberships wait for it.
+  clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", { State });
   clock("Follow", "follow", "Worker", "rate(5 minutes)", { State, job: "follow" });
   clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State });
   clock("Keep", "keep", "Keeper", "rate(15 minutes)", { rest: demoOnly });

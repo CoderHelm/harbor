@@ -15,6 +15,8 @@ Work is ordered so that data can arrive first. Everything after that can then be
 | **7. Documents and messages** | Templates, signatures, forms, message adapters | A guardian signs a waiver on a phone with no staff help |
 | **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
 
+Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought out, moved to another plan, club or person, repriced and shared with a company, and each change is shown first and can be undone before its day. Versioned products and published prices are not part of it yet. Nothing charges anyone, so a price shown as next to pay is worked out and not taken.
+
 The server part of milestone 4 is built and has only been tried with a pretend payment provider. Its screens are not there yet. The Stripe and Adyen adapters follow the providers' documentation and have never been used with a real account, and no club has billed with it.
 
 The guided move, from following an old system to switching a club and going back, is built with its screens and [its guide](../moving/README.md). It has been tried with invented clubs only. Signed documents, entries, packs, gift cards, programs and appointments cannot be brought over yet.

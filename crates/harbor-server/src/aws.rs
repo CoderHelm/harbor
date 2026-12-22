@@ -161,7 +161,7 @@ async fn api() -> Result<(), lambda_http::Error> {
     lambda_http::run(service).await
 }
 
-/// Runs the jobs whose files woke it, or what a clock asked for. The daily clock names no job and means the tidy.
+/// Runs the jobs whose files woke it, or what a clock asked for. The hourly clock names no job and means the tidy.
 async fn worker() -> Result<(), lambda_runtime::Error> {
     let (database, app) = open(4).await?;
     let demo = is_demo().then(|| Demo::new(app.clone(), Limits::default(), 4, 1));
