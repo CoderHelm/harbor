@@ -1248,9 +1248,51 @@ async fn an_adult_acts_for_their_children_and_nobody_else(pool: PgPool) {
     }
     // On their eighteenth birthday Ben's things become Ben's own.
     let ben = w.person("Ben").await;
-    sqlx::query("UPDATE people.person SET birth_date = current_date - interval '18 years' WHERE id = $1").bind(ben).execute(&w.app.pool).await.unwrap();
+    sqlx::query("UPDATE people.person SET birth_date = (now() AT TIME ZONE 'America/New_York')::date - interval '18 years' WHERE id = $1")
+        .bind(ben)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
     assert_eq!(w.me(&ada, "GET", &format!("/v1/me/bookings?person_id={ben}"), None).await.status, 404);
     assert!(!w.me(&ada, "GET", "/v1/me/bookings", None).await.text.contains(&ben.to_string()));
+}
+
+/// The two zones are 25 hours apart, so it is never the same day in both.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_eighteenth_birthday_begins_at_midnight_in_the_club(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let ben = w.person("Ben").await;
+    let mut clubs = Vec::new();
+    for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        clubs.push(Uuid::now_v7());
+        sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, $2, 'USD', 'US')")
+            .bind(clubs.last())
+            .bind(zone)
+            .execute(&w.app.pool)
+            .await
+            .unwrap();
+    }
+    // Ben turns 18 today in Kiritimati, where the day begins first.
+    sqlx::query("UPDATE people.person SET birth_date = (now() AT TIME ZONE 'Pacific/Kiritimati')::date - interval '18 years' WHERE id = $1")
+        .bind(ben)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    for (home, child) in [(Some(clubs[0]), false), (Some(clubs[1]), true), (None, true)] {
+        sqlx::query("UPDATE people.person SET home_club_id = $1 WHERE id = $2").bind(home).bind(ben).execute(&w.app.pool).await.unwrap();
+        let household = w.me(&ada, "GET", "/v1/me/household", None).await;
+        assert_eq!((household.status, household.text.contains(&ben.to_string())), (200, child), "{home:?}");
+        // The moment itself, for whoever has to know it ahead.
+        let (adult, by_the_moment): (bool, bool) =
+            sqlx::query_as("SELECT adult, adult_from <= now() FROM people.adult_now WHERE person_id = $1").bind(ben).fetch_one(&w.app.pool).await.unwrap();
+        assert_eq!((adult, by_the_moment), (!child, !child), "{home:?}");
+    }
+    let days: Vec<String> = sqlx::query_scalar("SELECT people.adult_on(d)::text FROM unnest(ARRAY['2004-02-28', '2004-02-29', '2004-03-01', '2004-12-31']::date[]) WITH ORDINALITY AS x(d, n) ORDER BY n")
+        .fetch_all(&w.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(days, ["2022-02-28", "2022-03-01", "2022-03-01", "2022-12-31"]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
