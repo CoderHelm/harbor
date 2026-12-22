@@ -6,48 +6,131 @@ export const REPO = "https://github.com/CoderHelm/harbor";
 export const DEMO = { url: "https://demo.harborforclubs.com", live: true };
 
 /**
- * The docs, in reading order. `file` is where the text lives in the repository. There is no second copy.
+ * The docs: areas, then sections, then pages in reading order. `file` is where the text lives. There is no second copy.
  * Every Markdown file in a section's `folder` is added by itself, after the pages named here or before them if `first` is set.
+ * A section without pages is not shown, so a folder can be named before anything is in it.
  * With `waits` the folder is left out until no link or picture in it is missing, and the build says what it waits for.
- * Take `waits` away once the folder is out, so that a broken link stops the build and cannot hide the section.
- * Its front matter may say title, menu, description, order, version, building (true) and print (true).
+ * docs/contributing/writing-docs.md says how to write a page.
  */
-export const DOCS = [
-  { name: "Start", folder: "docs/start", pages: [
-    { slug: "try-it", file: "docs/try-it.md", name: "Try it on your machine", about: "Harbor with an invented club, in one command." },
-    { slug: "status", file: "docs/status.md", name: "What works today", about: "What works, what is being built, and what has been proven." },
+export const AREAS = [
+  { name: "Start", sections: [
+    { name: "Start", folder: "docs/start", first: true, pages: [
+      { slug: "try-it", file: "docs/try-it.md", name: "Run it on your machine", about: "The whole of Harbor on your own computer, with an invented club in it." },
+    ] },
   ] },
-  { name: "Moving to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
-    { slug: "moving-in", file: "docs/moving-in.md", name: "Moving your data in", about: "Send any export, match, check, load, prove." },
-    { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "How a move goes", about: "Every step from the first test to the day you switch, and back if you must." },
-    { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
-    { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Taking your data out", about: "The same plain files, whenever you ask." },
+  { name: "Use Harbor", sections: [
+    { name: "Every day", folder: "docs/using", pages: [] },
+    { name: "Members and families", folder: "docs/members", pages: [] },
+    { name: "Memberships", folder: "docs/memberships", pages: [] },
+    { name: "Billing and payments", folder: "docs/payments", waits: true, pages: [] },
+    { name: "Schedule", folder: "docs/schedule", pages: [] },
+    { name: "Staff", folder: "docs/staff", pages: [] },
   ] },
-  { name: "Using Harbor", folder: "docs/using", first: true, pages: [] },
-  { name: "Payments", folder: "docs/payments", waits: true, first: true, pages: [] },
-  { name: "Developers", folder: "docs/developers", waits: true, first: true, pages: [
-    { slug: "api", file: "docs/api.md", name: "API reference", about: "Every route, generated from the code." },
-    { slug: "api-rules", file: "docs/spec/04-api-and-events.md", name: "API and events", about: "What every route and every event has in common." },
-    { slug: "events", file: "docs/events.md", name: "Events and webhooks", about: "What Harbor tells your other software." },
-    { slug: "commands", file: "docs/commands.md", name: "Commands", about: "The harbor program and the installer." },
+  { name: "Move in", sections: [
+    { name: "Moving to Harbor", folder: "docs/moving", waits: true, first: true, pages: [
+      { slug: "moving-in", file: "docs/moving-in.md", name: "Bring your data in", about: "Send the files your old system exports, check every row, load them and see the proof." },
+      { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "How a move goes", about: "Every step from the first test to the day you switch, and back if you must." },
+      { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Take your data out", about: "Everything Harbor holds, as plain files, whenever you ask." },
+      { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
+    ] },
   ] },
-  { name: "Running it", folder: "docs/running", pages: [
-    { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "From a browser or a terminal, as one stack in your own account." },
-    { slug: "signing-in", file: "docs/sign-in.md", name: "Signing in", about: "Microsoft, Okta, Google or a password, with a second step, and who may do what." },
-    { slug: "costs", file: "docs/costs.md", name: "What it costs", about: "What AWS charges for, with the sums and where each price comes from." },
-    { slug: "updating", file: "docs/updating.md", name: "Updating", about: "One press, and it is taken back if requests start to fail." },
-    { slug: "backups", file: "docs/backups.md", name: "Backups and restoring", about: "What is kept, for how long, and how to go back." },
-    { slug: "security", file: "docs/spec/07-security.md", name: "Security and privacy", about: "Sign-in, permissions, personal data and the install." },
-    { slug: "uninstalling", file: "docs/uninstalling.md", name: "Uninstalling", about: "What goes, what is kept, and how to come back." },
+  { name: "Run Harbor", sections: [
+    { name: "On your own AWS account", folder: "docs/running", pages: [
+      { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "One stack in your own account, from a browser or a terminal." },
+      { slug: "costs", file: "docs/costs.md", name: "What it costs", about: "What AWS charges for, with the sums and where each price comes from." },
+      { slug: "updating", file: "docs/updating.md", name: "Update", about: "One press, and it is taken back if requests start to fail." },
+      { slug: "backups", file: "docs/backups.md", name: "Back up and restore", about: "What is kept, for how long, and how to go back." },
+      { slug: "uninstalling", file: "docs/uninstalling.md", name: "Uninstall", about: "What goes, what is kept, and how to come back." },
+      { slug: "running/demo", file: "docs/demo.md", name: "Run a public demo", about: "A Harbor anyone can walk into, with a copy for each visitor." },
+    ] },
+    { name: "Sign-in", folder: "docs/sign-in", first: true, pages: [
+      { slug: "signing-in", file: "docs/sign-in.md", name: "How sign-in works", about: "Who gets in, what Harbor checks, and how long a sign in lasts." },
+      { slug: "security", file: "docs/spec/07-security.md", name: "Security and privacy", about: "Sign-in, permissions, personal data and the install." },
+    ] },
   ] },
-  { name: "The project", folder: "docs/spec", pages: [
-    { slug: "roadmap", file: "docs/spec/08-roadmap.md", name: "Roadmap", about: "What comes next, and when each part counts as done." },
-    { slug: "contributing", file: "CONTRIBUTING.md", name: "Contributing", about: "How to help, and what never goes in the repository." },
-    { slug: "reporting", file: "SECURITY.md", name: "Reporting a problem", about: "How to tell us about a security hole, privately." },
-    { slug: "spec", file: "docs/spec/README.md", name: "The specification", about: "What Harbor is, page by page." },
-    { slug: "product", file: "docs/spec/01-product.md", name: "Product", about: "Who it is for and the rules every feature follows." },
-    { slug: "architecture", file: "docs/spec/02-architecture.md", name: "Architecture", about: "Rust, PostgreSQL, serverless on AWS, and why." },
-    { slug: "data-model", file: "docs/spec/03-data-model.md", name: "Data model", about: "The tables, and what the database itself refuses." },
-    { slug: "back-office", file: "docs/spec/06-back-office.md", name: "The back office", about: "The standard every screen meets." },
+  { name: "Developers", sections: [
+    { name: "Build with the API", folder: "docs/developers", waits: true, pages: [] },
+    { name: "API reference", api: true, pages: [
+      { slug: "api", file: "docs/api.md", name: "All routes", about: "Every route by what you want to do, with an example request and its answer." },
+    ] },
+    { name: "Look up", pages: [
+      { slug: "events", file: "docs/events.md", name: "Events", about: "What Harbor tells your other software, and when." },
+      { slug: "commands", file: "docs/commands.md", name: "Commands", about: "The harbor program and the installer, with every option." },
+    ] },
   ] },
+  { name: "Work on Harbor", sections: [
+    { name: "Taking part", folder: "docs/contributing", pages: [
+      { slug: "contributing", file: "CONTRIBUTING.md", name: "Contribute", about: "How to help, and what never goes in the repository." },
+      { slug: "reporting", file: "SECURITY.md", name: "Report a security problem", about: "How to tell us about a security hole, privately." },
+      { slug: "contributing/adding-a-route", file: "docs/routes.md", name: "Add a route", about: "How a new route says who may use it, and how that is tested." },
+      { slug: "status", file: "docs/status.md", name: "Where Harbor stands", about: "What is built, what is being built, and what has been proven." },
+    ] },
+    { name: "How Harbor is built", folder: "docs/spec", pages: [
+      { slug: "spec", file: "docs/spec/README.md", name: "The specification", about: "What Harbor is, page by page. For people who work on it." },
+      { slug: "product", file: "docs/spec/01-product.md", name: "Product", about: "Who it is for and the rules every feature follows." },
+      { slug: "architecture", file: "docs/spec/02-architecture.md", name: "Architecture", about: "Rust, PostgreSQL, serverless on AWS, and why." },
+      { slug: "data-model", file: "docs/spec/03-data-model.md", name: "Data model", about: "The tables, and what the database itself refuses." },
+      { slug: "api-rules", file: "docs/spec/04-api-and-events.md", name: "API and events", about: "What every route and every event has in common, as it is meant to stay." },
+      { slug: "back-office", file: "docs/spec/06-back-office.md", name: "The back office", about: "The standard every screen meets." },
+      { slug: "roadmap", file: "docs/spec/08-roadmap.md", name: "Roadmap", about: "What comes next, and when each part counts as done." },
+    ] },
+  ] },
+];
+
+/** Pages that are gone, and the one that took their place. Their old address sends people on, and so does a link to the file. */
+export const MOVED = {
+  "using/everyday": { file: "docs/using/everyday.md", to: "docs/using/find-somebody.md" },
+  "using/memberships": { file: "docs/using/memberships.md", to: "docs/memberships/sell.md" },
+  "using/schedule": { file: "docs/using/schedule.md", to: "docs/schedule/a-day-of-classes.md" },
+};
+
+/**
+ * The API reference has a page for each thing one wants to do. `tags` are the groups the code gives its routes.
+ * A tag nobody names here gets a page of its own, so a new part of the API is never missing.
+ */
+export const API = [
+  { slug: "people", name: "People and families", about: "Find, add and change people, and say who may do what for whom.", tags: ["People"] },
+  { slug: "memberships", name: "Memberships and plans", about: "See what plans there are, sell a membership, freeze it, change it and end it.", tags: ["Catalog", "Memberships"] },
+  { slug: "companies", name: "Companies", about: "Employers that pay a part for their people.", tags: ["Companies"] },
+  { slug: "schedule", name: "Schedule", about: "Read the timetable, and plan, publish, move and cancel classes.", tags: ["Schedule"] },
+  { slug: "bookings", name: "Bookings", about: "Check whether somebody can come, book them, and check them in.", tags: ["Bookings"] },
+  { slug: "coaches", name: "Coaches and cover", about: "Who teaches, what they are qualified for, and who takes a class over.", tags: ["Instructors"] },
+  { slug: "programs", name: "Lessons, camps and leagues", about: "Seasons, what runs in them, and who is enrolled.", tags: ["Programs"] },
+  { slug: "billing", name: "Billing and payments", about: "Invoices, the monthly run, payments, refunds and what is owed.", tags: ["Billing"] },
+  { slug: "moving-data", name: "Moving data", about: "Bring files in, prove them, and take everything out.", tags: ["Moving data"] },
+  { slug: "clubs", name: "Clubs and the day", about: "The clubs there are, how they stand today, and who changed what.", tags: ["Clubs", "Overview", "Audit"] },
+  { slug: "administration", name: "Staff, roles and keys", about: "Who can sign in, what they may do, and the keys of other programs.", tags: ["Administration"] },
+  { slug: "session", name: "Sign-in and the install", about: "The session of a person in a browser, the health of the install and its updates.", tags: ["Session", "Health", "Updates"] },
+];
+
+/** Words that people use for the same thing. Searching for one finds the others too. */
+export const SAME = [
+  ["freeze", "pause", "hold", "suspend", "break"],
+  ["end", "cancel", "quit", "leave", "stop", "terminate"],
+  ["member", "customer", "client", "person", "somebody", "people"],
+  ["coach", "instructor", "teacher", "trainer"],
+  ["class", "session", "lesson"],
+  ["cover", "substitute", "sub", "replacement", "sick"],
+  ["sign-in", "signing", "login", "log-in", "password", "sso", "authenticator"],
+  ["role", "permission", "rights", "access"],
+  ["household", "family", "parent", "child", "guardian"],
+  ["merge", "duplicate", "twice", "double"],
+  ["block", "ban"],
+  ["price", "cost", "fee", "rate"],
+  ["bill", "invoice", "billing", "charge"],
+  ["owe", "debt", "balance", "unpaid", "overdue"],
+  ["import", "upload", "migrate", "move", "bring"],
+  ["export", "download", "copy"],
+  ["restore", "recover", "backup"],
+  ["update", "upgrade"],
+  ["undo", "revert"],
+  ["room", "court", "pool", "studio", "space"],
+  ["waitlist", "waiting", "full"],
+  ["check", "attendance"],
+  ["key", "token"],
+  ["paging", "pagination", "cursor", "next"],
+  ["idempotency", "repeat", "retry"],
+  ["webhook", "event", "notification"],
+  ["delete", "remove", "uninstall"],
+  ["note", "comment"],
 ];

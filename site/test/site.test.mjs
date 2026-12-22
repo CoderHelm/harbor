@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import vm from "node:vm";
 import { build } from "../build.mjs";
-import { SITE } from "../config.mjs";
+import { MOVED, SITE } from "../config.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
 import { store } from "../lib/files.mjs";
 import { gaps } from "../lib/pages.mjs";
@@ -84,6 +84,21 @@ test("every page of the docs has a Markdown twin, and llms.txt lists them all", 
     for (const [, path] of text.replace(/```[\s\S]*?```/g, "").matchAll(/\]\(https:\/\/harborforclubs\.com([^)#]+)/g)) if (!existsSync(file(path))) lost.push(`${twin} to ${path}`);
   }
   assert.deepEqual(lost, []);
+});
+
+test("an address that is gone sends people to a page that is there", () => {
+  for (const old of Object.keys(MOVED)) {
+    const to = readFileSync(join(dir, `docs/${old}/index.html`), "utf8").match(/http-equiv="refresh" content="0; url=([^"]+)"/)[1];
+    assert.ok(html.has(to), `${old} to ${to}`);
+  }
+});
+
+test("every route of the API is in the reference once, and an example is one that was asked", () => {
+  const spec = JSON.parse(readFileSync(join(dir, "openapi.json"), "utf8")), asked = JSON.parse(readFileSync(join(import.meta.dirname, "../record/examples.json"), "utf8"));
+  const names = Object.values(spec.paths).flatMap((m) => Object.values(m)).map((op) => op.operationId), all = [...html].filter(([p]) => p.startsWith("/docs/api/") && p !== "/docs/api/").map(([, t]) => t).join("");
+  for (const n of names) assert.equal(all.split(`<h2 id="${n}">`).length, 2, n);
+  assert.deepEqual(Object.keys(asked).filter((n) => !names.includes(n)), [], "site/record/examples.json has routes that are gone. Run site/record/api.mjs again.");
+  for (const [n, e] of Object.entries(asked)) assert.ok(e.status < 400, n);
 });
 
 test("notes, steps, boxes to tick, tabs and named columns are understood", () => {

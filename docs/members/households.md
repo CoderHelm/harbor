@@ -1,0 +1,40 @@
+---
+menu: Families and who may do what
+description: Put people in one household, and say who may book, pay, sign or pick up for whom.
+order: 10
+who: Any role that can edit members
+also: parent child guardian custody pick up partner spouse kids relationship consent
+---
+
+# Families, and who may do what
+
+Two things are kept apart. A **household** says who belongs together. **Who may do what** says what one person may do for another.
+
+![A household of four with the role of each, and below it who may do what for whom](../images/household-light.webp)
+
+## Put people in one household
+
+1. Open one of them and choose **Household**.
+2. Press **Start a household**, or **Add a person** if there is one.
+3. Find the person and choose what they are: main contact, partner, child or other.
+4. Press **Add**.
+
+If they are in another household, tick **Leaves the household they are in now**.
+
+## Say who may do what
+
+1. Under **Who may do what**, press **Add**.
+2. Choose the other person and what they are to each other.
+3. Tick what is allowed: book, pay, see everything, sign, pick up.
+4. If it should end by itself, choose a last day.
+5. Press **Add**.
+
+A child whose parents live apart can be in one household, with both parents allowed to book and to pick up.
+
+## What can go wrong
+
+| What it says | What to do |
+| --- | --- |
+| Under 18 with nobody recorded who can sign for them. | Add a parent or guardian under **Who may do what**, with signing ticked |
+| Someone under 18 cannot be the payer. Choose an adult. | A child can be on a membership and not pay for it. Choose a parent |
+| They have left this household already. | A colleague was faster. Load the page again |

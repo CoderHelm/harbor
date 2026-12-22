@@ -1,0 +1,3501 @@
+{
+ "addAgreement": {
+  "method": "POST",
+  "path": "/v1/companies/{company}/agreements",
+  "body": {
+   "name": "Half of One Club",
+   "plan_id": "{plan}",
+   "basis_points": 5000,
+   "starts_on": "2026-12-22",
+   "who_qualifies": "Everybody on the payroll"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "agreements": 1,
+   "agreements_list": [
+    {
+     "basis_points": 5000,
+     "ends_on": null,
+     "family_allowed": 0,
+     "id": "01a29fe7-0723-7426-b3ec-2f6a8e259526",
+     "name": "Half of One Club",
+     "plan": "One Club",
+     "plan_id": "01a29fcc-8e50-74a8-93de-dde349a56e4d",
+     "starts_on": "2026-12-22",
+     "used_by": 0,
+     "version": 1,
+     "who_qualifies": "Everybody on the payroll"
+    }
+   ],
+   "contact_email": "ida@example.com",
+   "contact_name": "Ida Winslow",
+   "employees": 0,
+   "id": "01a29fe7-0710-77de-b74c-158fd1c4c10b",
+   "members": 0,
+   "name": "Saltmarsh Boats",
+   "people": [],
+   "shares": 0,
+   "version": 2
+  }
+ },
+ "addBooking": {
+  "method": "POST",
+  "path": "/v1/bookings",
+  "body": {
+   "session_id": "{session}",
+   "person_id": "{person}"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "birth_date": "1991-04-12",
+   "booked_by": null,
+   "covered_by": "membership",
+   "created_at": "2026-12-22T22:38:47.155827Z",
+   "enrolment_id": null,
+   "fee_minor": null,
+   "first_name": "June",
+   "id": "01a29fe8-3d80-7151-98ec-41e2a166a131",
+   "last_name": "Harrow",
+   "late": false,
+   "penalty": null,
+   "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "promoted_at": null,
+   "reason": null,
+   "session_id": "01a29fcc-e3ae-73a5-a966-37463cca0262",
+   "spot": null,
+   "spot_id": null,
+   "state": "booked",
+   "version": 1
+  }
+ },
+ "addCompany": {
+  "method": "POST",
+  "path": "/v1/companies",
+  "body": {
+   "name": "Saltmarsh Boats",
+   "contact_name": "Ida Winslow",
+   "contact_email": "ida@example.com"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "agreements": 0,
+   "agreements_list": [],
+   "contact_email": "ida@example.com",
+   "contact_name": "Ida Winslow",
+   "employees": 0,
+   "id": "01a29fe7-0710-77de-b74c-158fd1c4c10b",
+   "members": 0,
+   "name": "Saltmarsh Boats",
+   "people": [],
+   "shares": 0,
+   "version": 1
+  }
+ },
+ "addEmployees": {
+  "method": "POST",
+  "path": "/v1/companies/{company}/people",
+  "body": {
+   "people": [
+    {
+     "name": "June Harrow",
+     "email": "june.harrow@example.com"
+    }
+   ]
+  },
+  "key": true,
+  "status": 200,
+  "answer": {
+   "added": 1,
+   "already": 0,
+   "company": {
+    "agreements": 1,
+    "agreements_list": [
+     {
+      "basis_points": 5000,
+      "ends_on": null,
+      "family_allowed": 0,
+      "id": "01a29fe7-0723-7426-b3ec-2f6a8e259526",
+      "name": "Half of One Club",
+      "plan": "One Club",
+      "plan_id": "01a29fcc-8e50-74a8-93de-dde349a56e4d",
+      "starts_on": "2026-12-22",
+      "used_by": 0,
+      "version": 1,
+      "who_qualifies": "Everybody on the payroll"
+     }
+    ],
+    "contact_email": "ida@example.com",
+    "contact_name": "Ida Winslow",
+    "employees": 1,
+    "id": "01a29fe7-0710-77de-b74c-158fd1c4c10b",
+    "members": 1,
+    "name": "Saltmarsh Boats",
+    "people": [
+     {
+      "added_on": "2026-12-22",
+      "email": "june.harrow@example.com",
+      "id": "01a29fe7-0740-75ed-87b2-a09cd10455f2",
+      "name": "June Harrow",
+      "number": null,
+      "person_id": "01a29fe6-fedd-728b-98b7-d4539fedff8a",
+      "plan": null,
+      "version": 1
+     }
+    ],
+    "shares": 0,
+    "version": 3
+   },
+   "matched": 1
+  }
+ },
+ "addHold": {
+  "method": "POST",
+  "path": "/v1/schedule/holds",
+  "body": {
+   "space_id": "{room}",
+   "kind": "upkeep",
+   "title": "Floor is cleaned",
+   "starts_local": "2027-01-04T22:30",
+   "minutes": 45
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "id": "01a29fe8-3fe4-74ce-8c14-1763ead25049"
+  }
+ },
+ "addNote": {
+  "method": "POST",
+  "path": "/v1/people/{person}/notes",
+  "body": {
+   "body": "Prefers to be called in the afternoon."
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "author": "Docs recorder",
+   "body": "Prefers to be called in the afternoon.",
+   "id": "01a29fe8-38d5-775c-a1df-1a5330e0e10e",
+   "written_at": "2026-12-22T22:38:45.972202Z"
+  }
+ },
+ "addPattern": {
+  "method": "POST",
+  "path": "/v1/schedule/patterns",
+  "body": {
+   "club_id": "{club}",
+   "activity_id": "{activity}",
+   "weekdays": [
+    2,
+    4
+   ],
+   "at_time": "21:30",
+   "space_id": "{room}",
+   "starts_on": "2027-01-04",
+   "dry_run": true
+  },
+  "key": true,
+  "status": 200,
+  "answer": {
+   "booked": 0,
+   "cancelled": 0,
+   "changed": 0,
+   "gaps": [],
+   "made": [
+    "2027-01-05",
+    "2027-01-07"
+   ],
+   "pattern": null
+  }
+ },
+ "addPerson": {
+  "method": "POST",
+  "path": "/v1/people",
+  "body": {
+   "first_name": "June",
+   "last_name": "Harrow",
+   "birth_date": "1991-04-12",
+   "email": "june.harrow@example.com",
+   "home_club_id": "{club}"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "birth_date": "1991-04-12",
+   "category": null,
+   "first_name": "June",
+   "home_club": "Tidewater Harbour",
+   "home_club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "joined_on": "2026-12-22",
+   "last_name": "Harrow",
+   "preferred_name": null,
+   "status": "active",
+   "version": 1
+  }
+ },
+ "addRelationship": {
+  "method": "POST",
+  "path": "/v1/relationships",
+  "body": {
+   "from_person_id": "{person}",
+   "to_person_id": "{child}",
+   "kind": "guardian",
+   "rights": [
+    "book_for",
+    "sign_for"
+   ]
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "ends_on": null,
+   "from_person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "id": "01a29fe8-393d-7049-8bf6-ee1393f480b0",
+   "kind": "guardian",
+   "rights": [
+    "book_for",
+    "sign_for"
+   ],
+   "to_person_id": "01a29fe8-3757-7118-baad-af773e5eca58",
+   "version": 1
+  }
+ },
+ "addSession": {
+  "method": "POST",
+  "path": "/v1/schedule/sessions",
+  "body": {
+   "club_id": "{club}",
+   "activity_id": "{activity}",
+   "starts_local": "2027-01-04T21:30",
+   "space_id": "{room}",
+   "note": "One evening only"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "activity_id": "01a29fcc-d0ab-73ba-beae-db75278cecf9",
+   "away_score": null,
+   "away_team_id": null,
+   "cancel_reason": null,
+   "capacity": 14,
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "ends_at": "2027-01-05T03:20:00Z",
+   "group_id": "01a29fcc-d089-763c-ae8c-6102ac09d6a7",
+   "home_score": null,
+   "home_team_id": null,
+   "id": "01a29fe8-3f2d-77c9-955b-8081dec37fde",
+   "kind": "class",
+   "minutes": 50,
+   "name": "Mat Pilates",
+   "needs_coach": true,
+   "note": "One evening only",
+   "offering_id": null,
+   "on_date": "2027-01-04",
+   "part_id": null,
+   "pattern_id": null,
+   "space": "Studio 2",
+   "space_id": "01a29fcc-d0be-75bd-a6d5-4d3e4b270998",
+   "staff": [],
+   "starts_at": "2027-01-05T02:30:00Z",
+   "starts_local": "2027-01-04T21:30",
+   "state": "planned",
+   "taken": 0,
+   "title": null,
+   "turnover_minutes": 10,
+   "version": 1,
+   "waiting": 0,
+   "waitlist_size": 6
+  }
+ },
+ "addToHousehold": {
+  "method": "POST",
+  "path": "/v1/households/{household}/people",
+  "body": {
+   "person_id": "{child}",
+   "role": "child"
+  },
+  "version": 1,
+  "key": true,
+  "status": 201,
+  "answer": {
+   "id": "01a29fe8-38f0-7629-afec-33bbbd7b7b1c",
+   "name": "Harrow",
+   "people": [
+    {
+     "birth_date": "1991-04-12",
+     "id": "01a29fe8-38f1-75ae-9dbd-10d695e53176",
+     "joined_on": "2026-12-22",
+     "membership_state": null,
+     "name": "June Harrow",
+     "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+     "plan": null,
+     "role": "primary",
+     "version": 1
+    },
+    {
+     "birth_date": "2016-09-03",
+     "id": "01a29fe8-3923-7086-88a6-a697423850fc",
+     "joined_on": "2026-12-22",
+     "membership_state": null,
+     "name": "Pia Harrow",
+     "person_id": "01a29fe8-3757-7118-baad-af773e5eca58",
+     "plan": null,
+     "role": "child",
+     "version": 1
+    }
+   ],
+   "primary_person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "version": 2
+  }
+ },
+ "askCover": {
+  "method": "POST",
+  "path": "/v1/schedule/sessions/{led}/cover",
+  "body": {
+   "instructor_id": "{led_by}",
+   "note": "At the dentist"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "asked_by": "Theo Marchetti",
+   "asked_by_id": "01a29fcc-d0f5-7327-b1e6-b4e2c9d2cdc0",
+   "booked": 15,
+   "candidates": [
+    {
+     "id": "01a29fcc-d0cf-7230-ae25-95d7a4e95bd0",
+     "name": "Maya Lindqvist"
+    }
+   ],
+   "club": "Tidewater Harbour",
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "created_at": "2026-12-22T22:38:47.834693Z",
+   "id": "01a29fe8-401c-706f-8dd8-942608a85bad",
+   "minutes": 45,
+   "name": "Ride 45",
+   "note": "At the dentist",
+   "on_date": "2026-12-23",
+   "session_id": "01a29fcc-daa4-7614-bb2f-0974ac6fa89a",
+   "space": "Ride Room",
+   "starts_at": "2026-12-23T11:00:00Z",
+   "starts_local": "2026-12-23T06:00",
+   "state": "open",
+   "taken_at": null,
+   "taken_by": null
+  }
+ },
+ "blockPerson": {
+  "method": "POST",
+  "path": "/v1/people/{person}/blocks",
+  "body": {
+   "scope": [
+    "enter",
+    "book"
+   ],
+   "reason": "Used another member's card",
+   "club_id": "{club}"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "by": "Docs recorder",
+   "club": "Tidewater Harbour",
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "ends_on": null,
+   "id": "01a29fe8-3a3f-7098-a7d1-7000295a420c",
+   "lifted_at": null,
+   "reason": "Used another member's card",
+   "scope": [
+    "enter",
+    "book"
+   ],
+   "starts_on": "2026-12-22",
+   "version": 1
+  }
+ },
+ "cancelBooking": {
+  "method": "POST",
+  "path": "/v1/bookings/{booking}/cancel",
+  "body": {},
+  "key": true,
+  "status": 200,
+  "answer": {
+   "birth_date": "1991-04-12",
+   "booked_by": null,
+   "covered_by": "membership",
+   "created_at": "2026-12-22T22:38:47.155827Z",
+   "enrolment_id": null,
+   "fee_minor": null,
+   "first_name": "June",
+   "id": "01a29fe8-3d80-7151-98ec-41e2a166a131",
+   "last_name": "Harrow",
+   "late": false,
+   "penalty": null,
+   "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "promoted_at": null,
+   "reason": null,
+   "session_id": "01a29fcc-e3ae-73a5-a966-37463cca0262",
+   "spot": null,
+   "spot_id": null,
+   "state": "cancelled",
+   "version": 2
+  }
+ },
+ "cancelEnrollment": {
+  "method": "POST",
+  "path": "/v1/enrolments/{enrolment}/cancel",
+  "body": {
+   "reason": "Moved to another day"
+  },
+  "key": true,
+  "status": 200,
+  "answer": {
+   "birth_date": "2016-09-03",
+   "booked_by": null,
+   "came": 0,
+   "created_at": "2026-12-22T22:38:48.178121Z",
+   "first_name": "Pia",
+   "id": "01a29fe8-417c-7088-a1cf-6048b13654af",
+   "last_name": "Harrow",
+   "level": null,
+   "missed": 0,
+   "offering_id": "01a29fcc-d347-73ff-8a80-b29c6b62c21e",
+   "part_ids": [],
+   "person_id": "01a29fe8-3757-7118-baad-af773e5eca58",
+   "reason": "Moved to another day",
+   "starts_on": "2027-02-08",
+   "state": "cancelled",
+   "version": 2
+  }
+ },
+ "cancelSession": {
+  "method": "POST",
+  "path": "/v1/schedule/sessions/{class}/cancel",
+  "body": {
+   "reason": "The coach is ill"
+  },
+  "key": true,
+  "status": 200,
+  "answer": {
+   "activity_id": "01a29fcc-d0ab-73ba-beae-db75278cecf9",
+   "away_score": null,
+   "away_team_id": null,
+   "cancel_reason": "The coach is ill",
+   "capacity": 14,
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "ends_at": "2027-01-05T03:35:00Z",
+   "group_id": "01a29fcc-d089-763c-ae8c-6102ac09d6a7",
+   "home_score": null,
+   "home_team_id": null,
+   "id": "01a29fe8-3f2d-77c9-955b-8081dec37fde",
+   "kind": "class",
+   "minutes": 50,
+   "name": "Mat Pilates",
+   "needs_coach": true,
+   "note": "One evening only",
+   "offering_id": null,
+   "on_date": "2027-01-04",
+   "part_id": null,
+   "pattern_id": null,
+   "space": "Studio 2",
+   "space_id": "01a29fcc-d0be-75bd-a6d5-4d3e4b270998",
+   "staff": [],
+   "starts_at": "2027-01-05T02:45:00Z",
+   "starts_local": "2027-01-04T21:45",
+   "state": "cancelled",
+   "taken": 0,
+   "title": null,
+   "turnover_minutes": 10,
+   "version": 3,
+   "waiting": 0,
+   "waitlist_size": 6
+  }
+ },
+ "changeCompany": {
+  "method": "PATCH",
+  "path": "/v1/companies/{company}",
+  "body": {
+   "name": "Saltmarsh Boats",
+   "contact_name": "Ida Winslow",
+   "contact_email": "people@example.com"
+  },
+  "version": 3,
+  "key": true,
+  "status": 200,
+  "answer": {
+   "agreements": 1,
+   "agreements_list": [
+    {
+     "basis_points": 5000,
+     "ends_on": null,
+     "family_allowed": 0,
+     "id": "01a29fe7-0723-7426-b3ec-2f6a8e259526",
+     "name": "Half of One Club",
+     "plan": "One Club",
+     "plan_id": "01a29fcc-8e50-74a8-93de-dde349a56e4d",
+     "starts_on": "2026-12-22",
+     "used_by": 0,
+     "version": 1,
+     "who_qualifies": "Everybody on the payroll"
+    }
+   ],
+   "contact_email": "people@example.com",
+   "contact_name": "Ida Winslow",
+   "employees": 1,
+   "id": "01a29fe7-0710-77de-b74c-158fd1c4c10b",
+   "members": 1,
+   "name": "Saltmarsh Boats",
+   "people": [
+    {
+     "added_on": "2026-12-22",
+     "email": "june.harrow@example.com",
+     "id": "01a29fe7-0740-75ed-87b2-a09cd10455f2",
+     "name": "June Harrow",
+     "number": null,
+     "person_id": "01a29fe6-fedd-728b-98b7-d4539fedff8a",
+     "plan": null,
+     "version": 1
+    }
+   ],
+   "shares": 0,
+   "version": 4
+  }
+ },
+ "changeMembership": {
+  "method": "POST",
+  "path": "/v1/memberships/{membership}/changes",
+  "body": {
+   "kind": "freeze",
+   "freeze_kind": "ordinary",
+   "on": "2027-01-01",
+   "until": "2027-01-31",
+   "reason": "Away for work"
+  },
+  "version": 1,
+  "key": true,
+  "status": 201,
+  "answer": {
+   "id": "01a29fe8-3af7-749a-9665-f2ff8650154e",
+   "membership_id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+   "on": "2027-01-01",
+   "state": "scheduled",
+   "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
+   "title": "Freeze",
+   "version": 2
+  }
+ },
+ "changePerson": {
+  "method": "PATCH",
+  "path": "/v1/people/{person}",
+  "body": {
+   "preferred_name": "Jun"
+  },
+  "version": 1,
+  "key": true,
+  "status": 200,
+  "answer": {
+   "birth_date": "1991-04-12",
+   "category": null,
+   "first_name": "June",
+   "home_club": "Tidewater Harbour",
+   "home_club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "joined_on": "2026-12-22",
+   "last_name": "Harrow",
+   "preferred_name": "Jun",
+   "status": "active",
+   "version": 2
+  }
+ },
+ "changeRelationship": {
+  "method": "PATCH",
+  "path": "/v1/relationships/{relationship}",
+  "body": {
+   "rights": [
+    "book_for",
+    "sign_for",
+    "pick_up"
+   ]
+  },
+  "version": 1,
+  "key": true,
+  "status": 200,
+  "answer": {
+   "ends_on": "2026-12-22",
+   "from_person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "id": "01a29fe8-393d-7049-8bf6-ee1393f480b0",
+   "kind": "guardian",
+   "rights": [
+    "book_for",
+    "sign_for"
+   ],
+   "to_person_id": "01a29fe8-3757-7118-baad-af773e5eca58",
+   "version": 2
+  }
+ },
+ "changeSession": {
+  "method": "PATCH",
+  "path": "/v1/schedule/sessions/{class}",
+  "body": {
+   "starts_local": "2027-01-04T21:45"
+  },
+  "version": 1,
+  "key": true,
+  "status": 200,
+  "answer": {
+   "activity_id": "01a29fcc-d0ab-73ba-beae-db75278cecf9",
+   "away_score": null,
+   "away_team_id": null,
+   "cancel_reason": null,
+   "capacity": 14,
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "ends_at": "2027-01-05T03:35:00Z",
+   "group_id": "01a29fcc-d089-763c-ae8c-6102ac09d6a7",
+   "home_score": null,
+   "home_team_id": null,
+   "id": "01a29fe8-3f2d-77c9-955b-8081dec37fde",
+   "kind": "class",
+   "minutes": 50,
+   "name": "Mat Pilates",
+   "needs_coach": true,
+   "note": "One evening only",
+   "offering_id": null,
+   "on_date": "2027-01-04",
+   "part_id": null,
+   "pattern_id": null,
+   "space": "Studio 2",
+   "space_id": "01a29fcc-d0be-75bd-a6d5-4d3e4b270998",
+   "staff": [],
+   "starts_at": "2027-01-05T02:45:00Z",
+   "starts_local": "2027-01-04T21:45",
+   "state": "planned",
+   "taken": 0,
+   "title": null,
+   "turnover_minutes": 10,
+   "version": 2,
+   "waiting": 0,
+   "waitlist_size": 6
+  }
+ },
+ "checkBooking": {
+  "method": "GET",
+  "path": "/v1/bookings/check?session_id={session}&person_id={person}",
+  "status": 200,
+  "answer": {
+   "refusals": [],
+   "covered_by": "One Club",
+   "places_left": 4,
+   "waitlist_left": 6,
+   "already": null
+  }
+ },
+ "draftPriceIncrease": {
+  "method": "POST",
+  "path": "/v1/price-increases",
+  "body": {
+   "plan_id": "{plan}",
+   "club_id": "{club}",
+   "how": "to",
+   "amount": 13900,
+   "effective_on": "2027-03-01",
+   "reason": "Yearly change"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "amount": 13900,
+   "by": "Docs recorder",
+   "cadence": "monthly",
+   "club": "Tidewater Harbour",
+   "created_at": "2026-12-22T22:38:46.861615Z",
+   "currency": "USD",
+   "done": 0,
+   "effective_on": "2027-03-01",
+   "how": "to",
+   "id": "01a29fe8-3c4f-7748-8d46-d59da3cf7509",
+   "left_out": 6,
+   "left_out_because": [
+    {
+     "count": 3,
+     "why": "Pays nothing"
+    },
+    {
+     "count": 2,
+     "why": "Ends before then"
+    }
+   ],
+   "more_minor": 90700,
+   "own_prices": false,
+   "plan": "One Club",
+   "reason": "Yearly change",
+   "refused": 0,
+   "state": "draft",
+   "steps": [
+    {
+     "count": 70,
+     "from_minor": 12900,
+     "to_minor": 13900
+    },
+    {
+     "count": 9,
+     "from_minor": 11600,
+     "to_minor": 13900
+    }
+   ],
+   "version": 1,
+   "waiting": 79
+  }
+ },
+ "dropPriceIncrease": {
+  "method": "POST",
+  "path": "/v1/price-increases/{increase}/drop",
+  "version": 1,
+  "key": true,
+  "status": 202,
+  "answer": {
+   "amount": 13900,
+   "by": "Docs recorder",
+   "cadence": "monthly",
+   "club": "Tidewater Harbour",
+   "created_at": "2026-12-22T22:38:46.861615Z",
+   "currency": "USD",
+   "done": 0,
+   "effective_on": "2027-03-01",
+   "how": "to",
+   "id": "01a29fe8-3c4f-7748-8d46-d59da3cf7509",
+   "left_out": 6,
+   "left_out_because": [
+    {
+     "count": 3,
+     "why": "Pays nothing"
+    },
+    {
+     "count": 2,
+     "why": "Ends before then"
+    }
+   ],
+   "more_minor": 90700,
+   "own_prices": false,
+   "plan": "One Club",
+   "reason": "Yearly change",
+   "refused": 0,
+   "state": "dropped",
+   "steps": [
+    {
+     "count": 70,
+     "from_minor": 12900,
+     "to_minor": 13900
+    },
+    {
+     "count": 9,
+     "from_minor": 11600,
+     "to_minor": 13900
+    }
+   ],
+   "version": 2,
+   "waiting": 79
+  }
+ },
+ "enroll": {
+  "method": "POST",
+  "path": "/v1/programs/{program}/enrolments",
+  "body": {
+   "person_id": "{child}",
+   "reason": "Swam here before"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "birth_date": "2016-09-03",
+   "booked_by": null,
+   "came": 0,
+   "created_at": "2026-12-22T22:38:48.178121Z",
+   "first_name": "Pia",
+   "id": "01a29fe8-417c-7088-a1cf-6048b13654af",
+   "last_name": "Harrow",
+   "level": null,
+   "missed": 0,
+   "offering_id": "01a29fcc-d347-73ff-8a80-b29c6b62c21e",
+   "part_ids": [],
+   "person_id": "01a29fe8-3757-7118-baad-af773e5eca58",
+   "reason": "Swam here before",
+   "starts_on": "2027-02-08",
+   "state": "enrolled",
+   "version": 1
+  }
+ },
+ "findPeople": {
+  "method": "GET",
+  "path": "/v1/people?search=okafor&limit=2",
+  "status": 200,
+  "answer": {
+   "people": [
+    {
+     "id": "01a29fcc-8a0f-7070-80bf-19c7e2eb2785",
+     "first_name": "Ada",
+     "last_name": "Okafor",
+     "preferred_name": null,
+     "birth_date": "1999-01-15",
+     "status": "active",
+     "home_club": "Tidewater Lakeside",
+     "email": "ada.okafor328@example.com",
+     "phone": "+17845550166",
+     "plan": "Family",
+     "membership_state": "active",
+     "owes_minor": null,
+     "currency": null
+    },
+    {
+     "id": "01a29fcc-8992-72b2-9f95-263942c0845f",
+     "first_name": "Amara",
+     "last_name": "Okafor",
+     "preferred_name": null,
+     "birth_date": "1966-08-25",
+     "status": "active",
+     "home_club": "Tidewater Harbour",
+     "email": "amara.okafor43@example.com",
+     "phone": "+17875550183",
+     "plan": "Off Peak",
+     "membership_state": "ended",
+     "owes_minor": 0,
+     "currency": "USD"
+    }
+   ],
+   "next": "WyJva2Fmb3IiLCJhbWFyYSIsIjAxYTI5ZmNjLTg5OTItNzJiMi05Zjk1LTI2Mzk0MmMwODQ1ZiJd",
+   "count": 49
+  }
+ },
+ "health": {
+  "method": "GET",
+  "path": "/v1/health",
+  "status": 200,
+  "answer": {
+   "version": "v0.1.0"
+  }
+ },
+ "importTemplate": {
+  "method": "GET",
+  "path": "/v1/imports/template",
+  "status": 200
+ },
+ "joinMembership": {
+  "method": "POST",
+  "path": "/v1/memberships",
+  "body": {
+   "plan_id": "{plan}",
+   "club_id": "{club}",
+   "holder_id": "{person}",
+   "payer_id": "{person}",
+   "reason": "Came for a visit"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+   "starts_on": "2026-12-22",
+   "state": "active",
+   "version": 1
+  }
+ },
+ "liftBlock": {
+  "method": "POST",
+  "path": "/v1/blocks/{block}/lift",
+  "version": 1,
+  "key": true,
+  "status": 200,
+  "answer": {
+   "by": "Docs recorder",
+   "club": "Tidewater Harbour",
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "ends_on": null,
+   "id": "01a29fe8-3a3f-7098-a7d1-7000295a420c",
+   "lifted_at": "2026-12-22T22:38:46.347749Z",
+   "reason": "Used another member's card",
+   "scope": [
+    "enter",
+    "book"
+   ],
+   "starts_on": "2026-12-22",
+   "version": 2
+  }
+ },
+ "listClubs": {
+  "method": "GET",
+  "path": "/v1/clubs",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-896f-76d9-a1b2-9d2ad04ca464",
+    "name": "Tidewater Foundry",
+    "time_zone": "America/Denver",
+    "currency": "USD",
+    "state": "open"
+   },
+   {
+    "id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "name": "Tidewater Harbour",
+    "time_zone": "America/New_York",
+    "currency": "USD",
+    "state": "open"
+   }
+  ]
+ },
+ "listCompanies": {
+  "method": "GET",
+  "path": "/v1/companies",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-c291-707f-b8b0-e98f28a68e77",
+    "version": 1,
+    "name": "Gannet Ferries",
+    "contact_name": "Ines Pascoe",
+    "contact_email": "people@gannet.example.com",
+    "employees": 12,
+    "members": 9,
+    "shares": 8,
+    "agreements": 1
+   },
+   {
+    "id": "01a29fe7-0710-77de-b74c-158fd1c4c10b",
+    "version": 4,
+    "name": "Saltmarsh Boats",
+    "contact_name": "Ida Winslow",
+    "contact_email": "people@example.com",
+    "employees": 1,
+    "members": 1,
+    "shares": 0,
+    "agreements": 1
+   }
+  ]
+ },
+ "listCover": {
+  "method": "GET",
+  "path": "/v1/cover?club_id={club}",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fe8-401c-706f-8dd8-942608a85bad",
+    "session_id": "01a29fcc-daa4-7614-bb2f-0974ac6fa89a",
+    "name": "Ride 45",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "club": "Tidewater Harbour",
+    "space": "Ride Room",
+    "starts_at": "2026-12-23T11:00:00Z",
+    "starts_local": "2026-12-23T06:00",
+    "on_date": "2026-12-23",
+    "minutes": 45,
+    "booked": 15,
+    "asked_by_id": "01a29fcc-d0f5-7327-b1e6-b4e2c9d2cdc0",
+    "asked_by": "Theo Marchetti",
+    "note": "At the dentist",
+    "state": "open",
+    "taken_by": null,
+    "taken_at": null,
+    "created_at": "2026-12-22T22:38:47.834693Z",
+    "candidates": [
+     {
+      "id": "01a29fcc-d0cf-7230-ae25-95d7a4e95bd0",
+      "name": "Maya Lindqvist"
+     }
+    ]
+   },
+   {
+    "id": "85c4b745-49fd-4e72-8274-fdede87b0aab",
+    "session_id": "01a29fcc-f4ef-7176-9117-16ff9730c138",
+    "name": "Mat Pilates",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "club": "Tidewater Harbour",
+    "space": "Studio 2",
+    "starts_at": "2026-12-23T23:30:00Z",
+    "starts_local": "2026-12-23T18:30",
+    "on_date": "2026-12-23",
+    "minutes": 50,
+    "booked": 9,
+    "asked_by_id": "01a29fcc-d124-716f-86c0-95a36176b9a3",
+    "asked_by": "Wilhelmina Castellan Oyelaran",
+    "note": "Dentist, sorry for the short notice.",
+    "state": "open",
+    "taken_by": null,
+    "taken_at": null,
+    "created_at": "2026-12-22T22:08:49.767716Z",
+    "candidates": [
+     {
+      "id": "01a29fcc-d101-73d7-89de-c022aaf7827c",
+      "name": "Jonas Whitlock"
+     }
+    ]
+   }
+  ]
+ },
+ "listEndlessFreezes": {
+  "method": "GET",
+  "path": "/v1/endless-freezes?limit=2",
+  "status": 200,
+  "answer": {
+   "freezes": [
+    {
+     "membership_id": "01a29fcc-8e63-7274-8d6f-301dccd368fc",
+     "person_id": "01a29fcc-8993-719c-9093-3da4a367b86a",
+     "person": "Junia Santoro",
+     "club_id": "01a29fcc-896f-76d9-a1b2-9d2ad04ca464",
+     "club": "Tidewater Foundry",
+     "plan": "One Club",
+     "since": "2026-12-12",
+     "moved_in": true,
+     "fee_minor": 0,
+     "currency": "USD"
+    },
+    {
+     "membership_id": "01a29fcc-8e63-7274-8d6f-303524b5ec86",
+     "person_id": "01a29fcc-8994-7680-9048-e0e468e07a42",
+     "person": "Rafael Hartley",
+     "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+     "club": "Tidewater Harbour",
+     "plan": "Family",
+     "since": "2026-12-11",
+     "moved_in": true,
+     "fee_minor": 0,
+     "currency": "USD"
+    }
+   ],
+   "next": "01a29fcc-8e63-7274-8d6f-303524b5ec86",
+   "moved_in": 6,
+   "made_here": 0
+  }
+ },
+ "listImports": {
+  "method": "GET",
+  "path": "/v1/imports",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-861d-74c1-a809-3699eb36c907",
+    "name": "Tidewater demo",
+    "source": "tidewater-old",
+    "state": "done",
+    "started_by": "Command line",
+    "overwrite": false,
+    "preview": [
+     {
+      "file": "clubs",
+      "rows": 4,
+      "created": 4,
+      "updated": 0,
+      "same": 0,
+      "kept": 0,
+      "refused": 0,
+      "missing": 0
+     }
+    ],
+    "counts": [
+     {
+      "file": "clubs",
+      "rows": 4,
+      "created": 4,
+      "updated": 0,
+      "same": 0,
+      "kept": 0,
+      "refused": 0,
+      "missing": 0
+     }
+    ],
+    "rows_total": 8747,
+    "rows_done": 8747,
+    "reconcile": {
+     "agrees": true,
+     "files": [
+      {
+       "file": "clubs",
+       "rows": 4,
+       "loaded": 4,
+       "kept": 0,
+       "refused": 0,
+       "unaccounted": 0
+      }
+     ],
+     "money": [
+      {
+       "file": "memberships",
+       "club": "Tidewater Foundry",
+       "currency": "USD",
+       "files_minor": 2515300,
+       "harbor_minor": 2515300
+      }
+     ]
+    },
+    "failure": null,
+    "warnings": 0,
+    "mapped": false,
+    "created_at": "2026-12-22T22:08:30.769843Z",
+    "finished_at": "2026-12-22T22:08:33.773769Z"
+   }
+  ]
+ },
+ "listInstructorExceptions": {
+  "method": "GET",
+  "path": "/v1/instructors/exceptions",
+  "status": 200,
+  "answer": []
+ },
+ "listInstructors": {
+  "method": "GET",
+  "path": "/v1/instructors",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-d132-71b7-9c58-26950cc5d2f5",
+    "name": "Anneke Rusk",
+    "bio": "Quiet voice, long holds.",
+    "has_photo": false,
+    "staff_user_id": null,
+    "state": "active",
+    "club_ids": [
+     "01a29fcc-896f-76d9-a1b2-9d297ca358ae"
+    ],
+    "qualifications": [
+     {
+      "id": "01a29fcc-d133-764c-86d9-9908aef6e724",
+      "qualification_id": "01a29fcc-d0a1-70c6-96a8-d7a963f00634",
+      "name": "Yoga teacher",
+      "level": 2,
+      "club_id": null,
+      "issued_on": "2025-01-21",
+      "expires_on": null
+     }
+    ],
+    "hours": [],
+    "next_week": 11,
+    "version": 1
+   },
+   {
+    "id": "01a29fcc-d137-710f-b042-c621ea07063e",
+    "name": "Bea Thornquist",
+    "bio": "Lifts early, boxes late.",
+    "has_photo": false,
+    "staff_user_id": null,
+    "state": "active",
+    "club_ids": [
+     "01a29fcc-896f-76d9-a1b2-9d2ad04ca464"
+    ],
+    "qualifications": [
+     {
+      "id": "01a29fcc-d138-73da-97f2-92955a2eb4b9",
+      "qualification_id": "01a29fcc-d0a3-718d-a608-7828c256abe8",
+      "name": "Boxing coach",
+      "level": 2,
+      "club_id": null,
+      "issued_on": "2025-01-21",
+      "expires_on": "2028-02-15"
+     }
+    ],
+    "hours": [],
+    "next_week": 17,
+    "version": 1
+   }
+  ]
+ },
+ "listPatterns": {
+  "method": "GET",
+  "path": "/v1/schedule/patterns?club_id={club}",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-d172-71fa-a541-9c7aaa038969",
+    "activity_id": "01a29fcc-d0ad-776d-92d6-c5dea5475c4a",
+    "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+    "name": "Splash, Monday",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "space_id": "01a29fcc-d0c5-703d-9960-167b0b37e5c1",
+    "space": "Small Pool",
+    "offering_id": "01a29fcc-d152-7600-8849-1f4346280e05",
+    "part_id": null,
+    "weekdays": [
+     1
+    ],
+    "at_time": "16:00",
+    "minutes": 30,
+    "capacity": 8,
+    "starts_on": "2026-11-23",
+    "ends_on": "2027-01-31",
+    "weeks_ahead": 4,
+    "publishes": true,
+    "makes": true,
+    "made_through": "2027-01-19",
+    "needs_coach": true,
+    "staff": [
+     {
+      "instructor_id": "01a29fcc-d11c-76ce-8ecc-1a3d961131f2",
+      "name": "Rafael Moss",
+      "role": "lead",
+      "reason": null,
+      "cover_id": null
+     }
+    ],
+    "gaps": [],
+    "version": 1
+   },
+   {
+    "id": "01a29fcc-d34a-75aa-b6d9-4b57d2efaac3",
+    "activity_id": "01a29fcc-d0ad-776d-92d6-c5dea5475c4a",
+    "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+    "name": "Splash, Monday",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "space_id": "01a29fcc-d0c5-703d-9960-167b0b37e5c1",
+    "space": "Small Pool",
+    "offering_id": "01a29fcc-d347-73ff-8a80-b29c6b62c21e",
+    "part_id": null,
+    "weekdays": [
+     1
+    ],
+    "at_time": "16:00",
+    "minutes": 30,
+    "capacity": 8,
+    "starts_on": "2027-02-08",
+    "ends_on": "2027-04-18",
+    "weeks_ahead": 4,
+    "publishes": true,
+    "makes": true,
+    "made_through": "2027-01-19",
+    "needs_coach": true,
+    "staff": [
+     {
+      "instructor_id": "01a29fcc-d11c-76ce-8ecc-1a3d961131f2",
+      "name": "Rafael Moss",
+      "role": "lead",
+      "reason": null,
+      "cover_id": null
+     }
+    ],
+    "gaps": [],
+    "version": 1
+   }
+  ]
+ },
+ "listPersonBookings": {
+  "method": "GET",
+  "path": "/v1/people/{person}/bookings",
+  "status": 200,
+  "answer": {
+   "upcoming": [
+    {
+     "id": "01a29fe8-3d80-7151-98ec-41e2a166a131",
+     "session_id": "01a29fcc-e3ae-73a5-a966-37463cca0262",
+     "name": "Mat Pilates",
+     "group_id": "01a29fcc-d089-763c-ae8c-6102ac09d6a7",
+     "club": "Tidewater Harbour",
+     "space": "Studio 2",
+     "instructor": "Keiko Varga",
+     "starts_at": "2026-12-23T15:00:00Z",
+     "starts_local": "2026-12-23T10:00",
+     "minutes": 50,
+     "state": "booked",
+     "spot": null,
+     "enrolment_id": null,
+     "waitlist_position": null,
+     "late": false,
+     "penalty": null,
+     "free_until": "2026-12-23T03:00:00Z"
+    }
+   ],
+   "past": [],
+   "packs": [],
+   "levels": []
+  }
+ },
+ "listPlans": {
+  "method": "GET",
+  "path": "/v1/plans",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-8e50-74a8-93de-dde349a56e4d",
+    "name": "One Club",
+    "description": "Your home club, every day.",
+    "billing_cadence": "monthly",
+    "commitment_months": null,
+    "notice_days": 30,
+    "people_covered": 1,
+    "live": 221,
+    "frozen": 16,
+    "ended": 47,
+    "usual_minor": 12900,
+    "currency": "USD"
+   },
+   {
+    "id": "01a29fcc-8e50-74a8-93de-dde4160a3848",
+    "name": "Family",
+    "description": "Two adults and their children at one club.",
+    "billing_cadence": "monthly",
+    "commitment_months": 12,
+    "notice_days": 30,
+    "people_covered": 5,
+    "live": 140,
+    "frozen": 13,
+    "ended": 23,
+    "usual_minor": 28900,
+    "currency": "USD"
+   }
+  ]
+ },
+ "listPriceIncreaseMembers": {
+  "method": "GET",
+  "path": "/v1/price-increases/{increase}/members?limit=2",
+  "status": 200,
+  "answer": [
+   {
+    "membership_id": "01a29fcc-8e62-7280-9b95-2294082c7721",
+    "person_id": "01a29fcc-8990-751b-a9e5-6ddcf064d9ea",
+    "person": "Rafael Okafor",
+    "club": "Tidewater Harbour",
+    "effective_on": "2027-03-01",
+    "from_minor": 12900,
+    "to_minor": 13900,
+    "currency": "USD",
+    "state": "waiting",
+    "why": null,
+    "by_hand": false
+   },
+   {
+    "membership_id": "01a29fcc-8e62-7280-9b95-22954a24d60e",
+    "person_id": "01a29fcc-8991-7376-8c43-ddf93e05937b",
+    "person": "Wren Okafor",
+    "club": "Tidewater Harbour",
+    "effective_on": "2027-03-01",
+    "from_minor": 0,
+    "to_minor": 13900,
+    "currency": "USD",
+    "state": "left_out",
+    "why": "Pays nothing",
+    "by_hand": false
+   }
+  ]
+ },
+ "listPriceIncreases": {
+  "method": "GET",
+  "path": "/v1/price-increases",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fe8-3c4f-7748-8d46-d59da3cf7509",
+    "version": 1,
+    "state": "draft",
+    "plan": "One Club",
+    "cadence": "monthly",
+    "club": "Tidewater Harbour",
+    "effective_on": "2027-03-01",
+    "how": "to",
+    "amount": 13900,
+    "own_prices": false,
+    "reason": "Yearly change",
+    "by": "Docs recorder",
+    "created_at": "2026-12-22T22:38:46.861615Z",
+    "currency": "USD",
+    "waiting": 79,
+    "left_out": 6,
+    "done": 0,
+    "refused": 0,
+    "more_minor": 90700
+   },
+   {
+    "id": "01a29fcc-d03f-73f6-b664-925706798ea6",
+    "version": 1,
+    "state": "draft",
+    "plan": "Family",
+    "cadence": "monthly",
+    "club": null,
+    "effective_on": "2027-02-14",
+    "how": "percent",
+    "amount": 400,
+    "own_prices": false,
+    "reason": "Yearly review of prices",
+    "by": "Maya Lund",
+    "created_at": "2026-12-22T22:08:49.726154Z",
+    "currency": "USD",
+    "waiting": 124,
+    "left_out": 16,
+    "done": 0,
+    "refused": 0,
+    "more_minor": 141140
+   }
+  ]
+ },
+ "listRentals": {
+  "method": "GET",
+  "path": "/v1/rentals?club_id={club}",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcd-5a14-77de-a87b-ea0f695ced28",
+    "space_id": "01a29fcc-d0ba-758c-84ec-4676f4ba4965",
+    "space": "Studio 1",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "club": "Tidewater Harbour",
+    "person_id": "01a29fcc-8a10-7241-a873-473b224e3046",
+    "person": "Hugo Dahl",
+    "purpose": "Choir practice",
+    "people": 18,
+    "starts_local": "2026-12-31T20:00",
+    "minutes": 90,
+    "state": "asked",
+    "answer": null,
+    "created_at": "2026-12-22T22:08:49.767716Z",
+    "taken": false
+   },
+   {
+    "id": "01a29fcd-5a0e-7689-bca9-bcef2a7525e3",
+    "space_id": "01a29fcc-d0c6-769a-8254-6402c72c3dc1",
+    "space": "Sports Hall",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "club": "Tidewater Harbour",
+    "person_id": "01a29fcc-8a10-7241-a873-474826f10904",
+    "person": "Viktor Thackeray",
+    "purpose": "Birthday party, ten year olds and a lot of balloons",
+    "people": 25,
+    "starts_local": "2027-01-02T14:00",
+    "minutes": 180,
+    "state": "asked",
+    "answer": null,
+    "created_at": "2026-12-22T22:08:49.767716Z",
+    "taken": false
+   }
+  ]
+ },
+ "listRoles": {
+  "method": "GET",
+  "path": "/v1/roles",
+  "status": 200,
+  "answer": {
+   "roles": [
+    {
+     "id": "57d22e34-7beb-4a56-8d59-1e7597d86efc",
+     "name": "Administrator",
+     "about": "Runs Harbor: staff, sign-in, keys, updates and everything else.",
+     "everything": true,
+     "permissions": [],
+     "people": 1,
+     "groups": 0,
+     "version": 1
+    },
+    {
+     "id": "9a0c98fc-a2a0-4a26-b02f-f12bc2d14011",
+     "name": "Club manager",
+     "about": "Runs a club day to day, its staff included.",
+     "everything": false,
+     "permissions": [
+      "people.read"
+     ],
+     "people": 2,
+     "groups": 0,
+     "version": 1
+    }
+   ],
+   "permissions": [
+    "people.read",
+    "people.write"
+   ]
+  }
+ },
+ "listSeasons": {
+  "method": "GET",
+  "path": "/v1/seasons?club_id={club}",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-d151-7004-b007-cc8f8f489a13",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "kind": "term",
+    "kind_name": "Term",
+    "name": "Winter term 2027",
+    "starts_on": "2027-02-08",
+    "ends_on": "2027-04-18",
+    "follows_id": "01a29fcc-d149-70ae-b223-9f18c3c80b20",
+    "follows": "Autumn term 2026",
+    "returning_opens_at": "2026-12-19T22:00:00Z",
+    "members_open_at": "2026-12-28T22:00:00Z",
+    "everyone_opens_at": "2027-01-04T22:00:00Z",
+    "state": "published",
+    "version": 1,
+    "offerings": [
+     {
+      "id": "01a29fcc-d442-74f9-b342-a5ddfce0f9a3",
+      "season_id": "01a29fcc-d151-7004-b007-cc8f8f489a13",
+      "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+      "activity_id": "01a29fcc-d0ad-776d-92d6-c5dea5475c4a",
+      "activity": "Learn to Swim",
+      "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+      "kind": "course",
+      "name": "Floaters, Monday",
+      "description": "Half an hour a week with the same teacher and no more than eight children.",
+      "level_taught_id": "01a29fcc-d145-76a4-adaf-d85bead43fe2",
+      "level_taught": "Floaters",
+      "level_needed_id": "01a29fcc-d142-739a-a291-d9999f970c31",
+      "level_needed": "Splash",
+      "min_age": 5,
+      "max_age": 9,
+      "capacity": 8,
+      "waitlist_size": 6,
+      "taken": 2,
+      "waiting": 0,
+      "timing": "fixed",
+      "team_size": null,
+      "win_points": 3,
+      "draw_points": 1,
+      "state": "published",
+      "parts": [],
+      "meets": [
+       {
+        "weekdays": [
+         1
+        ],
+        "at_time": "16:40",
+        "minutes": 30,
+        "space": "Small Pool",
+        "instructor": "Rafael Moss",
+        "part_id": null
+       }
+      ],
+      "sessions": 0,
+      "planned_sessions": 0,
+      "version": 1
+     }
+    ]
+   },
+   {
+    "id": "01a29fcc-d704-772f-aa24-dc7632cc2c96",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "kind": "camp",
+    "kind_name": "Camp",
+    "name": "Break camp",
+    "starts_on": "2027-01-11",
+    "ends_on": "2027-01-22",
+    "follows_id": null,
+    "follows": null,
+    "returning_opens_at": null,
+    "members_open_at": null,
+    "everyone_opens_at": null,
+    "state": "published",
+    "version": 1,
+    "offerings": [
+     {
+      "id": "01a29fcc-d707-763c-b207-2b7fa307c705",
+      "season_id": "01a29fcc-d704-772f-aa24-dc7632cc2c96",
+      "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+      "activity_id": "01a29fcc-d0ad-776d-92d6-c5df0bbb0949",
+      "activity": "Break Camp",
+      "group_id": "01a29fcc-d098-745a-af0e-07512ea6d4bb",
+      "kind": "camp",
+      "name": "Harbour Break Camp",
+      "description": "Drop off from half past eight. Lunch is included.",
+      "level_taught_id": null,
+      "level_taught": null,
+      "level_needed_id": null,
+      "level_needed": null,
+      "min_age": 5,
+      "max_age": 14,
+      "capacity": 40,
+      "waitlist_size": 10,
+      "taken": 33,
+      "waiting": 0,
+      "timing": "fixed",
+      "team_size": null,
+      "win_points": 3,
+      "draw_points": 1,
+      "state": "published",
+      "parts": [
+       {
+        "id": "01a29fcc-d709-71c8-8cb8-c369f38feb5d",
+        "name": "Week one",
+        "choice": null,
+        "starts_on": "2027-01-11",
+        "ends_on": "2027-01-15",
+        "capacity": 24,
+        "taken": 21
+       }
+      ],
+      "meets": [],
+      "sessions": 10,
+      "planned_sessions": 0,
+      "version": 1
+     }
+    ]
+   }
+  ]
+ },
+ "listStaff": {
+  "method": "GET",
+  "path": "/v1/staff",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fcc-92fa-72b7-b9ed-f14add24ea79",
+    "name": "Bartholomew Featherstonehaugh",
+    "email": "bartholomew.featherstonehaugh@tidewater.example.com",
+    "state": "active",
+    "roles": [
+     {
+      "role_id": "67682194-16a8-475a-9bec-7d903704da85",
+      "clubs": null
+     }
+    ],
+    "group_roles": [],
+    "ways": [],
+    "last_sign_in_at": "2026-12-22T02:08:34.025514Z",
+    "last_seen_at": "2026-12-22T02:08:34.025514Z",
+    "added_at": "2026-12-22T22:08:34.025514Z",
+    "open_sessions": 0,
+    "problem": null,
+    "version": 1
+   },
+   {
+    "id": "01a29fcd-b8cf-771d-9723-1857dc9c0091",
+    "name": "Grace Lin",
+    "email": "grace@example.com",
+    "state": "active",
+    "roles": [
+     {
+      "role_id": "57d22e34-7beb-4a56-8d59-1e7597d86efc",
+      "clubs": null
+     }
+    ],
+    "group_roles": [],
+    "ways": [],
+    "last_sign_in_at": "2026-12-22T22:35:41.006312Z",
+    "last_seen_at": "2026-12-22T22:38:14.544941Z",
+    "added_at": "2026-12-22T22:09:49.241261Z",
+    "open_sessions": 4,
+    "problem": null,
+    "version": 1
+   }
+  ]
+ },
+ "listUpcomingChanges": {
+  "method": "GET",
+  "path": "/v1/membership-changes?club_id={club}&limit=2",
+  "status": 200,
+  "answer": {
+   "changes": [
+    {
+     "id": "01a29fe8-3af7-749a-9665-f2ff8650154e",
+     "membership_id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+     "version": 2,
+     "kind": "freeze",
+     "on": "2027-01-01",
+     "title": "Freeze",
+     "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
+     "reason": "Away for work",
+     "by": "Docs recorder",
+     "at": "2026-12-22T22:38:46.514471Z",
+     "state": "scheduled",
+     "why_not": null,
+     "undone_by": null,
+     "can_undo": true,
+     "waived": false,
+     "plan": "One Club",
+     "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+     "person": "June Harrow",
+     "club": "Tidewater Harbour"
+    },
+    {
+     "id": "01a29fcc-ca9c-7362-9e18-1a367ced164b",
+     "membership_id": "01a29fcc-8e63-7274-8d6f-30014939ff92",
+     "version": 2,
+     "kind": "freeze",
+     "on": "2027-01-05",
+     "title": "Freeze",
+     "text": "Ordinary freeze until 2027-02-02, 15.00 USD a month.",
+     "reason": "Working abroad for a month",
+     "by": "Maya Lund",
+     "at": "2026-11-24T22:08:48.271515Z",
+     "state": "scheduled",
+     "why_not": null,
+     "undone_by": null,
+     "can_undo": true,
+     "waived": false,
+     "plan": "Family",
+     "person_id": "01a29fcc-8993-719c-9093-3d7f6c5ca8b6",
+     "person": "Caleb Kaplan",
+     "club": "Tidewater Harbour"
+    }
+   ],
+   "next": "2027-01-05_01a29fcc-ca9c-7362-9e18-1a367ced164b",
+   "kinds": [
+    {
+     "kind": "cancel",
+     "count": 3
+    },
+    {
+     "kind": "freeze",
+     "count": 3
+    }
+   ]
+  }
+ },
+ "markAttendance": {
+  "method": "POST",
+  "path": "/v1/schedule/sessions/{todays}/attendance",
+  "body": {
+   "marks": [
+    {
+     "booking_id": "{place}",
+     "state": "attended"
+    }
+   ]
+  },
+  "key": true,
+  "status": 200,
+  "answer": [
+   {
+    "birth_date": "1980-02-01",
+    "booked_by": null,
+    "covered_by": "membership",
+    "created_at": "2026-12-22T22:08:49.767716Z",
+    "enrolment_id": null,
+    "fee_minor": null,
+    "first_name": "Felix",
+    "id": "c68b91ce-d2c9-498f-b840-96b283102274",
+    "last_name": "Abara",
+    "late": false,
+    "penalty": null,
+    "person_id": "01a29fcc-8a0e-766f-867a-853086168390",
+    "promoted_at": null,
+    "reason": null,
+    "session_id": "01a29fcc-ea03-75f8-925d-2f4e1a8c1fec",
+    "spot": "16",
+    "spot_id": "de91ca49-1572-4629-8310-4253dbebfa24",
+    "state": "attended",
+    "version": 2
+   },
+   {
+    "birth_date": "1976-07-21",
+    "booked_by": null,
+    "covered_by": "membership",
+    "created_at": "2026-12-22T22:08:49.767716Z",
+    "enrolment_id": null,
+    "fee_minor": null,
+    "first_name": "Quinn",
+    "id": "21651f2c-2a72-4a84-aad9-93e431c56e4f",
+    "last_name": "Almeida",
+    "late": false,
+    "penalty": null,
+    "person_id": "01a29fcc-8994-7680-9048-e0cdd5c99f52",
+    "promoted_at": null,
+    "reason": null,
+    "session_id": "01a29fcc-ea03-75f8-925d-2f4e1a8c1fec",
+    "spot": "20",
+    "spot_id": "7aae22fa-4694-4112-9d98-786d228c6055",
+    "state": "booked",
+    "version": 1
+   }
+  ]
+ },
+ "previewMembership": {
+  "method": "POST",
+  "path": "/v1/memberships/preview",
+  "body": {
+   "plan_id": "{plan}",
+   "club_id": "{club}",
+   "holder_id": "{person}",
+   "payer_id": "{person}",
+   "reason": "Came for a visit"
+  },
+  "key": true,
+  "status": 200,
+  "answer": {
+   "plan": "One Club",
+   "cadence": "monthly",
+   "starts_on": "2026-12-22",
+   "currency": "USD",
+   "price_minor": 12900,
+   "list_minor": 12900,
+   "first_minor": 4162,
+   "first_until": "2026-12-31",
+   "company_minor": 0,
+   "company": null,
+   "outlook": {
+    "moments": [
+     {
+      "on": "2026-12-22",
+      "state": "active",
+      "plan": "One Club",
+      "pays_minor": 12900,
+      "cadence": "monthly",
+      "free": false
+     }
+    ],
+    "ends_on": null,
+    "commitment_ends_on": null,
+    "next_payment": {
+     "on": "2027-01-01",
+     "amount_minor": 12900,
+     "parts": [
+      {
+       "text": "One Club",
+       "from": "2027-01-01",
+       "to": "2027-01-31",
+       "days": null,
+       "of_days": null,
+       "amount_minor": 12900,
+       "company_minor": 0
+      }
+     ]
+    }
+   },
+   "commitment_ends_on": null,
+   "notice_days": 30,
+   "cool_off_until": "2027-01-05",
+   "warnings": [
+    "The payer has no way to pay stored at this club."
+   ]
+  }
+ },
+ "previewMembershipChange": {
+  "method": "POST",
+  "path": "/v1/memberships/{membership}/changes/preview",
+  "body": {
+   "kind": "freeze",
+   "freeze_kind": "ordinary",
+   "on": "2027-01-01",
+   "until": "2027-01-31",
+   "reason": "Away for work"
+  },
+  "key": true,
+  "status": 200,
+  "answer": {
+   "version": 1,
+   "on": "2027-01-01",
+   "title": "Freeze",
+   "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
+   "currency": "USD",
+   "before": {
+    "moments": [
+     {
+      "on": "2026-12-22",
+      "state": "active",
+      "plan": "One Club",
+      "pays_minor": 12900,
+      "cadence": "monthly",
+      "free": false
+     }
+    ],
+    "ends_on": null,
+    "commitment_ends_on": null,
+    "next_payment": {
+     "on": "2027-01-01",
+     "amount_minor": 12900,
+     "parts": [
+      {
+       "text": "One Club",
+       "from": "2027-01-01",
+       "to": "2027-01-31",
+       "days": null,
+       "of_days": null,
+       "amount_minor": 12900,
+       "company_minor": 0
+      }
+     ]
+    }
+   },
+   "after": {
+    "moments": [
+     {
+      "on": "2026-12-22",
+      "state": "active",
+      "plan": "One Club",
+      "pays_minor": 12900,
+      "cadence": "monthly",
+      "free": false
+     }
+    ],
+    "ends_on": null,
+    "commitment_ends_on": null,
+    "next_payment": {
+     "on": "2027-01-01",
+     "amount_minor": 1500,
+     "parts": [
+      {
+       "text": "Frozen",
+       "from": "2027-01-01",
+       "to": "2027-01-31",
+       "days": null,
+       "of_days": null,
+       "amount_minor": 1500,
+       "company_minor": 0
+      }
+     ]
+    }
+   },
+   "lost": [
+    "Nobody on it can come in while it is frozen."
+   ],
+   "terms": [
+    {
+     "ok": true,
+     "text": "31 days of the 90 days allowed in twelve months."
+    }
+   ],
+   "needs_waiver": false,
+   "paid_ahead_minor": 0,
+   "fee_minor": 0,
+   "set_aside": []
+  }
+ },
+ "publishSchedule": {
+  "method": "POST",
+  "path": "/v1/schedule/publish",
+  "body": {
+   "club_id": "{club}",
+   "from": "2027-01-04",
+   "to": "2027-01-04",
+   "dry_run": true
+  },
+  "key": true,
+  "status": 200,
+  "answer": {
+   "items": [
+    {
+     "concerns": [],
+     "session": {
+      "activity_id": "01a29fcc-d0a7-7514-9834-ea9a051fb4b2",
+      "away_score": null,
+      "away_team_id": null,
+      "cancel_reason": null,
+      "capacity": 20,
+      "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+      "ends_at": "2027-01-04T11:45:00Z",
+      "group_id": "01a29fcc-d084-73b4-bade-e3a0d34d566d",
+      "home_score": null,
+      "home_team_id": null,
+      "id": "01a29fcc-db00-7273-9b47-060885e41035",
+      "kind": "class",
+      "minutes": 45,
+      "name": "Ride 45",
+      "needs_coach": true,
+      "note": null,
+      "offering_id": null,
+      "on_date": "2027-01-04",
+      "part_id": null,
+      "pattern_id": "01a29fcc-da92-709a-be2c-bd4561b367de",
+      "space": "Ride Room",
+      "space_id": "01a29fcc-d0bf-755b-a955-67a030ca86d8",
+      "staff": [
+       {
+        "cover_id": null,
+        "instructor_id": "01a29fcc-d0f5-7327-b1e6-b4e2c9d2cdc0",
+        "name": "Theo Marchetti",
+        "reason": null,
+        "role": "lead"
+       }
+      ],
+      "starts_at": "2027-01-04T11:00:00Z",
+      "starts_local": "2027-01-04T06:00",
+      "state": "planned",
+      "taken": 0,
+      "title": null,
+      "turnover_minutes": 10,
+      "version": 1,
+      "waiting": 0,
+      "waitlist_size": 8
+     }
+    },
+    {
+     "concerns": [],
+     "session": {
+      "activity_id": "01a29fcc-d0ab-73ba-beae-db747842ddee",
+      "away_score": null,
+      "away_team_id": null,
+      "cancel_reason": null,
+      "capacity": 30,
+      "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+      "ends_at": "2027-01-04T12:30:00Z",
+      "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+      "home_score": null,
+      "home_team_id": null,
+      "id": "01a29fcc-dd27-70e4-a878-2b784eef3564",
+      "kind": "class",
+      "minutes": 60,
+      "name": "Masters Swim",
+      "needs_coach": true,
+      "note": null,
+      "offering_id": null,
+      "on_date": "2027-01-04",
+      "part_id": null,
+      "pattern_id": "01a29fcc-dcf8-7008-989e-ea85501bb513",
+      "space": "Main Pool",
+      "space_id": "01a29fcc-d0c5-703d-9960-167ae4346d48",
+      "staff": [
+       {
+        "cover_id": null,
+        "instructor_id": "01a29fcc-d0e1-754a-ae51-6a1b6a9af4d8",
+        "name": "Omar Dahl",
+        "reason": null,
+        "role": "lead"
+       }
+      ],
+      "starts_at": "2027-01-04T11:30:00Z",
+      "starts_local": "2027-01-04T06:30",
+      "state": "planned",
+      "taken": 0,
+      "title": null,
+      "turnover_minutes": 0,
+      "version": 1,
+      "waiting": 0,
+      "waitlist_size": 6
+     }
+    }
+   ],
+   "published": false,
+   "seen": "3bd4d35803e9f6b12007f297cd1c4cb991a728132c2dd07c59f84cd5d911501b"
+  }
+ },
+ "readAuditLog": {
+  "method": "GET",
+  "path": "/v1/audit-log?limit=2",
+  "status": 200,
+  "answer": {
+   "entries": [
+    {
+     "id": "01a29fe7-0b2f-74db-8dee-7a2a45492b65",
+     "occurred_at": "2026-12-22T22:37:28.749132Z",
+     "actor": {
+      "id": "01a29fe6-f7e5-7719-97ec-bf546a7cd870",
+      "kind": "key",
+      "name": "Docs recorder"
+     },
+     "action": "export.started",
+     "subject_type": "export",
+     "subject_id": "01a29fe7-0b2d-738d-8dfa-ab5c3f25c705",
+     "subject_name": null,
+     "person_id": null,
+     "person_name": null,
+     "before": null,
+     "after": null
+    },
+    {
+     "id": "01a29fe7-0b0a-72e7-8427-f97d78eef4c3",
+     "occurred_at": "2026-12-22T22:37:28.694472Z",
+     "actor": {
+      "id": "01a29fe6-f7e5-7719-97ec-bf546a7cd870",
+      "kind": "key",
+      "name": "Docs recorder"
+     },
+     "action": "enrolment.cancelled",
+     "subject_type": "enrolment",
+     "subject_id": "01a29fe7-0ae3-72d7-9655-527db3f9af3a",
+     "subject_name": "Splash, Monday",
+     "person_id": "01a29fe6-ff1d-7361-a015-f27805a77bad",
+     "person_name": "Pia Harrow",
+     "before": null,
+     "after": {
+      "name": "Splash, Monday",
+      "reason": "Moved to another day"
+     }
+    }
+   ],
+   "next": "01a29fe7-0b0a-72e7-8427-f97d78eef4c3"
+  }
+ },
+ "readCompany": {
+  "method": "GET",
+  "path": "/v1/companies/{company}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fe7-0710-77de-b74c-158fd1c4c10b",
+   "version": 3,
+   "name": "Saltmarsh Boats",
+   "contact_name": "Ida Winslow",
+   "contact_email": "ida@example.com",
+   "employees": 1,
+   "members": 1,
+   "shares": 0,
+   "agreements": 1,
+   "agreements_list": [
+    {
+     "id": "01a29fe7-0723-7426-b3ec-2f6a8e259526",
+     "version": 1,
+     "name": "Half of One Club",
+     "who_qualifies": "Everybody on the payroll",
+     "plan_id": "01a29fcc-8e50-74a8-93de-dde349a56e4d",
+     "plan": "One Club",
+     "basis_points": 5000,
+     "family_allowed": 0,
+     "starts_on": "2026-12-22",
+     "ends_on": null,
+     "used_by": 0
+    }
+   ],
+   "people": [
+    {
+     "id": "01a29fe7-0740-75ed-87b2-a09cd10455f2",
+     "version": 1,
+     "person_id": "01a29fe6-fedd-728b-98b7-d4539fedff8a",
+     "name": "June Harrow",
+     "email": "june.harrow@example.com",
+     "number": null,
+     "added_on": "2026-12-22",
+     "plan": null
+    }
+   ]
+  }
+ },
+ "readExport": {
+  "method": "GET",
+  "path": "/v1/exports/{export}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fe8-41c1-7624-868d-0b2cf9737a6a",
+   "state": "writing",
+   "rows": null,
+   "size": null,
+   "url": null,
+   "created_at": "2026-12-22T22:38:48.257167Z"
+  }
+ },
+ "readFamily": {
+  "method": "GET",
+  "path": "/v1/people/{person}/family",
+  "status": 200,
+  "answer": {
+   "homes": [
+    {
+     "id": "01a29fe8-38f0-7629-afec-33bbbd7b7b1c",
+     "version": 2,
+     "name": "Harrow",
+     "primary_person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+     "people": [
+      {
+       "id": "01a29fe8-38f1-75ae-9dbd-10d695e53176",
+       "version": 1,
+       "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+       "name": "June Harrow",
+       "birth_date": "1991-04-12",
+       "role": "primary",
+       "joined_on": "2026-12-22",
+       "plan": null,
+       "membership_state": null
+      }
+     ]
+    }
+   ],
+   "ties": [
+    {
+     "id": "01a29fe8-393d-7049-8bf6-ee1393f480b0",
+     "version": 1,
+     "kind": "guardian",
+     "reads": "Guardian of",
+     "person_id": "01a29fe8-3757-7118-baad-af773e5eca58",
+     "name": "Pia Harrow",
+     "rights": [
+      "book_for"
+     ],
+     "holds": true,
+     "starts_on": "2026-12-22",
+     "ends_on": null
+    }
+   ],
+   "kinds": [
+    {
+     "code": "booking_delegate",
+     "name": "Books for",
+     "inverse_name": "Booked for by",
+     "default_rights": [
+      "book_for"
+     ]
+    },
+    {
+     "code": "caregiver",
+     "name": "Caregiver of",
+     "inverse_name": "Cared for by",
+     "default_rights": [
+      "book_for"
+     ]
+    }
+   ],
+   "blocks": [],
+   "merged": [],
+   "companies": []
+  }
+ },
+ "readInstructor": {
+  "method": "GET",
+  "path": "/v1/instructors/{coach}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fcc-d132-71b7-9c58-26950cc5d2f5",
+   "name": "Anneke Rusk",
+   "bio": "Quiet voice, long holds.",
+   "has_photo": false,
+   "staff_user_id": null,
+   "state": "active",
+   "club_ids": [
+    "01a29fcc-896f-76d9-a1b2-9d297ca358ae"
+   ],
+   "qualifications": [
+    {
+     "id": "01a29fcc-d133-764c-86d9-9908aef6e724",
+     "qualification_id": "01a29fcc-d0a1-70c6-96a8-d7a963f00634",
+     "name": "Yoga teacher",
+     "level": 2,
+     "club_id": null,
+     "issued_on": "2025-01-21",
+     "expires_on": null
+    }
+   ],
+   "hours": [],
+   "next_week": 11,
+   "version": 1,
+   "away": [],
+   "rates": [
+    {
+     "id": "01a29fcc-d134-74b8-a0f0-4fd6c0214137",
+     "activity_id": null,
+     "activity": null,
+     "basis": "session",
+     "amount_minor": 4800,
+     "currency": "USD",
+     "starts_on": "2025-12-22"
+    }
+   ],
+   "sessions": [
+    {
+     "id": "01a29fcd-296f-7139-adff-eb1983db76fd",
+     "activity_id": "01a29fcc-d0aa-7262-b153-b8df0dbe6a71",
+     "group_id": "01a29fcc-d086-7134-8da6-5e152dc59822",
+     "kind": "class",
+     "name": "Slow Yoga",
+     "club_id": "01a29fcc-896f-76d9-a1b2-9d297ca358ae",
+     "space_id": "01a29fcc-d0cd-77c5-b483-656c439a8609",
+     "space": "Lake Studio",
+     "pattern_id": "01a29fcd-295c-7269-9195-2189186dc7d0",
+     "offering_id": null,
+     "part_id": null,
+     "title": null,
+     "starts_at": "2026-12-23T00:45:00Z",
+     "ends_at": "2026-12-23T02:00:00Z",
+     "starts_local": "2026-12-22T18:45",
+     "on_date": "2026-12-22",
+     "minutes": 75,
+     "turnover_minutes": 15,
+     "capacity": 22,
+     "waitlist_size": 4,
+     "taken": 22,
+     "waiting": 2,
+     "state": "published",
+     "cancel_reason": null,
+     "note": null,
+     "home_team_id": null,
+     "away_team_id": null,
+     "home_score": null,
+     "away_score": null,
+     "needs_coach": true,
+     "staff": [
+      {
+       "instructor_id": "01a29fcc-d132-71b7-9c58-26950cc5d2f5",
+       "name": "Anneke Rusk",
+       "role": "lead",
+       "reason": null,
+       "cover_id": null
+      }
+     ],
+     "version": 1
+    },
+    {
+     "id": "01a29fcd-1e47-7577-90c5-bda7a3eed7e0",
+     "activity_id": "01a29fcc-d0a8-71d5-9a6f-87727cbe8420",
+     "group_id": "01a29fcc-d086-7134-8da6-5e152dc59822",
+     "kind": "class",
+     "name": "Morning Flow",
+     "club_id": "01a29fcc-896f-76d9-a1b2-9d297ca358ae",
+     "space_id": "01a29fcc-d0cd-77c5-b483-656c439a8609",
+     "space": "Lake Studio",
+     "pattern_id": "01a29fcd-1e3a-70bf-8a74-3870712f54ed",
+     "offering_id": null,
+     "part_id": null,
+     "title": null,
+     "starts_at": "2026-12-23T14:30:00Z",
+     "ends_at": "2026-12-23T15:30:00Z",
+     "starts_local": "2026-12-23T08:30",
+     "on_date": "2026-12-23",
+     "minutes": 60,
+     "turnover_minutes": 15,
+     "capacity": 22,
+     "waitlist_size": 8,
+     "taken": 14,
+     "waiting": 0,
+     "state": "published",
+     "cancel_reason": null,
+     "note": null,
+     "home_team_id": null,
+     "away_team_id": null,
+     "home_score": null,
+     "away_score": null,
+     "needs_coach": true,
+     "staff": [
+      {
+       "instructor_id": "01a29fcc-d132-71b7-9c58-26950cc5d2f5",
+       "name": "Anneke Rusk",
+       "role": "lead",
+       "reason": null,
+       "cover_id": null
+      }
+     ],
+     "version": 1
+    }
+   ]
+  }
+ },
+ "readMembership": {
+  "method": "GET",
+  "path": "/v1/memberships/{membership}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+   "version": 1,
+   "today": "2026-12-22",
+   "state": "active",
+   "plan_id": "01a29fcc-8e50-74a8-93de-dde349a56e4d",
+   "plan": "One Club",
+   "cadence": "monthly",
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "club": "Tidewater Harbour",
+   "currency": "USD",
+   "payer_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "payer": "June Harrow",
+   "holder_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "starts_on": "2026-12-22",
+   "billed_through": null,
+   "void": false,
+   "price_minor": 12900,
+   "covers": 1,
+   "notice_days": 30,
+   "earliest_end": "2027-01-21",
+   "cool_off_until": "2027-01-05",
+   "outlook": {
+    "moments": [
+     {
+      "on": "2026-12-22",
+      "state": "active",
+      "plan": "One Club",
+      "pays_minor": 12900,
+      "cadence": "monthly",
+      "free": false
+     }
+    ],
+    "ends_on": null,
+    "commitment_ends_on": null,
+    "next_payment": {
+     "on": "2027-01-01",
+     "amount_minor": 12900,
+     "parts": [
+      {
+       "text": "One Club",
+       "from": "2027-01-01",
+       "to": "2027-01-31",
+       "days": null,
+       "of_days": null,
+       "amount_minor": 12900,
+       "company_minor": 0
+      }
+     ]
+    }
+   },
+   "people": [
+    {
+     "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+     "name": "June Harrow",
+     "role": "holder",
+     "from": "2026-12-22",
+     "to": null
+    }
+   ],
+   "prices": [
+    {
+     "from": "2026-12-22",
+     "to": null,
+     "price_minor": 12900,
+     "code": "list_price",
+     "reason": "List price",
+     "for_a_while": false,
+     "note": null,
+     "approved_by": null
+    }
+   ],
+   "freezes": [],
+   "addons": [],
+   "shares": [],
+   "ahead": []
+  }
+ },
+ "readMembershipChoices": {
+  "method": "GET",
+  "path": "/v1/membership-choices",
+  "status": 200,
+  "answer": {
+   "freeze_kinds": [
+    {
+     "code": "ordinary",
+     "name": "Ordinary",
+     "has_fee": true,
+     "counts": true,
+     "backdate_days": 0
+    },
+    {
+     "code": "medical",
+     "name": "Medical",
+     "has_fee": false,
+     "counts": false,
+     "backdate_days": 30
+    }
+   ],
+   "price_reasons": [
+    {
+     "code": "staff_override",
+     "name": "Price for this member",
+     "is_free": false
+    },
+    {
+     "code": "promotion",
+     "name": "Campaign",
+     "is_free": false
+    }
+   ],
+   "approvers": [
+    {
+     "id": "01a29fcc-92fa-72b7-b9ed-f14add24ea79",
+     "name": "Bartholomew Featherstonehaugh"
+    },
+    {
+     "id": "01a29fcd-b8cf-771d-9723-1857dc9c0091",
+     "name": "Grace Lin"
+    }
+   ],
+   "addons": [
+    {
+     "name": "Locker",
+     "price_minor": 1500,
+     "currency": "USD",
+     "cadence": "monthly",
+     "while_frozen": true
+    },
+    {
+     "name": "Towel service",
+     "price_minor": 900,
+     "currency": "USD",
+     "cadence": "monthly",
+     "while_frozen": false
+    }
+   ]
+  }
+ },
+ "readOverview": {
+  "method": "GET",
+  "path": "/v1/overview?club_id={club}",
+  "status": 200,
+  "answer": {
+   "totals": {
+    "people": 1207,
+    "households": 293,
+    "active": 589,
+    "frozen": 44,
+    "pending": 4,
+    "ending_soon": 11
+   },
+   "clubs": [
+    {
+     "id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+     "name": "Tidewater Harbour",
+     "active": 243,
+     "frozen": 16,
+     "monthly_minor": 3492600,
+     "currency": "USD"
+    },
+    {
+     "id": "01a29fcc-896f-76d9-a1b2-9d28428f6a8d",
+     "name": "Tidewater North Shore",
+     "active": 156,
+     "frozen": 9,
+     "monthly_minor": 2542300,
+     "currency": "USD"
+    }
+   ],
+   "months": [
+    {
+     "month": "2026-01-01",
+     "started": 21,
+     "ended": 5
+    },
+    {
+     "month": "2026-02-01",
+     "started": 21,
+     "ended": 3
+    }
+   ],
+   "attention": [
+    {
+     "code": "owes",
+     "count": 21
+    },
+    {
+     "code": "no_payment_method",
+     "count": 17
+    }
+   ]
+  }
+ },
+ "readPayroll": {
+  "method": "GET",
+  "path": "/v1/payroll?club_id={club}&from=2026-12-08&to=2026-12-21",
+  "status": 200,
+  "answer": [
+   {
+    "instructor_id": "01a29fcc-d0ea-7431-88d1-664571005147",
+    "instructor": "Ines Calloway",
+    "session_id": "01a29fcc-dfb0-73b7-ac74-17bc1b1f2f2e",
+    "name": "Morning Flow",
+    "role": "lead",
+    "starts_local": "2026-12-08T07:00",
+    "minutes": 60,
+    "came": 13,
+    "basis": "session",
+    "rate_minor": 5200,
+    "amount_minor": 5200,
+    "currency": "USD"
+   },
+   {
+    "instructor_id": "01a29fcc-d0ea-7431-88d1-664571005147",
+    "instructor": "Ines Calloway",
+    "session_id": "01a29fcc-e579-76da-91b3-ba90fc05bcd8",
+    "name": "Slow Yoga",
+    "role": "lead",
+    "starts_local": "2026-12-08T10:15",
+    "minutes": 75,
+    "came": 9,
+    "basis": "session",
+    "rate_minor": 5200,
+    "amount_minor": 5200,
+    "currency": "USD"
+   }
+  ]
+ },
+ "readPayrollFile": {
+  "method": "GET",
+  "path": "/v1/payroll.csv?club_id={club}&from=2026-12-08&to=2026-12-21",
+  "status": 200,
+  "answer": "instructor_id,instructor,date,start,session,role,minutes,hours,attended,paid_by,rate,amount,currency\n01a29fcc-d0ea-7431-88d1-664571005147,Ines Calloway,2026-12-08,07:00,Morning Flow,lead,60,1.00,13,session,52.00,52.00,USD\n01a29fcc-d0ea-7431-88d1-664571005147,Ines Calloway,2026-12-08,10:15,Slow Yoga,lead,75,1.25,9,session,52.00,52.00,USD\n01a29fcc-d0ea-7431-88d1-664571005147,Ines Calloway,2026-12-09,07:00,Morning Flow,lead,60,1.00,11,session,52.00,52.00,USD"
+ },
+ "readPerson": {
+  "method": "GET",
+  "path": "/v1/people/{person}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "first_name": "June",
+   "last_name": "Harrow",
+   "preferred_name": "Jun",
+   "birth_date": "1991-04-12",
+   "category": null,
+   "home_club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "home_club": "Tidewater Harbour",
+   "status": "active",
+   "joined_on": "2026-12-22",
+   "version": 2,
+   "flags": [],
+   "contacts": [
+    {
+     "id": "01a29fe8-3745-7144-b3c5-fbe291b0f469",
+     "kind": "email",
+     "value": "june.harrow@example.com",
+     "label": null,
+     "line1": null,
+     "line2": null,
+     "city": null,
+     "region": null,
+     "postal_code": null,
+     "country": null,
+     "is_primary": true
+    }
+   ],
+   "household": [],
+   "relationships": [],
+   "memberships": [],
+   "accounts": [],
+   "notes": [],
+   "old_ids": []
+  }
+ },
+ "readPersonMemberships": {
+  "method": "GET",
+  "path": "/v1/people/{person}/memberships",
+  "status": 200,
+  "answer": [
+   {
+    "id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+    "version": 1,
+    "today": "2026-12-22",
+    "state": "active",
+    "plan_id": "01a29fcc-8e50-74a8-93de-dde349a56e4d",
+    "plan": "One Club",
+    "cadence": "monthly",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "club": "Tidewater Harbour",
+    "currency": "USD",
+    "payer_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+    "payer": "June Harrow",
+    "holder_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+    "starts_on": "2026-12-22",
+    "billed_through": null,
+    "void": false,
+    "price_minor": 12900,
+    "covers": 1,
+    "notice_days": 30,
+    "earliest_end": "2027-01-21",
+    "cool_off_until": "2027-01-05",
+    "outlook": {
+     "moments": [
+      {
+       "on": "2026-12-22",
+       "state": "active",
+       "plan": "One Club",
+       "pays_minor": 12900,
+       "cadence": "monthly",
+       "free": false
+      }
+     ],
+     "ends_on": null,
+     "commitment_ends_on": null,
+     "next_payment": {
+      "on": "2027-01-01",
+      "amount_minor": 12900,
+      "parts": [
+       {
+        "text": "One Club",
+        "from": "2027-01-01",
+        "to": "2027-01-31",
+        "days": null,
+        "of_days": null,
+        "amount_minor": 12900,
+        "company_minor": 0
+       }
+      ]
+     }
+    },
+    "people": [
+     {
+      "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+      "name": "June Harrow",
+      "role": "holder",
+      "from": "2026-12-22",
+      "to": null
+     }
+    ],
+    "prices": [
+     {
+      "from": "2026-12-22",
+      "to": null,
+      "price_minor": 12900,
+      "code": "list_price",
+      "reason": "List price",
+      "for_a_while": false,
+      "note": null,
+      "approved_by": null
+     }
+    ],
+    "freezes": [],
+    "addons": [],
+    "shares": [],
+    "ahead": []
+   }
+  ]
+ },
+ "readPriceIncrease": {
+  "method": "GET",
+  "path": "/v1/price-increases/{increase}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fe8-3c4f-7748-8d46-d59da3cf7509",
+   "version": 1,
+   "state": "draft",
+   "plan": "One Club",
+   "cadence": "monthly",
+   "club": "Tidewater Harbour",
+   "effective_on": "2027-03-01",
+   "how": "to",
+   "amount": 13900,
+   "own_prices": false,
+   "reason": "Yearly change",
+   "by": "Docs recorder",
+   "created_at": "2026-12-22T22:38:46.861615Z",
+   "currency": "USD",
+   "waiting": 79,
+   "left_out": 6,
+   "done": 0,
+   "refused": 0,
+   "more_minor": 90700,
+   "steps": [
+    {
+     "from_minor": 12900,
+     "to_minor": 13900,
+     "count": 70
+    },
+    {
+     "from_minor": 11600,
+     "to_minor": 13900,
+     "count": 9
+    }
+   ],
+   "left_out_because": [
+    {
+     "why": "Pays nothing",
+     "count": 3
+    },
+    {
+     "why": "Ends before then",
+     "count": 2
+    }
+   ]
+  }
+ },
+ "readProgram": {
+  "method": "GET",
+  "path": "/v1/programs/{program}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fcc-d347-73ff-8a80-b29c6b62c21e",
+   "season_id": "01a29fcc-d151-7004-b007-cc8f8f489a13",
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "activity_id": "01a29fcc-d0ad-776d-92d6-c5dea5475c4a",
+   "activity": "Learn to Swim",
+   "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+   "kind": "course",
+   "name": "Splash, Monday",
+   "description": "Half an hour a week with the same teacher and no more than eight children.",
+   "level_taught_id": "01a29fcc-d142-739a-a291-d9999f970c31",
+   "level_taught": "Splash",
+   "level_needed_id": null,
+   "level_needed": null,
+   "min_age": 4,
+   "max_age": 6,
+   "capacity": 8,
+   "waitlist_size": 6,
+   "taken": 2,
+   "waiting": 0,
+   "timing": "fixed",
+   "team_size": null,
+   "win_points": 3,
+   "draw_points": 1,
+   "state": "published",
+   "parts": [],
+   "meets": [
+    {
+     "weekdays": [
+      1
+     ],
+     "at_time": "16:00",
+     "minutes": 30,
+     "space": "Small Pool",
+     "instructor": "Rafael Moss",
+     "part_id": null
+    }
+   ],
+   "sessions": 0,
+   "planned_sessions": 0,
+   "version": 1,
+   "season": {
+    "id": "01a29fcc-d151-7004-b007-cc8f8f489a13",
+    "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+    "kind": "term",
+    "kind_name": "Term",
+    "name": "Winter term 2027",
+    "starts_on": "2027-02-08",
+    "ends_on": "2027-04-18",
+    "follows_id": "01a29fcc-d149-70ae-b223-9f18c3c80b20",
+    "follows": "Autumn term 2026",
+    "returning_opens_at": "2026-12-19T22:00:00Z",
+    "members_open_at": "2026-12-28T22:00:00Z",
+    "everyone_opens_at": "2027-01-04T22:00:00Z",
+    "state": "published",
+    "version": 1
+   },
+   "enrolments": [
+    {
+     "id": "01a29fcc-d367-7190-a2b1-b339c9a0c3b1",
+     "offering_id": "01a29fcc-d347-73ff-8a80-b29c6b62c21e",
+     "person_id": "01a29fcc-8992-72b2-9f95-2640e442c1b3",
+     "first_name": "Esme",
+     "last_name": "Ashdown",
+     "birth_date": "2020-10-28",
+     "booked_by": null,
+     "state": "enrolled",
+     "part_ids": [],
+     "starts_on": "2027-02-08",
+     "reason": null,
+     "level": "Splash",
+     "came": 0,
+     "missed": 0,
+     "created_at": "2026-12-22T22:08:49.767716Z",
+     "version": 1
+    },
+    {
+     "id": "01a29fcc-d36a-741a-a7ae-a59002e5328d",
+     "offering_id": "01a29fcc-d347-73ff-8a80-b29c6b62c21e",
+     "person_id": "01a29fcc-8992-72b2-9f95-264c60c53006",
+     "first_name": "Yusuf",
+     "last_name": "Larkspur",
+     "birth_date": "2021-12-16",
+     "booked_by": null,
+     "state": "enrolled",
+     "part_ids": [],
+     "starts_on": "2027-02-08",
+     "reason": null,
+     "level": null,
+     "came": 0,
+     "missed": 0,
+     "created_at": "2026-12-22T22:08:49.767716Z",
+     "version": 1
+    }
+   ],
+   "waitlist": [],
+   "next_sessions": [],
+   "teams": [],
+   "games": []
+  }
+ },
+ "readSchedule": {
+  "method": "GET",
+  "path": "/v1/schedule?club_id={club}&from=2026-12-23&to=2026-12-23",
+  "status": 200,
+  "answer": {
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "time_zone": "America/New_York",
+   "now_local": "2026-12-22T17:38",
+   "sessions": [
+    {
+     "id": "01a29fcc-daa4-7614-bb2f-0974ac6fa89a",
+     "activity_id": "01a29fcc-d0a7-7514-9834-ea9a051fb4b2",
+     "group_id": "01a29fcc-d084-73b4-bade-e3a0d34d566d",
+     "kind": "class",
+     "name": "Ride 45",
+     "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+     "space_id": "01a29fcc-d0bf-755b-a955-67a030ca86d8",
+     "space": "Ride Room",
+     "pattern_id": "01a29fcc-da92-709a-be2c-bd4561b367de",
+     "offering_id": null,
+     "part_id": null,
+     "title": null,
+     "starts_at": "2026-12-23T11:00:00Z",
+     "ends_at": "2026-12-23T11:45:00Z",
+     "starts_local": "2026-12-23T06:00",
+     "on_date": "2026-12-23",
+     "minutes": 45,
+     "turnover_minutes": 10,
+     "capacity": 20,
+     "waitlist_size": 8,
+     "taken": 15,
+     "waiting": 0,
+     "state": "published",
+     "cancel_reason": null,
+     "note": null,
+     "home_team_id": null,
+     "away_team_id": null,
+     "home_score": null,
+     "away_score": null,
+     "needs_coach": true,
+     "staff": [
+      {
+       "instructor_id": "01a29fcc-d0f5-7327-b1e6-b4e2c9d2cdc0",
+       "name": "Theo Marchetti",
+       "role": "lead",
+       "reason": null,
+       "cover_id": null
+      }
+     ],
+     "version": 1
+    },
+    {
+     "id": "01a29fcc-dcfc-71e4-a187-970a01514380",
+     "activity_id": "01a29fcc-d0ab-73ba-beae-db747842ddee",
+     "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+     "kind": "class",
+     "name": "Masters Swim",
+     "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+     "space_id": "01a29fcc-d0c5-703d-9960-167ae4346d48",
+     "space": "Main Pool",
+     "pattern_id": "01a29fcc-dcf8-7008-989e-ea85501bb513",
+     "offering_id": null,
+     "part_id": null,
+     "title": null,
+     "starts_at": "2026-12-23T11:30:00Z",
+     "ends_at": "2026-12-23T12:30:00Z",
+     "starts_local": "2026-12-23T06:30",
+     "on_date": "2026-12-23",
+     "minutes": 60,
+     "turnover_minutes": 0,
+     "capacity": 30,
+     "waitlist_size": 6,
+     "taken": 15,
+     "waiting": 0,
+     "state": "published",
+     "cancel_reason": null,
+     "note": null,
+     "home_team_id": null,
+     "away_team_id": null,
+     "home_score": null,
+     "away_score": null,
+     "needs_coach": true,
+     "staff": [
+      {
+       "instructor_id": "01a29fcc-d0e1-754a-ae51-6a1b6a9af4d8",
+       "name": "Omar Dahl",
+       "role": "lead",
+       "reason": null,
+       "cover_id": null
+      }
+     ],
+     "version": 1
+    }
+   ],
+   "holds": [
+    {
+     "id": "01a29fcd-59d4-7393-b0ab-8f032eb699a1",
+     "space_id": "01a29fcc-d0c5-703d-9960-167ae4346d48",
+     "space": "Main Pool",
+     "kind": "upkeep",
+     "kind_name": "Upkeep",
+     "title": "Filter service",
+     "starts_local": "2026-12-23T13:00",
+     "minutes": 150
+    }
+   ],
+   "busy": [
+    {
+     "instructor_id": "01a29fcc-d124-716f-86c0-95a36176b9a3",
+     "starts_local": "2026-12-23T11:00",
+     "minutes": 50,
+     "club": "Tidewater Foundry"
+    }
+   ],
+   "planned": 187,
+   "open_covers": 2,
+   "open_rentals": 3
+  }
+ },
+ "readScheduleSetup": {
+  "method": "GET",
+  "path": "/v1/schedule/setup",
+  "status": 200,
+  "answer": {
+   "groups": [
+    {
+     "id": "01a29fcc-d08a-727a-ac67-ec673837cb3d",
+     "name": "Boxing",
+     "version": 1
+    },
+    {
+     "id": "01a29fcc-d098-745a-af0e-07512ea6d4bb",
+     "name": "Courts and camps",
+     "version": 1
+    }
+   ],
+   "activity_kinds": [
+    {
+     "code": "appointment",
+     "name": "Appointment",
+     "books": "time"
+    },
+    {
+     "code": "camp",
+     "name": "Camp",
+     "books": "place"
+    }
+   ],
+   "activities": [
+    {
+     "id": "01a29fcc-d0aa-7262-b153-b8e0ecf3fbfc",
+     "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+     "kind": "class",
+     "club_id": null,
+     "name": "Aqua Fit",
+     "description": "Exercise in warm water, easy on the joints.",
+     "min_age": 16,
+     "max_age": null,
+     "minutes": 45,
+     "capacity": 24,
+     "waitlist_size": 4,
+     "turnover_minutes": 0,
+     "rule_id": "01900000-0000-7000-8000-000000000001",
+     "qualification_id": "01a29fcc-d0a2-7487-892e-a6de84b0ae9c",
+     "qualification_level": 1,
+     "entitlement": "classes",
+     "document_needed": null,
+     "picks_spot": false,
+     "state": "offered",
+     "clubs": [],
+     "version": 1
+    },
+    {
+     "id": "01a29fcc-d0ac-72f1-82e0-63fac00b9120",
+     "group_id": "01a29fcc-d08a-727a-ac67-ec673837cb3d",
+     "kind": "class",
+     "club_id": null,
+     "name": "Boxing Basics",
+     "description": "Stance, guard and the first six punches. Gloves are here.",
+     "min_age": 16,
+     "max_age": null,
+     "minutes": 50,
+     "capacity": 16,
+     "waitlist_size": 6,
+     "turnover_minutes": 10,
+     "rule_id": "01900000-0000-7000-8000-000000000001",
+     "qualification_id": "01a29fcc-d0a3-718d-a608-7828c256abe8",
+     "qualification_level": 1,
+     "entitlement": "classes",
+     "document_needed": null,
+     "picks_spot": false,
+     "state": "offered",
+     "clubs": [],
+     "version": 1
+    }
+   ],
+   "space_kinds": [
+    {
+     "code": "court",
+     "name": "Court"
+    },
+    {
+     "code": "field",
+     "name": "Field"
+    }
+   ],
+   "spaces": [
+    {
+     "id": "01a29fcc-d0c7-7796-b025-74bcbcdf9fd8",
+     "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+     "kind": "room",
+     "name": "Boxing Room",
+     "holds": 18,
+     "state": "open",
+     "spots": [],
+     "version": 1
+    },
+    {
+     "id": "01a29fcc-d0ce-759c-b831-291bb6289542",
+     "club_id": "01a29fcc-896f-76d9-a1b2-9d2ad04ca464",
+     "kind": "studio",
+     "name": "Forge",
+     "holds": 24,
+     "state": "open",
+     "spots": [],
+     "version": 1
+    }
+   ],
+   "hold_kinds": [
+    {
+     "code": "own_use",
+     "name": "Own use"
+    },
+    {
+     "code": "rental",
+     "name": "Rental"
+    }
+   ],
+   "season_kinds": [
+    {
+     "code": "camp",
+     "name": "Camp"
+    },
+    {
+     "code": "league",
+     "name": "League"
+    }
+   ],
+   "rules": [
+    {
+     "id": "01900000-0000-7000-8000-000000000001",
+     "name": "Usual",
+     "who": "members",
+     "opens_days": 14,
+     "closes_minutes": 0,
+     "cancel_minutes": 720,
+     "waitlist_cutoff_minutes": 60,
+     "late_cancel": "lose_session",
+     "no_show": "lose_session",
+     "fee_minor": null,
+     "is_default": true,
+     "version": 1
+    },
+    {
+     "id": "01a29fcc-d07c-7273-acd4-a9f469a0bd32",
+     "name": "Popular classes",
+     "who": "members",
+     "opens_days": 7,
+     "closes_minutes": 0,
+     "cancel_minutes": 720,
+     "waitlist_cutoff_minutes": 120,
+     "late_cancel": "fee",
+     "no_show": "fee",
+     "fee_minor": 1000,
+     "is_default": false,
+     "version": 1
+    }
+   ],
+   "entitlements": [
+    {
+     "code": "classes",
+     "name": "Classes"
+    },
+    {
+     "code": "coaching",
+     "name": "Coaching sessions"
+    }
+   ],
+   "qualifications": [
+    {
+     "id": "01a29fcc-d0a3-718d-a608-7828c256abe8",
+     "name": "Boxing coach"
+    },
+    {
+     "id": "01a29fcc-d09e-72b3-9815-7c87316a0a70",
+     "name": "Group fitness"
+    }
+   ],
+   "levels": [
+    {
+     "id": "01a29fcc-d142-739a-a291-d9999f970c31",
+     "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+     "name": "Splash",
+     "rank": 1
+    },
+    {
+     "id": "01a29fcc-d145-76a4-adaf-d85bead43fe2",
+     "group_id": "01a29fcc-d088-71a2-bc8f-9d3589d325db",
+     "name": "Floaters",
+     "rank": 2
+    }
+   ],
+   "busiest_club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1"
+  }
+ },
+ "readScheduledSession": {
+  "method": "GET",
+  "path": "/v1/schedule/sessions/{session}",
+  "status": 200,
+  "answer": {
+   "id": "01a29fcc-e3ae-73a5-a966-37463cca0262",
+   "activity_id": "01a29fcc-d0ab-73ba-beae-db75278cecf9",
+   "group_id": "01a29fcc-d089-763c-ae8c-6102ac09d6a7",
+   "kind": "class",
+   "name": "Mat Pilates",
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "space_id": "01a29fcc-d0be-75bd-a6d5-4d3e4b270998",
+   "space": "Studio 2",
+   "pattern_id": "01a29fcc-e399-7392-9639-ccfbca313a02",
+   "offering_id": null,
+   "part_id": null,
+   "title": null,
+   "starts_at": "2026-12-23T15:00:00Z",
+   "ends_at": "2026-12-23T15:50:00Z",
+   "starts_local": "2026-12-23T10:00",
+   "on_date": "2026-12-23",
+   "minutes": 50,
+   "turnover_minutes": 10,
+   "capacity": 14,
+   "waitlist_size": 6,
+   "taken": 10,
+   "waiting": 0,
+   "state": "published",
+   "cancel_reason": null,
+   "note": null,
+   "home_team_id": null,
+   "away_team_id": null,
+   "home_score": null,
+   "away_score": null,
+   "needs_coach": true,
+   "staff": [
+    {
+     "instructor_id": "01a29fcc-d11a-7107-8f77-4bce51b5f79d",
+     "name": "Keiko Varga",
+     "role": "lead",
+     "reason": null,
+     "cover_id": null
+    }
+   ],
+   "version": 1,
+   "club": "Tidewater Harbour",
+   "picks_spot": false,
+   "roster": [
+    {
+     "id": "54af2a26-3921-4fd0-9ac1-9a0c75cce91b",
+     "session_id": "01a29fcc-e3ae-73a5-a966-37463cca0262",
+     "person_id": "01a29fcc-8992-72b2-9f95-263e8257c096",
+     "first_name": "Hana",
+     "last_name": "Ashdown",
+     "birth_date": "1988-03-28",
+     "booked_by": null,
+     "enrolment_id": null,
+     "state": "booked",
+     "spot_id": null,
+     "spot": null,
+     "covered_by": "membership",
+     "late": false,
+     "penalty": null,
+     "fee_minor": null,
+     "reason": null,
+     "promoted_at": null,
+     "created_at": "2026-12-22T22:08:49.767716Z",
+     "version": 1
+    },
+    {
+     "id": "c0c37453-3cea-4e68-9bd7-ed8b65e0ae6c",
+     "session_id": "01a29fcc-e3ae-73a5-a966-37463cca0262",
+     "person_id": "01a29fcc-8992-72b2-9f95-2655c7e84664",
+     "first_name": "Tala",
+     "last_name": "Galloway",
+     "birth_date": "1965-01-03",
+     "booked_by": null,
+     "enrolment_id": null,
+     "state": "booked",
+     "spot_id": null,
+     "spot": null,
+     "covered_by": "membership",
+     "late": false,
+     "penalty": null,
+     "fee_minor": null,
+     "reason": null,
+     "promoted_at": null,
+     "created_at": "2026-12-22T22:08:49.767716Z",
+     "version": 1
+    }
+   ],
+   "waitlist": [],
+   "spots": [],
+   "free_until": "2026-12-23T03:00:00Z",
+   "waitlist_until": "2026-12-23T14:00:00Z"
+  }
+ },
+ "readSession": {
+  "method": "GET",
+  "path": "/v1/session",
+  "status": 200,
+  "answer": {
+   "id": "01a29fe6-f7e5-7719-97ec-bf546a7cd870",
+   "name": "Docs recorder",
+   "email": "",
+   "kind": "key",
+   "permissions": {
+    "audit.read": null,
+    "billing.read": null,
+    "billing.write": null,
+    "bookings.write": null,
+    "export.read": null,
+    "imports.run": null,
+    "memberships.read": null,
+    "memberships.write": null,
+    "people.read": null,
+    "people.write": null,
+    "schedule.own": null,
+    "schedule.read": null,
+    "schedule.write": null,
+    "settings.manage": null,
+    "staff.manage": null
+   },
+   "idle_minutes": null,
+   "proved_until": null,
+   "expires_at": null,
+   "way": null
+  }
+ },
+ "readTimeline": {
+  "method": "GET",
+  "path": "/v1/people/{person}/timeline",
+  "status": 200,
+  "answer": {
+   "ahead": [],
+   "past": [
+    {
+     "id": "01a29fe8-3af7-749a-9665-f2ff8650154e",
+     "membership_id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+     "version": 3,
+     "kind": "freeze",
+     "on": "2027-01-01",
+     "title": "Freeze",
+     "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
+     "reason": "Away for work",
+     "by": "Docs recorder",
+     "at": "2026-12-22T22:38:46.514471Z",
+     "state": "undone",
+     "why_not": null,
+     "undone_by": "Docs recorder",
+     "can_undo": false,
+     "waived": false,
+     "plan": "One Club"
+    },
+    {
+     "id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+     "membership_id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+     "version": null,
+     "kind": "join",
+     "on": "2026-12-22",
+     "title": "Join",
+     "text": "One Club at Tidewater Harbour.",
+     "reason": "Came for a visit",
+     "by": "Docs recorder",
+     "at": "2026-12-22T22:38:46.409544Z",
+     "state": "done",
+     "why_not": null,
+     "undone_by": null,
+     "can_undo": false,
+     "waived": false,
+     "plan": "One Club"
+    }
+   ]
+  }
+ },
+ "removeHold": {
+  "method": "POST",
+  "path": "/v1/schedule/holds/{hold}/remove",
+  "key": true,
+  "status": 200,
+  "answer": {
+   "id": "01a29fe8-3fe4-74ce-8c14-1763ead25049"
+  }
+ },
+ "renameHousehold": {
+  "method": "PATCH",
+  "path": "/v1/households/{household}",
+  "body": {
+   "name": "Harrow family"
+  },
+  "version": 2,
+  "key": true,
+  "status": 200,
+  "answer": {
+   "id": "01a29fe8-38f0-7629-afec-33bbbd7b7b1c",
+   "name": "Harrow family",
+   "people": [
+    {
+     "birth_date": "1991-04-12",
+     "id": "01a29fe8-38f1-75ae-9dbd-10d695e53176",
+     "joined_on": "2026-12-22",
+     "membership_state": null,
+     "name": "June Harrow",
+     "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+     "plan": null,
+     "role": "primary",
+     "version": 1
+    },
+    {
+     "birth_date": "2016-09-03",
+     "id": "01a29fe8-3923-7086-88a6-a697423850fc",
+     "joined_on": "2026-12-22",
+     "membership_state": null,
+     "name": "Pia Harrow",
+     "person_id": "01a29fe8-3757-7118-baad-af773e5eca58",
+     "plan": null,
+     "role": "child",
+     "version": 1
+    }
+   ],
+   "primary_person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "version": 3
+  }
+ },
+ "signInOptions": {
+  "method": "GET",
+  "path": "/v1/session/options",
+  "status": 200,
+  "answer": {
+   "ways": [],
+   "links": true
+  }
+ },
+ "startExport": {
+  "method": "POST",
+  "path": "/v1/exports",
+  "key": true,
+  "status": 202,
+  "answer": {
+   "created_at": "2026-12-22T22:38:48.257167Z",
+   "id": "01a29fe8-41c1-7624-868d-0b2cf9737a6a",
+   "rows": null,
+   "size": null,
+   "state": "writing",
+   "url": null
+  }
+ },
+ "startHousehold": {
+  "method": "POST",
+  "path": "/v1/households",
+  "body": {
+   "name": "Harrow",
+   "person_id": "{person}"
+  },
+  "key": true,
+  "status": 201,
+  "answer": {
+   "id": "01a29fe8-38f0-7629-afec-33bbbd7b7b1c",
+   "name": "Harrow",
+   "people": [
+    {
+     "birth_date": "1991-04-12",
+     "id": "01a29fe8-38f1-75ae-9dbd-10d695e53176",
+     "joined_on": "2026-12-22",
+     "membership_state": null,
+     "name": "June Harrow",
+     "person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+     "plan": null,
+     "role": "primary",
+     "version": 1
+    }
+   ],
+   "primary_person_id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051",
+   "version": 1
+  }
+ },
+ "undoMembershipChange": {
+  "method": "POST",
+  "path": "/v1/membership-changes/{change}/undo",
+  "version": 2,
+  "key": true,
+  "status": 200,
+  "answer": {
+   "id": "01a29fe8-3af7-749a-9665-f2ff8650154e",
+   "membership_id": "01a29fe8-3a88-770d-b9a0-2fdc639b7b45",
+   "on": "2027-01-01",
+   "state": "undone",
+   "text": "Ordinary freeze until 2027-01-31, 15.00 USD a month.",
+   "title": "Freeze",
+   "version": 3
+  }
+ },
+ "withdrawCover": {
+  "method": "POST",
+  "path": "/v1/cover/{cover}/withdraw",
+  "key": true,
+  "status": 200,
+  "answer": {
+   "asked_by": "Theo Marchetti",
+   "asked_by_id": "01a29fcc-d0f5-7327-b1e6-b4e2c9d2cdc0",
+   "booked": 15,
+   "candidates": [],
+   "club": "Tidewater Harbour",
+   "club_id": "01a29fcc-896c-738c-b70f-ea7dac9966e1",
+   "created_at": "2026-12-22T22:38:47.834693Z",
+   "id": "01a29fe8-401c-706f-8dd8-942608a85bad",
+   "minutes": 45,
+   "name": "Ride 45",
+   "note": "At the dentist",
+   "on_date": "2026-12-23",
+   "session_id": "01a29fcc-daa4-7614-bb2f-0974ac6fa89a",
+   "space": "Ride Room",
+   "starts_at": "2026-12-23T11:00:00Z",
+   "starts_local": "2026-12-23T06:00",
+   "state": "withdrawn",
+   "taken_at": null,
+   "taken_by": null
+  }
+ }
+}

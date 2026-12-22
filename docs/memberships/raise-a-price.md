@@ -1,0 +1,37 @@
+---
+description: Raise the price of a plan for everybody on it, after reading who pays what now and then.
+order: 60
+who: Any role that can change memberships, such as Member services or Club manager
+also: price increase raise cost more yearly percent
+---
+
+# Raise a price for everybody on a plan
+
+Each member pays the new price from their next payment on or after the day you choose. Before anything is planned you read the whole list.
+
+1. Open **Plans**, **Price increases** and press **New price increase**.
+2. Choose the plan, and one club or every club.
+3. Choose how: a new price, a sum more or a percentage more.
+4. Choose from when, and write a reason.
+5. Press **See who it is for**. Nothing has changed yet.
+6. Read what people pay now and then, how much it comes to together, and who is left out and why.
+7. To spare somebody, press **Leave out** beside the name.
+8. Press **Plan the increase**. Or press **Drop it**, and nobody pays more.
+
+![A new price increase: the plan, the club, the new price, from when, and a reason](../images/increase-light.webp)
+
+Members with a price of their own are left out unless you tick **Also members with a price of their own**.
+
+## Afterwards
+
+Each member's increase is a change of its own. Until its day you can [undo it](undo.md) for one person and leave the others.
+
+Harbor does not write to your members about it. Tell them yourself, in the time your terms ask for.
+
+## What can go wrong
+
+| What it says | What to do |
+| --- | --- |
+| Choose a day that is still ahead. | An increase cannot begin today or earlier |
+| Nobody is left in this increase. | Everybody was left out. Look at the reasons in the list |
+| Their price was $129.00 when this was looked at, and is $119.00 now. | Somebody changed this member in between, so nothing happened to them. Do it by hand if it is right |

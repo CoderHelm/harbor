@@ -1,8 +1,19 @@
-# Install Harbor in your AWS account
+---
+menu: Host it yourself on AWS
+description: Put Harbor in your own AWS account, from a browser or a terminal, and sign in as its first administrator.
+time: 10 to 25 minutes, most of it waiting for the database and the address
+needs: An AWS account that you administer, and an email address
+also: self host hosting deploy cloudformation setup own server aws
+---
 
-> There is no release yet, so there is nothing to install from here until the first one is out. Installing, removing Harbor and bringing it back have been proven on a real AWS account. Updating, and signing in as it is now, have not been tried there yet. [What works today](status.md) has the latest.
+# Host Harbor yourself
 
-Everything Harbor makes is in one CloudFormation stack in your own account, named `harbor-<name>`. It takes 10 to 25 minutes, most of it waiting for the database and CloudFront. You need to be an administrator of the account.
+At the end Harbor runs in your own AWS account, at an address of its own, and you are its first administrator. Harbor is free. You pay AWS for what it uses, see [What it costs](costs.md).
+
+> [!NOTE]
+> The first release is not out yet, so there is nothing to download from here today. Until then you can [run the same Harbor on your own machine](try-it.md) and try it with your own files.
+
+Everything Harbor makes is in one CloudFormation stack, named `harbor-<name>`. Use an account that holds nothing else you need. When you delete the stack, Harbor is gone from the account, and [a last copy of the database is kept](uninstalling.md).
 
 ## From your browser
 
@@ -51,10 +62,13 @@ More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-i
 
 The stack makes an empty secret whose name begins with `harbor-<name>-payments`. Put the provider's keys in it by hand, in AWS Secrets Manager. The update role cannot read it. What to write in it, and how to switch a provider on for a club, is in [Billing](spec/10-billing.md#switching-a-provider-on).
 
-## Afterwards
+## What has been tried
 
-- [What it costs](costs.md)
-- [Updating](updating.md)
-- [Backups and restoring](backups.md)
-- [Uninstalling](uninstalling.md)
-- [Moving your data in](moving-in.md)
+Installing, removing Harbor and bringing it back from the kept database have been done in a real AWS account. Updating to a newer release, and signing in as it is now, have not been tried there yet. If something does not go as this page says, [tell us](https://github.com/CoderHelm/harbor/issues).
+
+## Next
+
+1. [Connect the way your staff sign in](sign-in.md), and [invite a colleague](staff/invite.md).
+2. [Bring your data in](moving-in.md).
+3. Set a budget with an alert, as [What it costs](costs.md#keep-an-eye-on-it) says.
+4. [Restore a backup once](backups.md#rehearse-it), before you rely on it.

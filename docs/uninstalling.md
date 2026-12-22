@@ -1,3 +1,7 @@
+---
+also: delete remove stop leave aws
+---
+
 # Uninstalling
 
 [Take a copy](taking-data-out.md) first if you are moving on.

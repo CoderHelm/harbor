@@ -81,52 +81,69 @@ if (shots.length) {
 const paper = document.querySelector(".print");
 if (paper) { paper.hidden = false; paper.addEventListener("click", () => print()); }
 
-const menu = document.querySelector(".menu"), wide = matchMedia("(min-width: 900px)");
-if (menu) {
-  const fit = () => (menu.open = wide.matches);
-  fit();
-  wide.addEventListener("change", fit);
-  const side = document.querySelector(".side"), now = menu.querySelector("[aria-current]");
-  if (now && wide.matches) side.scrollTop = Math.max(0, now.offsetTop - side.clientHeight / 2);
+// The page as Markdown, for a note, a colleague or an assistant.
+const whole = document.querySelector(".copy-page");
+if (whole && navigator.clipboard) {
+  const name = whole.textContent;
+  whole.hidden = false;
+  whole.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(await fetch(whole.dataset.from).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); })); whole.textContent = "Copied"; } catch { location.href = whole.dataset.from; }
+    setTimeout(() => (whole.textContent = name), 1800);
+  });
 }
+
+// The menu of a phone closes when one looks elsewhere.
+const menu = document.querySelector(".menu");
+if (menu) {
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); } });
+  document.addEventListener("click", (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+}
+const side = document.querySelector(".side"), now = side?.querySelector("[aria-current]");
+if (now && now.offsetTop > side.clientHeight - 60) side.scrollTop = Math.max(0, now.offsetTop - side.clientHeight / 2);
 
 const links = new Map([...document.querySelectorAll(".toc a")].map((a) => [a.hash.slice(1), a]));
 if (links.size) {
   const heads = [...links.keys()].map((id) => document.getElementById(id));
   const follow = () => {
-    const now = heads.findLast((h) => h.getBoundingClientRect().top < 140) ?? heads[0];
+    const now = heads.findLast((h) => h.getBoundingClientRect().top < 170) ?? heads[0];
     for (const [id, a] of links) id === now.id ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current");
   };
   addEventListener("scroll", () => requestAnimationFrame(follow), { passive: true });
   follow();
 }
 
-const find = document.querySelector(".find"), box = document.querySelector("dialog.search");
-if (find) {
+const finds = [...document.querySelectorAll(".find")], box = document.querySelector("dialog.search");
+if (box) {
   const input = box.querySelector("input"), list = box.querySelector("ul"), count = box.querySelector(".count");
-  let pages, at = -1;
+  let pages, same = [], at = -1;
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-  find.hidden = false;
-  find.querySelector("kbd").textContent = mac ? "⌘ K" : "Ctrl K";
+  for (const f of finds) { f.hidden = false; f.querySelector("kbd").textContent = mac ? "⌘ K" : "Ctrl K"; }
 
   const open = async () => {
     if (!box.open) box.showModal();
     input.select();
-    pages ??= await fetch("__SEARCH__").then((r) => r.json());
+    pages ??= await fetch("__SEARCH__").then((r) => r.json()).then((all) => { same = all.same; return all.pages; });
     show();
   };
-  const score = ([, page, heading, text], words) => {
+  /** The word itself, and at a lower price what other people call the same thing. */
+  const also = (word) => [word, ...new Set(same.filter((set) => set.some((w) => w === word || (word.length > 3 && (w.startsWith(word) || word.startsWith(w) && word.length - w.length < 4)))).flat())].filter((w, n) => !n || w !== word);
+  const score = ([, page, heading, text, more], wanted) => {
     let total = 0;
-    for (const word of words) {
-      const p = page.toLowerCase(), h = heading.toLowerCase(), t = text.toLowerCase();
-      const one = (h.startsWith(word) ? 9 : h.includes(word) ? 6 : 0) + (p.includes(word) ? (heading ? 2 : 8) : 0) + (t.includes(word) ? 1 : 0);
-      if (!one) return 0;
-      total += one;
+    const p = page.toLowerCase(), h = heading.toLowerCase(), t = text.toLowerCase(), m = more.toLowerCase();
+    for (const words of wanted) {
+      let best = 0;
+      words.forEach((word, n) => {
+        const starts = (x) => x.startsWith(word) || x.includes(` ${word}`);
+        const one = (starts(h) ? 9 : h.includes(word) ? 5 : 0) + (starts(p) ? (heading ? 3 : 14) : p.includes(word) ? 2 : 0) + (starts(m) ? 6 : 0) + (starts(t) ? 1 : 0);
+        best = Math.max(best, n ? one * 0.6 : one || (t.includes(word) ? 0.5 : 0));
+      });
+      if (!best) return 0;
+      total += best;
     }
     return total;
   };
   const marked = (text, words) => {
-    const out = [], rule = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+    const out = [], rule = new RegExp(`\\b(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
     for (const bit of text.split(rule)) out.push(words.includes(bit.toLowerCase()) ? make("mark", { textContent: bit }) : bit);
     return out;
   };
@@ -138,8 +155,8 @@ if (find) {
     at < 0 ? input.removeAttribute("aria-activedescendant") : input.setAttribute("aria-activedescendant", `hit-${at}`);
   };
   const show = () => {
-    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const hits = words.length ? pages.map((p) => [score(p, words), p]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).slice(0, 12) : [];
+    const wanted = input.value.toLowerCase().split(/\s+/).filter((w) => w && !/^(a|an|the|to|of|how|do|i|in|on|my|is|for)$/.test(w)).map(also), words = wanted.flat();
+    const hits = words.length ? pages.map((p) => [score(p, wanted), p]).filter(([s]) => s).sort((a, b) => b[0] - a[0]).slice(0, 12) : [];
     list.replaceChildren(...hits.map(([, [href, page, heading, text]], n) => {
       const from = Math.max(0, Math.min(...words.map((w) => text.toLowerCase().indexOf(w)).filter((i) => i >= 0), text.length) - 40);
       const line = from >= text.length - 40 ? text.slice(0, 130) : (from ? "..." : "") + text.slice(from, from + 130);
@@ -148,10 +165,10 @@ if (find) {
       return li;
     }));
     input.setAttribute("aria-expanded", String(hits.length > 0));
-    count.textContent = words.length ? (hits.length ? "" : `Nothing about “${input.value}”.`) : "Try “snapshot”, “webhook” or “birth date”.";
+    count.textContent = words.length ? (hits.length ? "" : `Nothing about “${input.value}”.`) : "Try “freeze”, “somebody owes” or “If-Match”.";
     pick(0);
   };
-  find.addEventListener("click", open);
+  finds.forEach((f) => f.addEventListener("click", open));
   input.addEventListener("input", () => pages && show());
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); pick(at + 1); }

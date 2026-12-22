@@ -1,8 +1,15 @@
+---
+also: login password sso microsoft entra okta google directory saml oidc passkey authenticator mfa two step lost phone
+---
+
 # Signing in
 
 Staff sign in with your company's own directory, with a password and a second step, or both. This page sets each one up, and says what Harbor checks.
 
-> **What has been tried.** The whole flow is tested against a provider made for the tests. It has not been run in a real AWS account, or against a real Microsoft, Okta or Google directory. The steps below follow the providers' own documentation as it was in December 2026. Tell us where they differ from what you see.
+To give one colleague access, you only need [Invite a colleague](staff/invite.md).
+
+> [!NOTE]
+> This has not been tried with a real Microsoft, Okta or Google directory yet, only with one made for the tests. The steps follow the documentation of each as it was in December 2026. [Tell us](https://github.com/CoderHelm/harbor/issues) where they differ from what you see.
 
 ## The first administrator
 
@@ -27,6 +34,8 @@ The steps are the same for each one:
 3. Paste the issuer, the client ID and the client secret into Harbor, and name the email domains your staff have.
 4. Press **Try it**. You sign in for real, and Harbor shows what came back.
 5. Switch it on. Until then nobody else sees it.
+
+![Connecting Microsoft: the steps in Entra, the return address to copy, and the fields to fill in](images/sign-in-light.webp)
 
 The client secret goes to an encrypted place that only one function can read. It is never in the database, in a log or on a screen again.
 

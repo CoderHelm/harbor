@@ -1,6 +1,6 @@
-# What works today
+# Where Harbor stands
 
-This is the one page that says how far along Harbor is. Everything else links here.
+What is built, what has been proven, and what is still to come. For people who work on Harbor.
 
 <!-- short -->
 **Harbor is being built and is not ready to run a club yet.** Moving a club in and out, people, families, memberships with their freezes and plan changes, and the schedule work today. Billing and payments are built and have only been tried with a pretend payment provider. The front desk, doors and booking by members do not exist yet.

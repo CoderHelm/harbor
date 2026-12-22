@@ -1,0 +1,30 @@
+---
+description: When one person is in Harbor twice, join the two records and keep the best of each.
+order: 20
+who: Any role that can edit members at every club
+also: duplicate merge double twice same person combine
+---
+
+# Make two records one
+
+Everything both records have comes together: memberships, balances, bookings, notes and family.
+
+> [!WARNING]
+> This cannot be undone. Be sure that it is one person.
+
+1. Open the record you want to keep and choose **More**, **Make two records one**.
+2. Find the other record. Harbor puts both side by side.
+3. Where they differ, choose which one is right.
+4. Read **What happens**.
+5. Write how you know that it is one person, and press **Make one record**.
+
+Links and numbers of either record keep working.
+
+## What can go wrong
+
+Harbor warns you in red when the two may be two people, such as when their birth dates differ or both came to the same class. Stop and ask before you go on.
+
+| What it says | What to do |
+| --- | --- |
+| These cannot be made one yet | Both hold something that can be there only once, such as a place in one program. The page names it and leads to it |
+| Choose a second record. This is the same one. | You chose the record you started from |

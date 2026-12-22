@@ -1,6 +1,6 @@
 import { REPO, SITE } from "../config.mjs";
 import { esc } from "../lib/html.mjs";
-import { PAGES, SECTIONS, VERSION } from "../lib/pages.mjs";
+import { MENU, PAGES, VERSION } from "../lib/pages.mjs";
 
 export const mark = `<svg class="mark" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><path d="M4 23V11a9 9 0 0 1 18 0v12" fill="none" stroke="currentColor" stroke-width="4"/><path d="M11 23v-9h4v9z" fill="currentColor"/></svg>`;
 
@@ -28,7 +28,7 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 <a class="home" href="/">${mark}Harbor</a>
 <nav aria-label="Main"><a href="/docs/"${path.startsWith("/docs/") ? ' aria-current="true"' : ""}>Docs</a><a href="${REPO}">GitHub</a></nav>
 <button class="theme" type="button" hidden>Dark</button>
-</div></header>
+</div></header>${kind.startsWith("docs-page") ? strip(path) : ""}
 <main id="main" tabindex="-1">${body}</main>
 <footer class="foot"><div class="wrap">
 <p class="home">${mark}Harbor</p>
@@ -38,31 +38,60 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 </body></html>`;
 }
 
-const soon = (p) => (p.building ? ' <span class="soon">being built</span>' : "");
-const menu = (path, all = false) => SECTIONS.map(({ name, pages }) => `<details${all || pages.some((p) => p.path === path) ? " open" : ""}><summary>${name}</summary><ul>${pages.map((p) => `<li><a href="${p.path}"${p.path === path ? ' aria-current="page"' : ""}>${esc(p.name)}${soon(p)}</a></li>`).join("")}</ul></details>`).join("");
-const search = `<button class="find" type="button" hidden><span>Search the docs</span><kbd>K</kbd></button>
-<dialog class="search" aria-label="Search the docs"><form method="dialog"><input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list"><button>Close</button></form><p class="count" role="status"></p><ul id="found" role="listbox" aria-label="Pages"></ul></dialog>`;
-const side = (path, name) => `<div class="side">${search}<details class="menu"><summary>${esc(name)}</summary><nav aria-label="Docs">${menu(path, path === "/docs/")}</nav></details></div>`;
+const current = (path) => MENU.find((a) => a.sections.some((s) => s.pages.some((p) => p.path === path)));
+const link = (p, path) => `<li><a href="${p.path}"${p.path === path ? ' aria-current="page"' : ""}>${esc(p.name)}</a></li>`;
+const lists = (area, path) => area.sections.map(({ name, pages }) => `${area.sections.length > 1 ? `<p>${esc(name)}</p>` : ""}<ul>${pages.map((p) => link(p, path)).join("")}</ul>`).join("");
 
-export function docs({ page, html, headings }) {
-  const n = PAGES.indexOf(page), before = PAGES[n - 1], after = PAGES[n + 1];
-  const here = headings.filter((h) => h.level <= 3 && !h.quiet), version = page.meta.version ?? VERSION;
-  const notice = page.building ? `<div class="note"><p><strong class="kind">Being built.</strong> What this page describes is not in Harbor yet. <a href="/docs/status/">What works today</a></p></div>` : "";
-  const print = page.meta.print === "true" ? `<p class="to-print"><button class="pill print" type="button" hidden>Print this page</button></p>` : "";
-  return `<div class="docs wrap">
-${side(page.path, page.name)}
-<article class="prose"><p class="where">${esc(page.section)}</p>${html.replace("</h1>", `</h1>${print}${notice}`)}
+/** The white bar of the docs: the areas on a wide screen, the whole menu on a phone, and search on both. */
+function strip(path) {
+  const here = current(path);
+  return `<div class="strip"><div class="wrap">
+<details class="menu"><summary>${here ? esc(here.name) : "All pages"}</summary><nav aria-label="All pages">${path === "/docs/" ? "" : `<a class="first" href="/docs/">Docs home</a>`}${MENU.map((a) => `<details${a === here ? " open" : ""}><summary>${esc(a.name)}</summary>${lists(a, path)}</details>`).join("")}</nav></details>
+<nav class="areas" aria-label="Docs"><a class="name" href="/docs/"${path === "/docs/" ? ' aria-current="page"' : ""}>Docs</a>${MENU.map((a) => `<a href="${a.path}"${a === here ? ' aria-current="true"' : ""}>${esc(a.name)}</a>`).join("")}</nav>
+<button class="find" type="button" hidden><span>Search<i> the docs</i></span><kbd>K</kbd></button></div></div>
+<dialog class="search" aria-label="Search the docs"><form method="dialog"><input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list"><button>Close</button></form><p class="count" role="status"></p><ul id="found" role="listbox" aria-label="Pages"></ul></dialog>`;
+}
+
+const facts = ({ time, who, needs }, inline) => {
+  const rows = [["Takes", time], ["Who can", who], ["You need", needs]].filter(([, v]) => v);
+  return rows.length ? `<dl class="facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${inline(v)}</dd></div>`).join("")}</dl>` : "";
+};
+
+export function docs({ page, html, headings, inline }) {
+  const near = current(page.path).sections.flatMap((s) => s.pages), n = near.indexOf(page), before = near[n - 1], after = near[n + 1];
+  const here = headings.filter((h) => h.level <= 3 && !h.quiet), version = page.meta.version ?? VERSION, twin = `${page.path.slice(0, -1)}.md`;
+  const print = page.meta.print === "true" ? `<button class="print" type="button" hidden>Print</button>` : "";
+  const top = `<div class="top"><p class="where">${esc(page.section)}</p><p class="tools">${print}<button class="copy-page" type="button" data-from="${twin}" hidden>Copy as Markdown</button></p></div>`;
+  const list = `<ul>${here.map((h) => `<li class="l${h.level}"><a href="#${h.id}">${esc(h.text)}</a></li>`).join("")}</ul>`;
+  const small = here.length > 2 ? `<details class="toc-small"><summary>On this page</summary>${list}</details>` : "";
+  // The facts and the short list of parts stand after the first words of the page.
+  const lead = /(<h1>[\s\S]*?<\/h1>\s*(?:<p>[\s\S]*?<\/p>)?)/;
+  const tell = `${REPO}/issues/new?title=${encodeURIComponent(`Docs: ${page.name}`)}&body=${encodeURIComponent(`Page: ${SITE}${page.path}\n\nWhat is wrong or missing:\n`)}`;
+  return `<div class="docs wrap${page.api ? " reference" : ""}">
+<nav class="side" aria-label="${esc(page.area)}">${lists(current(page.path), page.path)}</nav>
+<article class="prose">${top}${html.replace(lead, (first) => first + facts(page.meta, inline) + small)}
 <nav class="turn" aria-label="Next and previous">${before ? `<a href="${before.path}"><span>Previous</span>${esc(before.name)}</a>` : "<span></span>"}${after ? `<a class="after" href="${after.path}"><span>Next</span>${esc(after.name)}</a>` : ""}</nav>
-<p class="about-page">Written for Harbor ${esc(version)}${version === VERSION ? ", before its first release" : ""}. <span><a href="${REPO}/edit/main/${page.file}">Edit this page</a><a href="${page.path.slice(0, -1)}.md">Markdown</a></span></p></article>
-${here.length > 1 ? `<nav class="toc" aria-label="On this page"><h2>On this page</h2><ul>${here.map((h) => `<li class="l${h.level}"><a href="#${h.id}">${esc(h.text)}</a></li>`).join("")}</ul></nav>` : ""}
+<p class="about-page"><a href="${esc(tell)}">Something wrong or missing?</a>${page.api ? "" : `<a href="${REPO}/edit/main/${page.file}">Edit this page</a>`}<a href="${twin}">View as Markdown</a><span>Harbor ${esc(version)}${version === VERSION ? ", before its first release" : ""}</span></p></article>
+${here.length > 1 ? `<nav class="toc" aria-label="On this page"><h2>On this page</h2>${list}</nav>` : ""}
 </div>`;
 }
 
-export function docsHome({ status }) {
-  const moving = SECTIONS.find((s) => s.name === "Moving to Harbor").pages[0];
-  return `<div class="docs wrap">${side("/docs/", "All pages")}
-<article class="prose index"><h1>Harbor docs</h1>
-<div class="intro">${status.short}</div>
-<p class="go"><a class="pill black" href="${moving.path}">Moving to Harbor</a><a class="pill" href="/docs/try-it/">Try it on your machine</a></p>
-${SECTIONS.map(({ name, pages }) => `<section><h2>${name}</h2><dl>${pages.map((p) => `<div><dt><a href="${p.path}">${esc(p.name)}</a>${soon(p)}</dt><dd>${esc(p.about)}</dd></div>`).join("")}</dl></section>`).join("")}</article></div>`;
+/** The first page asks who you are and what you want to do. Every page is in the menu. */
+export function docsHome() {
+  const at = (slug) => { const p = PAGES.find((x) => x.slug === slug); if (!p) throw new Error(`The first page of the docs names ${slug}, and there is no such page`); return p; };
+  const door = (title, text, links) => `<section class="door"><h3>${title}</h3><p>${text}</p><ul>${links.map(([slug, words]) => `<li><a href="${at(slug).path}">${words}</a></li>`).join("")}</ul></section>`;
+  return `<div class="front wrap">
+<header><h1>Harbor docs</h1><p>Harbor runs a club: its members and families, their memberships, the bills and the schedule. It is new, and not ready to run a club yet.</p>
+<button class="find large" type="button" hidden><span>Search, such as “freeze” or “price increase”</span><kbd>K</kbd></button></header>
+<section><h2>Two ways to begin</h2><div class="doors two">
+<section class="door"><h3>Hosted by us</h3><p>We run Harbor for you and keep it up to date. This opens later. Until then the demo shows you all of it, with an invented club.</p><ul><li><a href="${at("start/look-around").path}">Look around the demo</a></li></ul></section>
+<section class="door"><h3>On your own</h3><p>Harbor in your own AWS account, or on your own computer to try it. It is free and open source, and your data stays with you.</p><ul><li><a href="${at("try-it").path}">Run it on your machine</a></li><li><a href="${at("install").path}">Install it on AWS</a></li></ul></section>
+</div></section>
+<section><h2>What brings you here</h2><div class="doors three">
+${door("You run a club", "See what Harbor does, what a move takes and what it costs.", [["start/look-around", "Look around in ten minutes"], ["how-a-move-goes", "Plan a move from your current system"], ["moving-in", "Bring your data in"], ["costs", "What it costs to run"], ["taking-data-out", "Take everything out again"]])}
+${door("You work at the desk", "One page for each thing you do in a day.", [["start/first-day", "Your first day"], ["using/find-somebody", "Find somebody"], ["memberships/freeze", "Freeze a membership"], ["schedule/book-somebody", "Book somebody into a class"], ["schedule/find-cover", "Find cover for a coach"]])}
+${door("You build software", "Put the timetable on your website, or connect another system.", [["developers/first-call", "Your first call, in a minute"], ["developers/book-a-class", "Book a class from your website"], ["api", "Every route, with examples"], ["developers/keys-and-rules", "Keys, permissions and repeats"], ["events", "Hear about changes"]])}
+</div></section>
+<p class="also">You look after the systems of a club? Start with <a href="${at("install").path}">installing on AWS</a>, <a href="${at("signing-in").path}">how staff sign in</a> and <a href="${at("backups").path}">backups</a>.</p>
+</div>`;
 }

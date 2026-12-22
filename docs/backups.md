@@ -1,3 +1,7 @@
+---
+also: restore snapshot recover disaster lost point in time
+---
+
 # Backups and restoring
 
 The database holds what matters. AWS backs it up all the time, and one is kept when you delete Harbor.

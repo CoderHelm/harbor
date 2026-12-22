@@ -1,6 +1,12 @@
+---
+who: Administrator, or a role that may move data in
+needs: The files your current system exports
+also: import upload migrate spreadsheet excel csv switch
+---
+
 # Moving your data in
 
-Send the spreadsheets your old system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
+Send the spreadsheets your current system exports, as they are. Harbor works out what the columns mean, you correct it, and nothing is saved until every row has been read and you say so.
 
 This page is the walk through. [How a move goes](spec/05-moving-your-data.md) is the plan around it, from the first test to the day you switch.
 
@@ -45,7 +51,7 @@ Use the same name for the old system every time. It is how Harbor recognizes wha
 
 Press **Check every row**. Every row is read, and every link between the files. Then Harbor says how many rows are new, how many changed, and how many are refused, with a reason, the file and the line for each.
 
-A bad row never holds up a good one. Fix refused rows in your old system and export again, or load the rest now. The list can be downloaded as a spreadsheet to hand to someone.
+A bad row never holds up a good one. Fix refused rows in your current system and export again, or load the rest now. The list can be downloaded as a spreadsheet to hand to someone.
 
 ## 4. Load
 
