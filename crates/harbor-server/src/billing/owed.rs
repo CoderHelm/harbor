@@ -1,84 +1,81 @@
 //! What a membership owes for a month. The preview, the run and the comparison all
 //! ask here, so they can never disagree.
 //!
-//! It goes by the price lines, the freezes and the cadence of the plan.
+//! What days cost is worked out by [`harbor_core::membership`], which also tells people at the desk.
+//! This adds what was billed already.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use harbor_core::tax::part;
-use sqlx::{FromRow, PgConnection};
+use harbor_core::membership::{Billed, Cadence, Item, Line, once, unbilled};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
+use crate::memberships::{Known, known};
+
+/// What something is owed for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    /// Days of the membership itself.
+    Plan,
+    /// Days of an extra.
+    Extra(Uuid),
+    /// Something owed once, such as the price of leaving early, by the change that led to it.
+    Once(Uuid),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Owed {
+    /// The id these days are saved under once they are billed.
+    pub id: Uuid,
     pub membership_id: Uuid,
-    pub plan_id: Uuid,
+    pub what: For,
     pub plan: String,
-    /// The first person covered, for the words on the bill.
+    pub plan_id: Uuid,
+    /// Who holds it, for the words on the bill.
     pub person_id: Option<Uuid>,
     pub person: Option<String>,
-    /// The membership's own payer.
+    /// The membership's own payer on the first day.
     pub account_id: Uuid,
-    pub currency: String,
+    pub cadence: Cadence,
     /// The days it is for.
     pub from: NaiveDate,
     pub to: NaiveDate,
-    pub parts: Vec<Part>,
-    pub frozen_days: i64,
-    /// Whole days it is charged for, of the days in the month. The same when nothing is left out.
-    pub days: i64,
-    pub of_days: i64,
+    pub lines: Vec<Line>,
+    /// The name of each plan it was ever on.
+    plans: Vec<(Uuid, String)>,
     /// It was not billed for longer than this looks back, so older months are left out.
     pub gap: bool,
-    pub cadence: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Part {
-    pub price_line: Uuid,
-    pub reason: String,
-    pub note: Option<String>,
-    pub amount_minor: i64,
-    /// The price for the whole month or year.
-    pub full_minor: i64,
+    /// Another club has not billed its days before these yet.
+    waits: bool,
 }
 
 impl Owed {
+    /// What the days cost, whoever pays it.
     pub fn amount(&self) -> i64 {
-        self.parts.iter().map(|p| p.amount_minor).sum()
+        self.lines.iter().map(|l| l.amount_minor + l.company_minor).sum()
+    }
+    pub fn plan_of(&self, l: &Line) -> &str {
+        self.plans.iter().rev().find(|p| p.0 == l.plan_id).map_or(&self.plan, |p| &p.1)
+    }
+    fn count(&self, item: Item) -> i64 {
+        self.lines.iter().filter(|l| l.item == item).map(days).sum()
+    }
+    /// Days that cost the price of the plan.
+    pub fn live_days(&self) -> i64 {
+        self.count(Item::Membership)
+    }
+    pub fn frozen_days(&self) -> i64 {
+        self.count(Item::Frozen)
+    }
+    pub fn free_days(&self) -> i64 {
+        self.count(Item::Free)
     }
 }
 
-#[derive(FromRow, Clone)]
-struct Terms {
-    id: Uuid,
-    account_id: Uuid,
-    plan_id: Uuid,
-    plan: String,
-    cadence: String,
-    currency: String,
-    state: String,
-    starts_on: NaiveDate,
-    ends_on: Option<NaiveDate>,
-    billed_through: Option<NaiveDate>,
-    /// The first day Harbor bills it, after another system did.
-    harbor_from: Option<NaiveDate>,
-    person_id: Option<Uuid>,
-    person: Option<String>,
-}
-
-#[derive(FromRow, Clone)]
-struct Price {
-    membership_id: Uuid,
-    id: Uuid,
-    amount_minor: i64,
-    reason: String,
-    note: Option<String>,
-    starts_on: NaiveDate,
-    ends_on: Option<NaiveDate>,
+pub fn days(l: &Line) -> i64 {
+    (l.to - l.from).num_days() + 1
 }
 
 /// The first and last day of the month a day is in.
@@ -98,69 +95,184 @@ pub enum Since {
     Never,
 }
 
+/// Memberships that are or were at a club ($1) on some day, for a membership `m`.
+pub(super) const AT_CLUB: &str = "(m.club_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone'
+    AND c.details ->> 'what' = 'transfer_club' AND $1::text IN (c.details ->> 'club_id', c.details ->> 'from_club')))";
+
+/// The key of the invoice line for something owed once. No two lines have the same one.
+pub(super) fn once_key(change: Uuid) -> String {
+    format!("once:{change}")
+}
+
+/// Which of these changes had what they led to billed already.
+pub(super) async fn billed_once(db: &mut PgConnection, changes: impl Iterator<Item = Uuid>) -> Result<HashSet<String>> {
+    let keys: Vec<String> = changes.map(once_key).collect();
+    let found: Vec<String> = sqlx::query_scalar("SELECT once_key FROM billing.invoice_line WHERE once_key = ANY($1)").bind(keys).fetch_all(db).await?;
+    Ok(found.into_iter().collect())
+}
+
 /// What each membership of a club owes for the month that `month` is in. `only` narrows it to some memberships.
-pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, prorate: bool, since: Since, only: Option<&[Uuid]>) -> Result<Vec<Owed>> {
+pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Since, only: Option<&[Uuid]>) -> Result<Vec<Owed>> {
     let (first, last) = month_of(month);
-    let mut terms: Vec<Terms> = sqlx::query_as(
-        "SELECT m.id, m.account_id, m.plan_id, p.name AS plan, p.billing_cadence AS cadence, a.currency::text AS currency, m.state, m.starts_on, m.ends_on,
-           greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id)) AS billed_through, billing.harbor_from(m.id) AS harbor_from, w.person_id, w.person
-         FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
-         LEFT JOIN LATERAL (SELECT mp.person_id, pe.first_name || ' ' || pe.last_name AS person FROM memberships.membership_person mp JOIN people.person pe ON pe.id = mp.person_id
-           WHERE mp.membership_id = m.id ORDER BY mp.role DESC, mp.starts_on, mp.id LIMIT 1) w ON true
-         WHERE m.club_id = $1 AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $2::date - interval '1 month') AND ($4::uuid[] IS NULL OR m.id = ANY($4))
-         ORDER BY m.id",
-    )
-    .bind(club)
-    .bind(first)
-    .bind(last)
-    .bind(only)
-    .fetch_all(&mut *db)
-    .await?;
-    let mut since = since;
-    if since == Since::AnySystem {
-        terms.iter_mut().for_each(|t| t.harbor_from = None);
-        since = Since::LastBilled;
-    }
-    let ids: Vec<Uuid> = terms.iter().map(|t| t.id).collect();
-    let mut prices: HashMap<Uuid, Vec<Price>> = HashMap::new();
-    let lines: Vec<Price> =
-        sqlx::query_as("SELECT membership_id, id, amount_minor, reason, note, starts_on, ends_on FROM memberships.membership_price_line WHERE membership_id = ANY($1) ORDER BY starts_on, id")
-            .bind(&ids)
+    // One month back at most. Somebody has to look at anything older.
+    let floor = if since == Since::Never { first } else { first - Months::new(1) };
+    let sql = format!(
+        "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND m.starts_on <= $3 AND ($4::uuid[] IS NULL OR m.id = ANY($4)) AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
+           AND (m.ends_on IS NULL OR m.ends_on >= $2 OR EXISTS (SELECT 1 FROM memberships.membership_change c WHERE c.membership_id = m.id AND c.state <> 'undone' AND c.details ->> 'what' = 'buy_out'
+             AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)))
+         ORDER BY m.id"
+    );
+    let ids: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(floor).bind(last).bind(only).fetch_all(&mut *db).await?;
+    let mut out = Vec::new();
+    for some in ids.chunks(500) {
+        let all = known(db, some).await?;
+        let mut billed: HashMap<Uuid, Vec<Billed>> = HashMap::new();
+        let mut done = HashSet::new();
+        let mut from_day: HashMap<Uuid, NaiveDate> = HashMap::new();
+        if since != Since::Never {
+            let rows: Vec<(Uuid, Option<Uuid>, NaiveDate, NaiveDate)> =
+                sqlx::query_as("SELECT membership_id, addon_id, first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)")
+                    .bind(some)
+                    .fetch_all(&mut *db)
+                    .await?;
+            for (id, addon_id, from, to) in rows {
+                billed.entry(id).or_default().push(Billed { addon_id, from, to });
+            }
+            for k in &all {
+                if let Some(to) = k.billed_through {
+                    billed.entry(k.membership_id).or_default().push(Billed { addon_id: None, from: NaiveDate::MIN, to });
+                }
+            }
+            done = billed_once(db, all.iter().flat_map(|k| k.life.charges.iter().map(|c| c.change_id))).await?;
+        }
+        if since == Since::LastBilled {
+            from_day = sqlx::query_as("SELECT m, billing.harbor_from(m) FROM unnest($1::uuid[]) m WHERE billing.harbor_from(m) IS NOT NULL")
+                .bind(some)
+                .fetch_all(&mut *db)
+                .await?
+                .into_iter()
+                .collect();
+        }
+        let holders: Vec<Uuid> = all.iter().flat_map(|k| k.life.people.iter().map(|p| p.person_id)).collect();
+        let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)")
+            .bind(holders)
             .fetch_all(&mut *db)
-            .await?;
-    for l in lines {
-        prices.entry(l.membership_id).or_default().push(l);
+            .await?
+            .into_iter()
+            .collect();
+        for k in &all {
+            let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
+            of(k, club, (floor, last), since, billed, from_day.get(&k.membership_id).copied(), &done, &names, &mut out);
+        }
     }
-    let mut freezes: HashMap<Uuid, Vec<(NaiveDate, Option<NaiveDate>)>> = HashMap::new();
-    let rows: Vec<(Uuid, NaiveDate, Option<NaiveDate>)> =
-        sqlx::query_as("SELECT membership_id, starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = ANY($1)")
-            .bind(&ids)
-            .fetch_all(db)
-            .await?;
-    for (id, from, to) in rows {
-        freezes.entry(id).or_default().push((from, to));
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn of(
+    k: &Known,
+    club: Uuid,
+    (floor, last): (NaiveDate, NaiveDate),
+    since: Since,
+    billed: &[Billed],
+    harbor_from: Option<NaiveDate>,
+    done: &HashSet<String>,
+    names: &HashMap<Uuid, String>,
+    out: &mut Vec<Owed>,
+) {
+    let life = &k.life;
+    let blank = |what, cadence, from: NaiveDate, to| {
+        let term = life.term_on(from);
+        let person_id = life.people_on(from).chain(&life.people).max_by_key(|p| p.role == "holder" && p.from <= from).map(|p| p.person_id);
+        Owed {
+            id: Uuid::now_v7(),
+            membership_id: k.membership_id,
+            what,
+            plan: term.plan.clone(),
+            plan_id: term.plan_id,
+            person_id,
+            person: person_id.and_then(|p| names.get(&p).cloned()),
+            account_id: term.account_id,
+            cadence,
+            from,
+            to,
+            lines: Vec::new(),
+            plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
+            gap: false,
+            waits: false,
+        }
+    };
+    // Days before Harbor took over are never billed here. When nobody billed them, somebody has to look.
+    let ours = harbor_from.unwrap_or(NaiveDate::MIN);
+    let mut closed = billed.to_vec();
+    if let Some(to) = ours.pred_opt() {
+        closed.extend(std::iter::once(None).chain(life.addons.iter().map(|a| Some(a.id))).map(|addon_id| Billed { addon_id, from: NaiveDate::MIN, to }));
     }
-    Ok(terms
-        .into_iter()
-        .flat_map(|t| {
-            let (p, f) = (prices.get(&t.id).map(Vec::as_slice).unwrap_or_default(), freezes.get(&t.id).map(Vec::as_slice).unwrap_or_default());
-            of(&t, p, f, first, last, prorate, since)
-        })
-        .collect())
+    let begins_there = harbor_core::membership::owed(life, ours, ours, 1);
+    let mut elsewhere = None;
+    for p in unbilled(life, floor, last, 1, &closed) {
+        let on_record = || billed.iter().any(|b| b.addon_id == p.addon_id && b.from < ours && ours.pred_opt().is_some_and(|day| b.to >= day));
+        // The rest of a year that began over there and is not on record may be paid already. The check after the run names it.
+        if p.cadence == Cadence::Yearly && p.from == ours && !on_record() && !begins_there.iter().any(|b| b.addon_id == p.addon_id) {
+            continue;
+        }
+        let what = p.addon_id.map_or(For::Plan, For::Extra);
+        if life.term_on(p.from).club_id != club {
+            if what == For::Plan {
+                elsewhere.get_or_insert(p.from);
+            }
+            continue;
+        }
+        let begins = p.addon_id.and_then(|id| life.addons.iter().find(|a| a.id == id)).map_or(life.starts_on, |a| a.from.max(life.starts_on));
+        let before = billed.iter().filter(|b| b.addon_id == p.addon_id && b.from < floor).map(|b| b.to).max();
+        let open_since = before.map_or(begins, |b| begins.max(b.succ_opt().unwrap_or(b)));
+        // One that is paid once is billed on its first day, however long it runs.
+        let to = if p.cadence == Cadence::Once { p.from } else { p.to };
+        out.push(Owed {
+            gap: since != Since::Never && p.cadence == Cadence::Monthly && (open_since < floor || what == For::Plan && open_since < ours),
+            waits: elsewhere.is_some(),
+            lines: p.lines,
+            ..blank(what, p.cadence, p.from, to)
+        });
+    }
+    let from = if since == Since::Never { floor } else { ours };
+    for l in once(life, from, last) {
+        let Item::Once { change_id, .. } = l.item else { continue };
+        if l.club_id == club && l.amount_minor != 0 && !done.contains(&once_key(change_id)) {
+            out.push(Owed { lines: vec![l.clone()], ..blank(For::Once(change_id), Cadence::Once, l.from, l.to) });
+        }
+    }
 }
 
 /// Says that Harbor bills a membership for these days. The database refuses a day it has already.
-/// The invoice lines for them have to follow in the same transaction.
+/// The invoice lines for them have to follow in the same transaction. Something owed once has no days:
+/// its invoice line is the record, and the database refuses a second one for the same change.
 pub async fn billed(tx: &mut PgConnection, o: &Owed) -> Result<()> {
-    sqlx::query("INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, amount_minor) VALUES ($1, $2, $3, $4, 'harbor', $5)")
-        .bind(Uuid::now_v7())
-        .bind(o.membership_id)
-        .bind(o.from)
-        .bind(o.to)
-        .bind(o.amount())
-        .execute(&mut *tx)
-        .await?;
-    through(tx, o.membership_id, o.to).await
+    let addon_id = match o.what {
+        For::Plan => None,
+        For::Extra(id) => Some(id),
+        For::Once(_) => return Ok(()),
+    };
+    sqlx::query(
+        "INSERT INTO billing.billed_days (id, membership_id, addon_id, first_day, last_day, billed_by, amount_minor) VALUES ($1, $2, $3, $4, $5, 'harbor', $6)",
+    )
+    .bind(o.id)
+    .bind(o.membership_id)
+    .bind(addon_id)
+    .bind(o.from)
+    .bind(o.to)
+    .bind(o.amount())
+    .execute(&mut *tx)
+    .await?;
+    // While another club still has to bill the days before these, the membership is not billed up to here.
+    if o.what == For::Plan && !o.waits {
+        let last: Option<NaiveDate> = sqlx::query_scalar("SELECT max(last_day) FROM billing.billed_days WHERE membership_id = $1 AND addon_id IS NULL")
+            .bind(o.membership_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        through(tx, o.membership_id, last.unwrap_or(o.to)).await?;
+    }
+    Ok(())
 }
 
 /// Days another system billed before the club came to Harbor.
@@ -190,7 +302,7 @@ pub async fn billed_before(tx: &mut PgConnection, b: Before<'_>) -> Result<bool>
         return Err(Error::not_found("membership"));
     }
     let met: Vec<(NaiveDate, NaiveDate, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT first_day, last_day, billed_by, reference, amount_minor FROM billing.billed_days WHERE membership_id = $1 AND first_day <= $3 AND last_day >= $2 ORDER BY first_day",
+        "SELECT first_day, last_day, billed_by, reference, amount_minor FROM billing.billed_days WHERE membership_id = $1 AND addon_id IS NULL AND first_day <= $3 AND last_day >= $2 ORDER BY first_day",
     )
     .bind(b.membership_id)
     .bind(b.from)
@@ -226,228 +338,4 @@ async fn through(tx: &mut PgConnection, membership: Uuid, day: NaiveDate) -> Res
         .execute(tx)
         .await?;
     Ok(())
-}
-
-fn of(t: &Terms, prices: &[Price], freezes: &[(NaiveDate, Option<NaiveDate>)], first: NaiveDate, last: NaiveDate, prorate: bool, since: Since) -> Vec<Owed> {
-    // One month back at most. Somebody has to look at anything older.
-    let floor = first - Months::new(1);
-    let begins = match (since, t.billed_through) {
-        (Since::Never, _) => t.starts_on.max(first),
-        (_, Some(b)) => b + Days::new(1),
-        (_, None) => t.starts_on,
-    };
-    // Days before Harbor took over are never billed here. When nobody billed them, somebody has to look.
-    let ours = t.harbor_from.filter(|_| since == Since::LastBilled).unwrap_or(NaiveDate::MIN);
-    let unbilled = begins < ours && begins <= last;
-    let begins = begins.max(ours);
-    let blank = |from, to, gap| Owed {
-        membership_id: t.id,
-        plan_id: t.plan_id,
-        plan: t.plan.clone(),
-        person_id: t.person_id,
-        person: t.person.clone(),
-        account_id: t.account_id,
-        currency: t.currency.clone(),
-        from,
-        to,
-        parts: Vec::new(),
-        frozen_days: 0,
-        days: 1,
-        of_days: 1,
-        gap,
-        cadence: t.cadence.clone(),
-    };
-    let on = |day: NaiveDate| prices.iter().filter(move |p| p.starts_on <= day && p.ends_on.is_none_or(|e| e >= day));
-    let whole = |p: &Price| Part { price_line: p.id, reason: p.reason.clone(), note: p.note.clone(), amount_minor: p.amount_minor, full_minor: p.amount_minor };
-    let running = |day: NaiveDate| t.ends_on.is_none_or(|e| e >= day);
-    match t.cadence.as_str() {
-        "once" => {
-            let due = t.starts_on;
-            let not_yet = since == Since::Never || t.billed_through.is_none();
-            if !not_yet || due < ours || due > last || due < if since == Since::Never { first } else { floor } {
-                return Vec::new();
-            }
-            let mut o = blank(due, due, false);
-            o.parts = on(due).map(whole).collect();
-            vec![o]
-        }
-        "yearly" => {
-            // Due on the day after the last paid year, or on the day it started.
-            let base = t.billed_through.map_or(t.starts_on, |b| b + Days::new(1));
-            let year =
-                |n: i32| if n < 0 { base.checked_sub_months(Months::new(n.unsigned_abs() * 12)) } else { base.checked_add_months(Months::new(n as u32 * 12)) };
-            let earliest = if since == Since::Never { first } else { floor };
-            let years = if since == Since::LastBilled && t.billed_through.is_some() { 0..=0 } else { -80..=80 };
-            let Some(due) = years.filter_map(year).find(|d| *d >= earliest.max(t.starts_on).max(ours) && *d <= last) else { return Vec::new() };
-            if !running(due) {
-                return Vec::new();
-            }
-            let mut o = blank(due, due + Months::new(12) - Days::new(1), false);
-            o.parts = on(due).map(whole).collect();
-            vec![o]
-        }
-        _ => {
-            let mut out = Vec::new();
-            let gap = begins < floor || unbilled;
-            let mut month = month_of(begins.max(floor)).0;
-            while month <= last {
-                let end = month_of(month).1;
-                let (from, to) = (begins.max(month).max(t.starts_on), t.ends_on.map_or(end, |e| e.min(end)));
-                if from <= to {
-                    out.push(monthly(t, prices, freezes, blank(from, to, gap), end, prorate));
-                }
-                month = month + Months::new(1);
-            }
-            out
-        }
-    }
-}
-
-fn monthly(t: &Terms, prices: &[Price], freezes: &[(NaiveDate, Option<NaiveDate>)], mut o: Owed, month_end: NaiveDate, prorate: bool) -> Owed {
-    // Marked frozen with no dates to go by means frozen until somebody says otherwise.
-    let always = t.state == "frozen" && freezes.is_empty();
-    let frozen = |day: NaiveDate| always || freezes.iter().any(|(a, b)| *a <= day && b.is_none_or(|b| b >= day));
-    let days: Vec<NaiveDate> = o.from.iter_days().take_while(|d| *d <= o.to).collect();
-    let live: Vec<NaiveDate> = days.iter().copied().filter(|d| !frozen(*d)).collect();
-    o.of_days = i64::from(month_end.day());
-    o.frozen_days = (days.len() - live.len()) as i64;
-    o.days = live.len() as i64;
-    for p in prices {
-        let covered = live.iter().filter(|d| p.starts_on <= **d && p.ends_on.is_none_or(|e| e >= **d)).count() as i64;
-        let applies = days.iter().any(|d| p.starts_on <= *d && p.ends_on.is_none_or(|e| e >= *d));
-        if !applies {
-            continue;
-        }
-        let amount_minor = if covered == 0 {
-            0
-        } else if prorate {
-            part(p.amount_minor, covered, o.of_days)
-        } else {
-            p.amount_minor
-        };
-        o.parts.push(Part { price_line: p.id, reason: p.reason.clone(), note: p.note.clone(), amount_minor, full_minor: p.amount_minor });
-    }
-    o
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn d(text: &str) -> NaiveDate {
-        text.parse().unwrap()
-    }
-
-    fn terms(cadence: &str, starts: &str, billed: Option<&str>) -> Terms {
-        Terms {
-            id: Uuid::nil(),
-            account_id: Uuid::nil(),
-            plan_id: Uuid::nil(),
-            plan: "One Club".into(),
-            cadence: cadence.into(),
-            currency: "USD".into(),
-            state: "active".into(),
-            starts_on: d(starts),
-            ends_on: None,
-            billed_through: billed.map(d),
-            harbor_from: None,
-            person_id: None,
-            person: None,
-        }
-    }
-
-    fn price(amount: i64, from: &str, to: Option<&str>) -> Price {
-        Price {
-            membership_id: Uuid::nil(),
-            id: Uuid::nil(),
-            amount_minor: amount,
-            reason: "list_price".into(),
-            note: None,
-            starts_on: d(from),
-            ends_on: to.map(d),
-        }
-    }
-
-    fn march(t: &Terms, p: &[Price], f: &[(NaiveDate, Option<NaiveDate>)]) -> Vec<(NaiveDate, NaiveDate, i64)> {
-        of(t, p, f, d("2030-03-01"), d("2030-03-31"), true, Since::LastBilled).iter().map(|o| (o.from, o.to, o.amount())).collect()
-    }
-
-    #[test]
-    fn a_whole_month_costs_the_whole_price() {
-        let t = terms("monthly", "2029-01-15", Some("2030-02-28"));
-        assert_eq!(march(&t, &[price(12_900, "2029-01-15", None)], &[]), [(d("2030-03-01"), d("2030-03-31"), 12_900)]);
-        // Billed already, so nothing is left.
-        assert_eq!(march(&terms("monthly", "2029-01-15", Some("2030-03-31")), &[price(12_900, "2029-01-15", None)], &[]), []);
-    }
-
-    #[test]
-    fn part_of_a_month_costs_part_of_the_price() {
-        let p = [price(12_900, "2029-01-15", None)];
-        assert_eq!(march(&terms("monthly", "2030-03-13", None), &p, &[]), [(d("2030-03-13"), d("2030-03-31"), 7_906)]);
-        let mut ends = terms("monthly", "2029-01-15", Some("2030-02-28"));
-        ends.ends_on = Some(d("2030-03-10"));
-        assert_eq!(march(&ends, &p, &[])[0].2, 4_161);
-        let t = terms("monthly", "2029-01-15", Some("2030-02-28"));
-        let frozen = of(&t, &p, &[(d("2030-02-20"), Some(d("2030-03-10")))], d("2030-03-01"), d("2030-03-31"), true, Since::LastBilled);
-        assert_eq!((frozen[0].amount(), frozen[0].frozen_days, frozen[0].days), (8_739, 10, 21));
-        // Frozen with no end owes nothing, and still counts as looked at.
-        assert_eq!(march(&t, &p, &[(d("2030-01-01"), None)]), [(d("2030-03-01"), d("2030-03-31"), 0)]);
-    }
-
-    #[test]
-    fn a_price_that_changes_in_the_month_is_shared_by_days() {
-        let t = terms("monthly", "2029-01-15", Some("2030-02-28"));
-        let p = [price(3_100, "2029-01-15", Some("2030-03-10")), price(6_200, "2030-03-11", None)];
-        assert_eq!(march(&t, &p, &[])[0].2, 1_000 + 4_200);
-    }
-
-    #[test]
-    fn a_missed_month_is_caught_up_and_older_ones_wait_for_a_person() {
-        let p = [price(12_900, "2020-01-01", None)];
-        let months = march(&terms("monthly", "2029-01-15", Some("2030-01-31")), &p, &[]);
-        assert_eq!(months.iter().map(|m| m.2).collect::<Vec<_>>(), [12_900, 12_900]);
-        let old = of(&terms("monthly", "2020-01-01", None), &p, &[], d("2030-03-01"), d("2030-03-31"), true, Since::LastBilled);
-        assert_eq!((old.len(), old[0].gap), (2, true));
-    }
-
-    #[test]
-    fn harbor_never_bills_a_day_before_it_took_over() {
-        let p = [price(12_900, "2020-01-01", None)];
-        let from = |day: &str, billed| Terms { harbor_from: Some(d(day)), ..terms("monthly", "2029-01-15", billed) };
-        let bills = |t: &Terms| {
-            of(t, &p, &[], d("2030-03-01"), d("2030-03-31"), true, Since::LastBilled).iter().map(|o| (o.from, o.amount(), o.gap)).collect::<Vec<_>>()
-        };
-        assert_eq!(bills(&from("2030-03-01", Some("2030-02-28"))), [(d("2030-03-01"), 12_900, false)]);
-        // February was billed by nobody, and that is said.
-        assert_eq!(bills(&from("2030-03-01", Some("2030-01-31"))), [(d("2030-03-01"), 12_900, true)]);
-        // The old system was paid further ahead than the day of the switch.
-        assert_eq!(bills(&from("2030-03-01", Some("2030-03-31"))), []);
-        assert_eq!(bills(&from("9999-12-31", Some("2030-02-28"))), []);
-        let yearly = Terms { harbor_from: Some(d("2030-03-15")), ..terms("yearly", "2027-03-10", Some("2030-03-09")) };
-        assert_eq!(bills(&yearly), []);
-    }
-
-    #[test]
-    fn a_year_is_due_once_a_year() {
-        let p = [price(189_000, "2020-01-01", None)];
-        assert_eq!(march(&terms("yearly", "2027-03-20", Some("2030-03-19")), &p, &[]), [(d("2030-03-20"), d("2031-03-19"), 189_000)]);
-        assert_eq!(march(&terms("yearly", "2027-03-20", Some("2031-03-19")), &p, &[]), []);
-        assert_eq!(march(&terms("yearly", "2027-06-20", None), &p, &[]), []);
-        assert_eq!(march(&terms("once", "2030-03-02", None), &p, &[])[0].2, 189_000);
-        assert_eq!(march(&terms("once", "2030-03-02", Some("2030-03-02")), &p, &[]), []);
-    }
-
-    proptest! {
-        #[test]
-        fn a_month_cut_in_two_never_costs_much_more_or_less(price_minor in 0i64..5_000_000, cut in 1u64..30) {
-            let whole = [price(price_minor, "2029-01-01", None)];
-            let mut a = terms("monthly", "2029-01-01", Some("2030-02-28"));
-            a.ends_on = Some(d("2030-03-01") + Days::new(cut - 1));
-            let mut b = terms("monthly", "2029-01-01", None);
-            b.starts_on = d("2030-03-01") + Days::new(cut);
-            let sum = march(&a, &whole, &[])[0].2 + march(&b, &whole, &[])[0].2;
-            prop_assert!((sum - price_minor).abs() <= 1);
-        }
-    }
 }

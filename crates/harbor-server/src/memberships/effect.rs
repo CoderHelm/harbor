@@ -1,7 +1,7 @@
 //! What a change does, for the person about to make it.
 
 use chrono::NaiveDate;
-use harbor_core::membership::{Built, Cadence, Item, Life, State, What, due, next_charge, owed};
+use harbor_core::membership::{Built, Cadence, Item, Life, State, What, due, next_charge, once, owed};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -52,19 +52,20 @@ pub struct ExpectedPart {
 }
 
 fn parts(life: &Life, on: NaiveDate) -> Vec<ExpectedPart> {
-    let mut out = Vec::new();
-    for period in owed(life, on, on, 1) {
-        for l in period.lines {
+    let days = owed(life, on, on, 1).into_iter().flat_map(|p| p.lines);
+    days.chain(once(life, on, on))
+        .map(|l| {
             let text = match &l.item {
                 Item::Membership => life.term_on(l.from).plan.clone(),
                 Item::Frozen => "Frozen".into(),
                 Item::Free => "Free days".into(),
                 Item::Addon { name, .. } => name.clone(),
+                Item::Once { .. } => "To leave before the commitment ends".into(),
             };
-            let dated = l.to < NaiveDate::MAX;
+            let dated = l.to < NaiveDate::MAX && !matches!(l.item, Item::Once { .. });
             let days = (l.to - l.from).num_days() + 1;
             let some = dated && days < l.of_days;
-            out.push(ExpectedPart {
+            ExpectedPart {
                 text,
                 from: dated.then_some(l.from),
                 to: dated.then_some(l.to),
@@ -72,19 +73,9 @@ fn parts(life: &Life, on: NaiveDate) -> Vec<ExpectedPart> {
                 of_days: some.then_some(l.of_days),
                 amount_minor: l.amount_minor,
                 company_minor: l.company_minor,
-            });
-        }
-    }
-    out.extend(life.charges.iter().filter(|c| c.on == on).map(|c| ExpectedPart {
-        text: "To leave before the commitment ends".into(),
-        from: None,
-        to: None,
-        days: None,
-        of_days: None,
-        amount_minor: c.amount_minor,
-        company_minor: 0,
-    }));
-    out
+            }
+        })
+        .collect()
 }
 
 /// Where a membership stands, before or after a change.
@@ -228,7 +219,7 @@ pub(super) fn of(r: &Record, names: &Names, before: Option<&Built>, after: &Buil
             Some(Set { id: *id, on: c.effective_on, title, text, why: why.clone() })
         })
         .collect();
-    let once = |life: &Life| life.charges.iter().map(|c| c.amount_minor).sum::<i64>();
+    let fees = |life: &Life| life.charges.iter().map(|c| c.amount_minor).sum::<i64>();
     Effect {
         version: r.row.version,
         on,
@@ -241,7 +232,7 @@ pub(super) fn of(r: &Record, names: &Names, before: Option<&Built>, after: &Buil
         needs_waiver: terms.iter().any(|t| !t.ok),
         terms,
         paid_ahead_minor,
-        fee_minor: once(&after.life) - before.map_or(0, |b| once(&b.life)),
+        fee_minor: fees(&after.life) - before.map_or(0, |b| fees(&b.life)),
         set_aside,
     }
 }

@@ -127,7 +127,7 @@ pub struct LedgerPage {
 
 /// How a payer is named: a person or a company.
 pub const PAYER: &str =
-    "coalesce((SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id), (SELECT name FROM billing.company WHERE id = a.company_id))";
+    "coalesce((SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id), (SELECT name FROM people.company WHERE id = a.company_id))";
 
 /// The lines behind any total.
 #[utoipa::path(get, path = "/v1/billing/ledger", operation_id = "readLedger", tag = "Billing", params(LedgerFind), responses((status = 200, body = LedgerPage), (status = 403, body = Problem)))]

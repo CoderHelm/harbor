@@ -90,7 +90,7 @@ async fn a_large_refund_needs_somebody_who_may(pool: PgPool) {
     // Two small ones are as large as one.
     assert_eq!(send(&desk, "POST", &path, ask(6_000), None).await.status, StatusCode::FORBIDDEN);
     assert!(w.ask("POST", &path, ask(24_000)).await.status.is_success());
-    assert_eq!(w.ask("POST", &path, ask(1)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(w.ask("POST", &path, ask(1)).await.status, StatusCode::CONFLICT);
     assert_eq!(w.ask("POST", &path, json!({ "amount_minor": 1, "reason": " " })).await.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(w.provider_took().await, 0);
 }
@@ -277,7 +277,7 @@ async fn a_credit_note_gives_the_tax_back_too(pool: PgPool) {
         .await,
         0
     );
-    assert_eq!(w.ask("POST", &path, json!({ "reason": "Again" })).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(w.ask("POST", &path, json!({ "reason": "Again" })).await.status, StatusCode::CONFLICT);
     w.sound().await;
 }
 

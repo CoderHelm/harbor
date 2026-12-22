@@ -55,8 +55,7 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
     .fetch_all(&mut *db)
     .await?;
     let mut amounts: HashMap<Uuid, i64> = HashMap::new();
-    let prorate = settings::club(db, club).await?.settings.prorate;
-    for o in owed::owed(db, club, month, prorate, Since::Never, None).await? {
+    for o in owed::owed(db, club, month, Since::Never, None).await? {
         *amounts.entry(o.membership_id).or_default() += o.amount();
     }
     let mut out: HashMap<Uuid, Expected> = HashMap::new();
@@ -127,7 +126,7 @@ pub async fn first_bills(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>
 pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Vec<Owed>> {
     let club = settings::club(db, club).await?;
     let today = club.today;
-    let owed = owed::owed(db, club.id, today, club.settings.prorate, Since::AnySystem, Some(memberships)).await?;
+    let owed = owed::owed(db, club.id, today, Since::AnySystem, Some(memberships)).await?;
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())
 }
 

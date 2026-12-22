@@ -704,7 +704,7 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
             plan: o.plan,
             from: o.from,
             to: o.to,
-            currency: o.currency,
+            currency: o.lines.first().map(|l| l.currency.clone()).unwrap_or_default(),
             gap: o.gap,
             reason_by: reason.as_ref().and_then(|r| r.1.clone()),
             reason: reason.map(|r| r.0),

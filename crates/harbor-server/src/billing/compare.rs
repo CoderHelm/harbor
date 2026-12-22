@@ -55,11 +55,11 @@ pub struct Compared {
     pub here_minor: i64,
     pub there_minor: i64,
     /// The largest differences first.
-    pub differences: Vec<Difference>,
+    pub differences: Vec<MonthDifference>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Difference {
+pub struct MonthDifference {
     /// `different`, `only_here`, `only_there` or `not_found`.
     pub kind: String,
     /// The payer as the file writes it.
@@ -189,7 +189,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         here_minor: here.iter().map(worth).sum(),
         ..Compared::default()
     };
-    let blank = |kind: &str| Difference {
+    let blank = |kind: &str| MonthDifference {
         kind: kind.into(),
         written: None,
         lines: Vec::new(),
@@ -223,7 +223,13 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 out.not_found += 1;
                 let there_minor = minor.as_ref().copied().unwrap_or(0);
                 out.there_minor += there_minor;
-                out.differences.push(Difference { written: Some(w), lines: vec![line], there_minor, why: minor.err().or(person.err()), ..blank("not_found") });
+                out.differences.push(MonthDifference {
+                    written: Some(w),
+                    lines: vec![line],
+                    there_minor,
+                    why: minor.err().or(person.err()),
+                    ..blank("not_found")
+                });
             }
         }
     }
@@ -242,7 +248,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             out.only_here += 1
         }
         let (_, lines, written) = theirs.unwrap_or_default();
-        out.differences.push(Difference {
+        out.differences.push(MonthDifference {
             written: Some(written).filter(|w| !w.is_empty()),
             lines,
             account_id: Some(h.account_id),
@@ -273,7 +279,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         }
         out.only_there += 1;
         names.push(person);
-        out.differences.push(Difference { written: Some(w), lines, person_id: Some(person), there_minor, ..blank("only_there") });
+        out.differences.push(MonthDifference { written: Some(w), lines, person_id: Some(person), there_minor, ..blank("only_there") });
     }
     let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)")
         .bind(&names)

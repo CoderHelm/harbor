@@ -13,7 +13,6 @@ CREATE TABLE billing.club_settings (
   -- days an invoice may stay unpaid when it is not charged at once
   terms_days          int NOT NULL DEFAULT 0 CHECK (terms_days BETWEEN 0 AND 365),
   -- whether a part of a month costs a part of the price
-  prorate             boolean NOT NULL DEFAULT true,
   prices_include_tax  boolean NOT NULL DEFAULT false,
   default_ledger_code text NOT NULL DEFAULT 'income' REFERENCES billing.ledger_account (code),
   default_tax         text NOT NULL DEFAULT 'none',
@@ -87,21 +86,15 @@ CREATE TABLE billing.accounting_map (
   FOREIGN KEY (club_id, tax_category) REFERENCES billing.tax_category (club_id, code)
 );
 
--- Somebody who pays and is not a person.
-CREATE TABLE billing.company (
-  id          uuid PRIMARY KEY,
-  name        text NOT NULL CHECK (name <> ''),
-  email       text,
-  address     text,
-  tax_number  text,
-  version     int NOT NULL DEFAULT 1,
-  created_at  timestamptz NOT NULL DEFAULT now(),
-  updated_at  timestamptz NOT NULL DEFAULT now()
-);
+-- What a bill to a company needs.
+ALTER TABLE people.company
+  ADD COLUMN bill_email text,
+  ADD COLUMN address text,
+  ADD COLUMN tax_number text;
 
 ALTER TABLE billing.account ALTER COLUMN person_id DROP NOT NULL;
 ALTER TABLE billing.account
-  ADD COLUMN company_id uuid REFERENCES billing.company (id),
+  ADD COLUMN company_id uuid REFERENCES people.company (id),
   -- 'charge' takes the money at once. 'invoice' sends a bill with terms
   ADD COLUMN collect text NOT NULL DEFAULT 'charge' CHECK (collect IN ('charge', 'invoice')),
   ADD COLUMN terms_days int CHECK (terms_days BETWEEN 0 AND 365),
@@ -115,7 +108,8 @@ CREATE INDEX account_club ON billing.account (club_id);
 
 ALTER TABLE billing.payment_method ADD COLUMN ended_at timestamptz;
 
--- Part of a membership paid by somebody else. What is left stays with the membership's own payer.
+-- Part of a membership paid by another person, or a fixed amount by anybody. A company that pays a share
+-- does so by an agreement. What is left stays with the membership's own payer.
 CREATE TABLE billing.split (
   id             uuid PRIMARY KEY,
   membership_id  uuid NOT NULL REFERENCES memberships.membership (id),
@@ -132,6 +126,30 @@ CREATE TABLE billing.split (
   EXCLUDE USING gist (membership_id WITH =, account_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&)
 );
 CREATE INDEX split_account ON billing.split (account_id);
+
+-- One day of a membership is shared in one way only, so no part is paid twice.
+CREATE FUNCTION billing.shared_one_way() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE met boolean;
+BEGIN
+  -- held, so that two people who each add one take turns
+  PERFORM 1 FROM memberships.membership WHERE id = NEW.membership_id FOR UPDATE;
+  IF TG_TABLE_NAME = 'split' THEN
+    IF NEW.share_ppm IS NOT NULL AND EXISTS (SELECT 1 FROM billing.account WHERE id = NEW.account_id AND company_id IS NOT NULL) THEN
+      RAISE EXCEPTION 'a company pays a share of membership % by an agreement', NEW.membership_id USING ERRCODE = 'check_violation', CONSTRAINT = 'company_share_by_agreement';
+    END IF;
+    met := EXISTS (SELECT 1 FROM memberships.membership_share s WHERE s.membership_id = NEW.membership_id
+      AND daterange(s.starts_on, s.ends_on, '[]') && daterange(NEW.starts_on, NEW.ends_on, '[]'));
+  ELSE
+    met := EXISTS (SELECT 1 FROM billing.split s WHERE s.membership_id = NEW.membership_id
+      AND daterange(s.starts_on, s.ends_on, '[]') && daterange(NEW.starts_on, NEW.ends_on, '[]'));
+  END IF;
+  IF met THEN
+    RAISE EXCEPTION 'membership % is shared in two ways', NEW.membership_id USING ERRCODE = 'exclusion_violation', CONSTRAINT = 'shared_one_way';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER shared_one_way BEFORE INSERT OR UPDATE ON billing.split FOR EACH ROW EXECUTE FUNCTION billing.shared_one_way();
+CREATE TRIGGER shared_one_way BEFORE INSERT OR UPDATE ON memberships.membership_share FOR EACH ROW EXECUTE FUNCTION billing.shared_one_way();
 
 -- What a ledger transaction is for. One thing that happened is posted once.
 CREATE TABLE billing.ledger_txn (
@@ -200,6 +218,8 @@ CREATE INDEX invoice_run ON billing.invoice (run_id) WHERE run_id IS NOT NULL;
 CREATE TABLE billing.billed_days (
   id             uuid PRIMARY KEY,
   membership_id  uuid NOT NULL REFERENCES memberships.membership (id),
+  -- an extra has days of its own. Null for the plan
+  addon_id       uuid,
   first_day      date NOT NULL,
   last_day       date NOT NULL,
   -- 'harbor', or a name for the system that billed them
@@ -210,7 +230,7 @@ CREATE TABLE billing.billed_days (
   saved_in       xid8 NOT NULL DEFAULT pg_current_xact_id(),
   created_at     timestamptz NOT NULL DEFAULT now(),
   CHECK (last_day >= first_day),
-  CONSTRAINT billed_once EXCLUDE USING gist (membership_id WITH =, daterange(first_day, last_day, '[]') WITH &&)
+  CONSTRAINT billed_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, membership_id)) WITH =, daterange(first_day, last_day, '[]') WITH &&)
 );
 
 CREATE TABLE billing.invoice_line (
@@ -229,11 +249,14 @@ CREATE TABLE billing.invoice_line (
   person_id      uuid REFERENCES people.person (id),
   period_start   date,
   period_end     date,
-  -- the one thing this line may ever be billed for. A second line for it is refused
+  billed_days_id uuid REFERENCES billing.billed_days (id),
+  -- the one thing this line may ever be billed for. A second line for it is refused. What is owed once,
+  -- such as the price of leaving early, is billed when a line has the key 'once:' and the id of its change
   once_key       text UNIQUE,
   UNIQUE (invoice_id, position),
-  CHECK (membership_id IS NULL OR period_start IS NULL OR (once_key IS NOT NULL AND period_end IS NOT NULL))
+  CHECK (membership_id IS NULL OR period_start IS NULL OR (once_key IS NOT NULL AND period_end IS NOT NULL AND billed_days_id IS NOT NULL))
 );
+CREATE INDEX invoice_line_days ON billing.invoice_line (billed_days_id) WHERE billed_days_id IS NOT NULL;
 CREATE INDEX invoice_line_membership ON billing.invoice_line (membership_id) WHERE membership_id IS NOT NULL;
 
 CREATE TABLE billing.invoice_tax (
@@ -619,8 +642,23 @@ CREATE TABLE billing.deposit_payment (
 );
 
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['ledger_txn', 'invoice', 'invoice_line', 'invoice_tax', 'settlement', 'gift_card_move', 'installment_plan', 'installment', 'deposit_payment'] LOOP
+  FOREACH t IN ARRAY ARRAY['ledger_txn', 'invoice_tax', 'settlement', 'installment_plan', 'installment', 'deposit_payment'] LOOP
     EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE OR TRUNCATE ON billing.%I FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t || '_only_added_to', t);
+  END LOOP;
+END $$;
+
+-- These say whose they are, and only that can change: when two records of one person become one.
+CREATE FUNCTION billing.only_changes_hands() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND to_jsonb(NEW) - '{account_id,person_id}'::text[] = to_jsonb(OLD) - '{account_id,person_id}'::text[] THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION '% is only added to', TG_TABLE_NAME;
+END $$;
+DO $$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['invoice', 'invoice_line', 'gift_card_move'] LOOP
+    EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON billing.%I FOR EACH ROW EXECUTE FUNCTION billing.only_changes_hands()', t || '_kept', t);
+    EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON billing.%I FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t || '_not_emptied', t);
   END LOOP;
 END $$;
 
@@ -635,12 +673,12 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER not_billed_before BEFORE INSERT ON billing.billed_days FOR EACH ROW WHEN (NEW.billed_by = 'harbor') EXECUTE FUNCTION billing.not_billed_before();
+CREATE TRIGGER not_billed_before BEFORE INSERT ON billing.billed_days FOR EACH ROW WHEN (NEW.billed_by = 'harbor' AND NEW.addon_id IS NULL) EXECUTE FUNCTION billing.not_billed_before();
 
 -- A line for some days is only saved together with those days, so no later invoice can bill them again.
 CREATE FUNCTION billing.line_has_its_days() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM billing.billed_days WHERE membership_id = NEW.membership_id AND first_day = NEW.period_start AND last_day = NEW.period_end
+  IF NOT EXISTS (SELECT 1 FROM billing.billed_days WHERE id = NEW.billed_days_id AND membership_id = NEW.membership_id AND first_day = NEW.period_start AND last_day = NEW.period_end
       AND billed_by = 'harbor' AND saved_in = pg_current_xact_id()) THEN
     RAISE EXCEPTION 'membership % is billed for % without saving the days', NEW.membership_id, NEW.period_start;
   END IF;

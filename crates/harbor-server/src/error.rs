@@ -74,7 +74,13 @@ impl std::fmt::Display for Error {
 
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
-        crate::moves::owner::refused(&e).unwrap_or_else(|| Error::Broken(e.into()))
+        match e.as_database_error().and_then(|d| d.constraint()) {
+            Some("shared_one_way") => {
+                Error::conflict("On some of these days a company's agreement and a shared bill would both pay for this membership. End one of them first.")
+            }
+            Some("company_share_by_agreement") => Error::conflict("A company pays a share by an agreement. Add the agreement to the membership instead."),
+            _ => crate::moves::owner::refused(&e).unwrap_or_else(|| Error::Broken(e.into())),
+        }
     }
 }
 impl From<anyhow::Error> for Error {

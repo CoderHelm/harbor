@@ -500,10 +500,12 @@ pub async fn deposit(State(app): State<App>, caller: Caller, headers: HeaderMap,
     let mut ids = body.payment_ids.clone();
     ids.sort_unstable();
     ids.dedup();
+    // Two deposits of the same payments take turns here, and the second one sees what the first did.
+    sqlx::query("SELECT id FROM billing.payment WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&ids).execute(&mut **tx).await?;
     let rows: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT p.id, p.taken_minor - (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state = 'done') FROM billing.payment p
          WHERE p.id = ANY($1) AND p.club_id = $2 AND p.currency = $3 AND p.state = 'paid' AND p.how IN ('cash', 'check', 'wire') AND p.cause <> 'deposit'
-           AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id) ORDER BY p.id FOR UPDATE OF p",
+           AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id) ORDER BY p.id",
     )
     .bind(&ids)
     .bind(club.id)

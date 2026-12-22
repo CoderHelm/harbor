@@ -286,12 +286,13 @@ async fn a_bill_shared_with_a_company_is_two_invoices_and_no_lost_cent(pool: PgP
     w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 88_750, "starts_on": "2020-01-01" } })).await;
     let plan = w.get(&format!("/v1/clubs/{}/billing", w.club)).await["plans"][0]["plan_id"].clone();
     w.set(json!({ "plan": { "plan_id": plan, "ledger_code": "income", "tax_category": "sales" } })).await;
-    let company = w.done("POST", "/v1/billing/companies", json!({ "name": "Quayside Books", "email": "pay@example.com" })).await;
+    let company: uuid::Uuid =
+        sqlx::query_scalar("INSERT INTO people.company (id, name) VALUES (gen_random_uuid(), 'Quayside Books') RETURNING id").fetch_one(&w.pool).await.unwrap();
     let membership: uuid::Uuid = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&w.pool).await.unwrap();
-    let split = |share: i32| json!({ "membership_id": membership, "company_id": company["id"], "share_ppm": share, "starts_on": "2020-01-01" });
-    let r = w.ask("POST", "/v1/billing/splits", split(1_000_001)).await;
+    let split = |amount: i64| json!({ "membership_id": membership, "company_id": company, "amount_minor": amount, "starts_on": "2020-01-01" });
+    let r = w.ask("POST", "/v1/billing/splits", split(0)).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
-    w.done("POST", "/v1/billing/splits", split(333_333)).await;
+    w.done("POST", "/v1/billing/splits", split(4_300)).await;
     assert_eq!(w.ask("POST", "/v1/billing/splits", split(1)).await.status, StatusCode::CONFLICT);
 
     w.billed().await;
@@ -300,7 +301,7 @@ async fn a_bill_shared_with_a_company_is_two_invoices_and_no_lost_cent(pool: PgP
     assert_eq!(nets, [(4_300, 382), (8_600, 763)]);
     // The member was charged, and the company got a bill to pay later.
     assert_eq!((w.owes(0).await, w.provider_took().await), (0, 9_363));
-    let theirs = w.get(&format!("/v1/billing/accounts?company_id={}", company["id"].as_str().unwrap())).await;
+    let theirs = w.get(&format!("/v1/billing/accounts?company_id={company}")).await;
     assert_eq!((theirs[0]["owes_minor"].as_i64(), theirs[0]["collect"].as_str()), (Some(4_682), Some("invoice")));
 }
 
@@ -344,8 +345,8 @@ async fn the_database_refuses_to_bill_a_day_twice(pool: PgPool) {
     assert!(sqlx::query("DELETE FROM billing.billed_days").execute(&w.pool).await.is_err());
 
     // A line for days that were saved with another invoice.
-    let copy = "INSERT INTO billing.invoice_line (id, invoice_id, position, description, net_minor, tax_minor, tax_category, ledger_code, membership_id, period_start, period_end, once_key)
-      SELECT gen_random_uuid(), invoice_id, 9, 'again', 0, 0, tax_category, ledger_code, membership_id, period_start, period_end, 'another' FROM billing.invoice_line";
+    let copy = "INSERT INTO billing.invoice_line (id, invoice_id, position, description, net_minor, tax_minor, tax_category, ledger_code, membership_id, period_start, period_end, billed_days_id, once_key)
+      SELECT gen_random_uuid(), invoice_id, 9, 'again', 0, 0, tax_category, ledger_code, membership_id, period_start - 1, period_end, billed_days_id, 'another' FROM billing.invoice_line";
     assert!(sqlx::query(copy).execute(&w.pool).await.unwrap_err().to_string().contains("without saving the days"));
 
     // Even when the date on the membership is lost, nothing is billed again.
@@ -397,7 +398,12 @@ async fn the_check_names_everybody_who_was_missed(pool: PgPool) {
     let (first, last) = month();
     let set = |sql: &'static str, n: usize| sqlx::query(sql).bind(w.accounts[n]).execute(&w.pool);
     set("UPDATE memberships.membership_price_line SET amount_minor = 0, reason = 'complimentary', note = 'Staff family' WHERE membership_id = (SELECT id FROM memberships.membership WHERE account_id = $1)", 3).await.unwrap();
-    set("UPDATE memberships.membership SET state = 'frozen' WHERE account_id = $1", 4).await.unwrap();
+    sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on) SELECT gen_random_uuid(), id, $2 FROM memberships.membership WHERE account_id = $1")
+        .bind(w.accounts[4])
+        .bind(first)
+        .execute(&w.pool)
+        .await
+        .unwrap();
     let run = w.started().await;
     // Changed after somebody looked, so it is held back.
     set(

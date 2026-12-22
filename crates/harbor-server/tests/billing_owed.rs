@@ -1,0 +1,265 @@
+//! What a membership owes, what the preview shows, what is billed and what the check finds are one number.
+#![allow(clippy::unwrap_used)]
+
+mod billing_help;
+mod common;
+
+use axum::http::StatusCode;
+use billing_help::{World, month, world};
+use chrono::{Days, Months, NaiveDate};
+use common::{actor, app};
+use harbor::billing::{check, runs};
+use harbor_core::membership::{Cadence, What};
+use serde_json::json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const PRICE: i64 = 12_900;
+
+/// The n-th day of this month.
+fn on(n: u64) -> NaiveDate {
+    month().0 + Days::new(n - 1)
+}
+
+async fn membership(w: &World, n: usize) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap()
+}
+
+/// Writes a change down for any day, also one that has passed.
+async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
+         SELECT $1, $2, 1 + count(*), $3, $4, $5, 'Asked at the desk', 'scheduled', $6 FROM memberships.membership_change WHERE membership_id = $2",
+    )
+    .bind(id)
+    .bind(membership(w, n).await)
+    .bind(what.kind())
+    .bind(on)
+    .bind(serde_json::to_value(&what).unwrap())
+    .bind(actor())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// A company with an agreement to pay half.
+async fn company(w: &World) -> (Uuid, Uuid) {
+    let (company, agreement) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO people.company (id, name) VALUES ($1, 'Gull Boatyard')").bind(company).execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO people.company_agreement (id, company_id, name, who_qualifies, basis_points, starts_on) VALUES ($1, $2, 'Half', 'Staff', 5000, '2020-01-01')")
+        .bind(agreement)
+        .bind(company)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    (company, agreement)
+}
+
+/// What memberships say is owed for the month, by membership, whoever pays it.
+async fn said(w: &World) -> Vec<(Uuid, i64)> {
+    let (first, last) = month();
+    let due = harbor::memberships::due(&mut w.pool.acquire().await.unwrap(), first, last, 1, None, 100).await.unwrap();
+    due.iter()
+        .map(|d| {
+            let days: i64 = d.periods.iter().flat_map(|p| &p.lines).map(|l| l.amount_minor + l.company_minor).sum();
+            (d.membership_id, days + d.once.iter().map(|c| c.amount_minor).sum::<i64>())
+        })
+        .collect()
+}
+
+/// Looks at the month, bills it, and holds the four answers against each other. Gives what each membership was billed.
+async fn agree(w: &World) -> Vec<i64> {
+    let said = said(w).await;
+    let run = w.looked(false).await;
+    let seen = w.get(&format!("/v1/billing/runs/{run}")).await;
+    let whole: i64 = said.iter().map(|s| s.1).sum();
+    assert_eq!(seen["net_minor"].as_i64(), Some(whole), "the preview: {seen}");
+    let by_change: i64 = seen["by_change"].as_array().unwrap().iter().map(|c| c["amount_minor"].as_i64().unwrap()).sum();
+    assert_eq!(whole - seen["previous_minor"].as_i64().unwrap(), by_change, "every cent of the change: {seen}");
+
+    w.say_start(run).await;
+    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    w.sound().await;
+    let billed: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT m.id, coalesce(sum(l.net_minor), 0)::bigint FROM memberships.membership m LEFT JOIN billing.invoice_line l ON l.membership_id = m.id GROUP BY m.id ORDER BY m.id",
+    )
+    .fetch_all(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(billed, said, "what is on the bills");
+
+    let found = check::check(&mut w.pool.acquire().await.unwrap(), run).await.unwrap();
+    let listed: Vec<(&str, i64)> = found.listed.iter().map(|l| (l.reason.as_str(), l.amount_minor)).collect();
+    assert!(listed.is_empty(), "the check lists {listed:?}");
+    assert_eq!(found.billed.iter().map(|b| b.amount_minor).sum::<i64>(), whole, "the check");
+
+    // Another run finds nothing left, so nothing is billed a second time.
+    let again = w.looked(false).await;
+    assert_eq!(w.get(&format!("/v1/billing/runs/{again}")).await["net_minor"], 0);
+    let mut out = Vec::new();
+    for n in 0..w.accounts.len() {
+        let id = membership(w, n).await;
+        out.push(billed.iter().find(|b| b.0 == id).unwrap().1);
+    }
+    out
+}
+
+fn days_in_month() -> i64 {
+    (month().1 - month().0).num_days() + 1
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_freeze_a_new_price_an_extra_and_free_days(pool: PgPool) {
+    let w = world(app(pool), &["good"; 5]).await;
+    let freeze = What::Freeze { until: Some(on(20)), code: "ordinary".into(), fee_minor: 1_000, extends: true, note: None };
+    change(&w, 0, on(11), freeze).await;
+    let id = membership(&w, 1).await;
+    let plan: Uuid = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    let raised = What::Price { plan_id: plan, amount_minor: 15_900, reason: "list_price".into(), note: None, approved_by: None, until: None };
+    change(&w, 1, on(15), raised).await;
+    let locker =
+        What::AddAddon { addon_id: Uuid::now_v7(), name: "Locker".into(), amount_minor: 1_500, cadence: Cadence::Monthly, until: None, while_frozen: true };
+    change(&w, 2, on(1), locker).await;
+    change(&w, 3, on(8), What::FreeDays { until: on(14) }).await;
+
+    let billed = agree(&w).await;
+    let of = |amount: i64, days: i64| amount * days / days_in_month();
+    let near = |a: i64, b: i64| (a - b).abs() <= 3;
+    assert!(near(billed[0], PRICE - of(PRICE, 10) + of(1_000, 10)), "{billed:?}");
+    assert!(near(billed[1], of(PRICE, 14) + 15_900 - of(15_900, 14)), "{billed:?}");
+    assert_eq!(billed[2], PRICE + 1_500);
+    assert!(near(billed[3], PRICE - of(PRICE, 7)), "{billed:?}");
+    assert_eq!(billed[4], PRICE);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_year_is_billed_whole_when_it_begins(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (first, _) = month();
+    // One year begins this month, and the other began last month under the old system.
+    for (n, months) in [(0, 12), (1, 13)] {
+        let id = membership(&w, n).await;
+        let plan = Uuid::now_v7();
+        sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ($1, 'Yearly', 'yearly')").bind(plan).execute(&w.pool).await.unwrap();
+        let began = first - Months::new(months);
+        let paid = began + Months::new(if n == 0 { 12 } else { 24 }) - Days::new(1);
+        sqlx::query("UPDATE memberships.membership SET plan_id = $2, starts_on = $3, billed_through = $4 WHERE id = $1")
+            .bind(id)
+            .bind(plan)
+            .bind(began)
+            .bind(paid)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE memberships.membership_price_line SET starts_on = $2, amount_minor = 120000 WHERE membership_id = $1")
+            .bind(id)
+            .bind(began)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(agree(&w).await, [120_000, 0]);
+    let to: NaiveDate = sqlx::query_scalar("SELECT last_day FROM billing.billed_days").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(to, first + Months::new(12) - Days::new(1));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_company_pays_its_half_until_the_middle_of_the_month(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (company_id, agreement_id) = company(&w).await;
+    let share = |until| What::StartShare { agreement_id, company_id, company: "Gull Boatyard".into(), basis_points: 5_000, until };
+    change(&w, 0, on(1), share(Some(on(15)))).await;
+    assert_eq!(agree(&w).await, [PRICE, PRICE], "payer and company together pay the whole");
+
+    let theirs: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(i.total_minor), 0)::bigint FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.company_id = $1",
+    )
+    .bind(company_id)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(theirs, PRICE * 15 / days_in_month() / 2);
+    assert_eq!(w.provider_took().await, PRICE * 2 - theirs, "the member is charged for the rest only");
+    let list = w.get("/v1/billing/companies").await;
+    assert_eq!((list[0]["name"].as_str(), list[0]["owes_minor"].as_i64()), (Some("Gull Boatyard"), Some(theirs)), "{list}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn leaving_early_is_paid_exactly_once(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let made = change(&w, 0, on(21), What::BuyOut { asked_on: on(3), fee_minor: 5_000 }).await;
+    let billed = agree(&w).await;
+    assert_eq!(billed, [PRICE * 20 / days_in_month() + 5_000]);
+    let keys: Vec<String> = sqlx::query_scalar("SELECT once_key FROM billing.invoice_line WHERE once_key LIKE 'once:%'").fetch_all(&w.pool).await.unwrap();
+    assert_eq!(keys, [format!("once:{made}")]);
+    // The month after finds nothing left of it either.
+    let next = w.done("POST", "/v1/billing/runs", json!({ "club_id": w.club, "month": month().0 + Months::new(1) })).await;
+    let next: Uuid = next["id"].as_str().unwrap().parse().unwrap();
+    runs::preview(&w.app, next).await.unwrap();
+    assert_eq!(w.get(&format!("/v1/billing/runs/{next}")).await["net_minor"], 0);
+    let copy = sqlx::query(
+        "INSERT INTO billing.invoice_line (id, invoice_id, position, description, net_minor, tax_minor, tax_category, ledger_code, membership_id, once_key)
+         SELECT gen_random_uuid(), invoice_id, 9, 'again', 0, 0, tax_category, ledger_code, membership_id, once_key FROM billing.invoice_line WHERE once_key LIKE 'once:%'",
+    );
+    assert!(copy.execute(&w.pool).await.is_err(), "the database refuses a second one");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_change_called_off_after_the_preview_waits_for_another_look(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let locker =
+        What::AddAddon { addon_id: Uuid::now_v7(), name: "Locker".into(), amount_minor: 1_500, cadence: Cadence::Monthly, until: None, while_frozen: true };
+    let made = change(&w, 0, on(1), locker).await;
+    let run = w.started().await;
+    sqlx::query("UPDATE memberships.membership_change SET state = 'undone', undone_at = now(), undone_by = $2 WHERE id = $1")
+        .bind(made)
+        .bind(actor())
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert!(runs::bill(&w.app, run, None).await.unwrap());
+    w.sound().await;
+    assert_eq!(w.provider_took().await, PRICE, "only the one that did not change");
+    let found = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    assert_eq!((found["listed"][0]["reason"].as_str(), found["listed"].as_array().unwrap().len()), (Some("not_billed"), 1), "{found}");
+
+    let run = w.billed().await;
+    w.sound().await;
+    assert_eq!(w.provider_took().await, PRICE * 2, "and then without the extra");
+    assert_eq!(w.get(&format!("/v1/billing/runs/{run}/check")).await["listed"], json!([]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_changes_after_it_was_billed_is_named(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let run = w.billed().await;
+    let freeze = What::Freeze { until: None, code: "medical".into(), fee_minor: 0, extends: true, note: None };
+    change(&w, 0, on(1), freeze).await;
+    let found = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    assert_eq!((found["listed"][0]["reason"].as_str(), found["listed"][0]["amount_minor"].as_i64()), (Some("cost_changed"), Some(-PRICE)), "{found}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_is_shared_in_one_way_only(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (company, agreement) = company(&w).await;
+    let share = |id: Uuid| {
+        sqlx::query("INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on) VALUES ($1, $2, $3, 5000, '2020-01-01')")
+            .bind(id)
+            .bind(agreement)
+            .bind(company)
+            .execute(&w.pool)
+    };
+    let (one, two) = (membership(&w, 0).await, membership(&w, 1).await);
+    let fixed = |id: Uuid| json!({ "membership_id": id, "company_id": company, "amount_minor": 4_000, "starts_on": "2020-01-01" });
+    share(one).await.unwrap();
+    let r = w.ask("POST", "/v1/billing/splits", fixed(one)).await;
+    assert!(r.status == StatusCode::CONFLICT && r.body.to_string().contains("would both pay"), "{} {}", r.status, r.body);
+    w.done("POST", "/v1/billing/splits", fixed(two)).await;
+    assert_eq!(share(two).await.unwrap_err().as_database_error().unwrap().constraint(), Some("shared_one_way"));
+    let part = json!({ "membership_id": two, "company_id": company, "share_ppm": 500_000, "starts_on": "2020-01-01" });
+    let r = w.ask("POST", "/v1/billing/splits", part).await;
+    assert!(r.status == StatusCode::UNPROCESSABLE_ENTITY && r.body.to_string().contains("by an agreement"), "{} {}", r.status, r.body);
+}

@@ -409,8 +409,8 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
             .execute(&mut *db)
             .await?;
         for (table, column) in &columns {
-            // The ledger is only added to, and an opening balance belongs to its entry.
-            if !["billing.account", "billing.ledger_entry", "billing.opening_balance"].contains(&table.as_str()) {
+            // The ledger is only added to, an opening balance belongs to its entry, and a billing run keeps who was in it.
+            if !["billing.account", "billing.ledger_entry", "billing.opening_balance", "billing.run_item"].contains(&table.as_str()) {
                 point(db, moved, table, column, old, kept).await?;
             }
         }

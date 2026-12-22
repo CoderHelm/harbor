@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use billing_help::month;
 use chrono::{Days, Months};
 use common::app;
-use harbor::billing::owed::{Before, billed_before};
+use harbor::billing::owed::{Before, Since, billed_before, owed};
 use harbor::billing::{payments, runs};
 use harbor::moving_payments::proving;
 use serde_json::{Value, json};
@@ -199,6 +199,49 @@ async fn the_database_refuses_a_day_of_the_old_system_by_itself(pool: PgPool) {
         .unwrap();
     assert!(theirs(bills(first - Days::new(1)).await));
     assert_eq!(bills(first).await, Ok(()));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn harbor_never_bills_a_day_before_it_took_over(pool: PgPool) {
+    let w = billing_help::world(app(pool), &["good"; 4]).await;
+    let (first, last) = month();
+    let change = async |n: usize, sql: &'static str, day: chrono::NaiveDate| {
+        sqlx::query(sql).bind(w.accounts[n]).bind(day).execute(&w.pool).await.unwrap();
+    };
+    // Paid ahead over there, a year nobody said was paid, and somebody nobody billed since last month.
+    change(1, "UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1", last).await;
+    sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ('20000000-0000-7000-8000-0000000000aa', 'Yearly', 'yearly')")
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let year =
+        "UPDATE memberships.membership SET billed_through = NULL, starts_on = $2, plan_id = '20000000-0000-7000-8000-0000000000aa' WHERE account_id = $1";
+    change(2, year, first - Months::new(5)).await;
+    change(3, "UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1", first + Days::new(13)).await;
+    let bills = async |since| {
+        let mut out = Vec::new();
+        for o in owed(&mut w.pool.acquire().await.unwrap(), w.club, first, since, None).await.unwrap() {
+            out.push((w.accounts.iter().position(|a| *a == o.account_id).unwrap(), o.from, o.gap));
+        }
+        out.sort();
+        out
+    };
+    let middle = first + Days::new(14);
+    assert_eq!(bills(Since::LastBilled).await, [(0, first, false), (3, middle, false)], "a club that never had another system");
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(bills(Since::LastBilled).await, []);
+    assert_eq!(bills(Since::AnySystem).await, [(0, first, false), (3, middle, false)]);
+    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = $1::date::timestamp AT TIME ZONE 'America/New_York'")
+        .bind(middle)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    // Nobody billed the first two weeks of the first one. That is said, and Harbor bills the rest.
+    assert_eq!(bills(Since::LastBilled).await, [(0, middle, true), (3, middle, false)]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
