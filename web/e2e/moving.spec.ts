@@ -227,6 +227,17 @@ test("the club switches once every question is answered, and nobody is charged b
     await say("An invented club, so nothing can go wrong.", "Go without it");
     await expect(without).toHaveCount(left - 1);
   }
+  // Nobody can pass this one over.
+  await expect(page.getByText("No file says who shares a bill.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeDisabled();
+  const said = await page.evaluate(async () => {
+    const imports: { id: string; state: string; whole: boolean; source: string }[] = await (await fetch("/v1/imports")).json();
+    const last = imports.find((i) => i.state === "done" && i.whole && i.source === "old-system")!;
+    const headers = { "content-type": "application/json", "idempotency-key": crypto.randomUUID() };
+    return (await fetch(`/v1/imports/${last.id}/nobody-shares`, { method: "POST", headers, body: JSON.stringify({ name: "Noor Hale" }) })).status;
+  });
+  expect(said).toBe(200);
+  await page.reload();
   await page.getByRole("button", { name: "Switch", exact: true }).click();
   await page.getByRole("button", { name: "Switch now" }).click();
   await expect(page.getByRole("heading", { name: "Harbor runs this club, and charges nobody yet" })).toBeVisible({ timeout: 20_000 });

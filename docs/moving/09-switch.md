@@ -20,6 +20,13 @@ Harbor asks five questions, and answers them from its own data:
 
 Somebody with the right to manage settings can let a club pass without one of them, and has to write why. It stays in the activity log. Think of it as a door with an alarm: it opens, and everyone hears it.
 
+**Who shares a bill** has to be known as well, and nobody can pass over that. After the switch, files no longer change who pays, so a parent or a company who is missing by then would pay nothing, and somebody else would pay for them. Harbor stops the switch until one of these is true:
+
+- the files say who pays how much, in `membership_payers.csv`
+- somebody wrote under the last import that nobody shares a bill
+
+If payments or invoices show more than one payer, only the file counts. Harbor names those memberships. It asks again at the moment of the switch, and once more before it charges anybody.
+
 > **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
 
 > **Not built yet.** Harbor does not run doors. What opens them today has to go on working after the switch. [Find that out](questions.md#what-opens-the-doors) before you choose a date.
@@ -30,7 +37,7 @@ Somebody with the right to manage settings can let a club pass without one of th
 2. Stop changes in your current system, and **turn its next billing run off**.
 3. Press **Stop the regular updates**.
 4. Make the last export. Send it, and say that it is the last one for this club.
-5. Read the five questions. All of them say yes, or somebody has written why not.
+5. Read the five questions. All of them say yes, or somebody has written why not. Harbor also has nothing open about shared bills.
 6. Press **Switch**. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.

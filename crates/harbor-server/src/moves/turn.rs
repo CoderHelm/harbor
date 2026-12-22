@@ -213,6 +213,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                     // Named first, because it is what somebody has to do now.
                     left_open(tx, &about, "club", &[]).await?;
                     Box::pin(closed_gates(tx, &about)).await?;
+                    shares::settled(tx, &about).await?;
                 }
                 None => {}
             }
@@ -234,6 +235,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             }
             if !body.rehearsal {
                 left_open(tx, &about, "people", &ids).await?;
+                shares::settled(tx, &about).await?;
             }
             let company: Option<String> = sqlx::query_scalar(
                 "SELECT w.name FROM platform.who_pays($1) w JOIN platform.who_pays($1) o ON o.membership_id = w.membership_id JOIN memberships.membership m ON m.id = w.membership_id
@@ -409,6 +411,9 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             if work.what == "club" && !work.rehearsal {
                 Box::pin(closed_gates(&mut tx, &about)).await?;
                 left_open(&mut tx, &about, "club", &[]).await?;
+            }
+            if work.what != "classes" && !work.rehearsal {
+                shares::settled(&mut tx, &about).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;
@@ -666,6 +671,7 @@ pub async fn confirm(
         return Err(Error::conflict("Harbor does not bill these people, so there is nothing to confirm."));
     }
     if now.confirmed_at.is_none() {
+        shares::settled(tx, &about).await?;
         let listed = off_payers(tx, &about, &now).await?.len() as i64;
         let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
         if due > 0 {
