@@ -80,6 +80,7 @@ case ",$features," in
       prove stories --test stories -- "$story"
     fi
     prove readers --test readers -- "$story"
+    prove months --test months -- "$story"
     prove worlds --test worlds -- "$story"
     ;;
 esac
