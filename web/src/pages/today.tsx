@@ -5,7 +5,7 @@ import { useClub } from "../club";
 import { count, many, money, month } from "../format";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
-import { attention, counting, memberships, problemOf, useOverview } from "./people";
+import { attention, counting, problemOf, useOverview } from "./people";
 
 const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(new Date());
 
@@ -26,7 +26,7 @@ export function Today() {
   const one = clubs.find((c) => c.id === id);
   const now = one ?? totals;
   return (
-    <Page title={title()} about={`${memberships(now.active)}${one ? ` at ${one.name}` : ` in ${many(clubs.length, "club")}`}, ${count(now.frozen)} frozen.`}>
+    <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
       <Attention club={club?.id ?? ""} />
       {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}
       {!one && <Section title="Memberships started and ended"><Months months={months} /></Section>}
@@ -42,7 +42,7 @@ function Attention({ club }: { club: string }) {
   return (
     <Section title="Needs attention">
       {failed ? <Failed error={failed.error} again={() => all.forEach((q) => q.refetch())} /> : all.some((q) => q.isPending) ? <Loading rows={4} /> : !rows.length ? <p className="quiet">Nothing right now.</p> : (
-        <List label="Needs attention" rows={rows} id={(r) => r.standing} name={(r) => problemOf(r.standing, r.n)} to={(r) => `/members?standing=${r.standing}`} columns={[]} />
+        <List label="Needs attention" rows={rows} id={(r) => r.standing} name={(r) => problemOf(r.standing, r.n)} to={(r) => `/members?standing=${r.standing}`} columns={[{ name: "Open", quiet: true, right: true, phone: true, cell: () => <span className="link" aria-hidden="true">View</span> }]} />
       )}
     </Section>
   );

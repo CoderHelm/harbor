@@ -2,13 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../api";
-import { age, date, every, local, money, month, phone } from "../format";
+import { age, date, every, local, money, month, phone, today } from "../format";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Page, Problem, Section, stateWord, TextButton, toast, Views } from "../ui";
 import { Log } from "./activity";
 
 type Person = Schemas["Person"];
 type Membership = Person["memberships"][number];
-const rights: Record<string, string> = { book_for: "book", pay_for: "pay", view: "see everything", sign_for: "sign", pick_up: "pick up" };
+const rights: Record<string, string> = { book_for: "book", pay_for: "pay", sign_for: "sign", pick_up: "pick up" };
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 export function Member() {
@@ -73,19 +73,33 @@ function terms(m: Membership, p: Person): [string, ReactNode][] {
     ["Covers", covers.length ? covers.flatMap((c, n) => (n === 0 ? [c] : [n === covers.length - 1 ? " and " : ", ", c])) : <Problem>Nobody</Problem>],
     ["Paid by", m.payer_id !== p.id && <Link className="link" to={`/members/${m.payer_id}`}>{m.payer_name}</Link>],
     ["Billed through", m.billed_through && date(m.billed_through)],
-    ["Commitment", m.commitment_ends_on ? `Until ${date(m.commitment_ends_on)}` : "None"],
+    ["Commitment", m.commitment_ends_on ? `${m.commitment_ends_on < today() ? "Ended" : "Until"} ${date(m.commitment_ends_on)}` : "None"],
   ];
+}
+
+/** Who may do what for whom. People with the same rights share a line: Can book and pay for Yara and Mateo. */
+function rightsOf(p: Person) {
+  const lines = new Map<string, { holds: boolean; can: string; names: string[] }>();
+  const add = (holds: boolean, can: string, name: string) => {
+    const line = lines.get(`${holds} ${can}`) ?? { holds, can, names: [] };
+    line.names.push(name);
+    lines.set(`${holds} ${can}`, line);
+  };
+  for (const r of p.relationships) {
+    const act = r.rights.filter((x) => x !== "view").map((x) => rights[x] ?? x);
+    if (act.length) add(r.holds, `${list.format(act)} for`, r.first_name);
+    if (r.rights.includes("view")) add(r.holds, "see the details of", r.first_name);
+  }
+  const said = [...lines.values()].map((l) => (l.holds ? `Can ${l.can} ${list.format(l.names)}` : `${list.format(l.names)} can ${l.can} ${p.first_name}`));
+  return [...said, ...p.relationships.filter((r) => !r.rights.length).map((r) => `${r.reads} ${r.first_name}`)];
 }
 
 function Beside({ person: p }: { person: Person }) {
   const [writing, setWriting] = useState(false);
-  const ties = new Map<string, { name: string; says: string[] }>();
-  const of = (id: string, name: string) => ties.get(id) ?? ties.set(id, { name, says: [] }).get(id)!;
-  for (const h of p.household) if (h.person_id !== p.id) of(h.person_id, `${h.first_name} ${h.last_name}${h.birth_date && age(h.birth_date) < 18 ? `, ${age(h.birth_date)}` : ""}`);
-  for (const r of p.relationships) {
-    const can = r.rights.map((x) => rights[x] ?? x);
-    of(r.person_id, `${r.first_name} ${r.last_name}`).says.push(can.length ? (r.holds ? `${p.first_name} can ${list.format(can)}` : `Can ${list.format(can)} for ${p.first_name}`) : r.reads);
-  }
+  // Everyone in the household, and whoever may do something for them.
+  const family = new Map(p.household.filter((h) => h.person_id !== p.id).map((h) => [h.person_id, { name: `${h.first_name} ${h.last_name}`, age: h.birth_date ? age(h.birth_date) : undefined }]));
+  for (const r of p.relationships) if (!family.has(r.person_id)) family.set(r.person_id, { name: `${r.first_name} ${r.last_name}`, age: undefined });
+  const may = rightsOf(p);
   return (
     <>
       <Aside title="Contact">
@@ -107,7 +121,7 @@ function Beside({ person: p }: { person: Person }) {
           <li>{p.home_club ?? "No home club"}</li>
         </ul>
       </Aside>
-      {ties.size > 0 && <Aside title="Household"><ul>{[...ties].map(([id, t]) => <li key={id}><Link to={`/members/${id}`}>{t.name}</Link>{t.says.map((s) => <small key={s}>{s}</small>)}</li>)}</ul></Aside>}
+      {family.size > 0 && <Aside title="Household"><ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}</li>)}</ul>{may.map((m) => <small key={m} className="may">{m}</small>)}</Aside>}
       {p.accounts.length > 0 && (
         <Aside title="Pays with">
           <ul>
