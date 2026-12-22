@@ -1,0 +1,97 @@
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import api, { ask, Failure, once, type Schemas } from "../../api";
+import { useClub } from "../../club";
+import { toast } from "../../ui";
+import type { Session, Timetable } from "./plan";
+
+export type Key = ReturnType<typeof once>;
+export type Setup = Schemas["Setup"];
+export type Place = Schemas["Place"];
+export type Instructor = Schemas["Instructor"];
+
+/** A schedule is always of one club. With none chosen at the top it is the first. */
+export function useOneClub() {
+  const { clubs, club, id, choose } = useClub();
+  const one = club ?? clubs[0];
+  return { clubs, club: one, id: one?.id ?? "", chosen: id !== "", choose };
+}
+
+const slow = 60_000;
+export const useSetup = () => useQuery({ queryKey: ["schedule", "setup"], queryFn: () => ask(api.GET("/v1/schedule/setup")), staleTime: slow });
+export const useInstructors = () => useQuery({ queryKey: ["schedule", "instructors"], queryFn: () => ask(api.GET("/v1/instructors")), staleTime: slow });
+export const spanKey = (club: string, from: string, to: string) => ["schedule", "span", club, from, to];
+export const useSpan = (club: string, from: string, to: string) =>
+  useQuery({ queryKey: spanKey(club, from, to), queryFn: () => ask(api.GET("/v1/schedule", { params: { query: { club_id: club, from, to } } })), enabled: club !== "", placeholderData: (before) => (before?.club_id === club ? before : undefined) });
+
+/** The rooms, coaches and activities of one club, and the names of all of them. */
+export function useLists(club: string) {
+  const setup = useSetup(), all = useInstructors();
+  return useMemo(() => {
+    const spaces = (setup.data?.spaces ?? []).filter((s) => s.club_id === club);
+    return {
+      ready: Boolean(setup.data && all.data), error: setup.error ?? all.error, setup: setup.data,
+      again: () => { void setup.refetch(); void all.refetch(); },
+      spaces: spaces.filter((s) => s.state === "open"),
+      rooms: new Map(spaces.map((s) => [s.id, s.name])),
+      groups: new Map((setup.data?.groups ?? []).map((g) => [g.id, g.name])),
+      coaches: (all.data ?? []).filter((i) => i.state === "active" && i.club_ids.includes(club)),
+      activities: (setup.data?.activities ?? []).filter((a) => a.state === "offered" && (!a.club_id || a.club_id === club) && !a.clubs.some((c) => c.club_id === club && !c.offered)),
+    };
+  }, [setup.data, setup.error, all.data, all.error, club]);
+}
+
+export const fresh = (client: QueryClient) => { for (const key of ["schedule", "person", "audit"]) void client.invalidateQueries({ queryKey: [key] }); };
+
+/** One change: sent once however often it is pressed, then said, and everything it touched is asked for again. */
+export function useChange<A, T>(send: (its: A, key: Key) => Promise<T>, done?: (made: T, its: A) => string | { says: string; undo?: () => unknown } | void) {
+  const client = useQueryClient();
+  const [key] = useState(once);
+  return useMutation({
+    mutationFn: (its: A) => send(its, key),
+    onSuccess: (made, its) => {
+      Object.assign(key, once());
+      fresh(client);
+      const said = done?.(made, its);
+      if (typeof said === "string") toast(said);
+      else if (said) toast(said.says, said.undo && (async () => { await said.undo!(); fresh(client); }));
+    },
+    // Refused: the next press is a new request. With no answer the same one goes again, as it may have arrived.
+    onError: (e) => { if (e instanceof Failure && e.status >= 400 && e.status < 500) Object.assign(key, once()); },
+  });
+}
+
+export const match = (version: number) => ({ "If-Match": `"${version}"` });
+export const wrong = (error: unknown, field: string) => (error instanceof Failure && error.field === field ? error.message : undefined);
+/** An error that belongs to none of these fields, so it stands above the form. */
+export const loose = (error: unknown, ...fields: string[]) => (error && !(error instanceof Failure && error.field && fields.includes(error.field)) ? error : undefined);
+
+export const changeSession = (s: { id: string; version: number }, body: Schemas["SessionChange"], key: Key = once()) =>
+  ask(api.PATCH("/v1/schedule/sessions/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body }));
+
+/** Shows a moved session where it was put, before the server has answered. */
+export function putAhead(client: QueryClient, key: unknown[], s: Session) {
+  client.setQueryData<Timetable>(key, (t) => t && { ...t, sessions: t.sessions.map((x) => (x.id === s.id ? s : x)).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local)) });
+}
+
+const long = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+const weekdayLong = new Intl.DateTimeFormat(undefined, { weekday: "long", timeZone: "UTC" });
+const weekdayShort = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
+const dayMonth = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+const at = (day: string) => new Date(`${day}T00:00:00Z`);
+export const longDay = (day: string) => long.format(at(day));
+export const dayName = (day: string, short = false) => (short ? weekdayShort : weekdayLong).format(at(day));
+export const shortDay = (day: string) => dayMonth.format(at(day));
+export const daySpan = (from: string, to: string) => dayMonth.formatRange(at(from), at(to));
+/** Monday is 1. January 4, 1971 was a Monday. */
+export const weekdayName = (n: number, short = false) => dayName(new Date(Date.UTC(1971, 0, 3 + n)).toISOString().slice(0, 10), short);
+/** Weekdays as people say them: Monday to Friday, or Tuesday and Thursday. */
+export function weekdays(days: number[]) {
+  const d = [...days].sort();
+  if (d.length === 7) return "Every day";
+  if (d.length > 2 && d.at(-1)! - d[0]! === d.length - 1) return `${weekdayName(d[0]!)} to ${weekdayName(d.at(-1)!)}`;
+  return new Intl.ListFormat(undefined, { type: "conjunction" }).format(d.map((n) => weekdayName(n)));
+}
+
+/** Today on this device, until the club's own day is known. */
+export const todayHere = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);

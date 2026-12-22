@@ -1,7 +1,7 @@
 import { type CSSProperties, memo, type ReactNode, useMemo, useRef } from "react";
 import type { Schemas } from "../../api";
 import { type Held, useMove } from "./move";
-import { clock, clockOf, dayOf, endOf, hoursOf, lanes, localOf, minutesOf, type Place, placeOf, type Session, startOf, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, endOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, startOf, type Timetable } from "./plan";
 
 /** One column: a day, and when the grid is about rooms or coaches, which one. */
 export type Column = { key: string; head: ReactNode; label: string; day: string; space?: string | null; coach?: string };
@@ -106,7 +106,7 @@ export function trouble(s: Session): string | null {
   if (s.staff.some((x) => x.cover_id)) return "Needs cover";
   return null;
 }
-export const places = (s: Session) => (s.waiting ? `Full, ${s.waiting} waiting` : s.taken >= s.capacity ? "Full" : `${s.taken} of ${s.capacity}`);
+export const places = (s: Session) => `${s.taken} of ${s.capacity}${s.waiting ? `, ${s.waiting} waiting` : ""}`;
 
 type BlocksProps = { sessions: Session[]; holds: Hold[]; from: number; grip: Grip; may: (s: Session) => boolean; lifted?: string; clashing?: string; open?: string; now: string; rooms: boolean; onOpen: (s: Session) => void; onHold: (h: Hold) => void };
 
@@ -131,9 +131,9 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
           <div key={s.id} data-session={s.id} style={box(s)} className={`tt-block ${s.state} ${past ? "past" : ""} ${short ? "short" : ""} ${lifted === s.id ? "lifted" : ""} ${clashing === s.id ? "clashing" : ""} ${open === s.id ? "open" : ""}`}>
             <button type="button" aria-keyshortcuts={may(s) ? "M" : undefined} onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
               <b>{s.name}</b>
-              <span>{clockOf(s.starts_local)}{rooms && s.space && ` · ${s.space}`}</span>
-              {wrong ? <em>{wrong}</em> : <span>{who}</span>}
-              <span className="tt-places">{s.state === "planned" ? `Planned, ${s.capacity} places` : places(s)}</span>
+              <span>{clockOf(s.starts_local)}{rooms && s.space && `, ${s.space}`}</span>
+              {wrong ? <span className="problem">{wrong}</span> : <span>{who}</span>}
+              <span className="tt-places">{s.state === "planned" ? "Planned" : places(s)}</span>
             </button>
             {may(s) && <i className="tt-edge" onPointerDown={(e) => grip.down(e, s, true)} aria-hidden="true" />}
           </div>
@@ -146,5 +146,3 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
 function Ghost({ held, from }: { held: Held; from: number }) {
   return <div className={`tt-ghost ${held.clash ? "no" : ""}`} style={{ top: px((held.to.start % 1440) - from * 60), height: px(held.to.minutes) - 2 }} aria-hidden="true"><b>{held.session.name}</b></div>;
 }
-
-export { placeOf };

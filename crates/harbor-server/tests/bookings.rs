@@ -123,9 +123,10 @@ async fn each_reason_to_refuse_is_said_and_staff_may_give_one_to_allow(pool: PgP
     let j = t.add(&at(3, "10:00"), json!({ "activity_id": junior })).await;
     let said = why_not(&t, &j, guest).await;
     assert!(said.starts_with("This session is for ages 6 to 9. Ada will be"), "{said}");
+    assert!(said.contains("Ada still needs to hand in: Waiver.") && said.contains("This is for members"), "every reason is said at once: {said}");
     // The age on the day counts and not the age today.
     let turns_six = format!("{}", (today() + chrono::Duration::days(3)).checked_sub_months(chrono::Months::new(72)).unwrap());
-    let child = t.people(1, &turns_six, false).await[0];
+    let child = t.people(1, &turns_six, true).await[0];
     assert_eq!(why_not(&t, &j, child).await, "Ada still needs to hand in: Waiver.");
     t.sql(&format!("INSERT INTO bookings.document_on_file (id, person_id, name, received_on) VALUES (gen_random_uuid(), '{child}', 'waiver', current_date)"))
         .await
