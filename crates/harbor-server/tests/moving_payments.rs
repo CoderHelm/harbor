@@ -454,6 +454,9 @@ async fn every_stored_card_gets_the_finding_it_deserves(pool: PgPool) {
     let taken = m.done("POST", &m.at("moving/exceptions"), json!({ "accept": accept, "note": "Will pay at the desk" })).await;
     assert_eq!(taken.as_array().unwrap().len(), 5);
     assert_eq!(m.number("SELECT count(*) FROM platform.audit_log WHERE action = 'switch_exception.accepted' AND person_id IS NOT NULL").await, 5);
+    let together = "SELECT count(*) FROM platform.audit_log a JOIN platform.audit_log one ON one.after ->> 'part_of' = a.after ->> 'part_of'
+       WHERE a.action = 'switch_exceptions.accepted' AND (a.after ->> 'count')::int = 5 AND one.action = 'switch_exception.accepted'";
+    assert_eq!(m.number(together).await, 5, "one line stands for them all");
     assert_eq!(m.take_over().await.status, StatusCode::OK);
 }
 

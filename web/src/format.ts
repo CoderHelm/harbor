@@ -15,8 +15,13 @@ const monthShort = new Intl.DateTimeFormat(undefined, { month: "short", timeZone
 const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
 
-const momentFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-export const moment = (text: string) => momentFormat.format(new Date(text));
+/** A moment by the clock of a club, or of this device without one. The year is left out when it is this one, and no line breaks inside the time. */
+export function moment(text: string, timeZone?: string) {
+  const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+  const time = parts.findIndex((p) => p.type === "hour");
+  return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
+}
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
@@ -36,9 +41,29 @@ export function age(born: string) {
   return now.getFullYear() - y - (had ? 0 : 1);
 }
 
-/** Harbor writes days as 2030-01-31 and money as 129.00 USD. People read both the way their own device does. */
+const yearOf = (text: string) => text.slice(0, 4);
+const dayAndMonth = (year: boolean) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: year ? "numeric" : undefined, timeZone: "UTC" });
+/** Two days as Dec 29 to 31. The year is there when the first of them is not in `year`. */
+export function span(from: string, to: string, year: string) {
+  const say = dayAndMonth(yearOf(from) !== year);
+  if (from === to) return say.format(day(from));
+  if (yearOf(from) !== yearOf(to)) return `${say.format(day(from))} to ${say.format(day(to))}`;
+  return say.formatRange(day(from), day(to)).replace(/\s*[\u2012-\u2015]\s*/, " to ");
+}
+
+/** A difference with its sign, also when it is more. */
+export const difference = (minor: number, currency: string) => `${minor > 0 ? "+" : minor < 0 ? "\u2212" : ""}${money(Math.abs(minor), currency)}`;
+
+/** 2030-01-31 14:59 is by the clock of the club, and with UTC behind it a moment for the clock of this device. */
+function at(_: string, on: string, time: string, utc?: string) {
+  const year = yearOf(on) === today().slice(0, 4) ? undefined : "numeric";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year, hour: "numeric", minute: "2-digit", timeZone: utc ? undefined : "UTC" }).format(new Date(`${on}T${time}:00Z`));
+}
+
+/** Harbor writes days as 2030-01-31, times as 2030-01-31 14:59 and money as 129.00 USD. People read them the way their own device does. */
 export const local = (text: string) =>
   text
+    .replace(/\b(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})( UTC)?\b/g, at)
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, date)
     .replace(/(-?\d+(?:\.\d+)?) ([A-Z]{3})\b/g, (_, amount: string, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount)));
 

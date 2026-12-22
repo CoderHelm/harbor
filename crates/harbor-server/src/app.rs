@@ -493,7 +493,7 @@ pub fn router(app: App) -> Router {
     dress(on(routes(), app), &calls)
 }
 
-/// Every route, before it is said which database they work on.
+/// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
     routes

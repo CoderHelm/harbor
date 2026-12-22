@@ -14,8 +14,8 @@ use uuid::Uuid;
 use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
-use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What, sign_demo_notice};
-use super::{harbor, settings};
+use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
+use super::{harbor, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -73,7 +73,16 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(caller.actor())
     .fetch_one(&mut *tx)
     .await?;
-    audit(&mut tx, &caller.actor(), "pay_link.made", ("account", id), payer.person_id, None, Some(json!({ "kind": body.kind }))).await?;
+    audit(
+        &mut tx,
+        &caller.actor(),
+        "pay_link.made",
+        ("account", id),
+        payer.person_id,
+        None,
+        Some(json!({ "amount_minor": amount_minor, "currency": payer.currency, "kind": body.kind })),
+    )
+    .await?;
     event(&mut tx, &caller.actor(), "pay_link.made", ("account", id), 1, json!({})).await?;
     tx.commit().await?;
     app.publish().await;
@@ -455,9 +464,11 @@ pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, 
     }
     let club = settings::club(tx, pay.club_id).await?;
     let second = Pay { id, invoice_id: None, amount_minor, taken_minor: Some(amount_minor), provider_ref: Some(provider_ref.into()), ..pay.clone() };
-    payments::took(tx, &club, payer, &second, amount_minor, &harbor()).await?;
-    audit(tx, &harbor(), "payment.paid", ("payment", id), payer.person_id, None, Some(json!({ "amount_minor": amount_minor, "same_page_as": pay.id }))).await?;
-    event(tx, &harbor(), "payment.paid", ("payment", id), 1, json!({ "account_id": payer.id })).await
+    let actor = provider_said(tx, pay.provider_account_id).await?;
+    payments::took(tx, &club, payer, &second, amount_minor, &actor).await?;
+    let about = json!({ "amount_minor": amount_minor, "currency": currency, "with_id": pay.id });
+    audit(tx, &actor, "payment.paid", ("payment", id), payer.person_id, None, Some(about)).await?;
+    event(tx, &actor, "payment.paid", ("payment", id), 1, json!({ "account_id": payer.id })).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -495,7 +506,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict("Harbor still asks the provider about this. A person can let go of it after a day."));
     }
     over(&mut tx, id, "Somebody looked at the provider and let go of it.").await?;
-    let what = json!({ "looked_there": true, "reason": found });
+    let what = json!({ "looked_there": true, "reason": found, "amount_minor": pay.amount_minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), payer.person_id, None, Some(what)).await?;
     event(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
     let payment = payments::one(&mut tx, id).await?;
@@ -544,9 +555,6 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let name = if body.paid { "paid".to_string() } else { Uuid::now_v7().to_string() };
     let about = About::Charge { reference: Some(id), provider_ref, outcome };
     let notice = Notice { id: format!("page_{}_{name}", id.simple()), kind: "page".into(), about, seen: Default::default() };
-    let bytes = serde_json::to_vec(&notice)?;
-    let mut headers = HeaderMap::new();
-    headers.insert("x-demo-signature", sign_demo_notice(&bytes).parse().map_err(|_| Error::Broken(anyhow::anyhow!("a signature is not a header")))?);
-    payments::notice(State(app.clone()), Path(account), headers, bytes.into()).await?;
+    payments::pretend_notice(&app, account, &notice).await?;
     Ok(Json(payments::one(&mut *app.pool.acquire().await?, id).await?))
 }

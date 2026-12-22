@@ -141,13 +141,13 @@ Choose a day right after a run of the old system, never the middle of one.
 8. **Charge a few first.** The first run always starts with a small group you choose. Look at them in Harbor and at the provider.
 9. Press **Go on** for the rest. **Stop** works at any time: charges on their way finish, and no new ones begin.
 
-If some members come early, do the same for them alone. Only what is open about them counts then, and their first run also starts with a small group.
+If some members come early, everyone who pays a part for them has to come along. Until they have, Harbor refuses to add them as a payer. Do the same steps for these members alone. Only what is open about them counts then, and their first run also starts with a small group.
 
 A lost connection, a restart, a second press or two people at once do not charge anybody twice. The days a membership was billed for are kept once, whichever system billed them, and the database refuses a day it already has.
 
 ## The day after
 
-Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Whoever the old system still charges is in the last one, under that reason. Work through the last one. It has to be empty, or explained, before you call the move done.
+Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Whoever the old system still charges is in the last one, under that reason. Where somebody else pays a part and the old system still charges that person or company, it says who, and what the days cost. Work through the last one. It has to be empty, or explained, before you call the move done.
 
 **If the old system charges somebody after all**, Harbor hears of it from the provider's notice, when the notices come here and the payer's reference is known. Harbor then charges this payer nothing by itself, and lists them at once under **Billing**, **Owed**, **To decide**, as **Charged by the old system too**. The same goes for a payment made shortly before the switch that is in none of your files. For each one:
 

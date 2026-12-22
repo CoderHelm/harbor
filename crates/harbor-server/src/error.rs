@@ -1,6 +1,7 @@
 //! Every failure a caller sees, as problem details (RFC 9457).
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,9 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// What came with a request, for handlers that look at the caller's permission before they say what is wrong with it.
+pub type Sent<T> = std::result::Result<Json<T>, JsonRejection>;
 
 fn told(status: StatusCode, kind: &str, detail: impl Into<String>, field: Option<&str>) -> Error {
     Error::Told(Box::new(Problem { kind: kind.into(), status: status.as_u16(), detail: detail.into(), field: field.map(Into::into) }))
@@ -99,6 +103,11 @@ impl From<sqlx::Error> for Error {
             Some("company_share_by_agreement") => Error::conflict("A company pays a share by an agreement. Add the agreement to the membership instead."),
             _ => crate::moves::owner::refused(&e).unwrap_or_else(|| Error::Broken(e.into())),
         }
+    }
+}
+impl From<JsonRejection> for Error {
+    fn from(e: JsonRejection) -> Self {
+        told(e.status(), "invalid", e.body_text(), None)
     }
 }
 impl From<anyhow::Error> for Error {

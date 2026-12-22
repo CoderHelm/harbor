@@ -15,8 +15,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::accounts::{self, BillingAccount, account_for, seen};
+use super::elsewhere;
 use super::ledger::PAYER;
-use super::owed::{self, For, Owed};
+use super::owed::{self, For, Owed, Since};
 use super::runs::{Ways, books, dues, payers};
 use super::settings::{self, Club};
 use crate::app::App;
@@ -264,7 +265,7 @@ fn in_order(from: NaiveDate, to: Option<NaiveDate>) -> Result<()> {
 async fn adds_up(db: &mut PgConnection, held: &Held, from: NaiveDate, to: Option<NaiveDate>, amount: bool) -> Result<()> {
     let k = the(db, held.id).await?;
     let club = club_of(db, &k, held.club.clone()).await?;
-    let months = owed::coming(db, &k, &club, 25).await?;
+    let months = owed::coming(db, &k, &club, Since::AnySystem, 25).await?;
     let plans: Vec<&Owed> = months.iter().flat_map(|m| &m.1).filter(|o| o.what == For::Plan).collect();
     let within_it = |o: &&&Owed| within(from, to, o.from);
     if !plans.iter().any(|o| within_it(&o)) {
@@ -382,6 +383,7 @@ async fn add(tx: &mut PgConnection, caller: &Caller, new: NewSplit) -> Result<He
     if own_currency != held.club.currency {
         return Err(Error::conflict("This membership is billed in another currency than the club's, so it cannot be shared."));
     }
+    elsewhere::refuse(tx, held.club.id, held.own, elsewhere::Payer::Account(account)).await?;
     let parts = kept(tx, held.id).await?;
     if parts.iter().any(|p| p.account_id == account && p.meets(new.starts_on, new.ends_on)) {
         return Err(Error::conflict("They pay a part of this membership in those days already. Change that one instead."));
@@ -502,13 +504,12 @@ async fn parts(db: &mut PgConnection, membership: Uuid) -> Result<Vec<SharePart>
 
 /// What each payer gets on the bills ahead, worked out by the billing run itself.
 async fn bills(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Vec<NextBill>> {
-    let months = owed::coming(db, k, club, 25).await?;
+    let months = owed::coming(db, k, club, Since::AnySystem, 25).await?;
     let all: Vec<Owed> = months.iter().flat_map(|m| m.1.iter().cloned()).collect();
     let (payers, books) = (payers(db, club, &all).await?, books(db, club.id).await?);
     let mut out = Vec::new();
     let mut last: Vec<(Uuid, i64)> = Vec::new();
     for (month, owed) in &months {
-        // Without the ways to pay, everything a payer owes comes together.
         let dues = dues(owed, &payers, &books, &Ways::default(), club);
         let sums: Vec<(Uuid, i64)> = dues.iter().map(|((account, _), d)| (*account, d.lines.iter().map(|l| l.1.amount_minor).sum())).collect();
         if sums == last {

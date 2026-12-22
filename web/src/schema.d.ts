@@ -465,7 +465,7 @@ export interface paths {
         };
         /**
          * Payments that did not work or came back, and what follows from each. The latest 500, with
-         *     the soonest deadline first.
+         *     the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
          */
         get: operations["listPaymentFailures"];
         put?: never;
@@ -879,43 +879,6 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["splitBill"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/splits/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** See what a new part, a change or an end would do to the next bills. Nothing is written. */
-        post: operations["previewSplit"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/billing/splits/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.
-         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
-         */
-        post: operations["changeSplit"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1481,7 +1444,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Write down what a company agreed to pay, and for whom. */
+        /** Write down what a company agreed to pay, and for whom. Takes a person who just signed in. */
         post: operations["addAgreement"];
         delete?: never;
         options?: never;
@@ -1542,7 +1505,7 @@ export interface paths {
         /**
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
-         *     day after a new, sooner last day.
+         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];
@@ -2485,23 +2448,6 @@ export interface paths {
         put?: never;
         /** See exactly what a change would do. Nothing is saved. */
         post: operations["previewMembershipChange"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/memberships/{id}/shares": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Everybody who pays for a membership, what each pays on the next bills, and who changed it. */
-        get: operations["readShares"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4256,7 +4202,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish planned sessions, or with `dry_run` see which they are. */
+        /** Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them. */
         post: operations["publishSchedule"];
         delete?: never;
         options?: never;
@@ -4881,6 +4827,60 @@ export interface paths {
         put?: never;
         /** Update this install. */
         post: operations["startUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/splits/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See what a new part, a change or an end would do to the next bills. Nothing is written. */
+        post: operations["previewSplit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/splits/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["changeSplit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everybody who pays for a membership, what each pays on the next bills, and who changed it. */
+        get: operations["readShares"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6017,8 +6017,8 @@ export interface components {
         };
         Decide: {
             /**
-             * @description `allow` to charge this way to pay again, or `not_collected` for a payment the provider
-             *     could not collect and will not try again.
+             * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
+             *     `collected` when it did after all, or `not_collected` when it will not try again.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -6207,7 +6207,7 @@ export interface components {
              * @description The last day they pay it. Without one the part is taken away as if it had never been, which
              *     works until Harbor has billed days of it.
              */
-            ends_on: string | null;
+            ends_on?: string | null;
         };
         /** @description A membership that is frozen now, with nothing that says until when. */
         EndlessFreeze: {
@@ -6615,11 +6615,6 @@ export interface components {
             /** @description It is for something else than billed days. When neither is said, Harbor asks before it corrects any. */
             something_else?: boolean;
         };
-        GoBack: {
-            reason: string;
-            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
-            shares?: string | null;
-        };
         GivenAgreement: {
             /** Format: date-time */
             agreed_at?: string | null;
@@ -6643,6 +6638,11 @@ export interface components {
             /** @description Exactly what they read. Another system's words stay there. */
             words?: string | null;
             words_version?: string | null;
+        };
+        GoBack: {
+            reason: string;
+            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
+            shares?: string | null;
         };
         Grant: {
             /** @description Null for every club. */
@@ -7312,6 +7312,8 @@ export interface components {
              * Format: int64
              * @description For `not_paid`, `unknown` and `paid_too_much` what the bill comes to. When several here are on one bill it is with the
              *     first of them, and zero with the others, so the amounts can be added up.
+             *     For days that were not billed, what they cost by what is known now, whoever pays it and without tax that is
+             *     added. A year that nobody was billed for counts whole.
              */
             amount_minor: number;
             /**
@@ -7340,6 +7342,8 @@ export interface components {
              *     The lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`.
              */
             reason: string;
+            /** @description Who else pays a part and keeps all of it from being billed. The payer of this row can do nothing about it. */
+            in_the_way: components["schemas"]["OtherPayer"][];
         };
         LetGo: {
             /** @description Whoever lets go has looked in the provider's own records and found no payment. */
@@ -8598,38 +8602,6 @@ export interface components {
             system: string;
             value: string;
         };
-        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
-        OpenPart: {
-            /** Format: uuid */
-            account_id: string;
-            /** Format: int64 */
-            amount_minor: number;
-            /** @description What the answer rested on that somebody else's part was billed there. */
-            because: string;
-            currency: string;
-            /** Format: date */
-            from: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            invoice_id?: string | null;
-            /** Format: uuid */
-            membership_id: string;
-            payer: string;
-            /**
-             * Format: uuid
-             * @description Nothing for a company.
-             */
-            person_id?: string | null;
-            plan: string;
-            /** @description Why it was let go. */
-            reason?: string | null;
-            settled_by?: string | null;
-            /** @description `open`, `billed` or `waived`. */
-            state: string;
-            /** Format: date */
-            to: string;
-        };
         /** @description A bill the old system made. */
         OldInvoice: {
             /** Format: int64 */
@@ -8751,6 +8723,38 @@ export interface components {
             /** @description The version of the words on the page, which the payer agrees to by going on. A link to pay has none. */
             agreed?: string | null;
             secret: string;
+        };
+        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
+        OpenPart: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description What the answer rested on that somebody else's part was billed there. */
+            because: string;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoice_id?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why it was let go. */
+            reason?: string | null;
+            settled_by?: string | null;
+            /** @description `open`, `billed` or `waived`. */
+            state: string;
+            /** Format: date */
+            to: string;
         };
         OpenSession: {
             /** @description The browser and the kind of machine. */
@@ -9084,6 +9088,12 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
+            /**
+             * Format: date-time
+             * @description Until when the provider can still collect it, after it could not at first. From then on somebody has to
+             *     decide, and marking it as looked at is not enough.
+             */
+            collects_until?: string | null;
             /** Format: date-time */
             created_at: string;
             currency: string;
@@ -11674,6 +11684,25 @@ export interface components {
             /** Format: uuid */
             split_id?: string | null;
         };
+        /** @description Somebody who pays a part of a membership and keeps all of it from being billed. */
+        OtherPayer: {
+            /**
+             * Format: uuid
+             * @description None for a person.
+             */
+            company_id?: string | null;
+            name: string;
+            /**
+             * Format: uuid
+             * @description None for a company.
+             */
+            person_id?: string | null;
+            /**
+             * @description `other_system` when the current system still charges them, or `paid_there` when it took a payment beside
+             *     Harbor that nobody has explained yet.
+             */
+            reason: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -13411,113 +13440,6 @@ export interface operations {
                 };
             };
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    previewSplit: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SplitWish"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MembershipShares"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    changeSplit: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description The version of the part you read */
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SplitChange"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillingAccount"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16852,35 +16774,6 @@ export interface operations {
             };
         };
     };
-    readShares: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MembershipShares"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     backFromMethodLink: {
         parameters: {
             query?: never;
@@ -18857,6 +18750,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22077,6 +21978,142 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewSplit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitWish"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipShares"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSplit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The version of the part you read */
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingAccount"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipShares"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

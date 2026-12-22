@@ -498,6 +498,7 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let early = payers.is_some() || body.covers.as_deref() == Some("people");
     let (_, found) = look(tx, id, payers.as_deref()).await?;
     let actor = caller.actor();
+    let part = (body.accept.len() > 1).then(Uuid::now_v7);
     for a in &body.accept {
         let Some(open) = found.iter().find(|f| key(f) == (a.account_id, a.membership_id, a.problem.clone())) else {
             return Err(Error::invalid("accept", "One of these is not on the list any more. Load it again."));
@@ -529,9 +530,13 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             ("club", id),
             person,
             None,
-            Some(json!({ "problem": a.problem, "membership_id": a.membership_id, "note": note, "said": open.note, "covers": covers })),
+            Some(json!({ "problem": a.problem, "with_id": a.membership_id, "reason": note, "says": open.note, "covers": covers, "part_of": part })),
         )
         .await?;
+    }
+    if let Some(part) = part {
+        let about = json!({ "count": body.accept.len(), "part_of": part });
+        audit(tx, &actor, "switch_exceptions.accepted", ("club", id), None, None, Some(about)).await?;
     }
     let answer = Answer::unversioned(StatusCode::CREATED, &all(tx, id).await?)?;
     change.finish(&app, answer).await
@@ -542,19 +547,20 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
     caller.need_any(&["billing.refund"])?;
     let mut tx = app.pool.begin().await?;
-    let row: Option<(Uuid, String, Option<Uuid>)> =
-        sqlx::query_as("SELECT club_id, problem, membership_id FROM billing.switch_exception WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let (club, problem, membership) = row.ok_or_else(|| Error::not_found("exception"))?;
+    let row: Option<(Uuid, String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT x.club_id, x.problem, x.membership_id, (SELECT person_id FROM billing.account WHERE id = x.account_id) FROM billing.switch_exception x WHERE x.id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (club, problem, membership, person) = row.ok_or_else(|| Error::not_found("exception"))?;
     caller.need_of("billing.refund", club, "exception")?;
     if charged_because(&mut tx, id).await? {
         return Err(Error::conflict("Harbor charges people because of this already. Say how it was settled instead."));
     }
     sqlx::query("DELETE FROM billing.switch_exception WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit(&mut tx, &caller.actor(), "switch_exception.withdrawn", ("club", club), None, Some(json!({ "problem": problem, "membership_id": membership })), None)
-        .await?;
+    let about = json!({ "problem": problem, "with_id": membership });
+    audit(&mut tx, &caller.actor(), "switch_exception.withdrawn", ("club", club), person, None, Some(about)).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

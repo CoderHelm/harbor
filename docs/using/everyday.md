@@ -50,6 +50,12 @@ To write a note, use **Add a note** on the person's page and press **Save note**
 
 To sell a membership, freeze it or end it, see [memberships](memberships.md).
 
+## Send a link to pay
+
+When somebody owes money and has no way to pay that works, open **More** beside their balance and choose **Make a link to pay**. Harbor shows the link once, so copy it and send it yourself. It opens a page of the payment provider, and asks for what is owed on the day it is opened. While somebody is paying there, Harbor charges them nothing else.
+
+Why a payment failed, and what follows from it, is in [When a payment fails](../payments/when-a-payment-fails.md).
+
 ## See who changed what
 
 **Activity**, under **Settings**, lists every change with the time and the name of whoever made it. No screen can change the list, and the database itself refuses to edit or delete a line of it.

@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { count, many, money, month, today } from "../../format";
+import { count, difference, many, money, month, today } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, List, Loading, More, Now, Problem, Section, Sum, TextButton } from "../../ui";
 import { addMonths } from "../../ui/dates";
-import { failure, type Move, other, useDo } from "./use";
+import { failure, type Move, other, useDo, viewOf } from "./use";
 import { Why } from "./why";
 
 type Proof = Schemas["BillingProof"];
@@ -34,10 +34,10 @@ export function Billing({ move: m }: { move: Move }) {
       {q.data.length > 0 && (
         <Section title="Months compared">
           <List
-            label="Months compared" first="Month" rows={q.data} id={(p) => p.id} name={(p) => month(p.month, true)} sub={(p) => p.file_name} open={(p) => setShown(p.id)} current={now?.id}
+            headed label="Months compared" first="Month" rows={q.data} id={(p) => p.id} name={(p) => month(p.month, true)} sub={(p) => p.file_name} open={(p) => setShown(p.id)} current={now?.id}
             columns={[
-              { name: "Same", right: true, cell: (p) => count(p.sums.same) },
-              { name: "Differ", right: true, cell: (p) => count(p.sums.differ) },
+              { name: "Payers the same", right: true, cell: (p) => count(p.sums.same) },
+              { name: "Payers who differ", right: true, cell: (p) => count(p.sums.differ) },
               { name: "Your system", right: true, cell: (p) => money(p.sums.there_minor, p.sums.currency) },
               { name: "Harbor", right: true, cell: (p) => money(p.sums.here_minor, p.sums.currency) },
               { name: "Status", phone: true, right: true, cell: (p) => (p.explained ? (p.sums.differ ? "Explained" : "Matches") : <Problem>Open</Problem>) },
@@ -62,7 +62,8 @@ function Causes({ proof: p, onSay }: { proof: Proof; onSay: (c: Cause) => void }
   const cur = p.sums.currency;
   if (!p.causes.length) return <Now title={`${month(p.month, true)} is the same to the last cent`}><p>{many(p.sums.same, "payer")}, {money(p.sums.here_minor, cur)}.</p></Now>;
   return (
-    <>
+    <div className="differ">
+      <p>Difference: what Harbor would take more or less.</p>
       {p.causes.map((c) => (
         <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Explain it"}<span className="hidden"> {c.title}</span></TextButton>}>
           <p>{c.advice}</p>
@@ -70,7 +71,7 @@ function Causes({ proof: p, onSay }: { proof: Proof; onSay: (c: Cause) => void }
           <Differing cause={c} currency={cur} />
         </Section>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -83,7 +84,7 @@ function Differing({ cause: c, currency }: { cause: Cause; currency: string }) {
         columns={[
           { name: "Your system", right: true, cell: (d) => money(d.there_minor, currency) },
           { name: "Harbor", right: true, cell: (d) => money(d.here_minor, currency) },
-          { name: "Difference", right: true, phone: true, cell: (d) => money(d.here_minor - d.there_minor, currency) },
+          { name: "Difference", right: true, phone: true, cell: (d) => difference(d.here_minor - d.there_minor, currency) },
         ]}
       />
       {c.payers.length > most && <More busy={false} load={() => setMost(most + 100)} />}
@@ -126,24 +127,35 @@ function Payers({ move: m }: { move: Move }) {
   const all = q.data ?? [], excused = all.filter((p) => p.reason), invoiced = all.filter((p) => !p.reason && p.state === "invoice"), open = all.filter((p) => !p.reason && !["matched", "invoice"].includes(p.state));
   const words: Record<string, string> = { unproven: "Not checked with the payment provider", missing: "No way to pay", matched: "Matched", invoice: "By invoice" };
   const rows = [...open, ...excused, ...invoiced];
+  const lost = open.filter((p) => p.state === "missing").length;
   return (
-    <Section title="Can Harbor charge them?">
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : (
-        <>
+    <>
+      <Section title="Can Harbor charge them?">
+        {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : (
           <Sum lines={[["Matched with the payment provider", count(q.data.length - rows.length)], ["By invoice", count(invoiced.length)], ["Excused by name", count(excused.length)], ["To settle", open.length ? <Problem>{count(open.length)}</Problem> : "0"]]} total={["People who pay", count(q.data.length)]} />
-          {rows.length > 0 && (
-            <List
-              label="Payers to settle" first="Payer" rows={rows.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.label}
-              columns={[
-                { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : <Problem>{words[p.state] ?? p.state}</Problem>) },
-                { name: "Excuse", quiet: true, right: true, cell: (p) => !p.reason && p.state !== "invoice" && <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton> },
-              ]}
-            />
-          )}
+        )}
+      </Section>
+      {rows.length > 0 && (
+        <Section title="Payers who are not matched">
+          {lost > 0 && <p>{many(lost, "payer")} {lost === 1 ? "has" : "have"} no way to pay. The payment references from your payment provider settle most of them at once. <Link className="link" to={viewOf(m.id, "collect")}>Ask for the references</Link></p>}
+          <List
+            label="Payers who are not matched" first="Payer" rows={rows.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.label}
+            columns={[
+              { name: "Status", phone: true, wraps: true, cell: (p) => (p.reason ? <>Excused<small>{p.reason}, {p.reason_by}</small></> : p.state === "invoice" ? words.invoice : (
+                <>
+                  <Problem>{words[p.state] ?? p.state}</Problem>
+                  <span className="line choices">
+                    {p.person_id && <Link className="link" to={`/members/${p.person_id}/payments`}>{p.state === "missing" ? "Add a way to pay" : "See how they pay"}<span className="hidden"> for {p.name}</span></Link>}
+                    <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton>
+                  </span>
+                </>
+              )) },
+            ]}
+          />
           {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
-        </>
+        </Section>
       )}
       {about && <Why title={`${about.name} needs no card`} hint="Such as: pays by invoice, or pays at the desk." does="Excuse" busy={say.isPending} error={say.error} onClose={() => setAbout(undefined)} onSay={(r) => say.mutate(r)} />}
-    </Section>
+    </>
   );
 }

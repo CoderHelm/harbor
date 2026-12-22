@@ -7,12 +7,13 @@ use serde::Serialize;
 use sqlx::FromRow;
 use utoipa::ToSchema;
 
-use super::failures::{self, ReturnRate};
+use super::failures::{self, COLLECTS_UNTIL, ReturnRate};
 use super::matching::MatchFind;
 use super::runs::{RunFind, RunRow};
 use super::{owed, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::db::fixed;
 use crate::error::Result;
 use crate::moving_payments::nobody::{self, NobodyCharges};
 
@@ -60,12 +61,12 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let mut db = app.pool.acquire().await?;
     let club = settings::club(&mut db, q.club_id).await?;
     let first = owed::month_of(club.today).0;
-    let waits = sqlx::query_as(
+    let sql = format!(
         "SELECT d.debts, d.debts_minor, d.needs_person,
            (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case c ON c.id = w.case_id WHERE c.club_id = $1 AND w.state = 'asked') AS write_offs,
            (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown') AND NOT (cause = 'link' AND state = 'sent'))
              + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1 AND r.state IN ('sent', 'unknown')) AS unanswered,
-           (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL) AS look,
+           (SELECT count(*) FROM billing.payment p WHERE club_id = $1 AND (look IS NOT NULL OR {COLLECTS_UNTIL} <= now())) AS look,
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1 AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
            (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
               WHERE v.club_id = $1 AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = $1 AND state = 'waiting') AS unmatched,
@@ -74,13 +75,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code IN ('clearing', 'undeposited')) AS on_the_way_minor
          FROM (SELECT count(*) AS debts, coalesce(sum(billing.overdue(account_id, $3)), 0)::bigint AS debts_minor,
              count(*) FILTER (WHERE billing.needs_person(debt_case)) AS needs_person
-           FROM billing.debt_case WHERE club_id = $1 AND state = 'open') d",
-    )
-    .bind(club.id)
-    .bind(first)
-    .bind(club.today + Days::new(1))
-    .fetch_one(&mut *db)
-    .await?;
+           FROM billing.debt_case WHERE club_id = $1 AND state = 'open') d"
+    );
+    let waits = sqlx::query_as(fixed(sql)).bind(club.id).bind(first).bind(club.today + Days::new(1)).fetch_one(&mut *db).await?;
     let last: Option<chrono::NaiveDate> =
         sqlx::query_scalar("SELECT max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
             .bind(club.id)

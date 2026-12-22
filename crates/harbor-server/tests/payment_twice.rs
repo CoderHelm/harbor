@@ -80,6 +80,26 @@ async fn a_refund_uses_the_credit_a_credit_note_gave(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_is_not_credited_twice_whatever_the_size_of_the_refund(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let bill = invoice(&w, 10_000).await;
+    let payment = charge(&w, 10_000).await;
+    credited(&w, bill, 3_000).await;
+    let off = "SELECT coalesce(sum(total_minor), 0)::bigint FROM billing.invoice WHERE credits_id IS NOT NULL AND club_id = $1";
+    // The credit is larger than the first refund, and smaller than the second.
+    assert_eq!(refund(&w, payment, Some(2_000)).await, StatusCode::CREATED);
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 1_000), 3_000));
+    assert_eq!(refund(&w, payment, Some(5_000)).await, StatusCode::CREATED);
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 0), 7_000));
+    // The second one comes back, and goes out again.
+    comes_back(&w, "back").await;
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 5_000), 7_000));
+    assert_eq!(refund(&w, payment, Some(5_000)).await, StatusCode::CREATED);
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 0), 7_000));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn credit_that_was_spent_is_owed_again_when_the_money_goes_back_too(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     let bill = invoice(&w, 10_000).await;
@@ -91,6 +111,17 @@ async fn credit_that_was_spent_is_owed_again_when_the_money_goes_back_too(pool: 
     assert_eq!(stand(&w).await, (4_000, 0));
     assert!(w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().unwrap().contains("owe it again"));
     w.sound().await;
+
+    let lines: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT action, actor ->> 'kind', (after ->> 'amount_minor')::bigint, after ->> 'currency' FROM platform.audit_log
+         WHERE subject_id = $1 AND action IN ('payment.paid', 'payment.refunded') ORDER BY occurred_at, id",
+    )
+    .bind(payment)
+    .fetch_all(&w.pool)
+    .await
+    .unwrap();
+    let said = |action: &str, who: &str| (action.to_string(), who.to_string(), 10_000, "USD".to_string());
+    assert_eq!(lines, [said("payment.paid", "provider"), said("payment.refunded", "staff")], "the provider is never a person, and a person is named");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

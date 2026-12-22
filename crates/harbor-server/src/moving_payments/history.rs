@@ -324,7 +324,10 @@ pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         return Err(Error::conflict("The old system still charges this payer. Give the money back there, so that both know of it."));
     }
     let payment_id = adopt(tx, id).await?;
-    audit(tx, &caller.actor(), "old_payment.taken_on", ("account", account), person, None, Some(json!({ "payment_id": payment_id }))).await?;
+    let (amount, currency): (i64, String) =
+        sqlx::query_as("SELECT amount_minor, currency::text FROM billing.payment WHERE id = $1").bind(payment_id).fetch_one(&mut **tx).await?;
+    let about = json!({ "amount_minor": amount, "currency": currency, "with_id": payment_id });
+    audit(tx, &caller.actor(), "old_payment.taken_on", ("account", account), person, None, Some(about)).await?;
     let answer = Answer::unversioned(StatusCode::OK, &TakenOn { payment_id })?;
     change.finish(&app, answer).await
 }
@@ -431,16 +434,13 @@ pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         .bind(why)
         .execute(&mut **tx)
         .await?;
-    audit(
-        tx,
-        &caller.actor(),
-        "old_payment.decided",
-        ("account", account),
-        person,
-        None,
-        Some(json!({ "old_payment_id": id, "days": body.days, "reason": why })),
-    )
-    .await?;
+    let (amount, currency): (i64, String) =
+        sqlx::query_as("SELECT p.amount_minor, a.currency::text FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
+    let about = json!({ "with_id": id, "amount_minor": amount, "currency": currency, "days": body.days, "reason": why });
+    audit(tx, &caller.actor(), "old_payment.decided", ("account", account), person, None, Some(about)).await?;
     event(tx, &caller.actor(), "old_payment.decided", ("old_payment", id), 2, json!({ "account_id": account })).await?;
     let answer = Answer::unversioned(StatusCode::OK, &body.days)?;
     change.finish(&app, answer).await

@@ -270,7 +270,7 @@ async fn no_answer_for_hours_lets_go_of_nobody_until_a_person_has_looked(pool: P
     assert_eq!(m.desk.send("POST", &path, Some(go(true))).await.status, StatusCode::FORBIDDEN);
     let gone = w.done("POST", &path, go(true)).await;
     assert_eq!((gone["state"].as_str(), state(&w, &secret).await.as_str()), (Some("missed"), "new"));
-    let kept = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND $1::uuid IS NOT NULL").await;
+    let kept = w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.let_go' AND $1::uuid IS NOT NULL AND after ->> 'reason' IS NOT NULL AND (after ->> 'amount_minor')::bigint > 0").await;
     assert_eq!(kept, 1);
     w.sound().await;
 }

@@ -25,9 +25,10 @@ use crate::files::Files;
 
 pub struct Demo<'a> {
     pub files: &'a Files,
+    /// What notices for this account are signed with. Empty for a question that is no notice.
+    pub key: &'a str,
 }
 
-const SECRET: &[u8] = b"demo";
 const CHARGES: &str = "payments/demo/charges";
 const REFUNDS: &str = "payments/demo/refunds";
 
@@ -206,10 +207,10 @@ impl Provider for Demo<'_> {
             Err(e) => Answer::Unknown { why: format!("{e:#}") },
         }
     }
-    /// The body is a notice in Harbor's own words, signed with a secret everybody knows.
+    /// The body is a notice in Harbor's own words, signed with the key of the account.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer {
         let sent = headers.get("x-demo-signature").map(String::as_str).unwrap_or_default();
-        if !same(sent.as_bytes(), sign(body).as_bytes()) {
+        if self.key.is_empty() || !same(sent.as_bytes(), sign(self.key, body).as_bytes()) {
             return Answer::Refused { why: "The signature is not right.".into() };
         }
         let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
@@ -226,6 +227,6 @@ impl Provider for Demo<'_> {
 }
 
 /// The signature the demo provider puts on a notice.
-pub fn sign(body: &[u8]) -> String {
-    hex::encode(hmac_sha256(SECRET, body))
+pub fn sign(key: &str, body: &[u8]) -> String {
+    hex::encode(hmac_sha256(key.as_bytes(), body))
 }

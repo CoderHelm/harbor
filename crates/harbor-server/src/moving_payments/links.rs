@@ -69,6 +69,7 @@ pub async fn create(
         return Err(Error::invalid("account_ids", "Nobody here needs a link."));
     }
     let (origin, actor) = (origin(&app, &headers), caller.actor());
+    let part = Uuid::now_v7();
     let mut out = Vec::with_capacity(payers.len());
     for (account_id, payer, email) in payers {
         let secret = auth::secret();
@@ -86,9 +87,11 @@ pub async fn create(
         .bind(&actor)
         .execute(&mut *tx)
         .await?;
+        let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(account_id).fetch_one(&mut *tx).await?;
+        audit(&mut tx, &actor, "method_link.made", ("account", account_id), person, None, Some(json!({ "kind": body.kind, "part_of": part }))).await?;
         out.push(MethodLinkMade { account_id, payer, email, url: Secret(format!("{origin}/pay#{secret}")) });
     }
-    audit(&mut tx, &actor, "method_links.made", ("club", id), None, None, Some(json!({ "links": out.len(), "kind": body.kind }))).await?;
+    audit(&mut tx, &actor, "method_links.made", ("club", id), None, None, Some(json!({ "count": out.len(), "kind": body.kind, "part_of": part }))).await?;
     event(&mut tx, &actor, "method_links.made", ("club", id), 1, json!({ "links": out.len() })).await?;
     tx.commit().await?;
     app.publish().await;
