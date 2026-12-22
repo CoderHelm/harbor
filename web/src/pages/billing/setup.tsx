@@ -98,7 +98,7 @@ function Providers({ all }: Shown) {
 
 function EditProvider({ all, now, onClose }: Shown & { now?: Schemas["ProviderAccount"]; onClose: () => void }) {
   const [code, setCode] = useState(now?.provider ?? all.provider_kinds[0]?.code ?? "demo");
-  const kind = all.provider_kinds.find((k) => k.code === code), had = (now?.settings ?? {}) as Record<string, string>;
+  const kind = all.provider_kinds.find((k) => k.code === code), had = now?.settings ?? {};
   const save = useSet(all.club_id, () => { toast("Provider saved."); onClose(); });
   return (
     <Dialog title={now ? "Change the provider" : "Add a provider"} onClose={onClose}>
