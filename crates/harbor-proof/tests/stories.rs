@@ -252,15 +252,16 @@ async fn a_run_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
     let all = w.statements_to_bill().await?;
     w.proven().await?;
     let step = (all / places()).max(1);
-    let mut cut_off = 0;
+    let (mut cut_off, mut tried) = (0, 0);
     for at in (1..=all).step_by(usize::try_from(step)?) {
         for cut in [Cut::Before(at), Cut::After(at)] {
+            tried += 1;
             let mut w = World::open(members(2)).await?;
             cut_off += u64::from(w.bill_through_a_power_cut(cut).await?);
             w.proven().await.with_context(|| format!("the power was cut {cut:?} of {all}"))?;
         }
     }
     // Counting differs a little from one run to the next, so the last places can be missed.
-    ensure!(cut_off >= places().min(all), "the power went only {cut_off} times");
+    ensure!(cut_off * 10 >= tried * 8, "the power went only {cut_off} times of {tried}");
     Ok(())
 }
