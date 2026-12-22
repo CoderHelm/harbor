@@ -28,7 +28,7 @@ use crate::hosted::teams::address::Base;
 use crate::hosted::teams::front::Hostname;
 use crate::hosted::teams::operator::Ask;
 use crate::hosted::teams::pools::Pools;
-use crate::hosted::teams::{self, FilesOf, Login, Parts, Teams};
+use crate::hosted::teams::{self, FilesOf, Login, OtherServer, Parts, Teams};
 use crate::hosted::{Limits, keeper};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
