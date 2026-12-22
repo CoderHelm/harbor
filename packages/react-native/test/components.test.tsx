@@ -36,7 +36,7 @@ test("the schedule shows a day and moves to another", async () => {
   const w = world();
   await render(<w.Wrap><Schedule /></w.Wrap>);
   expect(await screen.findByRole("header", { name: "Monday, January 7" })).toBeTruthy();
-  for (const text of ["06:00", "Ride 45", "Cycling, Ana B.", "4 of 20 left", "Waitlist open", "Opens Jan 5", "Cancelled"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+  for (const text of ["06:00", "Ride 45", "Cycling", "Ana B., Studio 1", "4 of 20 left", "Waitlist open", "Opens Jan 5", "Cancelled"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
   await press("Tuesday January 8");
   expect(screen.getByRole("header", { name: "Tuesday, January 8" })).toBeTruthy();
   expect((await button("Tuesday January 8")).props.accessibilityState.selected).toBe(true);

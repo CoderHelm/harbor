@@ -5,7 +5,7 @@ import { type Parts, standard } from "./parts.tsx";
 /** The names of the parts, each with a class `hb-` and the name. */
 export type PartName =
   | "root" | "button" | "main" | "finish" | "small" | "link" | "top" | "title" | "lead" | "days" | "day" | "day-on" | "day-name" | "day-number" | "week"
-  | "table" | "head" | "row" | "cell" | "strong" | "quiet" | "action" | "panel" | "section" | "heading" | "links" | "facts" | "fact" | "columns" | "side" | "field"
+  | "table" | "head" | "row" | "cell" | "cell-room" | "strong" | "quiet" | "action" | "panel" | "section" | "heading" | "links" | "facts" | "fact" | "columns" | "side" | "field"
   | "label" | "input" | "choice" | "problem" | "status" | "loading" | "empty" | "notice" | "form" | "buttons" | "list" | "below" | "hidden" | "age" | "card" | "code" | "people";
 
 export type Look = {

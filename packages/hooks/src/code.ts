@@ -66,15 +66,32 @@ export function drawQr(text: string): Drawing {
 // The widths of the bars and gaps of each sign of Code 128, in its own order.
 const BARS =
   "212222222122222221121223121322131222122213122312132212221213221312231212112232122132122231113222123122123221223211221132221231213212223112312131311222321122321221312212322112322211212123212321232121111323131123131321112313132113132311211313231113231311112133112331132131113123113321133121313121211331231131213113213311213131311123311321331121312113312311332111314111221411431111111224111422121124121421141122141221112214112412122114122411142112142211241211221114413111241112134111111242121142121241114212124112124211411212421112421211212141214121412121111143111341131141114113114311411113411311113141114131311141411131211412211214211232";
-const START_B = 104;
+const [START_B, START_C, TO_B, TO_C] = [104, 105, 100, 99];
 const STOP = "2331112";
 
-/** Code 128 in its set B, which has every sign on a keyboard. Null for a text it cannot write. */
+/** A text as the signs of Code 128. Set C writes two digits as one sign, so a number gets half the bars and each is wider. */
+function signsOf(text: string): number[] {
+  const out: number[] = [];
+  let set = 0;
+  for (let n = 0; n < text.length; ) {
+    const digits = /^\d*/.exec(text.slice(n))?.[0].length ?? 0;
+    // Changing over takes a sign of its own, so in the middle it pays only for a longer number.
+    const pairs = set === START_C ? digits >= 2 : digits >= (n === 0 || n + digits === text.length ? 4 : 6);
+    const wanted = pairs && (set === START_C || digits % 2 === 0 || n === 0) ? START_C : START_B;
+    if (wanted !== set) out.push(set === 0 ? wanted : wanted === START_C ? TO_C : TO_B);
+    set = wanted;
+    out.push(set === START_C ? Number(text.slice(n, n + 2)) : text.charCodeAt(n) - 32);
+    n += set === START_C ? 2 : 1;
+  }
+  return out;
+}
+
+/** Code 128, which has every sign on a keyboard. Null for a text it cannot write. */
 export function drawBars(text: string): Drawing | null {
-  const signs = [...text].map((c) => (c.codePointAt(0) as number) - 32);
-  if (signs.length === 0 || signs.some((s) => s < 0 || s > 94)) return null;
-  const check = signs.reduce((sum, s, n) => sum + s * (n + 1), START_B) % 103;
-  const widths = [START_B, ...signs, check].map((s) => BARS.slice(s * 6, s * 6 + 6)).join("") + STOP;
+  if (!/^[ -~]+$/.test(text)) return null;
+  const signs = signsOf(text);
+  const check = signs.reduce((sum, s, n) => sum + s * Math.max(n, 1), 0) % 103;
+  const widths = [...signs, check].map((s) => BARS.slice(s * 6, s * 6 + 6)).join("") + STOP;
   const row = [...widths].flatMap((w, n) => Array<boolean>(Number(w)).fill(n % 2 === 0));
   return { wide: row.length + 20, high: 1, cells: runs(row, 0, 0).map(([x, y, w]) => [x + 10, y, w]) };
 }

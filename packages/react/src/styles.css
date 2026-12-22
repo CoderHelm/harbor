@@ -74,6 +74,7 @@
 .hb .hb-list[aria-label] { border-top: 1px solid var(--_ink); }
 .hb .hb-list[aria-label] > .hb-row { grid-template-columns: 2.4fr 1fr 1.6fr minmax(90px, auto); }
 .hb .hb-cell { min-width: 0; overflow-wrap: anywhere; }
+.hb .hb-cell-room { display: none; }
 .hb .hb-row .hb-strong { font-variant-numeric: tabular-nums; }
 .hb .hb-action { text-align: end; }
 .hb .hb-below { grid-column: 1 / -1; }
@@ -130,9 +131,11 @@
   .hb .hb-day-name::after { content: attr(data-short); }
   .hb .hb-day-number { font-size: 21px; line-height: 28px; }
   .hb .hb-head { height: 0; padding: 0; overflow: hidden; }
-  .hb .hb-table > .hb-row { grid-template-columns: 74px minmax(0, 1fr) auto; }
+  .hb .hb-table > .hb-row { grid-template: auto auto 1fr / 80px minmax(0, 1fr) auto; column-gap: 16px; }
+  .hb .hb-table > .hb-row > .hb-cell:nth-child(1) { grid-area: 1 / 1 / 4; }
   .hb .hb-table > .hb-row > .hb-cell:nth-child(3) { grid-area: 2 / 2; font-size: 14px; color: var(--_quiet); }
   .hb .hb-table > .hb-row > .hb-cell:nth-child(4) { display: none; }
+  .hb .hb-cell-room { display: inline; }
   .hb .hb-table > .hb-row > .hb-cell:nth-child(5) { grid-area: 3 / 2; font-size: 14px; }
   .hb .hb-table > .hb-row > .hb-action { grid-area: 1 / 3 / 4; }
   .hb .hb-list > .hb-row, .hb .hb-list[aria-label] > .hb-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; }

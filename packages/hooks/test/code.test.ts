@@ -73,7 +73,9 @@ const scan = async (of: ImageData) => (await readBarcodes(of, { formats: ["QRCod
 
 test("a reader that is not ours reads both kinds of code", async () => {
   assert.deepEqual(await scan(photo(drawQr(LONG), 4)), [["QRCode", LONG]]);
-  for (const text of ["PJJ123C", "0012345678905", "TW-0042 a~"]) assert.deepEqual(await scan(photo(drawBars(text) as Drawing, 2)), [["Code128", text]]);
+  for (const text of ["PJJ123C", "0012345678905", "TW-0042 a~", "0004217", "12", "123", "1234", "A1234", "A12345", "A123456B", "A1234567B", "9".repeat(20)]) assert.deepEqual(await scan(photo(drawBars(text) as Drawing, 2)), [["Code128", text]]);
+  // Two digits are one sign: the bars of a number are wider than those of as many letters.
+  assert.deepEqual(["0004217", "00042170", "ABCDEFG"].map((text) => drawBars(text)?.wide), [110, 99, 132]);
   // Every sign of the set at least once.
   const signs = Array.from({ length: 95 }, (_, n) => String.fromCharCode(32 + n)).join("");
   for (let n = 0; n < 95; n += 19) assert.deepEqual(await scan(photo(drawBars(`x${signs.slice(n, n + 19)}x`) as Drawing, 2)), [["Code128", `x${signs.slice(n, n + 19)}x`]]);
@@ -84,6 +86,8 @@ test("an entry code is still read from a dim phone and out of focus", async () =
   const drawn = drawQr(LONG);
   for (const [light, dark] of [[255, 0], [120, 0], [60, 0], [255, 150]] as const) assert.deepEqual(await scan(photo(drawn, 4, light, dark)), [["QRCode", LONG]], `${light} on ${dark}`);
   assert.deepEqual(await scan(blur(photo(drawn, 6), 2)), [["QRCode", LONG]]);
+  const bars = drawBars("0004217") as Drawing;
+  for (const [light, dark] of [[255, 0], [120, 0], [60, 0], [255, 150]] as const) assert.deepEqual(await scan(photo(bars, 3, light, dark)), [["Code128", "0004217"]], `bars, ${light} on ${dark}`);
   assert.deepEqual(await scan(blur(photo(drawn, 6, 90, 10), 2)), [["QRCode", LONG]]);
 });
 
@@ -91,6 +95,9 @@ test("dates, lists and the way to read follow the language", () => {
   assert.deepEqual(["en-US", "ar-EG", "he", "ur-PK", "de"].map(directionOf), ["ltr", "rtl", "rtl", "rtl", "ltr"]);
   const write = writer("en-US");
   const now = Date.now();
+  assert.deepEqual([write.weekdayShort("2030-01-07"), writer("de").weekdayShort("2030-01-07"), writer("ar-EG").weekdayShort("2030-01-07")], ["Mon", "Mo", "ن"]);
+  const six = "2030-01-07T11:00:00Z";
+  assert.deepEqual([write, writer("en-US", false), writer("de")].map((w) => w.time(six, "America/New_York").replace(/\s/g, " ")), ["6:00 AM", "06:00", "06:00"]);
   assert.match(write.moment(now, now), /^\d+:\d\d/);
   assert.match(write.moment(now - 3 * 86_400_000, now), /^[A-Z][a-z]+ \d+/);
 });

@@ -27,7 +27,8 @@ It is ready when it prints a link. Leave it running.
     <style>
       body { max-width: 1040px; margin: 40px auto; padding: 0 20px; }
     </style>
-    <script defer src="http://127.0.0.1:4600/elements/harbor.js" data-key="hbp_tidewater_demo"></script>
+    <script defer src="http://127.0.0.1:4600/elements/harbor.js"
+      data-key="hbp_tidewater_demo"></script>
   </head>
   <body>
     <harbor-schedule level="1"></harbor-schedule>
@@ -64,7 +65,8 @@ In Harbor open **Settings**, then **Developers**, and add an app. Write each add
 Put your Harbor's address and that key in the script:
 
 ```html
-<script defer src="https://harbor.example.com/elements/harbor.js" data-key="hbp_..."></script>
+<script defer src="https://harbor.example.com/elements/harbor.js"
+  data-key="hbp_..."></script>
 <harbor-schedule></harbor-schedule>
 ```
 

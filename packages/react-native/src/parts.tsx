@@ -86,13 +86,14 @@ function ClassRow({ item, timeZone, action, standing, below }: ClassRowProps) {
   return (
     <View style={[{ paddingVertical: 17, borderBottomWidth: 1, borderColor: c.line }, own("row")]}>
       <View style={{ flexDirection: "row", gap: 12, alignItems: "flex-start" }}>
-        <View style={[{ width: 74 }, own("cell")]}>
+        <View style={[{ width: 80 }, own("cell")]}>
           <Strong>{write.time(item.starts_at, timeZone)}</Strong>
           <Quiet>{words.minutes(minutes(item.starts_at, item.ends_at))}</Quiet>
         </View>
         <View style={[{ flex: 1, minWidth: 0 }, own("cell")]}>
           <Strong>{item.name}</Strong>
-          <Quiet>{[item.group, item.coach].filter(Boolean).join(", ")}</Quiet>
+          <Quiet>{item.group}</Quiet>
+          {(item.coach || item.room) && <Quiet>{[item.coach, item.room].filter(Boolean).join(", ")}</Quiet>}
           {standing}
         </View>
         <View style={[{ alignItems: "flex-end", maxWidth: "40%" }, own("action")]}>{action}</View>

@@ -9,19 +9,26 @@ function format(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateT
   return f;
 }
 
+function shortFits(locale: string): boolean {
+  const f = format(locale, { weekday: "short", timeZone: "UTC" });
+  return Array.from({ length: 7 }, (_, n) => f.format(n * 86_400_000).length).every((long) => long <= 4);
+}
+
 /** Writes days, times and money the way the member's language does. */
 export function writer(locale: string, hour12?: boolean) {
   // A day has no zone. Reading and writing it in UTC keeps it the same day everywhere.
   const day = (date: string, options: Intl.DateTimeFormatOptions) => format(locale, { ...options, timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+  const halves = format(locale, { hour: "numeric", hour12 }).resolvedOptions().hour12;
   return {
     weekday: (date: string) => day(date, { weekday: "long" }),
-    weekdayShort: (date: string) => day(date, { weekday: "short" }),
+    /** Seven of them fit next to each other on a phone. Some languages have no short names, only a letter for each day. */
+    weekdayShort: (date: string) => day(date, { weekday: shortFits(locale) ? "short" : "narrow" }),
     dayNumber: (date: string) => day(date, { day: "numeric" }),
     monthName: (date: string) => day(date, { month: "long" }),
     longDay: (date: string) => day(date, { weekday: "long", month: "long", day: "numeric" }),
     day: (date: string) => day(date, { month: "short", day: "numeric", year: "numeric" }),
     month: (date: string) => day(date, { month: "2-digit", year: "2-digit" }),
-    time: (at: string, zone: string) => format(locale, { hour: "2-digit", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
+    time: (at: string, zone: string) => format(locale, { hour: halves ? "numeric" : "2-digit", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
     dayAndTime: (at: string, zone: string) => format(locale, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12, timeZone: zone }).format(new Date(at)),
     shortDay: (at: string, zone: string) => format(locale, { month: "short", day: "numeric", timeZone: zone }).format(new Date(at)),
     /** A moment by the clock of whoever reads it, with the day when that was not today. */

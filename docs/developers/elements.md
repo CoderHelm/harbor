@@ -114,7 +114,8 @@ The first page then has the classes and prices in it. Nothing about a member is 
 ## Without React
 
 ```html
-<script defer src="https://harbor.example.com/elements/harbor.js" data-key="hbp_..." data-redirect="https://www.example.com/account"></script>
+<script defer src="https://harbor.example.com/elements/harbor.js"
+  data-key="hbp_..." data-redirect="https://www.example.com/account"></script>
 
 <harbor-schedule></harbor-schedule>
 <harbor-memberships return-url="https://www.example.com/account"></harbor-memberships>

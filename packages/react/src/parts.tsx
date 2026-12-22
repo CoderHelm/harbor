@@ -72,7 +72,11 @@ function ClassRow({ item, timeZone, action, standing, below }: ClassRowProps) {
         <span {...p("strong")}><bdi>{item.name}</bdi></span>
         <span {...p("quiet")}><bdi>{item.group}</bdi></span>
       </div>
-      <div {...p("cell")} role="cell"><bdi>{item.coach}</bdi></div>
+      <div {...p("cell")} role="cell">
+        <bdi>{item.coach}</bdi>
+        {/* Where the column of rooms has no place. */}
+        {item.room && <span {...p("cell-room")}>{item.coach && ", "}<bdi>{item.room}</bdi></span>}
+      </div>
       <div {...p("cell")} role="cell"><bdi>{item.room}</bdi></div>
       <div {...p("cell")} role="cell">{standing}</div>
       <div {...p("cell", "action")} role="cell">{action}</div>

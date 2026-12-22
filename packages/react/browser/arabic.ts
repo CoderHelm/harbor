@@ -1,9 +1,11 @@
 import type { Words } from "../src/index.ts";
 
+const number = new Intl.NumberFormat("ar-EG").format;
+
 /** Enough Arabic to see the components from right to left. */
 export const arabic: Partial<Words> = {
   book: "احجز", cancel: "إلغاء", earlier: "السابق", later: "التالي", loading: "جار التحميل", days: "الأيام", tryAgain: "حاول مرة أخرى",
-  classes: (n) => `عدد الحصص: ${n}`, minutes: (n) => `${n} دقيقة`, placesLeft: (left, of) => `متبقي ${left} من ${of}`, full: "مكتمل",
+  classes: (n) => `عدد الحصص: ${number(n)}`, minutes: (n) => `${number(n)} دقيقة`, placesLeft: (left, of) => `متبقي ${number(left)} من ${number(of)}`, full: "مكتمل",
   time: "الوقت", className: "الحصة", coach: "المدرب", room: "القاعة", places: "الأماكن", noClasses: "لا توجد حصص في هذا اليوم.",
   joinWaitlist: "قائمة الانتظار", waitlistOpen: "قائمة الانتظار مفتوحة", opens: (day) => `يفتح ${day}`, cancelled: "ملغاة", started: "بدأت",
   bookNamed: (name, time) => `احجز ${name}، ${time}`, joinWaitlistNamed: (name, time) => `قائمة انتظار ${name}، ${time}`,
