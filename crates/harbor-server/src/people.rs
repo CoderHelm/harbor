@@ -31,7 +31,7 @@ pub struct PersonRow {
     /// The plan of their most current membership.
     pub plan: Option<String>,
     pub membership_state: Option<String>,
-    /// What they owe across clubs, when it is all in one currency.
+    /// What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own.
     pub owes_minor: Option<i64>,
     pub currency: Option<String>,
 }
@@ -139,9 +139,9 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
            WHERE mp.person_id = p.id
            ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], ms.state), ms.starts_on DESC LIMIT 1) m ON true
          LEFT JOIN LATERAL (
-           SELECT sum(l.amount_minor)::bigint AS owes_minor, min(l.currency)::text AS currency
-           FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-           WHERE a.person_id = p.id HAVING count(DISTINCT l.currency) = 1) owed ON true
+           SELECT coalesce(sum(l.amount_minor), 0)::bigint AS owes_minor, coalesce(min(l.currency), min(a.currency))::text AS currency
+           FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+           WHERE a.person_id = p.id HAVING count(*) > 0 AND count(DISTINCT l.currency) <= 1) owed ON true
          ORDER BY lower(p.last_name), lower(p.first_name), p.id"
     );
     let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {MATCHES} LIMIT 1000) x");

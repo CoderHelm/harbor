@@ -5,7 +5,7 @@ import { main, options } from "../lib/commands.mjs";
 import { fetchRelease } from "../lib/release.mjs";
 
 /** An AWS account in memory: it answers what the installer asks and remembers what it changed. */
-function account({ stack, statuses = [], changes = [], answers = [] } = {}) {
+function account({ stack, statuses = [], changes = [], answers = [], cause = "bad column" } = {}) {
   const calls = [], said = [];
   let now = stack;
   const io = {
@@ -24,8 +24,10 @@ function account({ stack, statuses = [], changes = [], answers = [] } = {}) {
       if (name === "create-stack") now = running("CREATE_COMPLETE");
       if (name === "describe-change-set") return { Status: "CREATE_COMPLETE", Changes: changes.map((ResourceChange) => ({ ResourceChange })) };
       if (name === "get-template-summary") return { Parameters: [{ ParameterKey: "AdminEmail" }] };
-      if (name === "describe-stack-events") return { StackEvents: [{ LogicalResourceId: "Api", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "cancelled" }, { LogicalResourceId: "Migration", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "bad column" }] };
+      if (name === "describe-stack-events") return { StackEvents: [{ LogicalResourceId: "Api", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "cancelled" }, { LogicalResourceId: "Migration", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: cause }] };
+      if (name === "describe-events") return { OperationEvents: [{ LogicalResourceId: "Files", ValidationStatusReason: "the bucket already exists" }] };
       if (name === "describe-stack-resources") return { StackResources: [{ LogicalResourceId: "DeployRole", PhysicalResourceId: "the-role" }, { LogicalResourceId: "Boundary", PhysicalResourceId: "arn:the-limit" }] };
+      if (name === "describe-db-cluster-snapshots") return { DBClusterSnapshots: [{ DBClusterSnapshotIdentifier: "older", SnapshotCreateTime: "2030-01-01" }, { DBClusterSnapshotIdentifier: "newest", SnapshotCreateTime: "2030-02-01" }] };
       if (name === "describe-alarms") return { MetricAlarms: [] };
       return {};
     },
@@ -47,6 +49,13 @@ test("an install asks, waits for a yes, and leaves no bucket behind", async () =
   assert.deepEqual(given.find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0.5");
   assert.match(it.io.said.at(-1), /https:\/\/x\.example\.com/);
   cleaned(it);
+});
+
+test("an install can start from the database of an earlier one", async () => {
+  const it = account();
+  await main(["install", "--yes", "--email", "ada@example.com", "--restore", "newest"], it.io);
+  const made = it.did("create-stack")[0];
+  assert.deepEqual(JSON.parse(made[made.indexOf("--parameters") + 1]).find((p) => p.ParameterKey === "RestoreFromSnapshot"), { ParameterKey: "RestoreFromSnapshot", ParameterValue: "newest" });
 });
 
 test("a no makes nothing", async () => {
@@ -80,6 +89,11 @@ test("an update that would replace the database is refused, also with --yes", as
 test("an update that failed says the cause and not the clean-up", async () => {
   const it = account({ stack: running(), statuses: ["CREATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE"] });
   await assert.rejects(main(["update", "--yes"], it.io), (e) => /Migration: bad column/.test(e.message) && !/cancelled/.test(e.message));
+});
+
+test("what AWS finds before it starts is said in its own words", async () => {
+  const it = account({ statuses: ["ROLLBACK_COMPLETE"], cause: "Validation failed. Call DescribeEvents to retrieve the full list" });
+  await assert.rejects(main(["--yes", "--email", "ada@example.com"], it.io), /Files: the bucket already exists/);
 });
 
 test("an older release is refused", async () => {
