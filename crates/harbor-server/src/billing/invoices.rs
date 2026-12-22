@@ -357,7 +357,19 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
         let most = harbor_core::money::format(i.total_minor - i.credited_minor, &payer.currency);
         return Err(Error::invalid("amount_minor", format!("Choose an amount above zero and up to {most} {}.", payer.currency)));
     }
-    let lines: Vec<(String, Option<String>, i64, i64, String, String, Option<Uuid>, Option<Uuid>, Option<Uuid>)> =
+    #[derive(FromRow)]
+    struct Billed {
+        description: String,
+        detail: Option<String>,
+        net_minor: i64,
+        tax_minor: i64,
+        tax_category: String,
+        ledger_code: String,
+        membership_id: Option<Uuid>,
+        plan_id: Option<Uuid>,
+        person_id: Option<Uuid>,
+    }
+    let lines: Vec<Billed> =
         sqlx::query_as("SELECT description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id FROM billing.invoice_line WHERE invoice_id = $1 ORDER BY position")
             .bind(invoice)
             .fetch_all(&mut *tx)
@@ -374,8 +386,8 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
         let at = |credited: i64| spread(of(credited, tax_at(credited), 0), weights);
         at(after).iter().zip(at(before)).map(|(a, b)| a - b).collect()
     };
-    let nets = share(|credited, tax, _| credited - tax, &lines.iter().map(|l| l.2).collect::<Vec<_>>());
-    let line_taxes = share(|_, tax, _| tax, &lines.iter().map(|l| l.3).collect::<Vec<_>>());
+    let nets = share(|credited, tax, _| credited - tax, &lines.iter().map(|l| l.net_minor).collect::<Vec<_>>());
+    let line_taxes = share(|_, tax, _| tax, &lines.iter().map(|l| l.tax_minor).collect::<Vec<_>>());
     let taxed = share(|_, tax, _| tax, &rates.iter().map(|r| r.tax_minor).collect::<Vec<_>>());
     let bases = share(|credited, tax, _| credited - tax, &rates.iter().map(|r| r.base_minor).collect::<Vec<_>>());
     let priced = Priced {
@@ -386,15 +398,15 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
     };
     let copies: Vec<Line> = lines
         .into_iter()
-        .map(|(description, detail, _, _, tax_category, ledger_code, membership_id, plan_id, person_id)| Line {
-            description,
-            detail,
+        .map(|l| Line {
+            description: l.description,
+            detail: l.detail,
             amount_minor: 0,
-            tax_category,
-            ledger_code,
-            membership_id,
-            plan_id,
-            person_id,
+            tax_category: l.tax_category,
+            ledger_code: l.ledger_code,
+            membership_id: l.membership_id,
+            plan_id: l.plan_id,
+            person_id: l.person_id,
             period: None,
             days: None,
             once_key: None,

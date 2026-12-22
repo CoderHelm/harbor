@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor_core::membership::{Billed, Cadence, Item, Line, once, unbilled};
-use sqlx::PgConnection;
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
@@ -280,19 +280,27 @@ pub async fn billed_before(tx: &mut PgConnection, b: Before<'_>) -> Result<bool>
     if found.is_none() {
         return Err(Error::not_found("membership"));
     }
-    let met: Vec<(NaiveDate, NaiveDate, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT first_day, last_day, billed_by, reference, amount_minor FROM billing.billed_days WHERE membership_id = $1 AND addon_id IS NULL AND first_day <= $3 AND last_day >= $2 ORDER BY first_day",
+    #[derive(FromRow)]
+    struct Met {
+        first_day: NaiveDate,
+        last_day: NaiveDate,
+        billed_by: String,
+        reference: Option<String>,
+        amount_minor: Option<i64>,
+    }
+    let met: Option<Met> = sqlx::query_as(
+        "SELECT first_day, last_day, billed_by, reference, amount_minor FROM billing.billed_days WHERE membership_id = $1 AND addon_id IS NULL AND first_day <= $3 AND last_day >= $2 ORDER BY first_day LIMIT 1",
     )
     .bind(b.membership_id)
     .bind(b.from)
     .bind(b.to)
-    .fetch_all(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    if let Some((from, to, by, reference, amount)) = met.first() {
-        if (*from, *to, by.as_str(), reference.as_deref(), *amount) == (b.from, b.to, b.billed_by, b.reference, b.amount_minor) {
+    if let Some(m) = met {
+        if (m.first_day, m.last_day, m.billed_by.as_str(), m.reference.as_deref(), m.amount_minor) == (b.from, b.to, b.billed_by, b.reference, b.amount_minor) {
             return Ok(false);
         }
-        return Err(Error::conflict(format!("This membership is billed from {from} to {to} already, by {by}.")));
+        return Err(Error::conflict(format!("This membership is billed from {} to {} already, by {}.", m.first_day, m.last_day, m.billed_by)));
     }
     sqlx::query(
         "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, reference, amount_minor) VALUES ($1, $2, $3, $4, $5, $6, $7)",
