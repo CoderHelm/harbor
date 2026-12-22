@@ -283,6 +283,34 @@ async fn that_nobody_shares_is_said_by_a_person_and_not_against_the_files(pool: 
     assert_eq!(say(with_file.id, "Ada Moss").await.status, StatusCode::CONFLICT);
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_that_went_back_brings_new_parts_and_keeps_what_was_billed(pool: PgPool) {
+    let app = app(pool.clone());
+    load(&app, &files("ada", Some(THREE))).await;
+    let first = bills(&app).await;
+    let (parts, before) = (held(&pool).await, ledger(&pool).await);
+    let (day, last) = month();
+    // The other system knows how far Harbor billed, and says something else about who pays.
+    let theirs = |payer: &str, rows: &str| {
+        let mut f = files(payer, Some(rows));
+        let text = String::from_utf8(f["memberships.csv"].clone()).unwrap();
+        f.insert("memberships.csv".into(), text.replace(&(day - Days::new(1)).to_string(), &last.to_string()).into_bytes());
+        f
+    };
+    let other = theirs("cleo", "S1,M1,ada,,amount,10.00,USD,\nS2,M1,ben,,percent,,,50\n");
+    run_folder(&app, &other, "files", true, &actor()).await.unwrap();
+    assert_eq!(held(&pool).await, parts, "Harbor may still correct these days");
+
+    sqlx::query("UPDATE memberships.membership SET given_back_at = clock_timestamp()").execute(&pool).await.unwrap();
+    let done = run_folder(&app, &other, "files", true, &actor()).await.unwrap();
+    assert!(agrees(&done), "{:?} {:?}", done.reconcile, problems(&pool, &done).await);
+    assert_ne!(held(&pool).await, parts);
+    let w = desk(&app).await;
+    w.billed().await;
+    w.sound().await;
+    assert_eq!((ledger(&pool).await, asked(&pool).await), (before, first), "what was billed before stays with whoever was billed");
+}
+
 /// What everybody owes, paid and has as credit, by the ledger.
 async fn ledger(pool: &PgPool) -> Vec<(String, String, i64)> {
     sqlx::query_as(

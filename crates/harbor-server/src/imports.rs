@@ -104,7 +104,7 @@ pub fn read_own(path: &std::path::Path) -> anyhow::Result<Folder> {
     Ok(made)
 }
 
-async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
+pub(crate) async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
     let files: Vec<(String, String)> =
         sqlx::query_as("SELECT name, object_key FROM platform.import_file WHERE batch_id = $1 ORDER BY name").bind(batch).fetch_all(&app.pool).await?;
     let most = if app.place.is_some() { hosted::UNPACKED_BYTES } else { MAX_BYTES };
@@ -327,11 +327,10 @@ impl Counts {
 async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
-        // What Harbor billed stays with whom it billed, unless another system took the club back.
+        // What Harbor billed stays with whom it billed, as long as those days can still be corrected.
         "memberships" => {
             "SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)
-             UNION SELECT d.membership_id FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE d.membership_id = ANY($1) AND d.billed_by = 'harbor'
-               AND NOT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = m.club_id AND area = 'payments' AND runner = 'there')"
+             UNION SELECT membership_id FROM billing.days_to_settle WHERE membership_id = ANY($1)"
         }
         "membership_people" => {
             "SELECT p.id FROM memberships.membership_person p JOIN memberships.membership_start s USING (membership_id) WHERE p.id = ANY($1)"
@@ -1009,11 +1008,12 @@ async fn remembered(db: &mut PgConnection, source: &str, file: &str, keys: &[&st
 
 /// Memberships whose parts are Harbor's own business now: the membership has changes of its own, a part was added
 /// or ended here, or Harbor billed it. Days that were billed are corrected by who pays for them, so other parts
-/// would move what one person owes or has paid to somebody else.
+/// would move what one person owes or has paid to somebody else. Days from before the club went back to its other
+/// system are never corrected, so they hold nothing back.
 async fn touched(db: &mut PgConnection, source: &str, memberships: &[Uuid], overwrite: bool) -> Result<HashSet<Uuid>> {
     let rows: Vec<Uuid> = sqlx::query_scalar(
         "SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)
-         UNION SELECT membership_id FROM billing.billed_days WHERE membership_id = ANY($1) AND billed_by = 'harbor'
+         UNION SELECT membership_id FROM billing.days_to_settle WHERE membership_id = ANY($1)
          UNION SELECT p.membership_id FROM (SELECT id, membership_id, version FROM billing.split WHERE membership_id = ANY($1)
              UNION ALL SELECT id, membership_id, 1 FROM memberships.membership_share WHERE membership_id = ANY($1)) p
            WHERE NOT EXISTS (SELECT 1 FROM platform.import_record r WHERE r.source = $2 AND r.file = 'membership_payers' AND r.target_id = p.id AND (r.target_version = p.version OR $3))",
@@ -1665,7 +1665,7 @@ struct HeldPart {
 
 /// The next bill of every payer, from the files and from what Harbor holds. A club can agree in total and
 /// still send the bills to the wrong people. Says nothing when nobody shares a bill on either side.
-async fn payers_proof(db: &mut PgConnection, checked: &Checked, memberships: &[(&Row, Uuid)]) -> Result<Vec<MoneyProof>> {
+pub(crate) async fn payers_proof(db: &mut PgConnection, checked: &Checked, memberships: &[(&Row, Uuid)]) -> Result<Vec<MoneyProof>> {
     let targets: Vec<Uuid> = memberships.iter().map(|m| m.1).collect();
     let parts: Vec<HeldPart> = sqlx::query_as(
         "SELECT * FROM (SELECT s.membership_id, coalesce(a.person_id, a.company_id) AS payer, s.share_ppm, s.amount_minor, s.rest, false AS agreed, s.starts_on, s.ends_on, s.created_at, s.id
@@ -1779,7 +1779,7 @@ pub async fn reconcile_folder(app: &App, folder: &Folder) -> Result<Reconcile> {
     reconcile(&mut db, &checked, &stands).await
 }
 
-async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked, Links)> {
+pub(crate) async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked, Links)> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
     let source = check::source_name(folder).map_err(told)?;
     let mut db = app.pool.acquire().await?;
