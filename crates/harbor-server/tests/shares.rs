@@ -256,7 +256,7 @@ async fn an_agreement_bills_what_the_files_say(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn that_nobody_shares_is_said_by_a_person_and_not_against_the_files(pool: PgPool) {
     let app = app(pool.clone());
-    let client = with_key(&app, &["imports.run"]).await.with("idempotency-key", common::A_NEW_KEY);
+    let client = common::someone(&app, &["imports.run"]).await;
     let say = async |id: Uuid, name: &str| client.send("POST", &format!("/v1/imports/{id}/nobody-shares"), Some(json!({ "name": name }))).await;
     assert_eq!(open(&pool).await.as_deref(), Some("no_import"));
     let first = load(&app, &files("ada", None)).await;

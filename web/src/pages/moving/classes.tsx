@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, date, many } from "../../format";
 import { Button, Dialog, Effect, Failed, Finish, List, Loading, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { type Move, turnWords, useDo } from "./use";
@@ -13,7 +13,7 @@ export function Classes({ move: m }: { move: Move }) {
   const q = useQuery({ queryKey: ["move", m.id, "classes"], queryFn: () => ask(api.GET("/v1/moves/{id}/classes", { params: { path: { id: m.id } } })), enabled: Boolean(m.club_id), refetchInterval: 60_000 });
   const [chosen, setChosen] = useState<string[]>([]);
   const [asking, setAsking] = useState(false);
-  const take = useDo((activities: string[], key) => ask(api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "classes", activities, rehearsal: false, who: { people: [], plans: [], leave_out: [] } } })), () => { setAsking(false); setChosen([]); });
+  const take = useDo((activities: string[], key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "classes", activities, rehearsal: false, who: { people: [], plans: [], leave_out: [] } } })), () => { setAsking(false); setChosen([]); });
   if (!m.club_id) return <p className="quiet">Load the club first.</p>;
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;

@@ -465,7 +465,7 @@ pub struct DeliveryKey {
     responses((status = 201, body = DeliveryKey), (status = 403, body = Problem), (status = 404, body = Problem)))]
 pub async fn new_key(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap) -> Result<Answer> {
     caller.need("imports.run")?;
-    caller.just_proved()?;
+    super::decides(&caller)?;
     let mut change = begin_change!(app, caller, headers, source, &format!("POST /v1/feeds/{source}/key"));
     let tx = &mut change.tx;
     let feed = fetch(&mut *tx, &source).await?.ok_or_else(|| Error::not_found("source"))?;

@@ -4819,7 +4819,11 @@ export interface components {
             settled_by?: string | null;
             /** @description Its number in the current system. Empty while only Harbor has it. */
             source_key?: string | null;
-            /** @description `open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts). */
+            /**
+             * @description `open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts).
+             *     For `debts`, what a company or somebody outside the group owes on a bill of Harbor: `harbor` stays owed here, and `theirs`
+             *     was given to that system, which takes it off Harbor's books.
+             */
             state: string;
             /** Format: int32 */
             version: number;

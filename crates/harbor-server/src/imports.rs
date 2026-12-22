@@ -2200,6 +2200,7 @@ pub async fn nobody_shares(
     Json(body): Json<SayNobodyShares>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
+    crate::moves::decides(&caller)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/nobody-shares"));
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
