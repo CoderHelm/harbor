@@ -62,6 +62,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await opened[name]?.[1](page);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
+        // The open page and the open view are in sight, also where their line scrolls.
+        for (const open of await page.locator(":is(.pages nav, .views) [aria-current]").all()) await expect.soft(open).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
