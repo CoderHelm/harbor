@@ -1630,15 +1630,25 @@ async fn the_description_is_complete_and_the_reference_has_every_route(pool: PgP
     let w = World::new(pool).await;
     let spec = w.call("GET", "/v1/openapi.json", &[("origin", "https://anywhere.example")], None).await;
     assert_eq!(spec.headers["access-control-allow-origin"], "*");
-    let page = w.call("GET", "/v1/reference", &[], None).await;
-    assert!(page.status == 200 && !page.text.contains("<script") && !page.text.contains("src=\"http"));
+    let first = w.call("GET", "/v1/reference", &[], None).await.text;
+    let mut pages = String::new();
+    for part in first.split("href=\"/v1/reference?part=").skip(1).map(|p| p.split('"').next().unwrap()) {
+        let page = w.call("GET", &format!("/v1/reference?part={part}"), &[], None).await;
+        assert!(page.status == 200 && page.text.contains("aria-current=\"page\""), "{part}");
+        assert!(page.text.len() < 1_000_000, "{part} is {} long, which is slow to open", page.text.len());
+        pages.push_str(&page.text);
+    }
+    assert!(first.contains("id=\"bookClass\"") && !first.contains("id=\"findPeople\"") && first.len() < 1_000_000);
+    pages.push_str(&first);
+    assert!(!pages.contains("<script") && !pages.contains("src=\"http"));
+    assert_eq!(w.call("GET", "/v1/reference?part=nothing", &[], None).await.status, 404);
     for (path, item) in spec.body["paths"].as_object().unwrap() {
         for (method, o) in item.as_object().unwrap() {
             let at = format!("{method} {path}");
             let id = o["operationId"].as_str().unwrap_or_else(|| panic!("{at} has no operationId"));
             assert!(o["summary"].as_str().is_some_and(|s| !s.is_empty()), "{at} has no summary");
             assert!(o["security"].is_array(), "{at} does not say who may call it");
-            assert!(page.text.contains(&format!("id=\"{id}\"")), "{at} is not in the reference");
+            assert!(pages.contains(&format!("id=\"{id}\"")), "{at} is not in the reference");
             for (code, r) in o["responses"].as_object().unwrap() {
                 assert!(r["description"].as_str().is_some_and(|d| !d.is_empty()), "{at} {code} has no description");
             }

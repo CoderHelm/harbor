@@ -1,11 +1,14 @@
 //! What the description of the API says beyond each route: who may call what, the answers every
 //! route can give, and the reference page made from it.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::LazyLock;
 
+use axum::extract::Query;
 use axum::http::header;
 use axum::response::{IntoResponse, Response as Answer};
+use serde::Deserialize;
 use serde_json::Value;
 use utoipa::openapi::path::{Operation, PathItem};
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, AuthorizationCode, Flow, OAuth2, Scopes, SecurityRequirement, SecurityScheme};
@@ -13,6 +16,7 @@ use utoipa::openapi::{Content, OpenApi, Ref, RefOr, Response, tag::Tag};
 
 use super::apps::SCOPES;
 use super::page::safe;
+use crate::error::Error;
 
 const ABOUT: &str = "The API of one Harbor install. Every install is its own: send requests to your club's Harbor address.\n\n\
 There are three ways in. A server uses a secret key in `X-Api-Key`. A club's own website or app uses its publishable key in `X-Harbor-Key`, which opens only what the club shows everybody. \
@@ -150,11 +154,19 @@ fn words(code: &str) -> &'static str {
 
 // ------------------------------------------------------------ the reference
 
-static PAGE: LazyLock<String> = LazyLock::new(|| render(&serde_json::to_value(crate::app::openapi()).unwrap_or_default()));
+/// The first page has no name.
+static PAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| render(&serde_json::to_value(crate::app::openapi()).unwrap_or_default()));
 
-/// The reference as a page: no script, nothing from anywhere else.
-pub async fn reference() -> Answer {
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], PAGE.as_str()).into_response()
+#[derive(Deserialize)]
+pub struct Part {
+    #[serde(default)]
+    part: String,
+}
+
+/// The reference as pages: no script, nothing from anywhere else.
+pub async fn reference(Query(asked): Query<Part>) -> Answer {
+    let Some(page) = PAGES.get(&asked.part) else { return Error::not_found("page").into_response() };
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], page.as_str()).into_response()
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -190,10 +202,13 @@ fn slug(s: &str) -> String {
 
 /// The method, the address and the description of a route.
 type Route<'a> = (&'a str, &'a str, &'a Value);
+/// A part of the API by name.
+type Group<'a> = (String, Vec<Route<'a>>);
 
-fn render(spec: &Value) -> String {
+/// What other people's apps use is one page, and each part of the back office is one, or a browser would have all of it to lay out.
+fn render(spec: &Value) -> HashMap<String, String> {
     // The parts for other people's apps first, then the back office in order of name.
-    let mut groups: Vec<(String, Vec<Route>)> = TAGS.iter().map(|t| (t.0.to_string(), vec![])).collect();
+    let mut groups: Vec<Group> = TAGS.iter().map(|t| (t.0.to_string(), vec![])).collect();
     let empty = serde_json::Map::new();
     for (path, item) in spec["paths"].as_object().unwrap_or(&empty) {
         for method in ["get", "post", "put", "patch", "delete"] {
@@ -206,23 +221,45 @@ fn render(spec: &Value) -> String {
         }
     }
     groups[TAGS.len()..].sort_by(|a, b| a.0.cmp(&b.0));
-    let mut nav = String::new();
-    let mut body = String::new();
-    for (tag, routes) in groups.iter().filter(|g| !g.1.is_empty()) {
-        let _ = write!(nav, "<a href=\"#{}\">{}</a>", slug(tag), safe(tag));
-        let about = TAGS.iter().find(|t| t.0 == tag).map(|t| format!("<p>{}</p>", prose(t.1))).unwrap_or_default();
-        let _ = write!(body, "<section id=\"{}\"><h2>{}</h2>{about}", slug(tag), safe(tag));
-        for (method, path, o) in routes {
-            route(&mut body, spec, method, path, o);
-        }
-        body.push_str("</section>");
+    let office = groups.split_off(TAGS.len());
+    let mut first = format!("<section id=\"start\"><h2>Start here</h2><p>{}</p></section>", prose(text(&spec["info"], "description")));
+    for group in &groups {
+        section(&mut first, spec, group);
     }
+    let mut pages = HashMap::from([(String::new(), page(spec, &groups, &office, "", &first))]);
+    for group in &office {
+        let mut body = String::new();
+        section(&mut body, spec, group);
+        pages.insert(slug(&group.0), page(spec, &groups, &office, &group.0, &body));
+    }
+    pages
+}
+
+fn section(body: &mut String, spec: &Value, (tag, routes): &Group) {
+    let about = TAGS.iter().find(|t| t.0 == tag).map(|t| format!("<p>{}</p>", prose(t.1))).unwrap_or_default();
+    let _ = write!(body, "<section id=\"{}\"><h2>{}</h2>{about}", slug(tag), safe(tag));
+    for (method, path, o) in routes {
+        route(body, spec, method, path, o);
+    }
+    body.push_str("</section>");
+}
+
+fn page(spec: &Value, groups: &[Group], office: &[Group], shown: &str, body: &str) -> String {
+    let mut nav = String::from("<a href=\"/v1/reference#start\">Start here</a>");
+    for (tag, _) in groups {
+        let _ = write!(nav, "<a href=\"/v1/reference#{}\">{}</a>", slug(tag), safe(tag));
+    }
+    nav.push_str("<b>Back office</b>");
+    for (tag, _) in office {
+        let here = if tag == shown { " aria-current=\"page\"" } else { "" };
+        let _ = write!(nav, "<a href=\"/v1/reference?part={}\"{here}>{}</a>", slug(tag), safe(tag));
+    }
+    let title = if shown.is_empty() { "Harbor API".to_string() } else { format!("{}, Harbor API", safe(shown)) };
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Harbor API</title>\
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>\
          <link rel=\"stylesheet\" href=\"/v1/pages/page.css\"></head><body class=\"ref\"><header><h1>Harbor API</h1><p class=\"lead\">Version {}. <a href=\"/v1/openapi.json\">OpenAPI file</a></p></header>\
-         <div class=\"cols\"><nav aria-label=\"Parts of the API\"><a href=\"#start\">Start here</a>{nav}</nav><main><section id=\"start\"><h2>Start here</h2><p>{}</p></section>{body}</main></div></body></html>",
-        safe(text(&spec["info"], "version")),
-        prose(text(&spec["info"], "description"))
+         <div class=\"cols\"><nav aria-label=\"Parts of the API\">{nav}</nav><main>{body}</main></div></body></html>",
+        safe(text(&spec["info"], "version"))
     )
 }
 
