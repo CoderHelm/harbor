@@ -46,9 +46,18 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 An account belongs to one person or one company, at one club. A membership has one payer, and others can pay a part of it in one of two ways:
 
 - **An agreement with a company** pays a percentage of the plan for the people who qualify. It is set on the membership, with a first and a last day, and counts by the day.
-- **A shared bill** is for what an agreement cannot say: another person pays a percentage, or a person or a company pays a fixed amount of each bill. The one that holds on the first day of the bill counts for all of it.
+- **A shared bill** is for what an agreement cannot say: another person pays a percentage or whatever the others leave, or a person or a company pays a fixed amount of each bill. The one that holds on the first day of the bill counts for all of it.
 
 The database refuses both on the same day of a membership. Each payer gets an invoice of their own, and the parts always come to the whole. A fixed amount is taken from the plan and not from extras. The price of leaving early stays with the membership's own payer.
+
+Shared bills are set on the page **Who pays** of a membership, `/billing/share/{membership}`, or with `/v1/billing/splits`:
+
+- What each one pays on the next bills is worked out by the billing run itself, in a transaction that is rolled back, and shown before anything is saved. `POST /v1/billing/splits/preview` gives the same.
+- Parts that come to more than the price of a coming bill are refused with the day and both sums. So are two people who both pay the rest, and a part between two bills that nobody would ever be asked for.
+- A day that Harbor has billed keeps its payers. A part can begin, change or end only after it. When the terms change, the old part ends the day before and a new one begins. A part that was never billed can be taken away.
+- Whoever pays the rest is always counted last, whenever the others were added.
+- A payer from another club gets an account at the club of the membership, and is found only by somebody who may see both.
+- Each change is kept with the name of whoever made it, and what it was before.
 
 There is one list of companies. What their bills say and where they go is `PUT /v1/companies/{id}/billing`, and what they owe is `GET /v1/billing/companies`.
 

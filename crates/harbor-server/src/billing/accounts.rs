@@ -238,7 +238,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 }
 
 /// The person a request names, when the caller may know them.
-async fn seen(tx: &mut PgConnection, caller: &Caller, person: Option<Uuid>) -> Result<Option<Uuid>> {
+pub(super) async fn seen(tx: &mut PgConnection, caller: &Caller, person: Option<Uuid>) -> Result<Option<Uuid>> {
     let Some(person) = person else { return Ok(None) };
     people::seen(tx, caller, "billing.write", person).await.map(Some).map_err(people::no_such("person_id"))
 }
@@ -393,128 +393,6 @@ pub async fn company_billing(
     event(tx, &actor, "company.changed", ("company", id), expected + 1, json!({})).await?;
     let company: PayingCompany = sqlx::query_as(fixed(format!("{COMPANIES} WHERE c.id = $2"))).bind(None::<Vec<Uuid>>).bind(id).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, company.version, &company)?;
-    change.finish(&app, answer).await
-}
-
-#[derive(Serialize, Deserialize, ToSchema)]
-pub struct NewSplit {
-    pub membership_id: Uuid,
-    /// Who pays the part: one of these.
-    pub person_id: Option<Uuid>,
-    pub company_id: Option<Uuid>,
-    /// A share in millionths, for a person, or a fixed amount for each bill. A company that pays a
-    /// share does so by an agreement.
-    pub share_ppm: Option<i32>,
-    pub amount_minor: Option<i64>,
-    pub starts_on: NaiveDate,
-    pub ends_on: Option<NaiveDate>,
-    pub note: Option<String>,
-}
-
-/// Let somebody else pay a part of a membership. The rest stays with its own payer.
-#[utoipa::path(post, path = "/v1/billing/splits", operation_id = "splitBill", tag = "Billing", request_body = NewSplit,
-    responses((status = 201, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewSplit>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
-    if body.person_id.is_some() == body.company_id.is_some() {
-        return Err(Error::invalid("company_id", "Choose a person or a company."));
-    }
-    match (body.share_ppm, body.amount_minor) {
-        (Some(s), None) if (1..=1_000_000).contains(&s) => {}
-        (None, Some(a)) if a > 0 => {}
-        _ => return Err(Error::invalid("share_ppm", "Choose a share of up to 100 percent, or a fixed amount.")),
-    }
-    if body.ends_on.is_some_and(|e| e < body.starts_on) {
-        return Err(Error::invalid("ends_on", "The last day is before the first one."));
-    }
-    let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/splits");
-    let tx = &mut change.tx;
-    if body.company_id.is_some() && body.share_ppm.is_some() {
-        return Err(Error::invalid("share_ppm", "A company pays a share by an agreement. Here it can pay a fixed amount."));
-    }
-    let own: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT m.club_id, m.account_id FROM memberships.membership m WHERE m.id = $1 FOR UPDATE")
-        .bind(body.membership_id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let (club, own) = own.ok_or_else(|| Error::not_found("membership"))?;
-    caller.need_of("billing.write", club, "membership")?;
-    let club = settings::club(tx, club).await?;
-    let person = seen(tx, &caller, body.person_id).await?;
-    let account = account_for(tx, (club.id, &club.currency), person, body.company_id).await?;
-    let own_currency: String = sqlx::query_scalar("SELECT currency::text FROM billing.account WHERE id = $1").bind(own).fetch_one(&mut **tx).await?;
-    if account == own {
-        return Err(Error::invalid("person_id", "They pay for this membership already."));
-    }
-    if own_currency != club.currency {
-        return Err(Error::conflict("This membership is billed in another currency than the club's, so it cannot be shared."));
-    }
-    let others: (i64, i64) = sqlx::query_as(
-        "SELECT coalesce(sum(share_ppm), 0)::bigint, count(*) FILTER (WHERE account_id = $2) FROM billing.split WHERE membership_id = $1 AND daterange(starts_on, ends_on, '[]') && daterange($3, $4, '[]')",
-    )
-    .bind(body.membership_id)
-    .bind(account)
-    .bind(body.starts_on)
-    .bind(body.ends_on)
-    .fetch_one(&mut **tx)
-    .await?;
-    if others.1 > 0 {
-        return Err(Error::conflict("They pay a part of this membership in those days already. End that first."));
-    }
-    if others.0 + i64::from(body.share_ppm.unwrap_or(0)) > 1_000_000 {
-        return Err(Error::invalid("share_ppm", "With the other parts this comes to more than the whole."));
-    }
-    let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, amount_minor, starts_on, ends_on, note) VALUES ($1, $2, $3, $4, $5, $6, $7, nullif(trim($8), ''))")
-        .bind(id)
-        .bind(body.membership_id)
-        .bind(account)
-        .bind(body.share_ppm)
-        .bind(body.amount_minor)
-        .bind(body.starts_on)
-        .bind(body.ends_on)
-        .bind(&body.note)
-        .execute(&mut **tx)
-        .await?;
-    let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(own).fetch_one(&mut **tx).await?;
-    let actor = caller.actor();
-    audit(tx, &actor, "bill.split", ("membership", body.membership_id), person, None, Some(serde_json::to_value(&body)?)).await?;
-    event(tx, &actor, "bill.split", ("membership", body.membership_id), 1, json!({ "account_id": account })).await?;
-    let account = one(tx, own).await?;
-    let answer = Answer::new(StatusCode::CREATED, account.version, &account)?;
-    change.finish(&app, answer).await
-}
-
-#[derive(Serialize, Deserialize, ToSchema)]
-pub struct EndSplit {
-    /// The last day they pay it.
-    pub ends_on: NaiveDate,
-}
-
-/// End a shared bill. From the next bill after that day its own payer pays all of it.
-#[utoipa::path(post, path = "/v1/billing/splits/{id}/end", operation_id = "endSplit", tag = "Billing", params(("id" = Uuid, Path)), request_body = EndSplit,
-    responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn end_split(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndSplit>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
-    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}/end"));
-    let tx = &mut change.tx;
-    let row: Option<(Uuid, Uuid, Uuid, NaiveDate)> = sqlx::query_as(
-        "SELECT m.club_id, m.account_id, m.id, s.starts_on FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.id = $1 FOR UPDATE OF s",
-    )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let (club, own, membership, starts_on) = row.ok_or_else(|| Error::not_found("shared bill"))?;
-    caller.need_of("billing.write", club, "shared bill")?;
-    if body.ends_on < starts_on {
-        return Err(Error::invalid("ends_on", format!("Choose {starts_on} or later, which is when it began.")));
-    }
-    sqlx::query("UPDATE billing.split SET ends_on = $2, version = version + 1 WHERE id = $1").bind(id).bind(body.ends_on).execute(&mut **tx).await?;
-    let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(own).fetch_one(&mut **tx).await?;
-    let actor = caller.actor();
-    audit(tx, &actor, "bill.split_ended", ("membership", membership), person, None, Some(json!({ "ends_on": body.ends_on }))).await?;
-    event(tx, &actor, "bill.split_ended", ("membership", membership), 1, json!({})).await?;
-    let account = one(tx, own).await?;
-    let answer = Answer::new(StatusCode::OK, account.version, &account)?;
     change.finish(&app, answer).await
 }
 

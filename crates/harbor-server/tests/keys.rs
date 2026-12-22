@@ -36,6 +36,7 @@ const FREE: &[&str] = &[
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
     // Nothing is written.
+    "POST /v1/billing/splits/preview",
     "POST /v1/imports/{id}/mapping/try",
     "POST /v1/memberships/preview",
     "POST /v1/memberships/{id}/changes/preview",
