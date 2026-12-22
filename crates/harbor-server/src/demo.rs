@@ -237,7 +237,13 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
             };
             let ends_text = ends.map(|e| e.to_string()).unwrap_or_default();
             let stay = if plan == 0 || plan == 2 || plan == 4 { (starts + Months::new(12)).to_string() } else { String::new() };
-            let billed = if state == "active" || state == "frozen" { paid_to.to_string() } else { String::new() };
+            // A year is billed up to the day before the next one begins.
+            let year_to = || (1..=6).map(|n| starts + Months::new(12 * n) - Days::new(1)).find(|d| *d >= today).unwrap_or(paid_to);
+            let billed = match (state, plan) {
+                ("active" | "frozen", 4) => year_to().to_string(),
+                ("active" | "frozen", _) => paid_to.to_string(),
+                _ => String::new(),
+            };
             let m = f.add("memberships", "M", &[plan_id, club, &payer.id, state, &starts.to_string(), &ends_text, &stay, &billed, &amount, "USD"]);
             for (n, p) in covered.iter().enumerate() {
                 f.add("membership_people", "MP", &[&m, &p.id, if n == 0 { "holder" } else { "covered" }, "", &ends_text]);

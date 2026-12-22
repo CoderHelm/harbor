@@ -84,3 +84,12 @@ test("only the sign-in route takes a token, and the gateway checks it", () => {
 test("a version that is not a release is refused", () => {
   assert.throws(() => build({ version: "latest", program: "x" }), /not a version/);
 });
+
+test("only the payments function reads the payment keys, and it cannot reach the database", () => {
+  const readers = of("AWS::IAM::Role").filter(([id, role]) => id !== "DeployRole" && statements(role).some((s) => text(s.Resource).includes("PaymentKeys"))).map(([id]) => id);
+  assert.deepEqual(readers, ["TellerRole"]);
+  assert.equal(t.Resources.Teller.Properties.VpcConfig, undefined);
+  assert.ok(!text(statements(t.Resources.TellerRole)).includes("rds-db"));
+  assert.ok(!text(statements(t.Resources.DeployRole)).includes("secretsmanager:GetSecretValue"));
+  assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
+});

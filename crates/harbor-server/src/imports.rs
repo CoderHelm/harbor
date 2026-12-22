@@ -922,7 +922,8 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked) -> Result<Recon
                  JOIN memberships.membership_price_line l ON l.membership_id = m.id AND l.reason = 'imported' WHERE m.id = ANY($1) GROUP BY 1, 2"
             } else {
                 "SELECT a.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id
-                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE o.id = ANY($1) GROUP BY 1, 2"
+                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE o.id = ANY($1)
+                   AND EXISTS (SELECT 1 FROM billing.ledger_entry s WHERE s.txn_id = l.txn_id AND s.ledger_code = 'opening') GROUP BY 1, 2"
             };
             let sums: Vec<(Uuid, String, i64)> = sqlx::query_as(sql).bind(&targets).fetch_all(&mut *db).await?;
             let held: HashMap<(Uuid, String), i64> = sums.into_iter().map(|(c, u, n)| ((c, u), n)).collect();
