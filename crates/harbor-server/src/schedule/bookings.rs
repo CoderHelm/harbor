@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::rules::{self, Cover};
 use super::sessions::{self, Assign, Make, Session};
 use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
+use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
@@ -144,8 +145,8 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
             }
         }
     }
-    for reason in rules::blocks(db, person, date).await? {
-        no("blocked", true, format!("{name} may not book: {reason}"));
+    for (_, reason) in blocked(db, s.club_id, &[person], "book", date).await? {
+        no("blocked", false, format!("{name} may not book: {reason}"));
     }
     if let Some(document) = document
         && !rules::has_document(db, person, &document, date).await?

@@ -1114,3 +1114,10 @@ $$;
 
 -- An export of everything about one person.
 ALTER TABLE platform.export ADD COLUMN person_id uuid REFERENCES people.person (id);
+
+-- A stop on booking is a block like any other. The view keeps the old name for the release before this one.
+INSERT INTO people.block (id, person_id, scope, reason, starts_on, ends_on, made_by, created_at)
+  SELECT id, person_id, '{book}', reason, starts_on, ends_on, '{"kind": "harbor", "name": "Harbor"}', created_at FROM bookings.booking_block;
+DROP TABLE bookings.booking_block;
+CREATE VIEW bookings.booking_block AS
+  SELECT id, person_id, reason, starts_on, ends_on, created_at FROM people.block WHERE 'book' = ANY(scope) AND lifted_at IS NULL;

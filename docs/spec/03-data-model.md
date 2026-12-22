@@ -28,7 +28,7 @@ Tables marked **built** exist today. The others are the agreed shape for work on
 | `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `person_photo` | The photo the front desk sees | built |
-| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Coming in, buying and signing in are checked today, booking is not yet |
+| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 
@@ -111,7 +111,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `session`, `session_staff` | One date with its time, room and places, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
-| `pack`, `booking_block`, `document_on_file` | Sessions paid for ahead, a stop on booking, a paper handed in. These stand in until the catalog and documents modules own them | built |
+| `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
 | `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |
 | `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
 | `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |

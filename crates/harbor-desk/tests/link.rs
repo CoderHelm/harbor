@@ -110,7 +110,16 @@ async fn person(pool: &PgPool, club: Uuid, plan: Uuid, first: &str, card: &str, 
 
 async fn place(pool: PgPool) -> Place {
     let files = Files::Folder(tempfile::tempdir().unwrap().keep());
-    let app = App { pool: pool.clone(), files, work: Work::Caller, secure_cookie: false, sign_in: Arc::default(), may_call: Arc::default() };
+    let app = App {
+        pool: pool.clone(),
+        files,
+        work: Work::Caller,
+        secure_cookie: false,
+        sign_in: Arc::default(),
+        directory: None,
+        may_call: Arc::default(),
+        place: None,
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let harbor = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move { axum::serve(listener, router(app)).await.unwrap() });

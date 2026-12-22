@@ -187,6 +187,24 @@ async fn somebody_who_is_blocked_comes_in_nowhere(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_block_holds_at_the_door_from_the_moment_it_is_made(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    let path = format!("/v1/people/{}/blocks", p.ada);
+    let ask = async || p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.ada, p.club)).await.body["decision"]["reason"].clone();
+    p.made(&path, json!({ "scope": ["book", "buy", "sign_in"], "reason": "Took a towel" })).await;
+    assert_eq!(ask().await, "ok", "a door asks only about coming in");
+    // A day begins last in Pago Pago and first on Kiritimati.
+    for (zone, club) in [("Pacific/Pago_Pago", Some(p.club)), ("Pacific/Pago_Pago", None), ("Pacific/Kiritimati", Some(p.club)), ("Pacific/Kiritimati", None)] {
+        sqlx::query("UPDATE platform.club SET time_zone = $2 WHERE id = $1").bind(p.club).bind(zone).execute(&p.app.pool).await.unwrap();
+        p.made(&path, json!({ "scope": ["enter"], "reason": "Took a towel", "club_id": club })).await;
+        assert_eq!(ask().await, "blocked", "{zone}");
+        sqlx::query("UPDATE people.block SET lifted_at = now(), lifted_by = '{}' WHERE lifted_at IS NULL").execute(&p.app.pool).await.unwrap();
+        assert_eq!(ask().await, "ok", "{zone}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn guests_are_counted_and_a_pass_works_once(pool: PgPool) {
     let p = place(pool).await;
     let ask = |name: &str, extra: Value| p.post("/v1/desk/guests", json!({ "club_id": p.club, "host_person_id": p.ada, "name": name, "extra_reason": extra }));

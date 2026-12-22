@@ -56,7 +56,11 @@ Under **Members**, **Companies**, add a company, what part it pays, for which pl
 
 ## Block somebody
 
-**More**, **Block** stops a person from buying, booking, coming in or signing in, with a reason and a last day if there is one.
+**More**, **Block** stops a person from what you tick: coming in, booking, buying or signing in online. Write a reason, and a last day if there is one.
 
-> [!NOTE]
-> Today a block stops only buying. The rest is written down, and takes effect when those parts of Harbor are built.
+- **Coming in**: a card or code does not open a door, and the desk cannot let them in anyway.
+- **Booking**: no class and no program, also when staff book for them. Places they have already stay theirs.
+- **Buying**: no membership, and nothing at the desk.
+- **Signing in online**: no app or website of your club lets them in, and where they are signed in now, they no longer are.
+
+A block holds at the club you choose, or at every club. Staff see the reason. **Lift the block** on the member's page ends it at once.

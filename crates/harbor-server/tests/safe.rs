@@ -496,7 +496,7 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     let bytes = p.app.files.get(&key).await.unwrap().unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     let mut all = String::new();
-    let names: Vec<String> = zip.file_names().map(String::from).collect();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
     for n in names.iter().filter(|n| n.ends_with(".json")) {
         std::io::Read::read_to_string(&mut zip.by_name(n).unwrap(), &mut all).unwrap();
     }

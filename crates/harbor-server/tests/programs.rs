@@ -66,6 +66,25 @@ async fn an_enrollment_has_a_place_in_every_session(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn somebody_blocked_from_booking_is_not_enrolled(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let p = program(&t, &season(&t, 5, json!({})).await, json!({})).await;
+    let kid = t.people(1, "2018-01-01", false).await[0];
+    let block = |scope: &str| {
+        format!(
+            "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), '{kid}', '{{{scope}}}', 'Took a towel', current_date, '{{}}')"
+        )
+    };
+    t.sql(&block("enter")).await.unwrap();
+    t.sql(&block("book")).await.unwrap();
+    for body in [json!({ "person_id": kid }), json!({ "person_id": kid, "reason": "Only this once" })] {
+        assert_eq!(t.refused(&enrol_path(&p), body, 422).await, "Ada may not book: Took a towel");
+    }
+    t.sql("UPDATE people.block SET lifted_at = now(), lifted_by = '{}' WHERE 'book' = ANY(scope)").await.unwrap();
+    enrol(&t, &p, kid).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_new_name_does_not_take_a_season_back(pool: PgPool) {
     let t = Town::new(pool).await;
     let s = season(&t, 5, json!({})).await;
