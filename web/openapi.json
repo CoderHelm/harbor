@@ -1402,7 +1402,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Payments that did not work or came back, and what follows from each. The latest 500, with\nthe soonest deadline first.",
+        "summary": "Payments that did not work or came back, and what follows from each. The latest 500, with\nthe soonest deadline first. One the provider had time to collect and did not is due from the end of that time.",
         "operationId": "listPaymentFailures",
         "parameters": [
           {
@@ -10857,6 +10857,15 @@
                 }
               }
             }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -18878,7 +18887,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again, or `not_collected` for a payment the provider\ncould not collect and will not try again."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -22716,7 +22725,8 @@
           "plan",
           "reason",
           "days",
-          "amount_minor"
+          "amount_minor",
+          "in_the_way"
         ],
         "properties": {
           "account_id": {
@@ -22726,7 +22736,7 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "For `not_paid`, `unknown` and `paid_too_much` what the bill comes to. When several here are on one bill it is with the\nfirst of them, and zero with the others, so the amounts can be added up."
+            "description": "For `not_paid`, `unknown` and `paid_too_much` what the bill comes to. When several here are on one bill it is with the\nfirst of them, and zero with the others, so the amounts can be added up.\nFor days that were not billed, what they cost by what is known now, whoever pays it and without tax that is\nadded. A year that nobody was billed for counts whole."
           },
           "credit_id": {
             "type": [
@@ -22770,6 +22780,13 @@
           "reason": {
             "type": "string",
             "description": "`not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,\n`not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. For billed days that cost something\nelse now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for\nthem is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then\nwhat is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
+          },
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OtherPayer"
+            },
+            "description": "Who else pays a part and keeps all of it from being billed. The payer of this row can do nothing about it."
           }
         }
       },
@@ -27969,6 +27986,14 @@
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "collects_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the provider can still collect it, after it could not at first. From then on somebody has to\ndecide, and marking it as looked at is not enough."
           },
           "created_at": {
             "type": "string",
@@ -36079,6 +36104,39 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "OtherPayer": {
+        "type": "object",
+        "description": "Somebody who pays a part of a membership and keeps all of it from being billed.",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None for a person."
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None for a company."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`other_system` when the current system still charges them, or `paid_there` when it took a payment beside\nHarbor that nobody has explained yet."
           }
         }
       }

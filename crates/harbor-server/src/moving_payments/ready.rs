@@ -530,7 +530,7 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             ("club", id),
             person,
             None,
-            Some(json!({ "problem": a.problem, "with_id": a.membership_id, "reason": note, "said": open.note, "covers": covers, "part_of": part })),
+            Some(json!({ "problem": a.problem, "with_id": a.membership_id, "reason": note, "says": open.note, "covers": covers, "part_of": part })),
         )
         .await?;
     }

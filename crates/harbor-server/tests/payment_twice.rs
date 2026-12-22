@@ -80,6 +80,26 @@ async fn a_refund_uses_the_credit_a_credit_note_gave(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_is_not_credited_twice_whatever_the_size_of_the_refund(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let bill = invoice(&w, 10_000).await;
+    let payment = charge(&w, 10_000).await;
+    credited(&w, bill, 3_000).await;
+    let off = "SELECT coalesce(sum(total_minor), 0)::bigint FROM billing.invoice WHERE credits_id IS NOT NULL AND club_id = $1";
+    // The credit is larger than the first refund, and smaller than the second.
+    assert_eq!(refund(&w, payment, Some(2_000)).await, StatusCode::CREATED);
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 1_000), 3_000));
+    assert_eq!(refund(&w, payment, Some(5_000)).await, StatusCode::CREATED);
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 0), 7_000));
+    // The second one comes back, and goes out again.
+    comes_back(&w, "back").await;
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 5_000), 7_000));
+    assert_eq!(refund(&w, payment, Some(5_000)).await, StatusCode::CREATED);
+    assert_eq!((stand(&w).await, w.number(off).await), ((0, 0), 7_000));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn credit_that_was_spent_is_owed_again_when_the_money_goes_back_too(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     let bill = invoice(&w, 10_000).await;

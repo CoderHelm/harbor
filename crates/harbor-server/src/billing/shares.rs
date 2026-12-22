@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::accounts::{self, BillingAccount, account_for, seen};
+use super::elsewhere;
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since};
 use super::runs::{Ways, books, dues, payers};
@@ -382,6 +383,7 @@ async fn add(tx: &mut PgConnection, caller: &Caller, new: NewSplit) -> Result<He
     if own_currency != held.club.currency {
         return Err(Error::conflict("This membership is billed in another currency than the club's, so it cannot be shared."));
     }
+    elsewhere::refuse(tx, held.club.id, held.own, elsewhere::Payer::Account(account)).await?;
     let parts = kept(tx, held.id).await?;
     if parts.iter().any(|p| p.account_id == account && p.meets(new.starts_on, new.ends_on)) {
         return Err(Error::conflict("They pay a part of this membership in those days already. Change that one instead."));

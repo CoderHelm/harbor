@@ -19,6 +19,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::failures::COLLECTS_UNTIL;
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
@@ -96,6 +97,7 @@ pub const TRIED_TODAY: &str = "This card or account was tried already today.";
 pub const PAID_THERE: &str = "The old system took a payment too. Say what it was for before Harbor charges.";
 const HELD: &str = "The bank questioned an earlier payment, so this one was not sent.";
 pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
+pub const PART_NOT_OURS: &str = "Harbor may not charge somebody else who pays a part of this yet. The check names them.";
 
 /// Whether Harbor may take money from a payer at this moment.
 pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
@@ -1415,9 +1417,7 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
         let words = match state {
             _ if refunded => "This was refunded and also taken back by the bank, so the payer may have the money twice.",
             "won" => return None,
-            "open" if provider_ref.starts_with("capture:") => {
-                "The provider could not collect this payment. It can still manage by itself within 10 days, so do not charge it again."
-            }
+            "open" if provider_ref.starts_with("capture:") => failures::NOT_COLLECTED,
             "open" => "The card holder disputes this payment.",
             _ if provider_ref.starts_with("cancelled:") => "This payment was cancelled at the provider, so nothing was taken and it is owed again.",
             _ => "This payment was taken back.",
@@ -1687,18 +1687,42 @@ pub struct PaymentRow {
     pub reference: Option<String>,
     /// Why a person should look at it.
     pub look: Option<String>,
+    /// Until when the provider can still collect it, after it could not at first. From then on somebody has to
+    /// decide, and marking it as looked at is not enough.
+    pub collects_until: Option<DateTime<Utc>>,
     pub provider: Option<String>,
     pub provider_ref: Option<String>,
     pub created_at: DateTime<Utc>,
     pub settled_at: Option<DateTime<Utc>>,
     pub version: i32,
+    #[serde(skip)]
+    pub time_zone: String,
+}
+
+impl PaymentRow {
+    /// Says what goes for a payment that was not collected on the day it is read.
+    fn as_of(mut self, now: DateTime<Utc>) -> Self {
+        let Some(until) = self.collects_until else { return self };
+        if until <= now {
+            let reference = self.provider_ref.as_deref().unwrap_or_default();
+            self.look = Some(format!(
+                "{} The time to collect it is over, so ask the provider what became of payment {reference}. If it was collected after all, say so and it counts as paid. If it was not, say so and it is owed again, but not charged before you allow that. Until you decide, Harbor charges nothing by itself.",
+                failures::NOT_COLLECTED
+            ));
+        } else if self.look.as_deref() == Some(failures::NOT_COLLECTED) {
+            let day = until.with_timezone(&self.time_zone.parse().unwrap_or(chrono_tz::UTC)).format("%-d %B");
+            self.look = Some(format!("{} It can still manage by itself until {day}, so do not charge it again.", failures::NOT_COLLECTED));
+        }
+        self
+    }
 }
 
 fn rows() -> String {
     format!(
         "SELECT p.id, p.club_id, p.account_id, a.person_id, {PAYER} AS payer, p.how, m.label, p.amount_minor, p.taken_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.refund WHERE payment_id = p.id AND state <> 'failed') AS refunded_minor,
-           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version
+           p.currency::text AS currency, p.state, p.cause, p.decline_text, p.reference, p.look, {COLLECTS_UNTIL} AS collects_until, p.provider, p.provider_ref, p.created_at, p.settled_at, p.version,
+           (SELECT time_zone FROM platform.club WHERE id = p.club_id) AS time_zone
          FROM billing.payment p JOIN billing.account a ON a.id = p.account_id LEFT JOIN billing.payment_method m ON m.id = p.method_id"
     )
 }
@@ -1724,7 +1748,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let sql = format!(
         "SELECT * FROM ({}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
-         AND (NOT $5 OR look IS NOT NULL) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
+         AND (NOT $5 OR look IS NOT NULL OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
         rows()
     );
     let mut payments: Vec<PaymentRow> = sqlx::query_as(fixed(sql))
@@ -1741,7 +1765,8 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     let more = payments.len() as i64 > limit;
     payments.truncate(limit as usize);
     let next = payments.last().filter(|_| more).map(|p| p.id);
-    Ok(Json(PaymentPage { payments, next }))
+    let now = Utc::now();
+    Ok(Json(PaymentPage { payments: payments.into_iter().map(|p| p.as_of(now)).collect(), next }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -1822,7 +1847,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Payment> {
     .bind(id)
     .fetch_one(db)
     .await?;
-    Ok(Payment { row, paid, to_credit_minor, refunds, disputes, in_bank_on })
+    Ok(Payment { row: row.as_of(Utc::now()), paid, to_credit_minor, refunds, disputes, in_bank_on })
 }
 
 /// One payment, with what it paid for and what was given back.
@@ -2185,13 +2210,17 @@ async fn cards_used(tx: &mut PgConnection, payment: Uuid) -> Result<i64> {
 }
 
 /// Clears the mark on a payment that somebody has looked at.
-#[utoipa::path(post, path = "/v1/payments/{id}/looked", operation_id = "markPaymentLookedAt", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem)))]
+#[utoipa::path(post, path = "/v1/payments/{id}/looked", operation_id = "markPaymentLookedAt", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = held(&mut tx, id).await?;
     caller.need_of("billing.write", pay.club_id, "payment")?;
-    let before: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    let sql = format!("SELECT look, coalesce({COLLECTS_UNTIL} <= now(), false) FROM billing.payment p WHERE id = $1");
+    let (before, over): (Option<String>, bool) = sqlx::query_as(fixed(sql)).bind(id).fetch_one(&mut *tx).await?;
+    if over {
+        return Err(Error::conflict("The time to collect this payment is over. Ask the provider, and say whether it was collected."));
+    }
     if let Some(before) = before {
         sqlx::query("UPDATE billing.payment SET look = NULL, version = version + 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;
         audit(&mut tx, &caller.actor(), "payment.looked_at", ("payment", id), payer.person_id, Some(json!({ "look": before })), None).await?;

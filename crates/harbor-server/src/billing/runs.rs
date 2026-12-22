@@ -28,7 +28,7 @@ use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
@@ -1061,6 +1061,10 @@ impl Run<'_> {
         let mut out = Vec::new();
         for i in &items {
             let reason = i.memberships.iter().find_map(|m| left_out.get(m).copied()).or_else(|| waived.get(&i.key()).copied());
+            let reason = reason.map(|(state, why)| {
+                let of_another = !not_ours.contains_key(&i.account_id) && [NOT_OURS, PAID_THERE].contains(&why);
+                (state, if of_another { PART_NOT_OURS } else { why })
+            });
             let d = match (due.remove(&i.key()), reason) {
                 (None, Some((state, note))) => {
                     self.aside(&mut tx, std::slice::from_ref(i), state, note).await?;
@@ -1152,7 +1156,7 @@ impl Run<'_> {
                 // Nobody turned this down, so it is no debt.
                 Began::No(ON_ITS_WAY) => {
                     held_back = true;
-                    ("declined", Some("Another payment is still on its way. This one is charged once that has ended."))
+                    ("declined", Some("Another payment was still on its way, so this one waits until that has ended."))
                 }
                 Began::No(PAID_THERE) => {
                     held_back = true;
@@ -1160,7 +1164,7 @@ impl Run<'_> {
                 }
                 Began::No(TRIED_TODAY) => {
                     held_back = true;
-                    ("declined", Some("This card or account was tried already today. This one is charged tomorrow."))
+                    ("declined", Some("This card or account had been tried on the same day already, so this one waits until the day after."))
                 }
                 Began::No(why) => {
                     debts::open(&mut tx, self.club, account).await?;

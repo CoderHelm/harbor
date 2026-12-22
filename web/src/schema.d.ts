@@ -465,7 +465,7 @@ export interface paths {
         };
         /**
          * Payments that did not work or came back, and what follows from each. The latest 500, with
-         *     the soonest deadline first.
+         *     the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
          */
         get: operations["listPaymentFailures"];
         put?: never;
@@ -6017,8 +6017,8 @@ export interface components {
         };
         Decide: {
             /**
-             * @description `allow` to charge this way to pay again, or `not_collected` for a payment the provider
-             *     could not collect and will not try again.
+             * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
+             *     `collected` when it did after all, or `not_collected` when it will not try again.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -7312,6 +7312,8 @@ export interface components {
              * Format: int64
              * @description For `not_paid`, `unknown` and `paid_too_much` what the bill comes to. When several here are on one bill it is with the
              *     first of them, and zero with the others, so the amounts can be added up.
+             *     For days that were not billed, what they cost by what is known now, whoever pays it and without tax that is
+             *     added. A year that nobody was billed for counts whole.
              */
             amount_minor: number;
             /**
@@ -7340,6 +7342,8 @@ export interface components {
              *     The lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`.
              */
             reason: string;
+            /** @description Who else pays a part and keeps all of it from being billed. The payer of this row can do nothing about it. */
+            in_the_way: components["schemas"]["OtherPayer"][];
         };
         LetGo: {
             /** @description Whoever lets go has looked in the provider's own records and found no payment. */
@@ -9084,6 +9088,12 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
+            /**
+             * Format: date-time
+             * @description Until when the provider can still collect it, after it could not at first. From then on somebody has to
+             *     decide, and marking it as looked at is not enough.
+             */
+            collects_until?: string | null;
             /** Format: date-time */
             created_at: string;
             currency: string;
@@ -11673,6 +11683,25 @@ export interface components {
             end?: components["schemas"]["EndSplit"] | null;
             /** Format: uuid */
             split_id?: string | null;
+        };
+        /** @description Somebody who pays a part of a membership and keeps all of it from being billed. */
+        OtherPayer: {
+            /**
+             * Format: uuid
+             * @description None for a person.
+             */
+            company_id?: string | null;
+            name: string;
+            /**
+             * Format: uuid
+             * @description None for a company.
+             */
+            person_id?: string | null;
+            /**
+             * @description `other_system` when the current system still charges them, or `paid_there` when it took a payment beside
+             *     Harbor that nobody has explained yet.
+             */
+            reason: string;
         };
     };
     responses: never;
@@ -18721,6 +18750,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

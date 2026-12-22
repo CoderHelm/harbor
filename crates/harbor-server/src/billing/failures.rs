@@ -23,6 +23,14 @@ use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
+/// What is written down for a payment that was not collected. What goes for it on the day it is read is added
+/// then, so that it never says something that is over.
+pub(super) const NOT_COLLECTED: &str = "The provider could not collect this payment.";
+
+/// Until when the provider can still collect payment `p`, while nobody knows whether it did.
+pub(super) const COLLECTS_UNTIL: &str =
+    "(SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%')";
+
 /// What happened to a payment, as the provider tells it.
 pub(crate) struct Heard<'a> {
     pub kind: &'a str,
@@ -148,7 +156,7 @@ pub(crate) async fn why_not(db: &mut PgConnection, payer: Uuid, method: Uuid, ca
         "stop" => "The payer took back the permission to charge this way to pay. It can be used again once they agree again.",
         "person" => "Somebody has to look at the last payment first. See what needs a person.",
         "there" => payments::PAID_THERE,
-        "rest" => "This card was tried too often in the last 30 days. Ask for another way to pay.",
+        "rest" => "This card was tried too often within 30 days. Ask for another way to pay.",
         "bank_limit" => "This bank debit was sent as often as the rules allow. Ask for another way to pay.",
         _ => "The bank wants the payer to confirm this. Send a link to pay.",
     }))
@@ -195,18 +203,18 @@ pub struct FailureFind {
 }
 
 /// Payments that did not work or came back, and what follows from each. The latest 500, with
-/// the soonest deadline first.
+/// the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
 #[utoipa::path(get, path = "/v1/billing/failures", operation_id = "listPaymentFailures", tag = "Billing", params(FailureFind), responses((status = 200, body = Vec<Failure>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<FailureFind>) -> Result<Json<Vec<Failure>>> {
     let clubs = caller.clubs("billing.read")?;
     let sql = format!(
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next, f.answer_by,
            f.updated_at AS happened_at, f.lifted_at IS NULL AND f.next IN ('person', 'stop') AS held, p.how,
-           (SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%') AS collects_until
+           {COLLECTS_UNTIL} AS collects_until
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
            AND ($5::uuid IS NULL OR p.id = $5) AND ($4::boolean IS NULL OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')) = $4)
-         ORDER BY CASE WHEN f.lifted_at IS NULL THEN f.answer_by END NULLS LAST, f.updated_at DESC, f.id LIMIT 500"
+         ORDER BY least(CASE WHEN f.lifted_at IS NULL THEN f.answer_by END, CASE WHEN {COLLECTS_UNTIL} <= now() THEN {COLLECTS_UNTIL} END) NULLS LAST, f.updated_at DESC, f.id LIMIT 500"
     );
     let mut rows: Vec<Failure> =
         sqlx::query_as(fixed(sql)).bind(clubs).bind(q.club_id).bind(q.account_id).bind(q.held).bind(q.payment_id).fetch_all(&app.pool).await?;
@@ -342,8 +350,8 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Decide {
-    /// `allow` to charge this way to pay again, or `not_collected` for a payment the provider
-    /// could not collect and will not try again.
+    /// `allow` to charge this way to pay again. For a payment the provider could not collect at first,
+    /// `collected` when it did after all, or `not_collected` when it will not try again.
     pub action: String,
     /// For `allow` after the payer had taken the permission back: how and when they agreed again.
     pub reason: String,
@@ -377,6 +385,9 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             if kind == "incoming" || (kind == "dispute" && was == "disputed" && still_open(tx, id).await?) {
                 return Err(Error::conflict("The bank has not decided yet. Wait until it has."));
             }
+            if capture(tx, id).await?.is_some() {
+                return Err(Error::conflict("Say first whether the provider collected this payment. Until then nobody knows whether it is paid."));
+            }
             sqlx::query("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = $2, lifted_why = $3, updated_at = now() WHERE payment_id = $1")
                 .bind(id)
                 .bind(caller.actor())
@@ -392,13 +403,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             }
         }
         "not_collected" => {
-            let open: Option<(String, i64, bool)> = sqlx::query_as(
-                "SELECT provider_ref, amount_minor, created_at > now() - interval '10 days' FROM billing.dispute WHERE payment_id = $1 AND state = 'open' AND provider_ref LIKE 'capture:%'",
-            )
-            .bind(id)
-            .fetch_optional(&mut **tx)
-            .await?;
-            let (provider_ref, amount, trying) = open.ok_or_else(|| Error::conflict("The provider has not said that it could not collect this payment."))?;
+            let (provider_ref, amount, trying) = capture(tx, id).await?.ok_or_else(not_said)?;
             if trying && !body.provider_says_final {
                 return Err(Error::conflict(
                     "The provider can still collect this within 10 days. Wait until then, or confirm that the provider says it will not try again.",
@@ -408,7 +413,13 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             let taken = payments::TakenBack { provider_ref: &provider_ref, amount, state: "lost", reason: None, code: "capture_failed", by: Some(&by) };
             payments::dispute_said(tx, &payer, &pay, taken).await?;
         }
-        _ => return Err(Error::invalid("action", "Choose allow or not_collected.")),
+        "collected" => {
+            let (provider_ref, amount, _) = capture(tx, id).await?.ok_or_else(not_said)?;
+            let by = caller.actor();
+            let there = payments::TakenBack { provider_ref: &provider_ref, amount, state: "won", reason: None, code: "capture_failed", by: Some(&by) };
+            payments::dispute_said(tx, &payer, &pay, there).await?;
+        }
+        _ => return Err(Error::invalid("action", "Choose allow, collected or not_collected.")),
     }
     let about = json!({ "action": body.action, "reason": said, "amount_minor": pay.amount_minor, "currency": pay.currency });
     audit(tx, &caller.actor(), "payment_failure.decided", ("payment", id), payer.person_id, None, Some(about)).await?;
@@ -416,6 +427,20 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let payment = payments::one(tx, id).await?;
     let answer = Answer::new(StatusCode::OK, payment.row.version, &payment)?;
     change.finish(&app, answer).await
+}
+
+fn not_said() -> Error {
+    Error::conflict("The provider has not said that it could not collect this payment.")
+}
+
+/// What the provider could not collect and nobody has decided on: its name, how much, and whether it can still come.
+async fn capture(db: &mut PgConnection, payment: Uuid) -> Result<Option<(String, i64, bool)>> {
+    Ok(sqlx::query_as(
+        "SELECT provider_ref, amount_minor, created_at > now() - interval '10 days' FROM billing.dispute WHERE payment_id = $1 AND state = 'open' AND provider_ref LIKE 'capture:%'",
+    )
+    .bind(payment)
+    .fetch_optional(db)
+    .await?)
 }
 
 async fn still_open(db: &mut PgConnection, payment: Uuid) -> Result<bool> {
