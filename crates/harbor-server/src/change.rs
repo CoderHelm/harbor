@@ -263,17 +263,7 @@ pub async fn audit(
 }
 
 pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
-    // The actor's name and device stay in the audit log. An event carries ids only.
-    let mut actor = actor.clone();
-    if let Some(a) = actor.as_object_mut() {
-        a.remove("name");
-        a.remove("from");
-        for other in ["made_by", "started_by"] {
-            if let Some(o) = a.get_mut(other).and_then(Value::as_object_mut) {
-                o.remove("name");
-            }
-        }
-    }
+    // The database keeps the ids of the actor and nothing else. Names stay in the audit log.
     sqlx::query(
         "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",

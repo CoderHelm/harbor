@@ -108,3 +108,19 @@ CREATE TABLE platform.refusal (
 
 -- Someone is often asked about by their first name only.
 CREATE INDEX person_first_name ON people.person (lower(first_name));
+
+-- An event goes to other systems, so of an actor it carries the kind and the id, and the same of whoever stands behind it.
+CREATE FUNCTION platform.only_ids(actor jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+  SELECT coalesce(jsonb_object_agg(a.key, CASE WHEN jsonb_typeof(a.value) = 'object' THEN
+      (SELECT coalesce(jsonb_object_agg(b.key, b.value), '{}') FROM jsonb_each(a.value) b WHERE b.key IN ('kind', 'id') AND jsonb_typeof(b.value) = 'string')
+    ELSE a.value END), '{}')
+  FROM jsonb_each(CASE WHEN jsonb_typeof($1) = 'object' THEN $1 ELSE '{}' END) a
+  WHERE (a.key IN ('kind', 'id') AND jsonb_typeof(a.value) = 'string') OR (a.key IN ('made_by', 'started_by') AND jsonb_typeof(a.value) = 'object')
+$$;
+CREATE FUNCTION platform.outbox_only_ids() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.actor := platform.only_ids(NEW.actor);
+  RETURN NEW;
+END $$;
+CREATE TRIGGER outbox_only_ids BEFORE INSERT ON platform.outbox_event FOR EACH ROW EXECUTE FUNCTION platform.outbox_only_ids();
+UPDATE platform.outbox_event SET actor = platform.only_ids(actor) WHERE actor IS DISTINCT FROM platform.only_ids(actor);

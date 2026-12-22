@@ -131,6 +131,68 @@ async fn a_role_says_who_gave_it(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_event_carries_the_ids_of_the_actor_and_nothing_else(pool: PgPool) {
+    let h = house(pool).await;
+    let id = |n: u128| Uuid::from_u128(n).to_string();
+    let actors = [
+        (json!({ "kind": "staff", "id": id(1), "name": "Noor Haddad", "from": "Safari on a Mac" }), json!({ "kind": "staff", "id": id(1) })),
+        (
+            json!({ "kind": "key", "id": id(2), "name": "Kiosk", "email": "new@example.com", "made_by": { "id": id(1), "name": "Noor Haddad", "phone": "555 0100" } }),
+            json!({ "kind": "key", "id": id(2), "made_by": { "id": id(1) } }),
+        ),
+        (json!({ "kind": "key", "id": id(2), "name": "Kiosk", "made_by": null }), json!({ "kind": "key", "id": id(2) })),
+        (json!({ "kind": "person", "id": id(3), "name": "Wren Holt", "app": { "name": "Club app" } }), json!({ "kind": "person", "id": id(3) })),
+        (json!({ "kind": "harbor", "name": "Harbor" }), json!({ "kind": "harbor" })),
+        (
+            json!({ "kind": "clock", "name": "Harbor", "started_by": { "kind": "staff", "id": id(1), "name": "Noor Haddad" } }),
+            json!({ "kind": "clock", "started_by": { "kind": "staff", "id": id(1) } }),
+        ),
+    ];
+    let told = async || -> Vec<Value> {
+        sqlx::query_scalar("SELECT actor FROM platform.outbox_event WHERE type = 'test.told' ORDER BY sequence").fetch_all(&h.app.pool).await.unwrap()
+    };
+    let wanted: Vec<Value> = actors.iter().map(|a| a.1.clone()).collect();
+    let mut db = h.app.pool.acquire().await.unwrap();
+    for (n, (actor, _)) in actors.iter().enumerate() {
+        harbor::change::event(&mut db, actor, "test.told", ("club", h.north), n as i32, json!({})).await.unwrap();
+    }
+    assert_eq!(told().await, wanted);
+
+    // The migration does the same to what was written before it, sent or not.
+    for (n, (actor, _)) in actors.iter().enumerate() {
+        sqlx::query(
+            "UPDATE platform.outbox_event SET actor = $1, published_at = CASE WHEN $2 % 2 = 0 THEN now() END WHERE type = 'test.told' AND sequence = $2",
+        )
+        .bind(actor)
+        .bind(n as i32)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+    }
+    assert_ne!(told().await, wanted);
+    let migration = include_str!("../migrations/0024_who_did_it.sql");
+    let clean = migration.lines().find(|l| l.starts_with("UPDATE platform.outbox_event")).unwrap();
+    sqlx::raw_sql(clean).execute(&mut *db).await.unwrap();
+    assert_eq!(told().await, wanted);
+}
+
+/// A key that a person made, used for a real change.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_name_of_whoever_made_a_key_stays_in_the_log(pool: PgPool) {
+    let h = house(pool).await;
+    let made = h.admin.post("/v1/keys", json!({ "name": "Front door kiosk", "permissions": ["people.write"], "clubs": null })).await;
+    assert!(made.status.is_success(), "{}", made.body);
+    let key = Client::new(&h.app).with("x-api-key", made.body["key"].as_str().unwrap());
+    let r = key.send("POST", "/v1/people", Some(json!({ "first_name": "Ada", "last_name": "Moss", "home_club_id": h.north }))).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let actor = |table: &str, at: &str| format!("SELECT actor FROM platform.{table} WHERE actor->>'kind' = 'key' ORDER BY {at} DESC LIMIT 1");
+    let line: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(actor("audit_log", "occurred_at"))).fetch_one(&h.app.pool).await.unwrap();
+    let event: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(actor("outbox_event", "id"))).fetch_one(&h.app.pool).await.unwrap();
+    assert_eq!(line["made_by"]["name"], "grace");
+    assert_eq!(event, json!({ "kind": "key", "id": line["id"], "made_by": { "id": line["made_by"]["id"] } }));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn staff_see_the_history_of_what_they_may_see(pool: PgPool) {
     let h = house(pool).await;
     // One club: only what belongs to it, and nothing about who works at the other.
