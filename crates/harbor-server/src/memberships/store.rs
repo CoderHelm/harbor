@@ -1,0 +1,477 @@
+//! Reading a membership as dates, and writing what holds now back to its rows.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, State, Term, What, build, within};
+use serde_json::{Value, json};
+use sqlx::types::Json;
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use crate::error::{Error, Result};
+
+#[derive(Clone, Debug, FromRow)]
+pub struct Row {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub plan_id: Uuid,
+    pub club_id: Uuid,
+    pub state: String,
+    pub starts_on: NaiveDate,
+    pub ends_on: Option<NaiveDate>,
+    pub commitment_ends_on: Option<NaiveDate>,
+    pub billed_through: Option<NaiveDate>,
+    pub next_on: Option<NaiveDate>,
+    pub version: i32,
+    pub currency: String,
+    pub time_zone: String,
+    plan: String,
+    billing_cadence: String,
+    people_covered: i32,
+    notice_days: Option<i32>,
+    life: Option<Json<Life>>,
+    pub how: Option<String>,
+    pub began_reason: Option<String>,
+    pub began_by: Option<Value>,
+    pub began_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct Stored {
+    pub id: Uuid,
+    pub membership_id: Uuid,
+    pub number: i32,
+    pub effective_on: NaiveDate,
+    pub details: Json<What>,
+    pub reason: String,
+    pub waived: bool,
+    pub state: String,
+    pub made_by: Value,
+    pub made_at: DateTime<Utc>,
+    pub undone_by: Option<Value>,
+}
+
+/// A membership with everything that was ever done to it.
+#[derive(Clone, Debug)]
+pub struct Record {
+    pub row: Row,
+    pub now: DateTime<Utc>,
+    /// Today at its club.
+    pub today: NaiveDate,
+    pub start: Life,
+    pub changes: Vec<Stored>,
+    /// The first day of a freeze that came without dates.
+    undated: Option<NaiveDate>,
+    /// Records of people and accounts that were made one with another. What was written
+    /// before keeps its old id, and is read as the new one.
+    now_known_as: HashMap<Uuid, Uuid>,
+}
+
+pub fn today_in(zone: &str, now: DateTime<Utc>) -> NaiveDate {
+    zone.parse::<chrono_tz::Tz>().map_or(now.date_naive(), |z| now.with_timezone(&z).date_naive())
+}
+
+pub async fn club_today(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> {
+    let zone: Option<(String,)> = sqlx::query_as("SELECT time_zone FROM platform.club WHERE id = $1").bind(club).fetch_optional(db).await?;
+    let (zone,) = zone.ok_or_else(|| Error::invalid("club_id", "There is no such club."))?;
+    Ok(today_in(&zone, Utc::now()))
+}
+
+/// One membership, held for this transaction so that two changes cannot pass each other.
+pub async fn open(db: &mut PgConnection, id: Uuid) -> Result<Record> {
+    open_at(db, id, Utc::now()).await
+}
+
+pub async fn open_at(db: &mut PgConnection, id: Uuid, now: DateTime<Utc>) -> Result<Record> {
+    let held: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM memberships.membership WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *db).await?;
+    held.ok_or_else(|| Error::not_found("membership"))?;
+    load(db, &[id], now).await?.pop().ok_or_else(|| Error::not_found("membership"))
+}
+
+pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Result<Vec<Record>> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT m.id, m.account_id, m.plan_id, m.club_id, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through, m.next_on, m.version,
+           a.currency::text AS currency, c.time_zone, p.name AS plan, p.billing_cadence, p.people_covered, p.notice_days,
+           s.life, s.how, s.reason AS began_reason, s.made_by AS began_by, s.made_at AS began_at
+         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = m.club_id JOIN catalog.plan p ON p.id = m.plan_id
+         LEFT JOIN memberships.membership_start s ON s.membership_id = m.id
+         WHERE m.id = ANY($1) ORDER BY array_position($1, m.id)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut changes: HashMap<Uuid, Vec<Stored>> = HashMap::new();
+    for c in sqlx::query_as::<_, Stored>(
+        "SELECT id, membership_id, number, effective_on, details, reason, waived, state, increase_id, made_by, made_at, undone_by, undone_at
+         FROM memberships.membership_change WHERE membership_id = ANY($1) ORDER BY membership_id, number",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?
+    {
+        changes.entry(c.membership_id).or_default().push(c);
+    }
+    // One that nobody changed yet is read from the rows it was moved in with.
+    let fresh: Vec<Uuid> = rows.iter().filter(|r| r.life.is_none()).map(|r| r.id).collect();
+    let mut brought = brought_in(db, &fresh).await?;
+    let now_known_as: HashMap<Uuid, Uuid> = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT p.id, p.merged_into FROM people.person p WHERE p.merged_into IS NOT NULL
+         UNION ALL SELECT a.id, a.merged_into FROM billing.account a WHERE a.merged_into IS NOT NULL",
+    )
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(rows
+        .into_iter()
+        .map(|mut row| {
+            let today = today_in(&row.time_zone, now);
+            let (start, undated) = match row.life.take() {
+                Some(life) => (life.0, None),
+                None => first_life(&row, brought.remove(&row.id).unwrap_or_default(), today),
+            };
+            Record { now, today, start, undated, changes: changes.remove(&row.id).unwrap_or_default(), now_known_as: now_known_as.clone(), row }
+        })
+        .collect())
+}
+
+#[derive(Default)]
+struct Brought {
+    prices: Vec<Price>,
+    dated: Vec<Price>,
+    freezes: Vec<Freeze>,
+    undated: Option<NaiveDate>,
+    people: Vec<Cover>,
+}
+
+/// The condition, for a membership `m` and its club, under which Harbor may change it. While another
+/// system still runs a club's memberships, Harbor only follows them.
+pub async fn run_here(db: &mut PgConnection) -> Result<&'static str> {
+    let (known,): (bool,) = sqlx::query_as("SELECT to_regprocedure('platform.runner(uuid,text,uuid,uuid)') IS NOT NULL").fetch_one(db).await?;
+    Ok(if known {
+        "platform.runner(m.club_id, 'memberships', (SELECT person_id FROM billing.account WHERE id = m.account_id)) IS DISTINCT FROM 'there'"
+    } else {
+        "true"
+    })
+}
+
+async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid, Brought>> {
+    let mut out: HashMap<Uuid, Brought> = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    type PriceRow = (Uuid, NaiveDate, Option<NaiveDate>, i64, bool);
+    type FreezeRow = (Uuid, NaiveDate, Option<NaiveDate>, Option<String>, bool);
+    type CoverRow = (Uuid, NaiveDate, Option<NaiveDate>, Uuid, String);
+    let prices: Vec<PriceRow> = sqlx::query_as(
+        "SELECT membership_id, starts_on, NULL::date, amount_minor, false FROM memberships.membership_price_line WHERE membership_id = ANY($1) AND reason = 'imported'
+         UNION ALL SELECT membership_id, starts_on, ends_on, amount_minor, true FROM memberships.brought_price WHERE membership_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, from, to, amount_minor, dated) in prices {
+        let brought = out.entry(id).or_default();
+        let reason = if dated { "set_before" } else { "imported" }.into();
+        let price = Price { from, to, amount_minor, reason, note: None, approved_by: None };
+        if dated { &mut brought.dated } else { &mut brought.prices }.push(price);
+    }
+    let freezes: Vec<FreezeRow> = sqlx::query_as(
+        "SELECT membership_id, starts_on, ends_on, reason, undated FROM memberships.membership_freeze WHERE membership_id = ANY($1) ORDER BY starts_on",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, from, to, note, undated) in freezes {
+        let brought = out.entry(id).or_default();
+        if undated {
+            brought.undated = Some(from);
+        } else {
+            brought.freezes.push(Freeze { from, to, code: None, fee_minor: 0, extends: false, note });
+        }
+    }
+    let people: Vec<CoverRow> = sqlx::query_as(
+        "SELECT membership_id, starts_on, ends_on, person_id, role FROM memberships.membership_person WHERE membership_id = ANY($1) ORDER BY starts_on, id",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, from, to, person_id, role) in people {
+        out.entry(id).or_default().people.push(Cover { person_id, role, from, to });
+    }
+    Ok(out)
+}
+
+/// How it was moved in, and the first day of a freeze that came without dates.
+fn first_life(row: &Row, mut b: Brought, today: NaiveDate) -> (Life, Option<NaiveDate>) {
+    let day = today.max(row.starts_on);
+    let covered = b.freezes.iter().any(|f| within(f.from, f.to, day));
+    // Without dates it began once the other system had nothing more to bill, so nobody is asked to pay for those days.
+    let began = row.billed_through.and_then(|b| b.succ_opt()).map_or(row.starts_on, |b| b.max(row.starts_on)).min(day);
+    // The state is what the file said until Harbor worked out the next day. After that only the dates count.
+    let undated = match row.next_on {
+        _ if covered => None,
+        None if row.state == "frozen" => Some(b.undated.unwrap_or(began)),
+        None => None,
+        Some(_) => b.undated,
+    };
+    let undated = undated.map(|from| b.freezes.iter().filter_map(|f| f.to?.succ_opt()).filter(|d| *d <= day).fold(from, NaiveDate::max));
+    if let Some(from) = undated {
+        let to = b.freezes.iter().filter(|f| f.from > from).filter_map(|f| f.from.pred_opt()).min();
+        b.freezes.push(Freeze { from, to, code: None, fee_minor: 0, extends: false, note: None });
+        b.freezes.sort_by_key(|f| f.from);
+    }
+    let life = Life {
+        starts_on: row.starts_on,
+        ends_on: row.ends_on,
+        void_from: None,
+        commitment_ends_on: row.commitment_ends_on,
+        terms: vec![Term {
+            from: row.starts_on,
+            plan_id: row.plan_id,
+            plan: row.plan.clone(),
+            cadence: Cadence::read(&row.billing_cadence).unwrap_or(Cadence::Monthly),
+            covers: row.people_covered.max(1) as u32,
+            notice_days: row.notice_days.unwrap_or(0) as u32,
+            club_id: row.club_id,
+            account_id: row.account_id,
+            currency: row.currency.clone(),
+        }],
+        prices: b.prices,
+        extras: vec![],
+        freezes: b.freezes,
+        people: b.people,
+        addons: vec![],
+        shares: vec![],
+        charges: vec![],
+        free: vec![],
+    };
+    (life.with_dated_prices(b.dated), undated)
+}
+
+impl Record {
+    pub fn live_changes(&self) -> Vec<Change> {
+        self.changes
+            .iter()
+            .filter(|c| c.state != "undone")
+            .map(|c| Change { id: c.id, number: c.number.into(), on: c.effective_on, what: c.details.0.clone() })
+            .collect()
+    }
+
+    /// What it is on every day, by what is known now. Ids are as they were written.
+    pub fn built(&self) -> Result<Built> {
+        self.with(&self.live_changes())
+    }
+
+    pub fn with(&self, changes: &[Change]) -> Result<Built> {
+        build(&self.start, changes).map_err(|r| Error::Broken(anyhow::anyhow!("membership {} cannot be read: change {}: {}", self.row.id, r.change, r.why)))
+    }
+
+    pub fn known(&self, id: Uuid) -> Uuid {
+        self.now_known_as.get(&id).copied().unwrap_or(id)
+    }
+
+    /// The same life with people and accounts under the ids they have now.
+    pub fn current(&self, mut life: Life) -> Life {
+        life.terms.iter_mut().for_each(|t| t.account_id = self.known(t.account_id));
+        life.people.iter_mut().for_each(|p| p.person_id = self.known(p.person_id));
+        life.people.sort_by_key(|p| (p.person_id, p.from));
+        // Two records of one person may have been covered at once. That is one cover.
+        let mut people: Vec<Cover> = Vec::with_capacity(life.people.len());
+        for p in life.people {
+            match people.last_mut() {
+                Some(l) if l.person_id == p.person_id && l.to.is_none_or(|t| p.from <= t) => {
+                    l.to = l.to.zip(p.to).map(|(a, b)| a.max(b));
+                    if p.role == "holder" {
+                        l.role = p.role;
+                    }
+                }
+                _ => people.push(p),
+            }
+        }
+        people.sort_by_key(|p| (p.from, p.role != "holder"));
+        life.people = people;
+        life
+    }
+
+    /// The id this person is written under in the changes of this membership.
+    pub fn written_as(&self, life: &Life, on: NaiveDate, person: Uuid) -> Uuid {
+        life.people_on(on).map(|p| p.person_id).find(|p| self.known(*p) == person).unwrap_or(person)
+    }
+
+    pub fn state(&self) -> State {
+        match self.row.state.as_str() {
+            "pending" => State::Pending,
+            "frozen" => State::Frozen,
+            "ended" => State::Ended,
+            _ => State::Active,
+        }
+    }
+}
+
+/// Keeps how it stood before the first change, once.
+pub async fn keep_start(db: &mut PgConnection, r: &Record, actor: &Value) -> Result<()> {
+    if r.row.how.is_some() {
+        return Ok(());
+    }
+    sqlx::query("INSERT INTO memberships.membership_start (membership_id, how, life, made_by) VALUES ($1, 'brought_in', $2, $3) ON CONFLICT DO NOTHING")
+        .bind(r.row.id)
+        .bind(Json(&r.start))
+        .bind(actor)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("UPDATE memberships.membership_freeze SET undated = false WHERE membership_id = $1 AND undated").bind(r.row.id).execute(db).await?;
+    Ok(())
+}
+
+/// The same for one that nobody changed in Harbor. The rows it was moved in with stay as they are,
+/// because they say what is still ahead and the next file may correct them. Its version stays too:
+/// nobody edited it.
+pub async fn write_brought(db: &mut PgConnection, r: &Record, life: &Life) -> Result<i32> {
+    let life = life.trimmed();
+    let id = r.row.id;
+    sqlx::query("DELETE FROM memberships.membership_freeze WHERE membership_id = $1 AND undated").bind(id).execute(&mut *db).await?;
+    if let Some(f) = r.undated.and_then(|day| life.freezes.iter().find(|f| f.from == day)) {
+        sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on, undated) VALUES ($1, $2, $3, $4, true)")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(f.from)
+            .bind(f.to)
+            .execute(&mut *db)
+            .await?;
+    }
+    put(db, id, prices(&life, r.today.max(life.starts_on)), PRICES).await?;
+    let (version,): (i32,) = sqlx::query_as(
+        "UPDATE memberships.membership SET state = $2, next_on = coalesce($3, '9999-12-31'::date), updated_at = now() WHERE id = $1 RETURNING version",
+    )
+    .bind(id)
+    .bind(life.state_on(r.today).text())
+    .bind(life.next_turn(r.today))
+    .fetch_one(db)
+    .await?;
+    Ok(version)
+}
+
+/// First what is gone, then what ends sooner or later, then what is new, so no two ever meet.
+async fn put(db: &mut PgConnection, id: Uuid, rows: Vec<Value>, statements: &[&'static str]) -> Result<()> {
+    let rows = Value::Array(rows);
+    for sql in statements {
+        sqlx::query(*sql).bind(id).bind(&rows).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+
+/// The prices that hold or held by this day.
+fn prices(life: &Life, by: NaiveDate) -> Vec<Value> {
+    let all = life.prices.iter().map(|p| (p, false)).chain(life.extras.iter().map(|p| (p, true)));
+    all.filter(|(p, _)| p.from <= by)
+        .map(|(p, for_a_while)| {
+            json!({ "id": Uuid::now_v7(), "amount_minor": p.amount_minor, "currency": life.term_on(p.from).currency, "reason": p.reason, "note": p.note,
+                "approved_by": p.approved_by, "for_a_while": for_a_while, "starts_on": p.from, "ends_on": p.to })
+        })
+        .collect()
+}
+
+/// Writes what holds now to the rows everything else reads. Anything still ahead stays in the
+/// changes, except the last day, which is worth knowing early. Returns the new version.
+pub async fn write(db: &mut PgConnection, id: Uuid, life: &Life, changes_ahead: Option<NaiveDate>, today: NaiveDate) -> Result<i32> {
+    let life = life.trimmed();
+    let shown = today.max(life.starts_on);
+    let term = life.term_on(shown);
+    let state = life.state_on(today);
+    let next = life.next_turn(today).into_iter().chain(changes_ahead).min();
+    // The database keeps no last day before the first.
+    let ends_on = life.ends_on.map(|e| e.max(life.starts_on));
+    let (version,): (i32,) = sqlx::query_as(
+        "UPDATE memberships.membership SET account_id = $2, plan_id = $3, club_id = $4, state = $5, ends_on = $6, void_from = $7, commitment_ends_on = $8,
+           next_on = coalesce($9, '9999-12-31'::date), version = version + 1, updated_at = now() WHERE id = $1 RETURNING version",
+    )
+    .bind(id)
+    .bind(term.account_id)
+    .bind(term.plan_id)
+    .bind(term.club_id)
+    .bind(state.text())
+    .bind(ends_on)
+    .bind(life.void_from)
+    .bind(life.commitment())
+    .bind(next)
+    .fetch_one(&mut *db)
+    .await?;
+
+    let people: Vec<Value> = life
+        .people
+        .iter()
+        .filter(|p| p.from <= shown)
+        .map(|p| json!({ "id": Uuid::now_v7(), "person_id": p.person_id, "role": p.role, "starts_on": p.from, "ends_on": p.to }))
+        .collect();
+    let freezes: Vec<Value> = life
+        .freezes
+        .iter()
+        .map(|f| json!({ "id": Uuid::now_v7(), "starts_on": f.from, "ends_on": f.to, "reason": f.note, "code": f.code, "fee_minor": f.fee_minor }))
+        .collect();
+    let addons: Vec<Value> = life
+        .addons
+        .iter()
+        .map(|a| {
+            json!({ "id": a.id, "name": a.name, "amount_minor": a.amount_minor, "currency": life.term_on(a.from).currency, "cadence": a.cadence,
+                "while_frozen": a.while_frozen, "starts_on": a.from, "ends_on": a.to })
+        })
+        .collect();
+    let shares: Vec<Value> = life
+        .shares
+        .iter()
+        .map(|s| json!({ "agreement_id": s.agreement_id, "company_id": s.company_id, "basis_points": s.basis_points, "starts_on": s.from, "ends_on": s.to }))
+        .collect();
+    for (rows, statements) in [(prices(&life, shown), PRICES), (people, PEOPLE), (freezes, FREEZES), (addons, ADDONS), (shares, SHARES)] {
+        put(db, id, rows, statements).await?;
+    }
+    Ok(version)
+}
+
+const PRICES: &[&str] = &[
+    "DELETE FROM memberships.membership_price_line l WHERE membership_id = $1 AND NOT EXISTS (
+       SELECT 1 FROM jsonb_to_recordset($2) r(starts_on date, for_a_while boolean) WHERE r.starts_on = l.starts_on AND r.for_a_while = l.for_a_while)",
+    "UPDATE memberships.membership_price_line l SET ends_on = r.ends_on, amount_minor = r.amount_minor, currency = r.currency, reason = r.reason, note = r.note, approved_by = r.approved_by
+     FROM jsonb_to_recordset($2) r(starts_on date, ends_on date, for_a_while boolean, amount_minor bigint, currency text, reason text, note text, approved_by uuid)
+     WHERE l.membership_id = $1 AND l.starts_on = r.starts_on AND l.for_a_while = r.for_a_while
+       AND (l.ends_on, l.amount_minor, l.currency, l.reason) IS DISTINCT FROM (r.ends_on, r.amount_minor, r.currency::char(3), r.reason)",
+    "INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, note, approved_by, for_a_while, starts_on, ends_on)
+     SELECT id, $1, amount_minor, currency, reason, note, approved_by, for_a_while, starts_on, ends_on
+     FROM jsonb_to_recordset($2) r(id uuid, amount_minor bigint, currency text, reason text, note text, approved_by uuid, for_a_while boolean, starts_on date, ends_on date)
+     WHERE NOT EXISTS (SELECT 1 FROM memberships.membership_price_line l WHERE l.membership_id = $1 AND l.starts_on = r.starts_on AND l.for_a_while = r.for_a_while)",
+];
+const PEOPLE: &[&str] = &[
+    "DELETE FROM memberships.membership_person p WHERE membership_id = $1 AND NOT EXISTS (
+       SELECT 1 FROM jsonb_to_recordset($2) r(person_id uuid, starts_on date) WHERE r.starts_on = p.starts_on AND r.person_id = p.person_id)",
+    "UPDATE memberships.membership_person p SET ends_on = r.ends_on, role = r.role, version = version + 1, updated_at = now()
+     FROM jsonb_to_recordset($2) r(person_id uuid, role text, starts_on date, ends_on date)
+     WHERE p.membership_id = $1 AND p.starts_on = r.starts_on AND p.person_id = r.person_id AND (p.ends_on, p.role) IS DISTINCT FROM (r.ends_on, r.role)",
+    "INSERT INTO memberships.membership_person (id, membership_id, person_id, role, starts_on, ends_on)
+     SELECT id, $1, person_id, role, starts_on, ends_on FROM jsonb_to_recordset($2) r(id uuid, person_id uuid, role text, starts_on date, ends_on date)
+     WHERE NOT EXISTS (SELECT 1 FROM memberships.membership_person p WHERE p.membership_id = $1 AND p.starts_on = r.starts_on AND p.person_id = r.person_id)",
+];
+const FREEZES: &[&str] = &[
+    "DELETE FROM memberships.membership_freeze f WHERE membership_id = $1 AND NOT EXISTS (
+       SELECT 1 FROM jsonb_to_recordset($2) r(starts_on date) WHERE r.starts_on = f.starts_on)",
+    "UPDATE memberships.membership_freeze f SET ends_on = r.ends_on, version = version + 1, updated_at = now() FROM jsonb_to_recordset($2) r(starts_on date, ends_on date)
+     WHERE f.membership_id = $1 AND f.starts_on = r.starts_on AND f.ends_on IS DISTINCT FROM r.ends_on",
+    "INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on, reason, code, fee_minor)
+     SELECT id, $1, starts_on, ends_on, reason, code, fee_minor FROM jsonb_to_recordset($2) r(id uuid, starts_on date, ends_on date, reason text, code text, fee_minor bigint)
+     WHERE NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = $1 AND f.starts_on = r.starts_on)",
+];
+const ADDONS: &[&str] = &[
+    "DELETE FROM memberships.membership_addon a WHERE membership_id = $1 AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset($2) r(id uuid) WHERE r.id = a.id)",
+    "UPDATE memberships.membership_addon a SET ends_on = r.ends_on FROM jsonb_to_recordset($2) r(id uuid, ends_on date) WHERE a.membership_id = $1 AND a.id = r.id AND a.ends_on IS DISTINCT FROM r.ends_on",
+    "INSERT INTO memberships.membership_addon (id, membership_id, name, amount_minor, currency, cadence, while_frozen, starts_on, ends_on)
+     SELECT id, $1, name, amount_minor, currency, cadence, while_frozen, starts_on, ends_on
+     FROM jsonb_to_recordset($2) r(id uuid, name text, amount_minor bigint, currency text, cadence text, while_frozen boolean, starts_on date, ends_on date) ON CONFLICT (id) DO NOTHING",
+];
+const SHARES: &[&str] = &[
+    "DELETE FROM memberships.membership_share s WHERE membership_id = $1 AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset($2) r(starts_on date) WHERE r.starts_on = s.starts_on)",
+    "UPDATE memberships.membership_share s SET ends_on = r.ends_on FROM jsonb_to_recordset($2) r(starts_on date, ends_on date)
+     WHERE s.membership_id = $1 AND s.starts_on = r.starts_on AND s.ends_on IS DISTINCT FROM r.ends_on",
+    "INSERT INTO memberships.membership_share (membership_id, agreement_id, company_id, basis_points, starts_on, ends_on)
+     SELECT $1, agreement_id, company_id, basis_points, starts_on, ends_on
+     FROM jsonb_to_recordset($2) r(agreement_id uuid, company_id uuid, basis_points int, starts_on date, ends_on date) ON CONFLICT (membership_id, starts_on) DO NOTHING",
+];

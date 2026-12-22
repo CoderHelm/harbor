@@ -11,6 +11,7 @@ const problems: Record<string, (n: number) => string> = {
   no_payment_method: (n) => (n === 1 ? "person has no way to pay stored" : "people have no way to pay stored"),
   nobody_covered: (n) => (n === 1 ? "person pays for a membership without anyone on it" : "people pay for a membership without anyone on it"),
   no_guardian: (n) => (n === 1 ? "child has nobody who can sign for them" : "children have nobody who can sign for them"),
+  endless_freeze: (n) => (n === 1 ? "person has a freeze with no last day" : "people have a freeze with no last day"),
   ending_soon: (n) => (n === 1 ? "person has a membership ending in the next 30 days" : "people have a membership ending in the next 30 days"),
 };
 export const attention = Object.keys(problems);
