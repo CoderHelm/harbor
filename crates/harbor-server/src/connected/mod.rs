@@ -2,9 +2,11 @@
 //! command to the other system, which answers for it.
 
 pub mod apply;
+pub mod classes;
 pub mod command;
 pub mod door;
 pub mod pass;
+pub mod reply;
 pub mod setting;
 pub mod wire;
 

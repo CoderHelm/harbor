@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, TimeDelta, Utc};
-use harbor_core::acting::{Act, Came, Ended, Find, Made, Sight};
+use harbor_core::acting::{Act, Came, Ended, Find, Kind, Made, Sight};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -60,11 +60,13 @@ pub struct Command {
     pub by_hand: Option<String>,
     pub reason: Option<String>,
     pub words: Option<String>,
+    /// It is done there, and could not be written here yet.
+    pub behind: bool,
 }
 
 const COLUMNS: &str =
     "id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, here, actor, member_id, asked_at, sent_at, decided_at,
-  tries, looked, by_hand, reason, words";
+  tries, looked, by_hand, reason, words, copy_problem IS NOT NULL AS behind";
 
 impl Command {
     pub fn is_open(&self) -> bool {
@@ -128,6 +130,8 @@ pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Co
             return Err(Error::because(503, "not_reachable", NOT_DONE));
         }
     }
+    // Came and did not come are two requests, and so are two about money that differ.
+    let strict = kind.is_money() || kind == Kind::ShowUp;
     for _ in 0..3 {
         let made: Option<Command> = sqlx::query_as(fixed(format!(
             "INSERT INTO platform.command (id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, actor, member_id, payer_id)
@@ -161,7 +165,7 @@ pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Co
                 .fetch_optional(&mut *db)
                 .await?;
         match there {
-            Some(there) if there.kind == kind.text() && there.about == new.key && (new.payer.is_none() || there.act.0 == new.act) => return Ok(there),
+            Some(there) if there.kind == kind.text() && there.about == new.key && (!strict || there.act.0 == new.act) => return Ok(there),
             Some(_) if new.payer.is_some() => return Err(Error::because(409, "still_checking", PAYING)),
             Some(_) => return Err(Error::because(409, "still_checking", "Something else was asked for this a moment ago and is still being checked.")),
             // It was decided in between.

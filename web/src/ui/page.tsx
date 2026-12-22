@@ -77,10 +77,12 @@ export const Empty = ({ title, children, action }: { title: string; children?: R
 /** What went wrong and what to do now, where it happened. Someone who may not see a thing is not told to try again. */
 export function Failed({ error, again }: { error: unknown; again?: () => void }) {
   const refused = error instanceof Failure && error.status === 403;
+  // Nobody knows yet is not a failure, and doing it again may do it twice.
+  const calm = refused || (error instanceof Failure && error.kind === "still_checking");
   return (
     <div className="failed" role="alert">
-      <p className={refused ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
-      {again && !refused && <Button small onClick={again}>Try again</Button>}
+      <p className={calm ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>
+      {again && !calm && <Button small onClick={again}>Try again</Button>}
     </div>
   );
 }

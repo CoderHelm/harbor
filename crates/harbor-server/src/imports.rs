@@ -233,6 +233,8 @@ struct Here {
     gone: bool,
     /// Harbor holds more about it now than a file can say, so a file never replaces it.
     settled: bool,
+    /// Harbor had it changed in the other system after these files were taken from it, so they are older.
+    older: bool,
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
@@ -262,8 +264,14 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
-            let here =
-                Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
+            let here = Here {
+                target: r.get("id"),
+                fingerprint: r.get("fingerprint"),
+                edited: loaded != Some(r.get("version")),
+                gone: r.get("gone"),
+                settled: false,
+                older: false,
+            };
             (r.get("key"), here)
         })
         .collect())
@@ -283,6 +291,7 @@ fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwr
     match here {
         None => Fate::New,
         Some(_) if classes::once(file) => Fate::Same,
+        Some(h) if h.older => Fate::Same,
         // It was taken back when it went missing, and here it is again.
         Some(h) if class && h.gone => Fate::Changed,
         Some(h) if h.fingerprint.as_deref() == Some(fingerprint) => Fate::Same,
@@ -326,6 +335,35 @@ impl Counts {
 
 /// People who were made one from two records, ways to pay that were removed, and memberships with
 /// changes of their own. For the people and freezes of a membership, that membership counts.
+async fn mark_older(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>, taken: DateTime<Utc>) -> Result<()> {
+    let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
+    let later: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.target_id FROM platform.import_record r JOIN platform.command c ON c.id = r.command_id WHERE r.file = $1 AND r.target_id = ANY($2) AND c.decided_at > $3",
+    )
+    .bind(file)
+    .bind(ids)
+    .bind(taken)
+    .fetch_all(db)
+    .await?;
+    let later: HashSet<Uuid> = later.into_iter().collect();
+    here.values_mut().for_each(|h| h.older = later.contains(&h.target));
+    Ok(())
+}
+
+/// Notes what a change that Harbor passed on became here, so that the next import knows it again and an older one
+/// leaves it alone.
+pub(crate) async fn made_there(db: &mut PgConnection, source: &str, file: &str, key: &str, id: Uuid, command: Uuid) -> Result<()> {
+    let sql = format!(
+        "INSERT INTO platform.import_record (source, file, source_key, fingerprint, target_id, target_version, command_id)
+         SELECT $1, $2, $3, '', t.id, t.version, $5 FROM {} t WHERE t.id = $4
+         ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = '', target_id = excluded.target_id, target_version = excluded.target_version,
+           command_id = excluded.command_id, gone_at = NULL, updated_at = now()",
+        table(file)
+    );
+    sqlx::query(fixed(sql)).bind(source).bind(file).bind(key).bind(id).bind(command).execute(db).await?;
+    Ok(())
+}
+
 async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
@@ -357,6 +395,8 @@ struct Around {
     stands: Stands,
     open: Open,
     whole: bool,
+    /// When these files were taken from the other system.
+    taken: DateTime<Utc>,
 }
 
 /// What a load has to leave alone. The parts of a bill go with their membership, and what belongs to a
@@ -458,6 +498,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
             mark_settled(db, file.spec.name, &mut here).await?;
+            mark_older(db, file.spec.name, &mut here, around.taken).await?;
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
                 match around.stands.of(file.spec.name, row) {
@@ -468,7 +509,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             }
         }
         if around.whole {
-            counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
+            counts.missing = missing(db, checked, file.spec.name, &file.rows, around.taken).await?;
         }
         out.push(counts);
     }
@@ -476,34 +517,38 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
 }
 
 /// Rows loaded before that this file no longer has. A refused row still counts as gone from what was accepted.
-async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row]) -> Result<i64> {
+async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], taken: DateTime<Utc>) -> Result<i64> {
     let refused: Vec<&str> =
         checked.problems.iter().filter(|p| p.file == file && p.severity == Severity::Refused).filter_map(|p| p.old_id.as_deref()).collect();
     let keys: Vec<&str> = rows.iter().map(|r| r.id.as_str()).chain(refused).collect();
     let (n,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM platform.import_record r WHERE source = $1 AND file = $2
-         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)",
+         AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE k = r.source_key)
+         AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
     )
     .bind(&checked.source)
     .bind(file)
     .bind(keys)
+    .bind(taken)
     .fetch_one(db)
     .await?;
     Ok(n)
 }
 
 /// Marks what a complete export no longer has, and what is in it again. The records stay as they are.
-async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row]) -> Result<()> {
+async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row], taken: DateTime<Utc>) -> Result<()> {
     let keys: Vec<&str> =
         rows.iter().map(|r| r.id.as_str()).chain(checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.as_deref())).collect();
     sqlx::query(
         "UPDATE platform.import_record r SET gone_at = CASE WHEN k.key IS NULL THEN now() END
          FROM platform.import_record x LEFT JOIN (SELECT DISTINCT unnest($3::text[]) AS key) k ON k.key = x.source_key
-         WHERE r.source = $1 AND r.file = $2 AND x.source = r.source AND x.file = r.file AND x.source_key = r.source_key AND (r.gone_at IS NULL) = (k.key IS NULL)",
+         WHERE r.source = $1 AND r.file = $2 AND x.source = r.source AND x.file = r.file AND x.source_key = r.source_key AND (r.gone_at IS NULL) = (k.key IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM platform.command c WHERE c.id = r.command_id AND c.decided_at > $4)",
     )
     .bind(&checked.source)
     .bind(file)
     .bind(keys)
+    .bind(taken)
     .execute(db)
     .await?;
     Ok(())
@@ -820,6 +865,7 @@ async fn load_chunk(
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
     mark_settled(db, w.spec.name, &mut here).await?;
+    mark_older(db, w.spec.name, &mut here, around.taken).await?;
     // A part that was taken away to be written anew is still known by what it was.
     let before = if w.spec.name == "membership_payers" { remembered(db, w.source, w.spec.name, &keys).await? } else { HashMap::new() };
     let mut refused = Vec::new();
@@ -1317,12 +1363,15 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
 }
 
 async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result<Around> {
-    let (whole, last_for, chosen): (bool, Option<Uuid>, Option<Value>) =
-        sqlx::query_as("SELECT whole, last_for, chosen FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await?;
+    let (whole, last_for, chosen, taken): (bool, Option<Uuid>, Option<Value>, DateTime<Utc>) =
+        sqlx::query_as("SELECT whole, last_for, chosen, coalesce(taken_at, created_at) FROM platform.import_batch WHERE id = $1")
+            .bind(batch)
+            .fetch_one(&mut *db)
+            .await?;
     let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
     // Leaving people out is not the same as their being gone.
     let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
-    Ok(Around { stands: Stands::read(db, checked, last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole })
+    Ok(Around { stands: Stands::read(db, checked, last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole, taken })
 }
 
 /// Every load takes this to write, and a preview of the month waits for it.
@@ -1467,8 +1516,8 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     company_terms(&mut tx, &checked, &around.stands, &links).await?;
     if around.whole {
         for file in &checked.files {
-            let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
-            mark_gone(&mut tx, &checked, file.spec.name, &file.rows).await?;
+            let n = missing(&mut tx, &checked, file.spec.name, &file.rows, around.taken).await?;
+            mark_gone(&mut tx, &checked, file.spec.name, &file.rows, around.taken).await?;
             // An empty file says nothing about what is still on.
             if !file.rows.is_empty() {
                 follow(&mut tx).await?;
@@ -1823,7 +1872,7 @@ pub(crate) async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked,
 pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Result<(Checked, Vec<Counts>)> {
     let (checked, _) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let around = Around { stands: Stands::read(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true };
+    let around = Around { stands: Stands::read(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true, taken: Utc::now() };
     let counts = Box::pin(preview(&mut db, &checked, overwrite, &around)).await?;
     Ok((checked, counts))
 }

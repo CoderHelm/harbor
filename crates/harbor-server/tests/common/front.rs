@@ -25,9 +25,14 @@ pub fn choice(areas: &[&str]) -> Value {
 
 /// Its files are loaded, the move has begun, and nothing is passed on yet.
 pub async fn followed(pool: PgPool) -> Front {
+    followed_with(pool, &[]).await
+}
+
+/// The same with more files in the export.
+pub async fn followed_with(pool: PgPool, files: &[(&str, &str)]) -> Front {
     let _ = tracing_subscriber::fmt().with_test_writer().with_max_level(tracing::Level::ERROR).try_init();
     let app = super::app(pool.clone());
-    let done = run_folder(&app, &folder(&[]), "export", false, &actor()).await.unwrap();
+    let done = run_folder(&app, &folder(files), "export", false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
     let boss = with_key(&app, &["imports.run", "desk.use", "people.read"]).await;
     sqlx::query("INSERT INTO platform.feed (id, source) VALUES (gen_random_uuid(), 'old') ON CONFLICT DO NOTHING").execute(&pool).await.unwrap();

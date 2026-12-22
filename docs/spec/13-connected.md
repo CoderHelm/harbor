@@ -61,6 +61,20 @@ Staff have a list of everything whose end nobody knows, and of every refusal tha
 | Payments at the desk or online | **Off.** See [payments](#payments) | |
 | Messages | Harbor is silent about what the other system did | It starts to send with the switch |
 
+## Classes
+
+`POST /v1/bookings`, cancelling and marking who came are the same routes as before. While the other system decides:
+
+| Answer | Meaning |
+| --- | --- |
+| The booking, as always | It is done there, and the copy is up to date |
+| 409 `full` or another refusal | The other system said no, in its words |
+| 202 with a request | Nobody knows yet. `GET /v1/requests/{id}` says how it ends, and so does the same request with the same key |
+
+- **Harbor's own booking rules do not count there,** so it shows none beforehand.
+- **Who moves up from the waitlist is decided there,** and shows here with the next update.
+- **An update older than a booking leaves it alone.** This goes by the time the files were taken. A system that sends old data under a new time can still undo a booking here until its next update.
+
 ## At the door
 
 Somebody is standing there, so a door never waits for the other system longer than the club allows, 1.2 seconds at first.
@@ -154,14 +168,15 @@ The last column is the test that proves it. A row without one is not proven yet.
 | A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time` for memberships. Payments are not built |
 | Money carried over a switch? | It is never held, and a switch waits until its end is known | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer` |
 | A payment missed? | Whoever is charged by neither side is listed with the days and the amount | |
-| A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | |
-| A booking lost? | An older delivery from the other system never removes what was done after it was taken | |
+| A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | `a_booking_whose_answer_is_lost_is_one_booking`, `the_other_system_gives_the_last_place` |
+| A booking lost? | An older delivery from the other system never removes what was done after it was taken | `an_older_update_never_undoes_a_booking` |
 | The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
 | An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
 | A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
 | A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_code_from_a_phone_opens_one_door_once` |
 | A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |
 | A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
+| A booking in the middle of a switch? | It is made once: there before it, or in Harbor after it | `a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor` |
 | A switch while something is open? | The database refuses it. What is held goes on once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
 | Something held and forgotten? | It ends as done or refused, and staff see it until whoever asked was told | `what_was_held_ends_where_somebody_sees_it`, `what_was_held_and_sent_is_never_called_refused_while_nobody_knows` |
 
@@ -191,7 +206,7 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Who decides, commands and the one path | Built, with visits as the first action. The other actions come with their area |
 | Entry with cards and with the codes of either system | Built |
 | Codes made by the phone | Doors take them, with and without a network. The route that gives a phone its pass is not built yet |
-| Classes | Not built |
+| Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving somebody up, choosing a spot, letting somebody in against the rules and waiving a late cancel are done in the other system, and Harbor says so |
 | Memberships and people | Not built |
 | Payments | Not built, and off |
 | Rehearsal, the page and the switch | Not built. The database already refuses a change of who decides while a request is open |

@@ -3,15 +3,17 @@
 use harbor_core::acting::Made;
 use sqlx::PgConnection;
 
+use super::classes;
 use super::command::Command;
 use crate::error::{Error, Result};
 
 /// Writes what the other system did into the copy.
-pub async fn done(db: &mut PgConnection, command: &Command, _made: &Made) -> Result<()> {
+pub async fn done(db: &mut PgConnection, command: &Command, made: &Made) -> Result<()> {
     sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *db).await?;
     let written = match command.kind.as_str() {
         // A visit is in Harbor's own entry log from the start.
         "write_visit" => Ok(()),
+        "book" | "cancel_booking" | "show_up" => classes::done(db, command, made).await,
         _ => Err(Error::conflict("It is done in the other system, and shows here after the next update.")),
     };
     sqlx::query("SELECT set_config('harbor.follows', 'off', true)").execute(db).await?;
@@ -19,10 +21,11 @@ pub async fn done(db: &mut PgConnection, command: &Command, _made: &Made) -> Res
 }
 
 /// Does in Harbor what was held while the club switched.
-pub async fn here(_db: &mut PgConnection, command: &Command) -> Result<()> {
+pub async fn here(db: &mut PgConnection, command: &Command) -> Result<()> {
     match command.kind.as_str() {
         // It is in the entry log, which is the only one now.
         "write_visit" => Ok(()),
+        "book" | "cancel_booking" | "show_up" => classes::here(db, command).await,
         _ => Err(Error::conflict("The club changed its system in between. Ask again.")),
     }
 }

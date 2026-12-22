@@ -1,0 +1,219 @@
+//! Classes at a club that works in Harbor while another system still gives the places.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use chrono::{DateTime, Duration, SubsecRound, Utc};
+use common::front::{Front, followed_with};
+use common::{Client, Reply, actor, folder, with_key};
+use harbor::connected::command::due;
+use harbor::imports::run_folder;
+use harbor_core::acting::faults::Fault;
+use harbor_core::acting::pretend::{Membership, Person, Session, System};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+struct Class {
+    f: Front,
+    staff: Client,
+    starts: DateTime<Utc>,
+    id: Uuid,
+    ben: Uuid,
+}
+
+fn files(starts: DateTime<Utc>, bookings: &str) -> [(&'static str, String); 3] {
+    [
+        ("class_types", "id,name,minutes,capacity\nT1,Row,45,1\n".into()),
+        ("class_sessions", format!("id,class_type_id,club_id,starts_at,capacity\nS1,T1,C1,{},1\n", starts.to_rfc3339())),
+        ("class_bookings", format!("id,session_id,person_id,state,booked_at\n{bookings}")),
+    ]
+}
+
+/// One class with one place there and one in line, for Ada and Ben who may both book.
+async fn class(pool: PgPool) -> Class {
+    let starts = (Utc::now() + Duration::days(2)).trunc_subsecs(0);
+    let files = files(starts, "");
+    let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let f = followed_with(pool, &files).await;
+    let saved = f.save(0, &["classes"]).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let mut system = System::default();
+    for p in ["P1", "P2"] {
+        system.people.insert(p.into(), Person::default());
+        let one = Membership { person: p.into(), plan: "monthly".into(), starts_on: common::day(), ends_on: None, frozen: None, mark: None };
+        system.memberships.insert(format!("M{p}"), one);
+    }
+    system.sessions.insert("S1".into(), Session { places: 1, line: 1, starts_at: starts });
+    f.faults(system, &[]).await;
+    let id = async |file: &str, key: &str| -> Uuid {
+        sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = $1 AND source_key = $2")
+            .bind(file)
+            .bind(key)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap()
+    };
+    let (session, ben) = (id("class_sessions", "S1").await, id("people", "P2").await);
+    let staff = with_key(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;
+    Class { f, staff, starts, id: session, ben }
+}
+
+impl Class {
+    async fn book(&self, person: Uuid) -> Reply {
+        self.staff.send("POST", "/v1/bookings", Some(json!({ "session_id": self.id, "person_id": person, "or_wait": true }))).await
+    }
+    async fn cancel(&self, booking: &Value) -> Reply {
+        self.staff.send("POST", &format!("/v1/bookings/{}/cancel", booking["id"].as_str().unwrap()), Some(json!({}))).await
+    }
+    async fn load(&self, bookings: &str) {
+        let files = files(self.starts, bookings);
+        let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+        let done = run_folder(&self.f.app, &folder(&files), "export", false, &actor()).await.unwrap();
+        assert_eq!(done.state, "done", "{:?}", done.failure);
+    }
+    /// Who has what here, as `Ada booked`.
+    async fn here(&self) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT p.first_name || ' ' || b.state FROM bookings.booking b JOIN people.person p ON p.id = b.person_id WHERE b.session_id = $1 ORDER BY 1",
+        )
+        .bind(self.id)
+        .fetch_all(&self.f.pool)
+        .await
+        .unwrap()
+    }
+    async fn there(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.f.system().await.other.bookings.values().map(|b| format!("{} {}", b.person, b.state)).collect();
+        all.sort();
+        all
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_other_system_gives_the_last_place(pool: PgPool) {
+    let c = class(pool).await;
+    let check = c.staff.get(&format!("/v1/bookings/check?session_id={}&person_id={}", c.id, c.f.ada)).await;
+    assert_eq!(check.body["refusals"], json!([]), "Harbor's rules do not count there: {}", check.body);
+    let ada = c.book(c.f.ada).await;
+    assert_eq!((ada.status.as_u16(), &ada.body["state"]), (201, &json!("booked")), "{}", ada.body);
+    let ben = c.book(c.ben).await;
+    assert_eq!((ben.status.as_u16(), &ben.body["state"]), (201, &json!("waiting")), "{}", ben.body);
+    let twice = c.book(c.f.ada).await;
+    assert_eq!(twice.status, 409, "{}", twice.body);
+    assert_eq!((c.here().await, c.there().await), (vec!["Ada booked".into(), "Ben waiting".into()], vec!["P1 booked".into(), "P2 waiting".into()]));
+
+    let went = c.cancel(&ada.body).await;
+    assert_eq!((went.status.as_u16(), &went.body["state"]), (200, &json!("cancelled")), "{}", went.body);
+    assert_eq!(c.there().await, ["P1 cancelled", "P2 booked"], "the next in line has the place there");
+    assert_eq!(c.here().await, ["Ada cancelled", "Ben waiting"], "and here after the next update");
+    c.load("booking-1,S1,P1,cancelled,2026-01-01T10:00:00Z\nbooking-2,S1,P2,booked,2026-01-01T10:01:00Z\n").await;
+    assert_eq!(c.here().await, ["Ada cancelled", "Ben booked"], "the same two bookings, and no second copy of either");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_full_class_is_full_by_the_same_name(pool: PgPool) {
+    let c = class(pool).await;
+    c.book(c.f.ada).await;
+    let ask = json!({ "session_id": c.id, "person_id": c.ben });
+    let full = c.staff.send("POST", "/v1/bookings", Some(ask)).await;
+    assert_eq!((full.status.as_u16(), &full.body["type"]), (409, &json!("full")), "{}", full.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_whose_answer_is_lost_is_one_booking(pool: PgPool) {
+    let c = class(pool).await;
+    c.f.next(&[Fault::AnswerLost]).await;
+    let key = Uuid::now_v7().to_string();
+    let same =
+        Client { app: c.f.app.clone(), headers: c.staff.headers.iter().filter(|h| h.0 != "idempotency-key").cloned().collect() }.with("idempotency-key", &key);
+    let body = json!({ "session_id": c.id, "person_id": c.f.ada, "or_wait": true });
+    let first = same.send("POST", "/v1/bookings", Some(body.clone())).await;
+    assert_eq!((first.status.as_u16(), &first.body["state"]), (202, &json!("checking")), "{}", first.body);
+    assert_eq!(first.body["detail"], "We are checking whether this went through. Please do not do it again yet.");
+    // Somebody else presses as well, and somebody tries to cancel what nobody knows yet.
+    let again = c.book(c.f.ada).await;
+    assert_eq!((again.status.as_u16(), &again.body["id"]), (202, &first.body["id"]));
+    c.f.pass(6).await;
+    due(&c.f.app).await.unwrap();
+    let known = same.send("POST", "/v1/bookings", Some(body)).await;
+    assert_eq!((known.status.as_u16(), &known.body["state"]), (201, &json!("booked")), "the same key hears how it ended: {}", known.body);
+    assert_eq!((c.here().await, c.there().await), (vec!["Ada booked".to_string()], vec!["P1 booked".to_string()]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_older_update_never_undoes_a_booking(pool: PgPool) {
+    let c = class(pool).await;
+    c.book(c.f.ada).await;
+    // The files were taken before the booking was made, and arrive after it.
+    let later = |hours: &str| format!("UPDATE platform.command SET decided_at = decided_at + interval '{hours}'");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(later("1 hour"))).execute(&c.f.pool).await.unwrap();
+    c.load("booking-9,S1,P2,waiting,2026-01-01T10:00:00Z\n").await;
+    assert_eq!(c.here().await, ["Ada booked", "Ben waiting"]);
+    c.load("booking-1,S1,P1,cancelled,2026-01-01T10:00:00Z\n").await;
+    assert_eq!(c.here().await[0], "Ada booked");
+    // A newer one counts.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(later("-1 hour"))).execute(&c.f.pool).await.unwrap();
+    c.load("booking-1,S1,P1,cancelled,2026-01-01T10:00:00Z\n").await;
+    assert_eq!(c.here().await[0], "Ada cancelled");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor(pool: PgPool) {
+    let c = class(pool).await;
+    let hold = "UPDATE platform.connected SET holding_until = now() + interval '1 minute'";
+    let take = async || {
+        let mut tx = c.f.pool.begin().await.unwrap();
+        sqlx::query("SELECT platform.changing_hands()").execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE platform.run_by SET runner = 'here' WHERE club_id = $1 AND area = 'classes'").bind(c.f.club).execute(&mut *tx).await.map(|_| ())?;
+        tx.commit().await
+    };
+    // One is on its way when somebody switches, so nothing is switched.
+    c.f.next(&[Fault::AnswerLost]).await;
+    assert_eq!(c.book(c.f.ada).await.status, 202);
+    assert!(take().await.is_err());
+    c.f.pass(6).await;
+    due(&c.f.app).await.unwrap();
+    assert_eq!(c.here().await, ["Ada booked"]);
+
+    // One is asked for while the switch waits. By Harbor's own rules Ben has no membership here, and hears so.
+    sqlx::query(hold).execute(&c.f.pool).await.unwrap();
+    let ben = c.book(c.ben).await;
+    assert_eq!((ben.status.as_u16(), &ben.body["held"]), (202, &json!(true)), "{}", ben.body);
+    take().await.unwrap();
+    c.f.pass(61).await;
+    due(&c.f.app).await.unwrap();
+    let ended = c.staff.get(&format!("/v1/requests/{}", ben.body["id"].as_str().unwrap())).await.body;
+    assert_eq!(ended["state"], "refused", "{ended}");
+    assert_eq!(c.there().await, ["P1 booked"], "nothing was sent after the switch");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_came_is_written_there(pool: PgPool) {
+    let c = class(pool).await;
+    let ada = c.book(c.f.ada).await.body;
+    let path = format!("/v1/schedule/sessions/{}/attendance", c.id);
+    let mark = async |state: &str| c.staff.send("POST", &path, Some(json!({ "marks": [{ "booking_id": ada["id"], "state": state }] }))).await;
+    let came = mark("attended").await;
+    assert_eq!((came.status.as_u16(), &came.body[0]["state"]), (200, &json!("attended")), "{}", came.body);
+    assert_eq!(c.there().await, ["P1 came"]);
+    assert_eq!(mark("booked").await.body["type"], "not_possible_there");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_harbor_cannot_pass_on_is_said_and_not_left_out(pool: PgPool) {
+    let c = class(pool).await;
+    let ask = |more: Value| {
+        let mut body = json!({ "session_id": c.id, "person_id": c.f.ada });
+        body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        body
+    };
+    for more in [json!({ "reason": "A guest of ours" }), json!({ "spot_id": Uuid::now_v7() })] {
+        let no = c.staff.send("POST", "/v1/bookings", Some(ask(more))).await;
+        assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
+    }
+    let ada = c.book(c.f.ada).await.body;
+    let path = format!("/v1/bookings/{}/cancel", ada["id"].as_str().unwrap());
+    let no = c.staff.send("POST", &path, Some(json!({ "waive": "Sick" }))).await;
+    assert_eq!(no.body["type"], "not_possible_there", "{}", no.body);
+    assert_eq!(c.there().await, ["P1 booked"]);
+}

@@ -19,6 +19,13 @@ export class Failure extends Error {
 
 type Reply<T> = { data?: T; error?: unknown; response: Response };
 
+/** A club may still work in another system, which was asked and has not answered. Then nobody knows yet, and it is not a no. */
+function stillOpen(data: unknown) {
+  const all = [data].flat() as { about_id?: string; state?: string; detail?: string | null }[];
+  const open = all.find((r) => r?.about_id && r.state !== "done");
+  if (open) throw new Failure(open.detail ?? "We are checking whether this went through. Please do not do it again yet.", 202, null, open.state === "refused" ? "refused" : "still_checking");
+}
+
 /** The answer, or a Failure. */
 export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   let reply: Reply<T>;
@@ -27,6 +34,7 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   } catch {
     throw new Failure("Harbor could not be reached. Check your connection and try again.", 0);
   }
+  if (reply.response.status === 202) stillOpen(reply.data);
   if (reply.response.ok) return reply.data as T;
   const problem = (reply.error ?? {}) as Partial<Schemas["Problem"]>;
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
