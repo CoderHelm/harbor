@@ -43,7 +43,14 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |
 | Front desk | Scan, see, sell, let in | |
-| Schedule | Build and publish timetables, cover, rosters | |
+| Schedule, Classes | The day and the week, moving classes, rosters and check in | built |
+| Schedule, Weekly plan | Classes that repeat, made weeks ahead, published after a look at what changes | built |
+| Schedule, Programs | Seasons, lessons, camps and leagues with enrollment and waitlists | built, payment comes with billing |
+| Schedule, Courts and pools | One day in every room, side by side | built |
+| Schedule, Coaches | Qualifications, cover, hours and pay | built |
+| Schedule, Closures | Closed rooms and requests to rent one | built |
+| Schedule, Set up | What is taught, rooms, booking rules, levels | built |
+| Today, My day | A coach's own classes and the cover they could take | built |
 | Billing | Runs, failures, unpaid balances, matching | |
 | Settings, the rest | Clubs, staff, roles, keys, webhooks | |
 
