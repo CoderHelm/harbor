@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::invoices::{Payer, hold, put, reason};
+use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{Began, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club};
@@ -113,7 +113,8 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     .await?;
     for account in late {
         let mut tx = app.pool.begin().await?;
-        hold(&mut tx, account).await?;
+        let payer = hold(&mut tx, account).await?;
+        use_credit(&mut tx, &c, &payer, &harbor()).await?;
         look(&mut tx, &c, account).await?;
         tx.commit().await?;
     }
@@ -135,6 +136,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
 async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, account).await?;
+    use_credit(&mut tx, club, &payer, &harbor()).await?;
     look(&mut tx, club, account).await?;
     let row: Option<(NaiveDate, Option<NaiveDate>)> =
         sqlx::query_as("SELECT opened_on, promised_on FROM billing.debt_case WHERE id = $1 AND state = 'open' FOR UPDATE")
@@ -177,7 +179,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
     for (n, (step, action, message)) in due.iter().enumerate() {
         let mut payment = None;
         match action.as_str() {
-            "retry" if last_try == Some(n) => {
+            "retry" if last_try == Some(n) && payer.collect == "charge" => {
                 let amount = overdue(&mut tx, account, club.today + Days::new(1)).await?;
                 if amount > 0 {
                     let want = Want { amount, invoice: None, run_item: None, cause: "retry", method: None, actor: &actor };
@@ -231,10 +233,11 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
     for (account, invoice) in due {
         let mut tx = app.pool.begin().await?;
         let payer = hold(&mut tx, account).await?;
-        let amount: i64 = sqlx::query_scalar("SELECT billing.late($1, $2)").bind(invoice).bind(tomorrow).fetch_one(&mut *tx).await?;
         let actor = harbor();
+        use_credit(&mut tx, &c, &payer, &actor).await?;
+        let amount: i64 = sqlx::query_scalar("SELECT billing.late($1, $2)").bind(invoice).bind(tomorrow).fetch_one(&mut *tx).await?;
         let want = Want { amount, invoice: Some(invoice), run_item: None, cause: "installment", method: None, actor: &actor };
-        let began = if amount > 0 { begin_charge(&mut tx, &payer, want).await? } else { Began::No("") };
+        let began = if amount > 0 && payer.collect == "charge" { begin_charge(&mut tx, &payer, want).await? } else { Began::No("") };
         tx.commit().await?;
         if let Began::Asked(_, ask) = began {
             send(app, *ask).await?;
@@ -458,8 +461,14 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write").await?;
-    let amount = overdue(tx, payer.id, club.today + Days::new(1)).await?;
     let actor = caller.actor();
+    let used = use_credit(tx, &club, &payer, &actor).await?;
+    let amount = overdue(tx, payer.id, club.today + Days::new(1)).await?;
+    if amount == 0 && used > 0 {
+        look(tx, &club, payer.id).await?;
+        let answer = answer(tx, payer.id).await?;
+        return change.finish(&app, answer).await;
+    }
     let ask = match begin_charge(tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
         Began::Asked(_, ask) => ask,
         Began::No(why) => return Err(Error::conflict(why)),

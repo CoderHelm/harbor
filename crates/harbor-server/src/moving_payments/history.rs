@@ -29,18 +29,32 @@ pub fn file(name: &str, csv: csv::Writer<Vec<u8>>) -> Result<Response> {
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, named)], bytes).into_response())
 }
 
-/// Records what a notice says about a payment another system took. False when nobody here is
-/// known to have made it.
-pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Result<bool> {
+/// Records what a notice says about a payment another system took. What fits nobody, several
+/// payers or a club with keys of its own is kept and listed.
+pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Result<&'static str> {
     let provider = payments::provider_account(tx, account).await?;
     let seen = &notice.seen;
+    // One of Harbor's own, at a club with other keys. It has to arrive at that club's own address.
+    if let About::Charge { reference, provider_ref, .. } | About::Refund { reference, provider_ref, .. } = &notice.about {
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE cause <> 'history' AND (id = $1 OR (provider = $2 AND provider_ref = $3))) OR EXISTS (SELECT 1 FROM billing.refund WHERE id = $1)",
+        )
+        .bind(reference)
+        .bind(&provider.provider)
+        .bind(provider_ref)
+        .fetch_one(&mut *tx)
+        .await?;
+        if known {
+            return Ok("other_club");
+        }
+    }
     match &notice.about {
         About::Charge { provider_ref, outcome, .. } => {
             let (result, amount) = match outcome {
                 Outcome::Paid { amount_minor, .. } => ("paid", Some(*amount_minor)),
                 Outcome::Pending { .. } => ("pending", seen.amount_minor),
                 Outcome::Declined { .. } => ("declined", seen.amount_minor),
-                Outcome::Never => return Ok(false),
+                Outcome::Never => return Ok("not_ours"),
             };
             // A payment known already only changes how it ended. A late notice never takes back that it was paid.
             let known = sqlx::query("UPDATE billing.old_payment SET result = $3, updated_at = now() WHERE provider = $1 AND payment_ref = $2 AND result <> $3 AND (result = 'pending' OR $3 = 'paid')")
@@ -56,18 +70,20 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
                 .fetch_optional(&mut *tx)
                 .await?;
             if known > 0 || there.is_some() {
-                return Ok(true);
+                return Ok("history");
             }
-            let (Some(payer), Some(amount)) = (&seen.payer, amount.filter(|a| *a >= 0)) else { return Ok(false) };
+            let (Some(payer), Some(amount)) = (&seen.payer, amount.filter(|a| *a >= 0)) else { return Ok("not_ours") };
             let who: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT DISTINCT a.id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.provider = $2 AND m.payer_ref = $3",
+                "SELECT DISTINCT a.id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.provider = $2 AND m.payer_ref = $3
+                   AND (a.club_id = $1 OR a.club_id IN (SELECT club_id FROM billing.provider_account WHERE provider = $2 AND settings ->> 'merchant_account' = $4))",
             )
             .bind(provider.club_id)
             .bind(&provider.provider)
             .bind(payer)
+            .bind(provider.settings.get("merchant_account").and_then(|v| v.as_str()))
             .fetch_all(&mut *tx)
             .await?;
-            let [who] = who.as_slice() else { return Ok(false) };
+            let [who] = who.as_slice() else { return Ok(if who.is_empty() { "not_ours" } else { "several" }) };
             sqlx::query(
                 "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref, merchant_account, heard_by)
                  SELECT $1, a.id, ($2::timestamptz AT TIME ZONE c.time_zone)::date, $3, $4, $5, $6, $7, $8, $9, 'notice' FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
@@ -84,10 +100,10 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             .bind(who)
             .execute(tx)
             .await?;
-            Ok(true)
+            Ok("history")
         }
         About::Refund { outcome: RefundOutcome::Done { .. }, .. } => {
-            let (Some(payment), Some(amount)) = (&seen.payment_ref, seen.amount_minor) else { return Ok(false) };
+            let (Some(payment), Some(amount)) = (&seen.payment_ref, seen.amount_minor) else { return Ok("not_ours") };
             // Never more than the payment, also when the file that was brought over had this refund in it.
             let known = sqlx::query("UPDATE billing.old_payment SET refunded_minor = least(amount_minor, refunded_minor + $3), updated_at = now() WHERE provider = $1 AND payment_ref = $2 AND result = 'paid'")
                 .bind(&provider.provider)
@@ -95,9 +111,9 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
                 .bind(amount)
                 .execute(tx)
                 .await?;
-            Ok(known.rows_affected() > 0)
+            Ok(if known.rows_affected() > 0 { "history" } else { "not_ours" })
         }
-        _ => Ok(false),
+        _ => Ok("not_ours"),
     }
 }
 

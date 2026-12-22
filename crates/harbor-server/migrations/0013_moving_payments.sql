@@ -161,10 +161,11 @@ ALTER TABLE billing.payment ADD CONSTRAINT payment_cause_check CHECK (cause IN (
 
 DROP INDEX billing.payment_in_flight;
 CREATE UNIQUE INDEX payment_in_flight ON billing.payment (account_id, method_id) NULLS NOT DISTINCT WHERE state IN ('sent', 'unknown', 'pending');
--- Only the charges of one run to different methods may be on their way together. Whoever adds
--- a payment holds the account, so two at once take turns here.
+-- Only the charges of one run to different methods may be on their way together. The lock makes
+-- two at once take turns.
 CREATE FUNCTION billing.one_charge_at_a_time() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  PERFORM 1 FROM billing.account WHERE id = NEW.account_id FOR NO KEY UPDATE;
   IF EXISTS (
     SELECT 1 FROM billing.payment p WHERE p.account_id = NEW.account_id AND p.state IN ('sent', 'unknown', 'pending')
       AND NOT (p.run_item_id IS NOT NULL AND NEW.run_item_id IS NOT NULL AND p.method_id IS DISTINCT FROM NEW.method_id
@@ -175,6 +176,13 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER one_charge_at_a_time BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.one_charge_at_a_time();
+
+-- What a refund takes off a gift card.
+ALTER TABLE billing.gift_card_move DROP CONSTRAINT gift_card_move_kind_check;
+ALTER TABLE billing.gift_card_move ADD CONSTRAINT gift_card_move_kind_check CHECK (kind IN ('sold', 'used', 'taken_back'));
+
+-- Who a notice was about, for one that fits nobody here.
+ALTER TABLE billing.provider_notice ADD COLUMN seen jsonb;
 
 -- What went wrong with a payment and what follows from it. One row for each payment, however
 -- often and in whatever order the provider tells of it.

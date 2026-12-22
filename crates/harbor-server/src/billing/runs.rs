@@ -23,7 +23,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::accounts::account_for;
-use super::invoices::{self, Line, New, hold};
+use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, Want, begin_charge, may_charge, send};
@@ -923,11 +923,18 @@ impl Run<'_> {
                 .fetch_optional(&mut *tx)
                 .await?;
         let Some((invoice, method)) = row else { return Ok(()) };
-        let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
         let actor = harbor();
+        use_credit(&mut tx, self.club, &payer, &actor).await?;
+        let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
         let mut ask = None;
         let (state, note) = if open == 0 {
             ("paid", None)
+        } else if payer.collect == "invoice" {
+            ("billed", None)
+        } else if method.is_none() {
+            // The preview showed no way to pay, so none is looked for here.
+            debts::open(&mut tx, self.club, account).await?;
+            ("declined", Some("There is no way to pay on file."))
         } else {
             match begin_charge(&mut tx, &payer, Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method, actor: &actor })
                 .await?

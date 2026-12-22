@@ -47,7 +47,7 @@ async fn waiting(pool: PgPool, many: usize, kind: &'static str) -> World {
 }
 
 async fn staff_charge(w: &World, n: usize) -> StatusCode {
-    w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": PRICE, "how": "stored" })).await.status
+    w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": PRICE, "how": "stored", "more_than_owed": true })).await.status
 }
 
 /// Every code, what follows by itself after the third day, and whether staff may still charge it.

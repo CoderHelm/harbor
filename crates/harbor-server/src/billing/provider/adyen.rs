@@ -218,7 +218,8 @@ fn dispute(item: &Value, second: bool, state: &str) -> About {
 fn about(item: &Value) -> About {
     let kind = text(item, "/eventCode").unwrap_or_default();
     let yes = item.get("success").is_some_and(|v| v == "true" || v == &json!(true));
-    let reference = text(item, "/merchantReference").and_then(|t| t.parse::<Uuid>().ok());
+    // A cancel is named after the payment it stops.
+    let reference = text(item, "/merchantReference").and_then(|t| t.strip_prefix("cancel-").unwrap_or(&t).parse::<Uuid>().ok());
     let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
     let original = text(item, "/originalReference").unwrap_or_else(|| provider_ref.clone());
     let amount = item.pointer("/amount/value").and_then(Value::as_i64).zip(text(item, "/amount/currency"));
@@ -838,6 +839,18 @@ mod tests {
         assert!(matches!(notice("NOTIFICATION_OF_CHARGEBACK", "ach"), About::Warned { payment_ref, kind, .. } if payment_ref == "R1" && kind == "incoming"));
         assert!(matches!(notice("NOTIFICATION_OF_FRAUD", "visa"), About::Warned { kind, .. } if kind == "fraud_report"));
         assert!(matches!(notice("CAPTURE_FAILED", "ach"), About::Charge { outcome: Outcome::Declined { code, .. }, .. } if code == "capture_failed"));
+    }
+
+    #[test]
+    fn a_cancel_names_the_payment_it_stops() {
+        let id = Uuid::now_v7();
+        for event in ["CANCELLATION", "TECHNICAL_CANCEL"] {
+            let item = json!({ "eventCode": event, "pspReference": "C1", "originalReference": "R1", "merchantReference": format!("cancel-{id}"), "paymentMethod": "visa",
+                "amount": { "value": 100, "currency": "USD" }, "success": "true" });
+            assert!(
+                matches!(about(&item), About::Charge { reference: Some(r), provider_ref, outcome: Outcome::Declined { code, .. } } if r == id && provider_ref == "R1" && code == "cancelled")
+            );
+        }
     }
 
     #[test]

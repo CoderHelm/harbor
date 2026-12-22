@@ -107,7 +107,19 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 
 **Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when it is a second try. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
 
-**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make is noted and changes nothing.
+**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make changes nothing. When it fits no payer, or several, it is listed at `GET /v1/billing/notices`. Clubs that share a merchant account and its keys at Adyen can have all notices sent to the address of one of them.
+
+### The same money, once
+
+- **A question is not a no.** When Harbor asks about an old charge or refund and is refused, for example because a key is missing, it still does not know. Nothing is charged again.
+- **Cash beside a card.** While a card or bank payment has no final answer, cash, checks, wires and gift cards are refused, unless staff say `even_if_open`. A charge that may leave for the first time only does if what it is for is still owed.
+- **More than is owed** is only taken with `more_than_owed`. The rest becomes account credit.
+- **Credit first.** Account credit is used before a card is charged, by runs, steps, installments and staff alike.
+- **A refund takes back credit that came from the same money** before it lowers what was paid: credit the payment left, credit from credit notes on its invoices, credit from corrected days, and a refund that was returned. If the payer has spent that credit, they owe it again, and the payment says so.
+- **Gift cards.** A refund for a gift card covers at most what is left on it, and the card gets smaller by that much.
+- **A payment cancelled at the provider** counts as not taken. It is owed again, and a person decides whether it is charged again.
+- **None means none.** A payer whose preview showed no way to pay is not charged with something that was found later.
+- The database lets one charge for a payer through at a time, also when two come at once.
 
 ### On AWS
 

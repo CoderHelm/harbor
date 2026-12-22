@@ -25,7 +25,7 @@ async fn invoice(w: &billing_help::World, n: usize, amount: i64) -> Value {
 }
 
 async fn charge(w: &billing_help::World, n: usize, amount: i64) -> Value {
-    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": amount, "how": "stored" })).await
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[n], "amount_minor": amount, "how": "stored", "more_than_owed": true })).await
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -196,7 +196,7 @@ async fn one_clubs_notice_cannot_speak_for_another(pool: PgPool) {
     assert_eq!(a.last(0).await.1, "unknown");
     assert_eq!(
         b.text("SELECT outcome FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id WHERE p.club_id = $1").await,
-        ["not_ours"]
+        ["other_club"]
     );
 }
 
@@ -209,7 +209,7 @@ async fn a_bank_payment_can_come_back_after_it_cleared(pool: PgPool) {
     let (payment, state, _) = w.last(0).await;
     assert_eq!((state.as_str(), w.owes(0).await), ("pending", 5_000));
     // Nobody can charge it again while it is on its way.
-    let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" })).await;
+    let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored", "more_than_owed": true })).await;
     assert_eq!(r.status, StatusCode::CONFLICT);
     assert_eq!(w.notice(paid(payment, 5_000), "1").await, StatusCode::OK);
     assert_eq!(w.owes(0).await, 0);
@@ -242,7 +242,8 @@ async fn a_refund_that_comes_back_becomes_credit(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn money_paid_ahead_is_credit_and_pays_the_next_bill(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
-    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 2_900, "how": "check", "reference": "1041" })).await;
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 2_900, "how": "check", "more_than_owed": true, "reference": "1041" }))
+        .await;
     assert_eq!((w.owes(0).await, w.credit(0).await), (0, 2_900));
     w.billed().await;
     assert_eq!((w.owes(0).await, w.credit(0).await, w.provider_took().await), (0, 0, 10_000));
@@ -353,7 +354,7 @@ async fn the_steps_of_a_debt_are_taken_once_each_and_end_with_the_debt(pool: PgP
     assert_eq!(w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'account.blocked' AND $1::uuid IS NOT NULL").await, 2);
 
     // Paid at the desk: the debt is gone and so is the block.
-    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash" })).await;
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "more_than_owed": true })).await;
     let page = w.get("/v1/billing/debts").await;
     assert_eq!((page["count"].as_i64(), page["debts"][0]["needs_person"].as_bool()), (Some(1), Some(false)));
     assert_eq!(w.number("SELECT count(*) FROM billing.account WHERE club_id = $1 AND blocked_since IS NOT NULL").await, 1);
@@ -450,7 +451,7 @@ async fn a_deposit_is_made_of_payments_or_waits_for_an_owner(pool: PgPool) {
     let w = world(app(pool), &["", ""]).await;
     invoice(&w, 0, 5_000).await;
     invoice(&w, 1, 7_000).await;
-    let cash = id(&w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "cash" })).await);
+    let cash = id(&w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "cash", "more_than_owed": true })).await);
     let today = harbor::billing::settings::today("America/New_York");
     let deposit = |amount: i64, payments: Value, why: Option<&str>| json!({ "club_id": w.club, "kind": "cash", "amount_minor": amount, "received_on": today, "payment_ids": payments, "difference_reason": why });
     assert_eq!(w.ask("POST", "/v1/billing/deposits", deposit(4_900, json!([cash]), None)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -632,7 +633,13 @@ async fn a_removed_card_is_never_charged_again(pool: PgPool) {
         payments::loose_ends(&app, w.club, None).await.unwrap();
     }
     for asked in [json!(null), json!(method)] {
-        let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored", "method_id": asked })).await;
+        let r = w
+            .ask(
+                "POST",
+                "/v1/payments",
+                json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "stored", "more_than_owed": true, "method_id": asked }),
+            )
+            .await;
         assert_eq!((r.status, r.body["detail"].as_str()), (StatusCode::CONFLICT, Some("There is no way to pay on file.")));
     }
     let again = w.ask("POST", &format!("/v1/billing/methods/{method}"), json!({ "action": "use" })).await;
@@ -824,7 +831,7 @@ async fn nobody_is_billed_charged_or_chased_who_may_not_be_charged(pool: PgPool)
     harbor::billing::debts::installments(&app, w.club).await.unwrap();
     sqlx::query("UPDATE billing.club_settings SET grace_days = 0").execute(&w.pool).await.unwrap();
     harbor::billing::debts::daily(&app, w.club).await.unwrap();
-    let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" })).await;
+    let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored", "more_than_owed": true })).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert_eq!(w.provider_took().await, 0);
     for nothing in [

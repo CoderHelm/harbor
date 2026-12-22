@@ -111,7 +111,7 @@ One payer may rightly have several charges in a month. Harbor therefore looks fo
 
 ## Watching the old system
 
-Point the provider's notices at Harbor as well as at the old system. Harbor then shows the payments, refunds and failures of the old system as they happen, marked as made there. They change nothing in Harbor. A payment by somebody Harbor does not know is noted and left alone.
+Point the provider's notices at Harbor as well as at the old system. Harbor then shows the payments, refunds and failures of the old system as they happen, marked as made there. They change nothing in Harbor. The payer is looked for at every club with the same merchant account. A payment that fits nobody, or several people, is listed and left alone.
 
 If the provider can send its notices to only one place, leave them with the old system until the day of the switch.
 

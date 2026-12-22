@@ -36,7 +36,7 @@ fn why(kind: &str, how: &str, code: &str) -> Cause {
         // A bank return on its way has the code it will come with.
         "incoming" if how == "bank" => cause(how, code),
         // Nobody can object to a charge that was never collected, and it may still be.
-        "dispute" if code.starts_with("capture_failed") => Cause::Unknown,
+        "dispute" if code.starts_with("capture_failed") || code == "cancelled" => Cause::Unknown,
         _ => Cause::Disputed,
     }
 }
@@ -209,6 +209,51 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
         f.to_say = Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into();
     }
     Ok(Json(rows))
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct UnplacedNotice {
+    pub provider_account_id: Uuid,
+    pub notice_id: String,
+    pub club_id: Uuid,
+    pub provider: String,
+    /// The provider's own word for what happened.
+    pub kind: String,
+    /// `not_ours` when nobody here is known to have made the payment, `several` when more than
+    /// one payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`
+    /// for a payment that was never heard of.
+    pub why: String,
+    pub provider_ref: Option<String>,
+    /// How the provider knows the payer.
+    pub payer_ref: Option<String>,
+    pub amount_minor: Option<i64>,
+    pub received_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NoticeFind {
+    pub club_id: Option<Uuid>,
+}
+
+/// Notices from a provider that fit no payment and no payer here. The latest 500.
+#[utoipa::path(get, path = "/v1/billing/notices", operation_id = "listUnplacedNotices", tag = "Billing", params(NoticeFind), responses((status = 200, body = Vec<UnplacedNotice>)))]
+pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<NoticeFind>) -> Result<Json<Vec<UnplacedNotice>>> {
+    let clubs = caller.clubs("billing.read")?;
+    Ok(Json(
+        sqlx::query_as(
+            "SELECT n.provider_account_id, n.notice_id, p.club_id, p.provider, n.kind, n.outcome AS why,
+               coalesce(n.about #>> '{charge,provider_ref}', n.about #>> '{refund,provider_ref}', n.about #>> '{dispute,payment_ref}', n.about #>> '{warned,payment_ref}') AS provider_ref,
+               n.seen ->> 'payer' AS payer_ref, (n.seen ->> 'amount_minor')::bigint AS amount_minor, n.received_at
+             FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id
+             WHERE (n.outcome IN ('not_ours', 'several', 'other_club') OR (n.outcome = 'waiting' AND n.received_at < now() - interval '1 day'))
+               AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.received_at DESC, n.notice_id LIMIT 500",
+        )
+        .bind(clubs)
+        .bind(q.club_id)
+        .fetch_all(&app.pool)
+        .await?,
+    ))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

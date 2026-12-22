@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::invoices::hold;
 use super::payments::{self, Pay, Payment, fresh, provider_account, question, send};
 use super::provider::{AtDesk, Charge, What};
+use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change};
@@ -122,6 +123,9 @@ pub struct DeskPayment {
     pub amount_minor: i64,
     /// The bill it is for. The oldest ones when left out.
     pub invoice_id: Option<Uuid>,
+    /// Take more than they owe. The rest becomes account credit.
+    #[serde(default)]
+    pub more_than_owed: bool,
 }
 
 /// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
@@ -148,6 +152,8 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if payer.club_id != club {
         return Err(Error::invalid("account_id", "This payer belongs to another club."));
     }
+    let actor = caller.actor();
+    payments::not_too_much(tx, &settings::club(tx, club).await?, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
     if let Some(invoice) = body.invoice_id {
         let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
             .bind(invoice)
@@ -159,7 +165,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         }
     }
     let account = provider_account(tx, account).await?;
-    let (payment, actor) = (Uuid::now_v7(), caller.actor());
+    let payment = Uuid::now_v7();
     let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
         "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, provider_account_id, terminal_id, how, amount_minor, currency, state, cause, provider, actor)
          VALUES ($1, $2, $3, $4, $5, $6, 'card', $7, $8, 'sent', 'desk', $9, $10) ON CONFLICT DO NOTHING RETURNING created_at",

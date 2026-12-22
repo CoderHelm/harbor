@@ -16,7 +16,7 @@ use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What, sign_demo_notice};
-use super::settings::{self, Club};
+use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -737,19 +737,6 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-/// Puts account credit against what is owed.
-async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency: &str, actor: &serde_json::Value) -> Result<()> {
-    let amount = ledger::credit(tx, account).await?.min(ledger::owes(tx, account).await?);
-    if amount <= 0 {
-        return Ok(());
-    }
-    let source = Uuid::now_v7();
-    put(tx, account, amount, "credit", source, None).await?;
-    let p = Post { club: club.id, kind: "credit_used", source, on: club.today, currency, memo: "Account credit used", actor };
-    post(tx, p, &[("credit", Some(account), amount), ("receivable", Some(account), -amount)]).await?;
-    debts::look(tx, club, account).await
-}
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct GiveCredit {
     pub amount_minor: i64,
@@ -774,7 +761,8 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let actor = caller.actor();
     let p = Post { club: club.id, kind: "credit_given", source: Uuid::now_v7(), on: club.today, currency: &payer.currency, memo: why, actor: &actor };
     post(tx, p, &[("goodwill", None, body.amount_minor), ("credit", Some(id), -body.amount_minor)]).await?;
-    use_credit(tx, &club, id, &payer.currency, &actor).await?;
+    invoices::use_credit(tx, &club, &payer, &actor).await?;
+    debts::look(tx, &club, payer.id).await?;
     audit(
         tx,
         &actor,
@@ -817,7 +805,7 @@ pub struct GiftCard {
 }
 
 const GIFT_CARDS: &str = "SELECT g.id, g.ends_with, (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.gift_card_move WHERE gift_card_id = g.id) AS left_minor, g.currency::text AS currency,
-    coalesce((SELECT settled_minor >= total_minor FROM billing.invoice_standing WHERE id = g.invoice_id), true) AS usable, g.created_at FROM billing.gift_card g";
+    coalesce((SELECT open_minor <= 0 FROM billing.invoice_standing WHERE id = g.invoice_id), true) AS usable, g.created_at FROM billing.gift_card g";
 
 /// Sell or give a gift card. Its code is shown once.
 #[utoipa::path(post, path = "/v1/billing/gift-cards", operation_id = "sellGiftCard", tag = "Billing", request_body = NewGiftCard,
@@ -925,6 +913,9 @@ pub struct UseGiftCard {
     pub code: String,
     /// All that is on it when empty. What is more than they owe becomes account credit.
     pub amount_minor: Option<i64>,
+    /// Use it although a card or bank payment has no answer yet, so both may be taken.
+    #[serde(default)]
+    pub even_if_open: bool,
 }
 
 /// Pay with a gift card.
@@ -933,12 +924,13 @@ pub struct UseGiftCard {
 pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
     caller.need("billing.write")?;
     // The code is left out of what is kept for a repeat.
-    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor });
+    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_at("billing.write", payer.club_id)?;
     let club = settings::club(tx, payer.club_id).await?;
+    payments::none_open(tx, &payer, body.even_if_open).await?;
     let card: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.gift_card WHERE code_hash = $1 AND club_id = $2 FOR UPDATE")
         .bind(crate::auth::hash(&plain_code(&body.code)))
         .bind(club.id)

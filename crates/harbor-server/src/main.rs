@@ -170,17 +170,29 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     })
 }
 
+/// What every thread gets, the same as in the tests: .cargo/config.toml. The longest calls, such
+/// as an answer about a payment that settles a debt, need more than the usual 2 MB in a debug build.
+const STACK: usize = 8 * 1024 * 1024;
+
 fn main() -> anyhow::Result<()> {
+    std::thread::Builder::new().stack_size(STACK).spawn(start)?.join().map_err(|_| anyhow::anyhow!("Harbor stopped because of a fault"))?
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(STACK).build()
+}
+
+fn start() -> anyhow::Result<()> {
     let logs = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("HARBOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into()))
         .with_writer(std::io::stderr);
     #[cfg(feature = "aws")]
     if std::env::var_os("AWS_LAMBDA_RUNTIME_API").is_some() {
         logs.json().without_time().init();
-        return tokio::runtime::Runtime::new()?.block_on(harbor::aws::run());
+        return runtime()?.block_on(harbor::aws::run());
     }
     logs.init();
-    tokio::runtime::Runtime::new()?.block_on(run(Cli::parse().command))
+    runtime()?.block_on(run(Cli::parse().command))
 }
 
 async fn run(command: Command) -> anyhow::Result<()> {

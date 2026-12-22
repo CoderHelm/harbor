@@ -376,6 +376,13 @@ pub const KEYS_LAST: chrono::TimeDelta = chrono::TimeDelta::hours(20);
 
 const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 
+impl What {
+    /// Whether this asks what became of money that may have moved already.
+    pub fn only_asks(&self) -> bool {
+        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_))
+    }
+}
+
 /// What to ask in place of a question that waited too long on its way.
 fn in_time(what: &What) -> What {
     match what {
@@ -389,8 +396,17 @@ fn in_time(what: &What) -> What {
 
 /// Puts a question to its provider. An unclear answer to a charge or refund is followed up
 /// by asking what became of it. It is never guessed.
+///
+/// A question that is refused, such as for want of a key, leaves the money where it may be.
 pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let ask = &Ask { what: in_time(&ask.what), ..ask.clone() };
+    match asked(files, keys, ask).await {
+        Answer::Refused { why } if ask.what.only_asks() => Answer::Unknown { why },
+        other => other,
+    }
+}
+
+async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let first = once(files, keys, ask).await;
     let again = match (&first, &ask.what) {
         (Answer::Unknown { .. }, What::Charge(c)) => What::ChargeState(c.clone()),
@@ -404,9 +420,9 @@ pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> A
     let mut last = first;
     for wait in [2, 6] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        last = once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await;
-        if !matches!(last, Answer::Unknown { .. }) {
-            break;
+        match once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await {
+            Answer::Unknown { why } | Answer::Refused { why } => last = Answer::Unknown { why },
+            clear => return clear,
         }
     }
     last
