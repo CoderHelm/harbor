@@ -221,8 +221,13 @@ async fn billed_until(db: &mut PgConnection, membership: Uuid) -> Result<Option<
     Ok(sqlx::query_scalar(sql).bind(membership).fetch_one(db).await?)
 }
 
-/// A run holds the same row before it bills, so the two take turns.
-async fn hold(tx: &mut PgConnection, caller: &Caller, membership: Uuid, what: &str) -> Result<Held> {
+/// A run holds the same row before it bills, so the two take turns. The payers come first, and then the people, because
+/// everybody who holds a membership takes them in that order. `new` is somebody who is about to pay.
+async fn hold(tx: &mut PgConnection, caller: &Caller, membership: Uuid, new: Option<Uuid>, what: &str) -> Result<Held> {
+    let sql = "SELECT 1 FROM billing.account WHERE person_id = $2 OR id IN (SELECT account_id FROM memberships.membership WHERE id = $1
+                 UNION SELECT account_id FROM billing.split WHERE membership_id = $1) ORDER BY id FOR KEY SHARE";
+    sqlx::query(sql).bind(membership).bind(new).execute(&mut *tx).await?;
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR KEY SHARE").bind(new).execute(&mut *tx).await?;
     let row: Option<(Uuid, Uuid)> =
         sqlx::query_as("SELECT club_id, account_id FROM memberships.membership WHERE id = $1 FOR UPDATE").bind(membership).fetch_optional(&mut *tx).await?;
     let (club, own) = row.ok_or_else(|| Error::not_found(what))?;
@@ -360,7 +365,7 @@ async fn add(tx: &mut PgConnection, caller: &Caller, new: NewSplit) -> Result<He
     if new.company_id.is_some() && new.share_ppm.is_some() {
         return Err(Error::invalid("share_ppm", "A company pays a share by an agreement. Here it can pay a fixed amount."));
     }
-    let held = hold(tx, caller, new.membership_id, "membership").await?;
+    let held = hold(tx, caller, new.membership_id, new.person_id, "membership").await?;
     let person = seen(tx, caller, new.person_id).await?;
     let account = account_for(tx, (held.club.id, &held.club.currency), person, new.company_id).await?;
     let own_currency: String = sqlx::query_scalar("SELECT currency::text FROM billing.account WHERE id = $1").bind(held.own).fetch_one(&mut *tx).await?;
@@ -385,7 +390,7 @@ async fn add(tx: &mut PgConnection, caller: &Caller, new: NewSplit) -> Result<He
 /// One part, with its membership held.
 async fn hold_part(tx: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<(Held, SharePart)> {
     let membership: Option<Uuid> = sqlx::query_scalar("SELECT membership_id FROM billing.split WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
-    let held = hold(tx, caller, membership.ok_or_else(|| Error::not_found("shared bill"))?, "shared bill").await?;
+    let held = hold(tx, caller, membership.ok_or_else(|| Error::not_found("shared bill"))?, None, "shared bill").await?;
     // Read once it is held, since somebody may have taken it away in between.
     let part = parts(tx, held.id).await?.into_iter().find(|p| p.id == id).ok_or_else(|| Error::not_found("shared bill"))?;
     Ok((held, part))

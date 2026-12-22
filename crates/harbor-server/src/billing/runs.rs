@@ -872,6 +872,8 @@ impl Run<'_> {
             }
         }
         let memberships: Vec<Uuid> = items.iter().flat_map(|i| i.memberships.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
+        let bookings: Vec<Uuid> = items.iter().flat_map(|i| i.lines.iter().filter_map(|l| l.booking_id)).collect();
+        fees::hold_people(&mut tx, &memberships, &bookings).await?;
         sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
         let club = self.club;
         let owed = owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships)).await?;
@@ -895,7 +897,6 @@ impl Run<'_> {
         // A fee that was let go, or changed, since the preview is left out by itself. A new one waits for the next preview.
         let seen: HashMap<Uuid, (Uuid, i64)> =
             items.iter().flat_map(|i| i.lines.iter().filter_map(|l| Some((l.booking_id?, (i.account_id, l.amount_minor))))).collect();
-        let bookings: Vec<Uuid> = seen.keys().copied().collect();
         let mut waived: HashMap<Uuid, (&str, &str)> = HashMap::new();
         if !bookings.is_empty() {
             let open = fees::open(&mut tx, club.id, Which { bookings: Some(&bookings), hold: true, ..Which::default() }).await?;
