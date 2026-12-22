@@ -8,6 +8,7 @@ import { useDo, wrong, Wrong } from "./shared";
 
 type PaymentFailure = Schemas["Failure"];
 type PaidThere = Schemas["PaidThere"];
+type Unseen = Schemas["Unseen"];
 
 export const causeWord: Record<string, string> = {
   provider: "A problem at the provider", bank_away: "The bank could not be reached", no_money: "Not enough money", bank_said_no: "The bank said no", too_often: "Tried too often",
@@ -23,7 +24,8 @@ export function ToDecide({ club }: { club?: string }) {
   const q = useQuery({ queryKey: ["billing", "failures", club], queryFn: () => ask(api.GET("/v1/billing/failures", { params: { query: { club_id: club || undefined, held: true } } })) });
   const strange = useQuery({ queryKey: ["billing", "notices", club], queryFn: () => ask(api.GET("/v1/billing/notices", { params: { query: { club_id: club || undefined } } })) });
   const there = useQuery({ queryKey: ["billing", "paid-there", club], queryFn: () => ask(api.GET("/v1/billing/paid-there", { params: { query: { club_id: club || undefined } } })) });
-  const [about, setAbout] = useState<PaidThere>();
+  const unseen = useQuery({ queryKey: ["billing", "unseen", club], queryFn: () => ask(api.GET("/v1/billing/unseen", { params: { query: { club_id: club || undefined } } })) });
+  const [about, setAbout] = useState<PaidThere>(), [settling, setSettling] = useState<Unseen>();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
   return (
@@ -35,6 +37,14 @@ export function ToDecide({ club }: { club?: string }) {
           { name: "Since", right: true, cell: (f) => date(dayOf(f.happened_at)) },
           { name: "Amount", right: true, phone: true, cell: (f) => money(f.amount_minor, f.currency) },
         ]} />
+      )}
+      {unseen.error ? <Failed error={unseen.error} again={() => unseen.refetch()} /> : unseen.data && unseen.data.length > 0 && (
+        <Section title="Harbor may not see what the old system charges">
+          <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} open={setSettling} current={settling?.id} columns={[
+            { name: "What to do", phone: true, cell: (u) => <Problem>{u.said}</Problem> },
+            { name: "Taken on by", cell: (u) => <>{u.accepted_by}<small>{moment(u.created_at)}</small></> },
+          ]} />
+        </Section>
       )}
       {there.error ? <Failed error={there.error} again={() => there.refetch()} /> : there.data && there.data.length > 0 && (
         <Section title="Charged by the old system too">
@@ -54,9 +64,27 @@ export function ToDecide({ club }: { club?: string }) {
           ]} />
         </Section>
       )}
+      {settling && <Settled key={settling.id} unseen={settling} onClose={() => setSettling(undefined)} />}
       {about && <WhatFor key={about.id} paid={about} onClose={() => setAbout(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
+  );
+}
+
+/** The old system is off for good, so nobody has to compare any more. */
+function Settled({ unseen: u, onClose }: { unseen: Unseen; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const does = useDo((_: void, key) => ask(api.POST("/v1/switch-exceptions/{id}/settle", { params: { path: { id: u.id } }, headers: key, body: { reason } })), () => { toast("Settled."); onClose(); });
+  return (
+    <Dialog title={`Is this settled at ${u.club}?`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && reason.trim()) does.mutate(); }}>
+        <p>{u.said}</p>
+        <Facts rows={[["Taken on by", `${u.accepted_by ?? "Unknown"}, ${moment(u.created_at)}`], ["Reason then", u.note]]} />
+        <Area label="How you know that the old system charges nobody any more" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
+        <Wrong error={does.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim()}>Settled</Button></footer>
+      </form>
+    </Dialog>
   );
 }
 

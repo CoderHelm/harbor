@@ -309,6 +309,12 @@ impl Fake {
         .execute(pool)
         .await
         .unwrap();
+        // The old system's payments are heard of, and the notices leave nothing out.
+        sqlx::query("INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome, lacks) VALUES ($1, 'before', 'AUTHORISATION', 'history', 'nothing')")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
         id
     }
 }

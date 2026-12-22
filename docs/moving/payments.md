@@ -113,18 +113,19 @@ One payer may rightly have several charges in a month. Harbor therefore looks fo
 
 Point the provider's notices at Harbor as well as at the old system. Harbor then shows the payments, refunds and failures of the old system as they happen, marked as made there. They change nothing in Harbor. The payer is looked for at every club with the same merchant account. A payment that fits nobody, or several people, is listed and left alone.
 
-**Before the switch, make sure that the notices say enough.** The page counts what the notices of the last 31 days left out. This matters, because it is how Harbor finds out that the old system charged somebody after all:
+**Before the switch, the notices have to say enough.** They are how Harbor finds out that the old system charged somebody after all. The page counts what those of the last 31 days left out:
 
 | A notice that does not say | What happens after the switch |
 | --- | --- |
 | who paid | Harbor cannot tell whom the old system charged. Nobody is held back or listed, and somebody can pay twice |
 | how it was paid | Harbor takes it for a charge of the old system and holds the payer back until a person decides. That can be half a club on the first day |
 
-At Adyen these are settings of the standard webhook, and a club has to turn them on: in the Customer Area under **Developers**, **Webhooks**, edit the webhook, and under **Additional Settings** tick **Include Shopper Details** (who paid), **Include Shopper Interaction** (how) and **Include the originalReference for CHARGEBACK_REVERSED webhook events** (which payment a returned dispute was about). Do it at least one billing day before the switch, and see on the page that the newest notice leaves nothing out.
+At Adyen these are settings of the standard webhook, and a club has to turn them on: in the Customer Area under **Developers**, **Webhooks**, edit the webhook, and under **Additional Settings** tick **Include Shopper Details** (who paid), **Include Shopper Interaction** (how) and **Include the originalReference for CHARGEBACK_REVERSED webhook events** (which payment a returned dispute was about). Do it at least one billing day before the switch.
 
-For Stripe, Harbor does not recognize payments that another system took. There, look at the provider itself on the days after the switch.
+**Payments do not move while something is missing:** the newest notice leaves one of the two out, no notice about the old system came in the last 31 days, or your provider is Stripe, where Harbor does not recognize payments of another system. This goes for a whole club and for people who move first. Moving only the classes, or a rehearsal, is not held up.
 
-If the provider can send its notices to only one place, leave them with the old system until the day of the switch.
+- **Turn the settings on.** Harbor sees it in the next notice and lets the payments move.
+- **Or take it on by name,** if the provider can send its notices to only one place, for example. You then take on this: Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month. Your name, your reason and the time are kept, and the club stays under **Billing**, **Owed**, **To decide**, until you say how you know that the old system charges nobody any more.
 
 ## The day of the switch
 

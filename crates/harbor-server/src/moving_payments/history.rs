@@ -93,6 +93,19 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
                     .bind(lacks)
                     .execute(&mut *tx)
                     .await?;
+                if lacks == "nothing" {
+                    // The settings at the provider were turned on, so nobody has to compare any more.
+                    sqlx::query(
+                        "UPDATE billing.switch_exception e SET settled_at = now(), settled_by = $2, settled_why = 'The notices say enough now.'
+                         WHERE e.problem = 'old_charges_unseen' AND e.settled_at IS NULL AND billing.old_charges_unseen(e.club_id) IS NULL AND e.club_id IN (
+                           SELECT o.club_id FROM billing.provider_account v JOIN billing.provider_account o ON o.id = v.id
+                             OR (o.provider = v.provider AND o.settings ->> 'merchant_account' = v.settings ->> 'merchant_account') WHERE v.id = $1)",
+                    )
+                    .bind(account)
+                    .bind(harbor())
+                    .execute(&mut *tx)
+                    .await?;
+                }
             }
             let (Some(payer), Some(amount)) = (&seen.payer, amount.filter(|a| *a >= 0)) else { return Ok("not_ours") };
             let who: Vec<Uuid> = sqlx::query_scalar(

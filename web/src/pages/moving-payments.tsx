@@ -38,6 +38,7 @@ const problems: Record<string, [name: string, todo: string]> = {
   taken_twice: ["The old system took it twice", "Give one back in the old system"],
   open_differs: ["The open bills do not add up to the balance", "Correct one of the two in the old system"],
   days_billed_twice: ["The old system billed the same days twice", "Look at both bills"],
+  old_charges_unseen: ["Harbor may not see whom the old system still charges", "Turn on what is missing at the provider, or take it on by name"],
   rows_refused: ["Rows of the last files were refused", "Correct them and send the files again"],
 };
 const saying = (problem: string) => problems[problem]?.[0] ?? problem.replaceAll("_", " ");
@@ -98,9 +99,8 @@ function Overview({ club }: { club: Club }) {
           ["Paid with", r.rules.filter((x) => rules[x.rule]).map((x) => `${rules[x.rule]}: ${count(x.count)}`).join(". ")],
           ["Notices about the old system's payments", !r.notices.heard ? "None in the last 31 days" : <>{count(r.notices.heard)} in the last 31 days{r.notices.still && (
             <small>
-              {r.notices.no_payer > 0 && <Problem>{count(r.notices.no_payer)} do not say who paid, so Harbor would not see that somebody was charged there too. </Problem>}
-              {r.notices.no_how > 0 && <Problem>{count(r.notices.no_how)} do not say whether it was a charge for dues, so Harbor would hold these people back. </Problem>}
-              Turn on the shopper details and the shopper interaction in the webhook at your provider before the switch.
+              {[r.notices.no_payer > 0 && `${count(r.notices.no_payer)} do not say who paid`, r.notices.no_how > 0 && `${count(r.notices.no_how)} do not say how`].filter(Boolean).join(", ")}.
+              Turn on the shopper details and the shopper interaction in the webhook at your provider.
             </small>
           )}</>],
         ]} />
@@ -323,7 +323,7 @@ function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: st
     <Dialog title={`Take ${many(chosen.length, "one", "of them")} on`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(undefined); }}>
         <p>They no longer stop the switch. Your name and the reason stay in the activity log.</p>
-        <ul className="links-made">{chosen.map((o) => <li key={keyOf(o)}>{o.payer ?? "The whole club"}: {saying(o.problem).toLowerCase()}</li>)}</ul>
+        <ul className="links-made">{chosen.map((o) => <li key={keyOf(o)}>{o.payer ?? "The whole club"}: {saying(o.problem).toLowerCase()}{o.note && <small>{o.note}</small>}</li>)}</ul>
         <Field label="Why it is fine, or who takes care of it" required value={note} onChange={(e) => setNote(e.target.value)} error={wrong(save.error, "note")} />
         {save.error && !wrong(save.error, "note") && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Take on</Button></footer>

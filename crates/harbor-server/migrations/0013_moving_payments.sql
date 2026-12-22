@@ -470,10 +470,44 @@ CREATE TABLE billing.switch_exception (
   membership_id  uuid REFERENCES memberships.membership (id),
   problem        text NOT NULL,
   note           text NOT NULL CHECK (note <> ''),
+  -- what the list said about it when it was taken on
+  said           text,
   accepted_by    jsonb NOT NULL,
   created_at     timestamptz NOT NULL DEFAULT now(),
+  -- only for what has to be watched after the switch as well
+  settled_at     timestamptz,
+  settled_by     jsonb,
+  settled_why    text,
   UNIQUE NULLS NOT DISTINCT (club_id, account_id, membership_id, problem)
 );
+
+-- Why Harbor may not see whom the old system still charges, or null when the newest notice of
+-- every provider account that is used leaves nothing out.
+CREATE FUNCTION billing.old_charges_unseen(club uuid) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE x.what
+      WHEN 'payer' THEN 'The newest notice from ' || x.name || ' does not say who paid.'
+      WHEN 'silent' THEN 'No notice about a payment of the old system came from ' || x.name || ' in the last 31 days.'
+      WHEN 'blind' THEN 'Harbor does not see at ' || x.name || ' whom another system charges.'
+      ELSE 'The newest notice from ' || x.name || ' does not say how somebody paid.' END
+    || CASE x.what WHEN 'how' THEN ' Harbor will hold back everybody such a notice names until a person has looked at each.'
+      ELSE ' Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month.' END
+  FROM (SELECT initcap(v.provider) AS name, CASE WHEN v.provider <> 'adyen' THEN 'blind' ELSE coalesce((
+        SELECT n.lacks FROM billing.provider_notice n JOIN billing.provider_account o ON o.id = n.provider_account_id
+        WHERE n.lacks IS NOT NULL AND n.received_at > now() - interval '31 days'
+          AND (o.id = v.id OR (o.provider = v.provider AND o.settings ->> 'merchant_account' = v.settings ->> 'merchant_account'))
+        ORDER BY n.received_at DESC, n.notice_id DESC LIMIT 1), 'silent') END AS what
+      FROM billing.provider_account v WHERE v.club_id = club AND v.state = 'on' AND v.provider <> 'demo'
+        AND EXISTS (SELECT 1 FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
+          WHERE a.club_id = club AND m.provider = v.provider AND m.kind = ANY (v.kinds) AND m.ended_at IS NULL AND m.finished IS NULL)) x
+  WHERE x.what <> 'nothing' ORDER BY array_position(ARRAY['payer', 'silent', 'blind', 'how'], x.what) LIMIT 1
+$$;
+
+-- The same, or null once somebody took it on by name. While it says something, payments do not move.
+CREATE FUNCTION billing.unseen_open(club uuid) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM billing.switch_exception e
+      WHERE e.club_id = club AND e.account_id IS NULL AND e.problem = 'old_charges_unseen' AND e.settled_at IS NULL)
+    THEN billing.old_charges_unseen(club) END
+$$;
 
 -- A link with which a payer stores a way to pay on the provider's own page.
 CREATE TABLE billing.method_link (

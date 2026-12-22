@@ -674,7 +674,7 @@ async fn a_notice_that_is_not_signed_right_is_refused(pool: PgPool) {
     let mut elsewhere = item("AUTHORISATION", "NEW1", "", "x", PRICE, true, json!({}));
     elsewhere["merchantAccountCode"] = json!("SomebodyElse");
     assert_eq!(m.notice(&[elsewhere]).await, StatusCode::BAD_REQUEST);
-    assert_eq!(m.number("SELECT count(*) FROM billing.provider_notice").await, 0);
+    assert_eq!(m.number("SELECT count(*) FROM billing.provider_notice WHERE notice_id <> 'before'").await, 0);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1293,6 +1293,7 @@ async fn the_database_charges_nobody_who_was_charged_there_meanwhile(pool: PgPoo
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn before_the_switch_harbor_says_what_the_notices_leave_out(pool: PgPool) {
     let m = moved(app(pool), files(1), 1).await;
+    sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
     let told = async || m.get(&m.at("moving/ready")).await["notices"].clone();
     assert_eq!(told().await, json!({ "heard": 0, "no_payer": 0, "no_how": 0, "still": false }));
     let without = |psp: &str, more: Value| item("AUTHORISATION", psp, "", "old-system-9", PRICE, true, json!({ "additionalData": more }));
@@ -1310,4 +1311,88 @@ async fn before_the_switch_harbor_says_what_the_notices_leave_out(pool: PgPool) 
     assert_eq!(told().await, json!({ "heard": 2, "no_payer": 1, "no_how": 1, "still": true }));
     assert_eq!(m.notice(&[there(1, "OLD4", chrono::Utc::now())]).await, StatusCode::OK);
     assert_eq!(told().await, json!({ "heard": 3, "no_payer": 1, "no_how": 1, "still": false }));
+}
+
+async fn unseen(m: &adyen_help::Mover) -> Option<String> {
+    sqlx::query_scalar("SELECT billing.unseen_open($1)").bind(m.club).fetch_one(&m.pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn payments_do_not_move_while_the_old_system_could_charge_unseen(pool: PgPool) {
+    let m = moved(app(pool), files(2), 2).await;
+    m.proved().await;
+    assert_eq!(unseen(&m).await, None);
+    let old = |psp: &str, more: Value| item("AUTHORISATION", psp, "", "old-system-9", PRICE, true, json!({ "additionalData": more }));
+    let waits = || [("old_charges_unseen".to_string(), 1, 0)];
+
+    // Nothing heard, then one that does not say who paid, then one that does not say how.
+    sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
+    assert!(unseen(&m).await.unwrap().starts_with("No notice about a payment of the old system came from Adyen"));
+    assert_eq!((m.blockers().await, m.take_over().await.status), (waits().to_vec(), StatusCode::CONFLICT));
+    for (psp, more, says) in [("OLD1", json!({}), "does not say who paid"), ("OLD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid")]
+    {
+        assert_eq!(m.notice(&[old(psp, more)]).await, StatusCode::OK);
+        assert!(unseen(&m).await.unwrap().contains(says));
+        assert_eq!((m.blockers().await, m.take_over().await.status), (waits().to_vec(), StatusCode::CONFLICT));
+    }
+    assert_eq!(m.chargeable().await, [""; 0]);
+
+    // The settings at the provider are turned on.
+    assert_eq!(m.notice(&[there(1, "OLD3", chrono::Utc::now())]).await, StatusCode::OK);
+    assert_eq!((unseen(&m).await, m.blockers().await), (None, vec![]));
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    assert_eq!(m.get("/v1/billing/unseen").await, json!([]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_lets_it_move_unseen_is_named_until_it_is_settled(pool: PgPool) {
+    let m = moved(app(pool), files(2), 2).await;
+    m.proved().await;
+    sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
+    let accept = json!({ "note": "I compare the payouts", "accept": [{ "problem": "old_charges_unseen" }] });
+    let taken = m.done("POST", &m.at("moving/exceptions"), accept).await;
+    let path = format!("/v1/switch-exceptions/{}", taken[0]["id"].as_str().unwrap());
+    let settle = json!({ "reason": "It is turned off for good" });
+    assert_eq!(m.ask("POST", &format!("{path}/settle"), settle.clone()).await.status, StatusCode::CONFLICT, "nobody is charged here yet");
+    assert_eq!(unseen(&m).await, None);
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+
+    let list = m.get(&format!("/v1/billing/unseen?club_id={}", m.club)).await;
+    assert_eq!(
+        (list.as_array().unwrap().len(), list[0]["note"].as_str(), list[0]["accepted_by"].is_string()),
+        (1, Some("I compare the payouts"), true),
+        "{list}"
+    );
+    assert!(
+        list[0]["said"]
+            .as_str()
+            .unwrap()
+            .ends_with("Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month.")
+    );
+    assert_eq!(m.ask("DELETE", &path, json!({})).await.status, StatusCode::CONFLICT, "it moved because of this");
+    assert_eq!(m.done("POST", &format!("{path}/settle"), settle.clone()).await, settle);
+    assert_eq!(m.get("/v1/billing/unseen").await, json!([]));
+    assert_eq!(m.ask("POST", &format!("{path}/settle"), settle).await.status, StatusCode::CONFLICT);
+    assert_eq!(m.number("SELECT count(*) FROM platform.audit_log WHERE action IN ('switch_exception.accepted', 'switch_exception.settled')").await, 2);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn turning_the_settings_on_after_the_switch_settles_it(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    m.proved().await;
+    sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
+    m.done("POST", &m.at("moving/exceptions"), json!({ "note": "I compare the payouts", "accept": [{ "problem": "old_charges_unseen" }] })).await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
+    assert_eq!(m.get("/v1/billing/unseen").await, json!([]));
+    assert_eq!(beside(&m).await, [("Ada1 Moss".to_string(), false)]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_provider_that_never_tells_of_the_old_system_stops_the_switch_too(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    sqlx::query("UPDATE billing.payment_method SET provider = 'stripe'").execute(&m.pool).await.unwrap();
+    assert_eq!(unseen(&m).await, None, "nobody pays through an account that is not used");
+    sqlx::query("UPDATE billing.provider_account SET provider = 'stripe'").execute(&m.pool).await.unwrap();
+    assert!(unseen(&m).await.unwrap().starts_with("Harbor does not see at Stripe whom another system charges."));
 }

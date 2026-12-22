@@ -387,6 +387,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::ready::pays_with))
         .routes(routes!(moving_payments::ready::exceptions, moving_payments::ready::accept))
         .routes(routes!(moving_payments::ready::withdraw))
+        .routes(routes!(moving_payments::ready::unseen))
+        .routes(routes!(moving_payments::ready::settle))
         .routes(routes!(moving_payments::last_run::read))
         .routes(routes!(moving_payments::proving::read, moving_payments::proving::act))
         .routes(routes!(moving_payments::proving::list))
