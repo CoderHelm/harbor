@@ -19,7 +19,7 @@ use crate::billing::harbor;
 use crate::billing::invoices::{hold, reason};
 use crate::billing::ledger::PAYER;
 use crate::billing::owed::{Before, billed_before};
-use crate::billing::provider::{About, Notice, Outcome, RefundOutcome};
+use crate::billing::provider::{About, Notice, Outcome, RefundOutcome, Seen};
 use crate::billing::{failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
@@ -29,6 +29,18 @@ pub fn file(name: &str, csv: csv::Writer<Vec<u8>>) -> Result<Response> {
     let bytes = csv.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
     let named = format!("attachment; filename=\"{name}\"");
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, named)], bytes).into_response())
+}
+
+/// What is missing in a notice for Harbor to know whether an old system charged somebody: who paid,
+/// or whether they were there. None when it tells nothing about that, such as a sale at the desk.
+fn lacks(seen: &Seen) -> Option<&'static str> {
+    match (&seen.payer, seen.on_file) {
+        _ if seen.kind.is_none() => None,
+        (None, Some(false)) => None,
+        (None, _) => Some("payer"),
+        (Some(_), None) => Some("how"),
+        (Some(_), Some(_)) => Some("nothing"),
+    }
 }
 
 /// Records what a notice says about a payment another system took. What fits nobody, several
@@ -74,6 +86,14 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             if known > 0 || there.is_some() {
                 return Ok("history");
             }
+            if let Some(lacks) = lacks(seen) {
+                sqlx::query("UPDATE billing.provider_notice SET lacks = $3 WHERE provider_account_id = $1 AND notice_id = $2")
+                    .bind(account)
+                    .bind(notice.id.chars().take(200).collect::<String>())
+                    .bind(lacks)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             let (Some(payer), Some(amount)) = (&seen.payer, amount.filter(|a| *a >= 0)) else { return Ok("not_ours") };
             let who: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT DISTINCT a.id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.provider = $2 AND m.payer_ref = $3
@@ -96,7 +116,8 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             .bind(id)
             .bind(seen.at.unwrap_or_else(Utc::now))
             .bind(if seen.kind.as_deref() == Some("bank") { "bank" } else { "card" })
-            .bind(if seen.on_file { "recurring" } else { "other" })
+            // When it does not say, it may have been a charge of the old system.
+            .bind(if seen.on_file.unwrap_or(true) { "recurring" } else { "other" })
             .bind(result)
             .bind(amount)
             .bind(&provider.provider)

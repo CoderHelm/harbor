@@ -48,6 +48,33 @@ pub struct PaymentsReady {
     pub proven: i64,
     pub rules: Vec<RuleCount>,
     pub blockers: Vec<Blocker>,
+    pub notices: OldNotices,
+}
+
+/// What the provider's notices of the last 31 days said about payments the old system took.
+/// They do not stop the switch, but without them Harbor cannot see whom the old system still charges.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct OldNotices {
+    pub heard: i64,
+    /// Do not say who paid. Harbor would not notice that the old system charged somebody too.
+    pub no_payer: i64,
+    /// Do not say whether the payer was there. Harbor holds these payers back until a person decides.
+    pub no_how: i64,
+    /// Whether the latest one still leaves something out.
+    pub still: bool,
+}
+
+async fn old_notices(db: &mut PgConnection, club: Uuid) -> Result<OldNotices> {
+    Ok(sqlx::query_as(
+        "WITH n AS (SELECT n.lacks, n.received_at, n.notice_id FROM billing.provider_notice n JOIN billing.provider_account v ON v.id = n.provider_account_id
+             WHERE n.lacks IS NOT NULL AND n.received_at > now() - interval '31 days' AND (v.club_id = $1 OR EXISTS (SELECT 1 FROM billing.provider_account o
+               WHERE o.club_id = $1 AND o.provider = v.provider AND o.settings ->> 'merchant_account' = v.settings ->> 'merchant_account')))
+         SELECT count(*) AS heard, count(*) FILTER (WHERE lacks = 'payer') AS no_payer, count(*) FILTER (WHERE lacks = 'how') AS no_how,
+           coalesce((SELECT lacks <> 'nothing' FROM n ORDER BY received_at DESC, notice_id DESC LIMIT 1), false) AS still FROM n",
+    )
+    .bind(club)
+    .fetch_one(db)
+    .await?)
 }
 
 impl PaymentsReady {
@@ -280,6 +307,7 @@ pub async fn payments_ready(db: &mut PgConnection, club: Uuid, payers: Option<&[
         proven: distinct(pays.iter().filter(|m| m.proof.as_deref() == Some(FINE)).filter_map(|m| m.method_id).collect()),
         rules: rules.into_iter().map(|(rule, count)| RuleCount { rule: rule.into(), count }).collect(),
         blockers,
+        notices: old_notices(db, club).await?,
     })
 }
 

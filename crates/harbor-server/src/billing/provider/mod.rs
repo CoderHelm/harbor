@@ -257,8 +257,8 @@ pub struct Seen {
     pub payment_ref: Option<String>,
     pub amount_minor: Option<i64>,
     pub at: Option<DateTime<Utc>>,
-    /// Taken without the payer being there, or not known to be anything else.
-    pub on_file: bool,
+    /// Taken without the payer being there. None when the notice does not say.
+    pub on_file: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

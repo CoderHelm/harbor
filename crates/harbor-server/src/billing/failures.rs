@@ -235,7 +235,8 @@ pub(crate) async fn daily(app: &App, club: Uuid) -> Result<()> {
     for (id, account, version) in late {
         event(&mut tx, &harbor(), "payment.pending_long", ("payment", id), version, json!({ "account_id": account })).await?;
     }
-    for r in rates(&mut tx, Some(&[club])).await?.iter().filter(|r| r.warning) {
+    let high = rates(&mut tx, Some(&[club])).await?.iter().any(|r| r.warning);
+    if high {
         let said: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM platform.outbox_event WHERE type = 'billing.returns_high' AND subject_id = $1 AND occurred_at > now() - interval '20 hours')",
         )

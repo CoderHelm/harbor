@@ -895,3 +895,31 @@ async fn a_payout_heard_of_before_its_payments_is_matched_when_they_are(pool: Pg
     assert_eq!(w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'unmatched'").await, 0);
     w.sound().await;
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payout_heard_of_before_a_refund_or_a_dispute_is_matched_when_they_are(pool: PgPool) {
+    let w = world(app(pool), &["norefund", "good"]).await;
+    w.billed().await;
+    let ids = [w.last(0).await.0, w.last(1).await.0];
+    w.done("POST", &format!("/v1/payments/{}/refunds", ids[0]), json!({ "reason": "Moved away" })).await;
+    let refund: Uuid = sqlx::query_scalar("SELECT id FROM billing.refund").fetch_one(&w.pool).await.unwrap();
+    let line = |kind: &str, provider_ref: String| PayoutLine {
+        line_ref: kind.into(),
+        kind: kind.into(),
+        provider_ref: Some(provider_ref),
+        payment_ref: None,
+        gross_minor: -PRICE,
+        fee_minor: 0,
+    };
+    let lines = vec![line("refund", "re_late".into()), line("dispute", format!("dp_{}", ids[1].simple()))];
+    let payout = Payout { provider_ref: "po_1".into(), arrived_on: month().0, net_minor: -2 * PRICE, currency: "USD".into(), lines };
+    assert_eq!(w.notice(About::Payouts(vec![payout]), "payout").await, StatusCode::OK);
+    let open = async || w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await["problems"].as_array().unwrap().len();
+    assert_eq!(open().await, 2);
+    let done = About::Refund { reference: Some(refund), provider_ref: "re_late".into(), outcome: RefundOutcome::Done { provider_ref: "re_late".into() } };
+    assert_eq!(w.notice(done, "refund").await, StatusCode::OK);
+    assert_eq!(open().await, 1);
+    assert_eq!(w.notice(dispute(ids[1], PRICE, "open"), "dispute").await, StatusCode::OK);
+    assert_eq!(open().await, 0);
+    assert_eq!(w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'unmatched'").await, 0);
+}

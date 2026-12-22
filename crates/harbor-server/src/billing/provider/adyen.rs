@@ -212,8 +212,7 @@ fn seen(item: &Value) -> Seen {
         payment_ref: text(item, "/originalReference"),
         amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
         at: text(item, "/eventDate").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
-        // When Adyen does not say, it may have been a charge of the old system.
-        on_file: extra(item, "shopperInteraction").is_none_or(|i| i == "ContAuth"),
+        on_file: extra(item, "shopperInteraction").map(|i| i == "ContAuth"),
     }
 }
 
@@ -914,7 +913,9 @@ mod tests {
         // No money has moved yet.
         assert!(matches!(notice("NOTIFICATION_OF_CHARGEBACK", "ach"), About::Warned { payment_ref, kind, .. } if payment_ref == "R1" && kind == "incoming"));
         assert!(matches!(notice("NOTIFICATION_OF_FRAUD", "visa"), About::Warned { kind, .. } if kind == "fraud_report"));
-        // Adyen may leave out which payment it is, or how much.
+        // Adyen names the payment of a reversal only when the club has asked for it.
+        let reversal = json!({ "eventCode": "CHARGEBACK_REVERSED", "pspReference": "D1", "paymentMethod": "visa", "amount": { "value": 100, "currency": "USD" }, "success": "true" });
+        assert!(matches!(about(&reversal), About::Dispute { state, payment_ref, .. } if state == "back" && payment_ref == "D1"));
         let id = Uuid::now_v7();
         for (reference, means) in [(id.to_string(), id.to_string()), ("old-system-7".into(), "D1".into())] {
             let bare =

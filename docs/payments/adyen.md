@@ -28,7 +28,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 
 The credential has to have access to every merchant account you name. Leave out every role that is not in this table.
 
-**What the notices should hold.** In the settings of the standard webhook, switch on the additional data for the shopper reference, the shopper interaction, the recurring details, the card summary and the expiry date. Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged. Switch on the bank's own refusal code as well, and the reference of the original payment for disputes. With the first, Harbor can tell a stolen card from an empty account.
+**What the notices should hold.** In the settings of the standard webhook, under **Additional Settings**, tick **Include Shopper Details**, **Include Shopper Interaction**, **Include card info for recurring contract webhook events**, **Add Raw Acquirer Result** and **Include the originalReference for CHARGEBACK_REVERSED webhook events**. Adyen describes all of them as [optional](https://docs.adyen.com/development-resources/webhooks/webhook-types/additional-settings). Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged. With the bank's own refusal code, Harbor can tell a stolen card from an empty account.
 
 ## Setting it up
 

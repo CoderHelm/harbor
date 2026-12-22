@@ -96,6 +96,13 @@ function Overview({ club }: { club: Club }) {
           ["People who pay", count(r.payers)],
           ["Confirmed by the provider", <>{count(r.proven)} {r.proven === 1 ? "card or account" : "cards and accounts"}</>],
           ["Paid with", r.rules.filter((x) => rules[x.rule]).map((x) => `${rules[x.rule]}: ${count(x.count)}`).join(". ")],
+          ["Notices about the old system's payments", !r.notices.heard ? "None in the last 31 days" : <>{count(r.notices.heard)} in the last 31 days{r.notices.still && (
+            <small>
+              {r.notices.no_payer > 0 && <Problem>{count(r.notices.no_payer)} do not say who paid, so Harbor would not see that somebody was charged there too. </Problem>}
+              {r.notices.no_how > 0 && <Problem>{count(r.notices.no_how)} do not say whether it was a charge for dues, so Harbor would hold these people back. </Problem>}
+              Turn on the shopper details and the shopper interaction in the webhook at your provider before the switch.
+            </small>
+          )}</>],
         ]} />
       </Section>
       <Section title="What stands in the way">

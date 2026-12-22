@@ -217,6 +217,9 @@ ALTER TABLE billing.gift_card_move ADD CONSTRAINT gift_card_move_kind_check CHEC
 
 -- Who a notice was about, for one that fits nobody here.
 ALTER TABLE billing.provider_notice ADD COLUMN seen jsonb;
+-- What a notice about another system's payment leaves out: who paid, or how. Null for all other notices.
+ALTER TABLE billing.provider_notice ADD COLUMN lacks text CHECK (lacks IN ('nothing', 'payer', 'how'));
+CREATE INDEX provider_notice_lacks ON billing.provider_notice (provider_account_id, received_at DESC) WHERE lacks IS NOT NULL;
 
 -- What went wrong with a payment and what follows from it. One row for each payment, however
 -- often and in whatever order the provider tells of it.

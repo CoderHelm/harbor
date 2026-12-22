@@ -1150,6 +1150,14 @@ async fn money_that_leaves_without_the_name_of_its_payment_is_owed_or_listed_at_
         assert_eq!(m.notice(&[item("CHARGEBACK_REVERSED", &name, &t.psp, &t.reference, PRICE, true, won)]).await, StatusCode::OK);
         assert_eq!(owes(&m, n).await, 0);
     }
+    // A reversal that says only which dispute it is about, after the money left for good.
+    let (t, won) = (of(3), json!({ "additionalData": { "disputeStatus": "Won" } }));
+    assert_eq!(m.notice(&[item("CHARGEBACK", "DIS4", &t.psp, &t.reference, PRICE, true, json!({}))]).await, StatusCode::OK);
+    assert_eq!(owes(&m, 3).await, PRICE);
+    for _ in 0..2 {
+        assert_eq!(m.notice(&[item("CHARGEBACK_REVERSED", "DIS4", "", "something", PRICE, true, won.clone())]).await, StatusCode::OK);
+    }
+    assert_eq!(owes(&m, 3).await, 0);
     // By Harbor's own reference, by the first dispute, and by nothing Harbor knows.
     let left = [("DISX", of(1).reference), ("DIS2", "something".into()), ("DISY", "something".into())];
     for (name, reference) in &left {
@@ -1280,4 +1288,26 @@ async fn the_database_charges_nobody_who_was_charged_there_meanwhile(pool: PgPoo
     assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
     let refused = sqlx::query(REFUSED).execute(&m.pool).await.unwrap_err().to_string();
     assert!(refused.contains("may not be charged: there"), "{refused}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn before_the_switch_harbor_says_what_the_notices_leave_out(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    let told = async || m.get(&m.at("moving/ready")).await["notices"].clone();
+    assert_eq!(told().await, json!({ "heard": 0, "no_payer": 0, "no_how": 0, "still": false }));
+    let without = |psp: &str, more: Value| item("AUTHORISATION", psp, "", "old-system-9", PRICE, true, json!({ "additionalData": more }));
+    let notices = [
+        without("OLD1", json!({})),
+        without("OLD2", json!({ "shopperReference": "SHOP1" })),
+        // A sale at the desk of somebody who is not known says nothing about dues.
+        without("OLD3", json!({ "shopperInteraction": "POS" })),
+    ];
+    for n in &notices {
+        for _ in 0..2 {
+            assert_eq!(m.notice(std::slice::from_ref(n)).await, StatusCode::OK);
+        }
+    }
+    assert_eq!(told().await, json!({ "heard": 2, "no_payer": 1, "no_how": 1, "still": true }));
+    assert_eq!(m.notice(&[there(1, "OLD4", chrono::Utc::now())]).await, StatusCode::OK);
+    assert_eq!(told().await, json!({ "heard": 3, "no_payer": 1, "no_how": 1, "still": false }));
 }
