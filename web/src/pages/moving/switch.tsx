@@ -209,7 +209,7 @@ function Some({ move: m }: { move: Move }) {
             <>
               <h3>Who comes along: {many(coming.data.length, "person", "people")}</h3>
               <List label="Who comes along" rows={coming.data} id={(c) => c.person_id} name={(c) => c.name} columns={[
-                { name: "Why", phone: true, cell: (c) => c.why ?? "You chose them" },
+                { name: "Why", phone: true, wraps: true, cell: (c) => c.why ?? "You chose them" },
                 { name: "Leave behind", quiet: true, right: true, cell: (c) => c.why && !c.must && <TextButton onClick={() => setOut([...out, c.person_id])}>Leave behind<span className="hidden"> {c.name}</span></TextButton> },
               ]} />
             </>

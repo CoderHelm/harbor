@@ -15,12 +15,20 @@ let move = "";
 const folder = join(mkdtempSync(join(tmpdir(), "harbor-")), "files");
 const exports = (all = false) => readdirSync(join(folder, "exports")).map((f) => join(folder, "exports", f)).concat(all ? join(folder, "mapping.json") : []);
 
+/** What makes a page scroll sideways, with how far it reaches out of the window. */
+const tooWide = () => {
+  if (document.documentElement.scrollWidth <= window.innerWidth) return [];
+  const out = [...document.querySelectorAll<HTMLElement>("body *")].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 0.5);
+  const inner = out.filter((e) => !out.some((o) => o !== e && e.contains(o)));
+  return inner.concat(out.slice(0, 1)).map((e) => `${e.tagName} ${e.className} +${Math.ceil(e.getBoundingClientRect().right - window.innerWidth)}: ${e.innerText.slice(0, 60)}`);
+};
+
 /** Usable at any width and by everyone, and pictured for the guide. */
 async function fine(name: string) {
   await expect(page.locator(".loading")).toHaveCount(0);
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width}`).toBeLessThanOrEqual(0);
+    expect.soft(await page.evaluate(tooWide), `${name} at ${width} is too wide`).toEqual([]);
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations.map((v) => `${name} at ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
     await page.screenshot({ path: `shots/moving-${name}-${width}.png`, fullPage: !(await page.getByRole("dialog").count()) });

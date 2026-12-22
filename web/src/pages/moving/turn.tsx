@@ -80,7 +80,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <>
           <p>In your current system, stop the billing of each of these {many(q.data.length, "payer")}. Take out planned runs, retries and payment links too. Then say so here.</p>
           <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.old_id && `Number ${p.old_id}`} columns={[
-            { name: "Pays for", phone: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
+            { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
           <p><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></p>
