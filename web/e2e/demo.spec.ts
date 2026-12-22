@@ -140,6 +140,7 @@ test("what the invented clubs sell and say is there with its pictures", async ()
     await pictures();
     await works(name);
   }
+  await expect(page.getByText("up to 5 MB")).toBeVisible();
   await page.goto("/website");
   await page.getByRole("table").getByRole("link", { name: "About Tidewater" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("About Tidewater");

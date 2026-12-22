@@ -253,7 +253,9 @@ async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
         let picture = image::load_from_memory(&reply.bytes).unwrap();
         (picture.width(), picture.height())
     };
-    let library = a.get("/v1/content/images").await.body["images"].as_array().unwrap().clone();
+    let page = a.get("/v1/content/images").await.body;
+    assert_eq!(page["largest"], 5_000_000);
+    let library = page["images"].as_array().unwrap().clone();
     assert!(!library.is_empty());
     for i in &library {
         let size = (i["width"].as_u64().unwrap() as u32, i["height"].as_u64().unwrap() as u32);
@@ -287,7 +289,7 @@ async fn a_visitor_sees_the_invented_pictures_and_adds_their_own(pool: PgPool) {
     assert_eq!(b.get("/v1/content/images").await.body["images"].as_array().unwrap().len(), library.len());
 
     // A copy takes ten small ones and no more.
-    assert_eq!(a.send("POST", "/v1/content/images", ask(6_000_000)).await.status, 422);
+    assert_eq!(a.send("POST", "/v1/content/images", ask(5_000_001)).await.status, 422);
     for _ in 1..10 {
         assert_eq!(a.send("POST", "/v1/content/images", ask(100)).await.status, 201);
     }

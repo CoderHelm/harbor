@@ -11391,7 +11391,8 @@
       "ContentImagePage": {
         "type": "object",
         "required": [
-          "images"
+          "images",
+          "largest"
         ],
         "properties": {
           "images": {
@@ -11406,6 +11407,11 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "largest": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The most bytes an image can have when it is added."
           }
         }
       },

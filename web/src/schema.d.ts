@@ -3541,6 +3541,11 @@ export interface components {
             images: components["schemas"]["ContentImageRow"][];
             /** Format: uuid */
             next?: string | null;
+            /**
+             * Format: int64
+             * @description The most bytes an image can have when it is added.
+             */
+            largest: number;
         };
         ContentImageRow: {
             added_by?: string | null;

@@ -131,6 +131,12 @@ const ROW: &str = "SELECT m.id, m.name, m.alt, m.width, m.height, m.sizes, m.add
 pub struct ImagePage {
     pub images: Vec<ImageRow>,
     pub next: Option<Uuid>,
+    /// The most bytes an image can have when it is added.
+    pub largest: i64,
+}
+
+fn largest(app: &App) -> i64 {
+    if app.place.is_some() { crate::hosted::IMAGE_BYTES } else { MAX_IMAGE as i64 }
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -155,7 +161,7 @@ pub async fn images(State(app): State<App>, caller: Caller, Query(q): Query<Find
         sqlx::query_as(crate::db::fixed(sql)).bind(q.search.as_deref().unwrap_or_default().trim()).bind(q.after).bind(limit + 1).fetch_all(&app.pool).await?;
     let more = images.len() as i64 > limit;
     images.truncate(limit as usize);
-    Ok(Json(ImagePage { next: images.last().filter(|_| more).map(|i| i.id), images }))
+    Ok(Json(ImagePage { next: images.last().filter(|_| more).map(|i| i.id), images, largest: largest(&app) }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -193,15 +199,16 @@ pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMa
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "The file needs a name of up to 200 characters."));
     }
-    if body.size <= 0 || body.size > MAX_IMAGE as i64 {
-        return Err(Error::invalid("size", "An image can be up to 15 MB."));
+    let most = largest(&app);
+    if body.size <= 0 || body.size > most {
+        return Err(Error::invalid("size", format!("An image can be up to {} MB.", most / 1_000_000)));
     }
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/content/images").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     if let Some(place) = &app.place {
-        place.allow_image(&mut change.tx, body.size).await?;
+        place.allow_image(&mut change.tx).await?;
     }
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO catalog.image (id, name, alt, state, size_bytes, added_by) VALUES ($1, $2, $3, 'waiting', $4, $5)")
