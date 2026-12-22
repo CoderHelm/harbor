@@ -88,7 +88,7 @@ function Block({ s, grip, may, past, look, onOpen }: { s: Session; grip: Grip; m
       onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
       <b>{s.name}</b>
       <span>{clockOf(s.starts_local)}{s.state === "cancelled" ? "" : `, ${s.state === "planned" ? "planned" : `${s.taken}\u00a0of\u00a0${s.capacity}`}`}</span>
-      {wrong ? <span className="problem">{wrong}</span> : <span>{s.staff[0]!.name}</span>}
+      {wrong ? <span className="problem">{wrong}</span> : s.staff[0] && <span>{s.staff[0].name}</span>}
       {s.waiting > 0 && <span>{s.waiting} waiting</span>}
     </button>
   );

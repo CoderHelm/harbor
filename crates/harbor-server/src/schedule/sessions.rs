@@ -69,6 +69,8 @@ pub struct Session {
     pub away_team_id: Option<Uuid>,
     pub home_score: Option<i32>,
     pub away_score: Option<i32>,
+    /// Someone has to teach it. A game or open time needs nobody.
+    pub needs_coach: bool,
     #[schema(value_type = Vec<Teaching>)]
     pub staff: sqlx::types::Json<Vec<Teaching>>,
     pub version: i32,
@@ -78,6 +80,7 @@ pub const SESSION: &str = "SELECT s.id, s.activity_id, a.group_id, a.kind, coale
      s.offering_id, s.part_id, s.title, s.starts_at, s.ends_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date,
      (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes, s.turnover_minutes, s.capacity, s.waitlist_size, s.taken, s.waiting, s.state,
      s.cancel_reason, s.note, s.home_team_id, s.away_team_id, s.home_score, s.away_score, s.version,
+     s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
      coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', st.role, 'reason', st.reason,
          'cover_id', (SELECT id FROM bookings.cover_request WHERE staff_id = st.id AND state = 'open')) ORDER BY st.role = 'assistant', st.created_at, st.id)
        FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id WHERE st.session_id = s.id AND st.removed_at IS NULL), '[]') AS staff
