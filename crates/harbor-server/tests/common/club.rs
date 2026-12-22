@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Client, Reply, with_key};
+use super::{Client, Reply, with_person};
 
 pub const NORTH: &str = "10000000-0000-7000-8000-000000000001";
 pub const SOUTH: &str = "10000000-0000-7000-8000-000000000002";
@@ -56,7 +56,7 @@ pub async fn open(pool: PgPool) -> Club {
         );
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     }
-    let desk = with_key(&app, &["people.read", "people.write", "memberships.read", "memberships.write"]).await;
+    let desk = with_person(&app, &["people.read", "people.write", "memberships.read", "memberships.write"]).await;
     Club { app, pool, desk }
 }
 

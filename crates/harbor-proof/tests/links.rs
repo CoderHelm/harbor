@@ -428,6 +428,8 @@ async fn there_is_no_page_while_a_reader_waits_for_a_card() -> Result<()> {
 async fn a_page_is_made_once_when_the_power_was_cut() -> Result<()> {
     let (w, link) = somebody_owes("card", OPEN).await?;
     let all = w.statements_to_open(&link).await?;
+    // Only one world can be open.
+    drop(w);
     let step = (all / places()).max(1);
     let (mut cut_off, mut tried) = (0, 0);
     for at in (1..=all).step_by(usize::try_from(step)?) {

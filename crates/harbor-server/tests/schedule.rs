@@ -452,6 +452,21 @@ async fn the_demo_schedule_is_whole_and_made_once(pool: PgPool) {
     assert!(count("SELECT count(*) FROM bookings.session WHERE waiting > 0").await > 5);
     let missing = count("SELECT count(*) FROM bookings.pattern p WHERE NOT EXISTS (SELECT 1 FROM bookings.session WHERE pattern_id = p.id)").await;
     assert!(missing <= 5, "only the next term's lessons are too far off to be made yet: {missing}");
+    let empty: Vec<(String, chrono::NaiveDate)> = sqlx::query_as(
+        "SELECT c.name, d.day FROM platform.club c CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date + n AS day FROM generate_series(0, 6) n) d
+         WHERE (SELECT count(*) FROM bookings.session s WHERE s.club_id = c.id AND s.on_date = d.day AND s.state = 'published') < 4",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(empty, [], "every club has classes on every day");
+    // Each club has a class that needs a coach and one that people wait for.
+    for wanted in ["NOT EXISTS (SELECT 1 FROM bookings.session_staff WHERE session_id = s.id AND removed_at IS NULL)", "s.waiting > 0"] {
+        let sql = format!(
+            "SELECT count(DISTINCT s.club_id) FROM bookings.session s WHERE s.starts_at > now() AND s.offering_id IS NULL AND s.state = 'published' AND {wanted}"
+        );
+        assert_eq!(sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).fetch_one(&app.pool).await.unwrap(), 4, "{wanted}");
+    }
     let ny = time::zone("America/New_York").unwrap();
     assert_eq!(time::today(ny), today());
 }

@@ -20,6 +20,7 @@ pub mod payments;
 pub mod provider;
 pub mod runs;
 pub mod settings;
+pub mod shares;
 pub mod stops;
 pub mod terminals;
 

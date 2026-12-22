@@ -385,6 +385,10 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     let session = a.get("/v1/session").await.body;
     assert_eq!(session["name"], "Jo Ek");
     assert!(session["permissions"]["people.read"].is_array(), "{session}");
+    // A schedule opens where most is going on.
+    let busiest = a.get("/v1/schedule/setup").await.body["busiest_club_id"].clone();
+    let harbour: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater Harbour'").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(busiest, json!(harbour));
     // Only what the front desk does, and only at its clubs.
     assert_eq!(a.get("/v1/people").await.status, 200);
     assert_eq!(a.get("/v1/imports").await.status, 403);

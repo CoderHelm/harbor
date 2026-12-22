@@ -22,10 +22,10 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  money:
-    name: Money
+  itself:
+    name: The proof itself
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || 75 }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,54 +37,93 @@ jobs:
         if: ${{ !cancelled() }}
       - run: shellcheck crates/harbor-proof/run.sh crates/harbor-proof/clock/start.sh
         if: ${{ !cancelled() }}
-      - name: The stories
+      - run: python3 crates/harbor-proof/breaks.py --look
         if: ${{ !cancelled() }}
-        shell: bash
-        env:
-          # At night the power is cut at every statement of a run, and otherwise at some.
-          PROOF_PLACES: ${{ github.event_name == 'schedule' && '1000000' || '12' }}
-          # How many worlds nobody has seen, and for how many seconds a broken one is made shorter.
-          PROOF_WORLDS: ${{ github.event_name == 'schedule' && '400' || '3' }}
-          PROOF_PATIENCE: ${{ github.event_name == 'schedule' && '900' || '90' }}
-        run: |
-          PROOF_SEED=$((GITHUB_RUN_NUMBER * 1000000))
-          export PROOF_SEED
-          crates/harbor-proof/run.sh 2>&1 | tee money.log
-      - name: What the stories said
+      - run: cargo test --locked -p harbor-proof --lib
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: money
-          path: money.log
-          retention-days: 30
 
-  aws:
-    name: Money on AWS
+  # Through the server, and through Harbor's functions with stand-ins for the services of AWS.
+  stories:
+    name: Stories, ${{ matrix.path }}, ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || 90 }}
+    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || 20 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [server, aws]
+        name: [payments, waiting, beside, links]
+        include:
+          - name: payments
+            parts: functions stories
+          - name: waiting
+            parts: readers months companies waiting worlds people
+          - name: beside
+            parts: beside companies_beside
+          - name: links
+            parts: links
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The same stories through Harbor's functions. The services of AWS are stand-ins here.
+        with:
+          shared-key: stories-${{ matrix.path }}
       - name: The stories
         shell: bash
         env:
-          PROOF_PATH: aws
-          PROOF_WORLDS: ${{ github.event_name == 'schedule' && '200' || '2' }}
+          PROOF_PATH: ${{ matrix.path }}
+          PROOF_PARTS: ${{ matrix.parts }}
+          LOG: money-${{ matrix.path }}-${{ matrix.name }}.log
+          # At night the power is cut at every statement of a run, and otherwise at some.
+          PROOF_PLACES: ${{ github.event_name == 'schedule' && '1000000' || '12' }}
+          # How many worlds nobody has seen, and for how many seconds a broken one is made shorter.
+          PROOF_WORLDS: ${{ github.event_name == 'schedule' && '400' || '3' }}
           PROOF_PATIENCE: ${{ github.event_name == 'schedule' && '900' || '90' }}
+          PROOF_LIMIT: ${{ github.event_name == 'schedule' && '12000' || '780' }}
         run: |
-          PROOF_SEED=$((GITHUB_RUN_NUMBER * 1000000 + 500000))
+          PROOF_SEED=$((GITHUB_RUN_NUMBER * 1000000))
+          if [ "$PROOF_PATH" = aws ]; then PROOF_SEED=$((PROOF_SEED + 500000)); fi
           export PROOF_SEED
-          crates/harbor-proof/run.sh 2>&1 | tee money-aws.log
+          crates/harbor-proof/run.sh 2>&1 | tee "$LOG"
+      # Also when the time was up, so that the count can name what was never told to its end.
       - name: What the stories said
-        if: ${{ !cancelled() }}
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: money-aws
-          path: money-aws.log
+          name: money-${{ matrix.path }}-${{ matrix.name }}
+          path: money-*.log
+          retention-days: 30
+
+  # The one that has to be green before anything is merged. It holds every story there is against the
+  # logs, so one that nobody ran, or that was cut off, is red as well.
+  money:
+    name: Money
+    needs: [itself, stories]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: mkdir said
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: money-*
+          path: said
+      - name: How many stories ran, passed, failed and were left out
+        shell: bash
+        env:
+          ITSELF: ${{ needs.itself.result }}
+          STORIES: ${{ needs.stories.result }}
+        run: python3 crates/harbor-proof/tally.py said "itself=$ITSELF" "stories=$STORIES" | tee count.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: count
+          path: count.txt
           retention-days: 30
 
   memberships:
@@ -121,8 +160,8 @@ jobs:
 
   tell:
     name: Tell about a bad night
-    needs: [money, aws, memberships]
-    if: always() && github.event_name == 'schedule' && (needs.money.result != 'success' || needs.aws.result != 'success' || needs.memberships.result != 'success')
+    needs: [money, memberships]
+    if: always() && github.event_name == 'schedule' && (needs.money.result != 'success' || needs.memberships.result != 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -137,17 +176,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           MONEY: ${{ needs.money.result }}
-          AWS: ${{ needs.aws.result }}
           MEMBERSHIPS: ${{ needs.memberships.result }}
         run: |
           title="The nightly proof failed"
           mkdir -p said
           {
+            find said -name 'count.txt' -exec sed -nE 's/^(failed|left out|not known|job): /- /p' {} + | sort -u
             # A job that broke before or between its stories has no name to give but its own.
             if [ "$MONEY" != success ]; then echo "- Money"; fi
-            if [ "$AWS" != success ]; then echo "- Money on AWS"; fi
             if [ "$MEMBERSHIPS" != success ]; then echo "- Memberships"; fi
-            find said -name '*.log' -exec sed -nE 's/^test ([A-Za-z0-9_:]+) \.\.\. FAILED$/- \1/p' {} + | sort -u
+            find said -name 'memberships.log' -exec sed -nE 's/^test ([A-Za-z0-9_:]+) \.\.\. FAILED$/- \1/p' {} + | sort -u
           } > names.md
           open=$(gh issue list --state open --limit 200 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ -n "$open" ]; then

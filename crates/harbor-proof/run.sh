@@ -1,16 +1,16 @@
 #!/bin/sh
 # Builds the programs, starts a database with a clock that can be moved, and runs the stories.
 #   crates/harbor-proof/run.sh [name of a story]
-# CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor, and
-# PROOF_FEATURES chooses among them: stories, beside for a club with its old system, people for
-# somebody who signs in, and links for a page to pay on. All of them run without it.
+# CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor.
+# PROOF_PARTS names the files in tests/ to run, all of them without it, and PROOF_LIMIT the seconds
+# each may take.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-features=${PROOF_FEATURES:-stories,beside,people,links}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting worlds beside companies_beside people links}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -62,43 +62,38 @@ done
 export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift" PROOF_CA="$work/clock/ca.pem"
 export PROOF_DATABASE="postgres://harbor:harbor@127.0.0.1:$port"
 
-# Each file is built and run by itself, so that one that does not compile hides no other.
+# Each file is built and run by itself, so that one that does not compile hides no other, and one
+# that hangs is ended.
 said=
 prove() {
   part=$1
   shift
+  case " $parts " in *" $part "*) ;; *) return 0 ;; esac
   echo "== $part"
-  if "$cargo" test --locked -p harbor-proof --features "$features" "$@"; then said="$said $part: passed."; else said="$said $part: FAILED."; fi
+  if ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links --test "$part" -- "$story" "$@"; then
+    said="$said $part: passed."
+  else
+    said="$said $part: FAILED."
+  fi
 }
-prove "the proof itself" --lib -- "$story"
-case ",$features," in
-  *,stories,*)
-    # The power goes at a statement by way of the relay, and the functions are not behind it.
-    if [ "${PROOF_PATH:-}" = aws ]; then
-      prove functions --test functions -- "$story"
-      # A run does not wait there between two payers, so a card cannot be changed in the middle of it.
-      prove stories --test stories -- "$story" --skip power_was_cut --skip the_preview_did_not_show
-    else
-      prove stories --test stories -- "$story"
-    fi
-    prove readers --test readers -- "$story"
-    prove months --test months -- "$story"
-    prove companies --test companies -- "$story" ${PROOF_PATH:+--skip power_was_cut}
-    prove waiting --test waiting -- "$story"
-    prove worlds --test worlds -- "$story"
-    ;;
-esac
-case ",$features," in
-  *,beside,*)
-    prove beside --test beside -- "$story" ${PROOF_PATH:+--skip power_was_cut}
-    prove "companies beside" --test companies_beside -- "$story"
-    ;;
-esac
-case ",$features," in
-  *,people,*)
-    prove people --test people -- "$story"
-    ;;
-esac
-case ",$features," in *,links,*) prove links --test links -- "$story" ${PROOF_PATH:+--skip power_was_cut} ;; esac
+if [ "${PROOF_PATH:-}" = aws ]; then
+  # The power goes at a statement by way of the relay, and the functions are not behind it. A run
+  # does not wait there between two payers, so a card cannot be changed in the middle of it.
+  # tally.py knows the same names.
+  set -- --skip power_was_cut --skip the_preview_did_not_show
+  prove functions
+else
+  set --
+fi
+prove stories "$@"
+prove readers "$@"
+prove months "$@"
+prove companies "$@"
+prove waiting "$@"
+prove worlds "$@"
+prove beside "$@"
+prove companies_beside "$@"
+prove people "$@"
+prove links "$@"
 echo "==$said"
-case "$said" in *FAILED*) exit 1 ;; esac
+case "$said" in *FAILED*) exit 1 ;; '') echo "There is no such part: $parts"; exit 1 ;; esac

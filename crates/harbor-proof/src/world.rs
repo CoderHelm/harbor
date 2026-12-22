@@ -45,12 +45,18 @@ const DATABASE_USERS: &str = "
     GRANT ALL ON DATABASE harbor TO harbor_owner;
 ";
 
+/// No command of Harbor's works this long in a story, so one that does hangs.
+const COMMAND_LIMIT: Duration = Duration::from_secs(300);
+
 /// The clock belongs to the database server, so one story runs at a time.
 static LANE: Mutex<()> = Mutex::const_new(());
 
 pub(crate) fn setting(name: &str) -> Result<String> {
     std::env::var(name).with_context(|| format!("{name} is not set. Start these tests with crates/harbor-proof/run.sh"))
 }
+
+/// What a browser shows again, and when its owner signed in.
+type Session = (String, DateTime<Utc>);
 
 pub(crate) struct Clock {
     file: std::fs::File,
@@ -157,7 +163,7 @@ pub struct World {
     pub(crate) http: reqwest::Client,
     pub(crate) keys: [String; 2],
     /// The sessions of the two people at the desk, and when each signed in.
-    pub(crate) sessions: tokio::sync::Mutex<[Option<(String, DateTime<Utc>)>; 2]>,
+    pub(crate) sessions: tokio::sync::Mutex<[Option<Session>; 2]>,
     pub club: String,
     pub(crate) provider_account: String,
     pub(crate) members: Vec<Member>,
@@ -442,7 +448,9 @@ impl World {
 
     /// Runs a Harbor command to its end and gives what it printed.
     pub async fn command(&self, arguments: &[&str]) -> Result<String> {
-        let out = self.harbor()?.args(arguments).output().await.with_context(|| format!("running harbor {}", arguments[0]))?;
+        let mut asked = self.harbor()?;
+        let ended = tokio::time::timeout(COMMAND_LIMIT, asked.args(arguments).output()).await;
+        let out = ended.with_context(|| format!("harbor {} hung", arguments[0]))?.with_context(|| format!("running harbor {}", arguments[0]))?;
         let said = String::from_utf8_lossy(&out.stderr);
         ensure!(out.status.success(), "harbor {} ended with {}: {said}", arguments[0], out.status);
         // A job that fails is only logged, and then the story would go on without it.
@@ -719,7 +727,7 @@ impl World {
             None => self.today()?.format("%Y-%m-01").to_string().parse::<NaiveDate>()?,
         };
         let body = json!({ "membership_id": membership, "person_id": self.told[other].person, "amount_minor": amount, "starts_on": first });
-        self.post("/v1/billing/splits", body).await?.done()?;
+        self.post_as(FINANCE, "/v1/billing/splits", body).await?.done()?;
         // Months that are billed already had another price for both.
         let begins: NaiveDate = "2031-03-01".parse()?;
         let before = self.billed.map_or(0, |through| plain::months(amount, begins, through));

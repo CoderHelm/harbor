@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::bank::Event;
 use crate::plain;
-use crate::world::{Told, World, number, string, token};
+use crate::world::{FINANCE, Told, World, number, string, token};
 
 impl World {
     /// A new company pays an amount of every bill of a member from the first month on that is not
@@ -28,7 +28,7 @@ impl World {
             None => self.today()?.format("%Y-%m-01").to_string().parse()?,
         };
         let part = json!({ "membership_id": membership, "company_id": company, "amount_minor": amount, "starts_on": first });
-        self.post("/v1/billing/splits", part).await?.done().context("the company's part")?;
+        self.post_as(FINANCE, "/v1/billing/splits", part).await?.done().context("the company's part")?;
         let account = self.post("/v1/billing/accounts", json!({ "club_id": self.club, "company_id": company })).await?.done()?;
         let account = string(&account, "/id");
 

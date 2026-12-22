@@ -2,10 +2,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, header};
 use axum::routing::get;
-use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
@@ -408,10 +408,13 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::sell_gift_card))
         .routes(routes!(billing::accounts::companies))
         .routes(routes!(billing::accounts::company_billing))
-        .routes(routes!(billing::accounts::split))
+        .routes(routes!(billing::shares::read))
+        .routes(routes!(billing::shares::split))
+        .routes(routes!(billing::shares::preview))
+        .routes(routes!(billing::shares::change))
+        .routes(routes!(billing::shares::end))
         .routes(routes!(billing::fees::waive))
         .routes(routes!(billing::fees::bill))
-        .routes(routes!(billing::accounts::end_split))
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))
         .routes(routes!(billing::matching::settle_line))
@@ -487,14 +490,13 @@ struct Health {
 
 pub fn router(app: App) -> Router {
     let calls = app.may_call.clone();
-    dress(routes(), &calls).layer(Extension(app.clone())).with_state(app)
+    dress(on(routes(), app), &calls)
 }
 
-/// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
+/// Every route, before it is said which database they work on.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
     routes
-        .route_layer(axum::middleware::from_fn(change::needs_key))
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         // Called by payment providers, who sign what they send.
@@ -502,6 +504,11 @@ pub(crate) fn routes() -> Router<App> {
         .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
+}
+
+/// The routes on one database, with what stands before each of them.
+pub(crate) fn on(routes: Router<App>, app: App) -> Router {
+    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
 }
 
 /// What every answer carries, whoever gives it.
