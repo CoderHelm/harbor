@@ -8821,6 +8821,50 @@
         }
       }
     },
+    "/v1/moves/{id}/who-pays": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Memberships on which Harbor and the last complete import do not agree who pays, to set right in Harbor or to explain.",
+        "operationId": "listPayersApart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "query",
+            "description": "Only what this switch is about. Without it, the whole club.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PayersApart"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/my-day": {
       "get": {
         "tags": [
@@ -21163,7 +21207,7 @@
         "properties": {
           "about": {
             "type": "string",
-            "description": "`refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who\nneeds no payment method, `gone` for a record that is missing from a complete export."
+            "description": "`refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who\nneeds no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a\nmembership where Harbor is right about who pays and the last import is not."
           },
           "key": {
             "type": "string"
@@ -22679,6 +22723,95 @@
           "state": {
             "type": "string",
             "description": "`matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference\nnobody has checked with the provider. `missing`: there is none a run could charge. `invoice`: they get a\nbill and pay it themselves."
+          }
+        }
+      },
+      "PayersApart": {
+        "type": "object",
+        "description": "A membership that Harbor would bill to others than the last complete import says.",
+        "required": [
+          "key",
+          "membership_id",
+          "old_id",
+          "plan",
+          "payer",
+          "says",
+          "from",
+          "whole_minor",
+          "currency",
+          "import",
+          "harbor"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day that is not billed yet on which the two differ. Both sides are worked out for that day."
+          },
+          "harbor": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhoPays"
+            }
+          },
+          "import": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhoPays"
+            },
+            "description": "By the import. Empty when it does not say."
+          },
+          "key": {
+            "type": "string",
+            "description": "Send this as the key of a reason about `who_pays` to say that Harbor is right. It is another one as soon as\neither side changes."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "old_id": {
+            "type": "string",
+            "description": "The membership's number in the current system."
+          },
+          "payer": {
+            "type": "string",
+            "description": "The membership's own payer in Harbor."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor is right, once somebody has said so."
+          },
+          "reason_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "says": {
+            "type": "string",
+            "description": "`other` when the import names other payers or parts, `unclear` when it does not say clearly who pays,\n`unread` when it has the membership and Harbor could not read it, and `missing` when it does not have it."
+          },
+          "whole_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What Harbor charges for a whole period, whoever pays it."
           }
         }
       },
@@ -28981,6 +29114,23 @@
             ],
             "format": "date",
             "description": "The last day the previous system billed. Left out when it did not bill these days and Harbor should."
+          }
+        }
+      },
+      "WhoPays": {
+        "type": "object",
+        "description": "One payer, and what they pay for a whole period.",
+        "required": [
+          "payer",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payer": {
+            "type": "string"
           }
         }
       },

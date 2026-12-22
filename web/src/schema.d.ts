@@ -2791,6 +2791,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/moves/{id}/who-pays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memberships on which Harbor and the last complete import do not agree who pays, to set right in Harbor or to explain. */
+        get: operations["listPayersApart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/my-day": {
         parameters: {
             query?: never;
@@ -6831,7 +6848,8 @@ export interface components {
         NewReason: {
             /**
              * @description `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
-             *     needs no payment method, `gone` for a record that is missing from a complete export.
+             *     needs no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a
+             *     membership where Harbor is right about who pays and the last import is not.
              */
             about: string;
             key: string;
@@ -7338,6 +7356,48 @@ export interface components {
              *     bill and pay it themselves.
              */
             state: string;
+        };
+        /** @description A membership that Harbor would bill to others than the last complete import says. */
+        PayersApart: {
+            currency: string;
+            /**
+             * Format: date
+             * @description The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
+             */
+            from: string;
+            harbor: components["schemas"]["WhoPays"][];
+            /** @description By the import. Empty when it does not say. */
+            import: components["schemas"]["WhoPays"][];
+            /**
+             * @description Send this as the key of a reason about `who_pays` to say that Harbor is right. It is another one as soon as
+             *     either side changes.
+             */
+            key: string;
+            /** Format: uuid */
+            membership_id: string;
+            /** @description The membership's number in the current system. */
+            old_id: string;
+            /** @description The membership's own payer in Harbor. */
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why Harbor is right, once somebody has said so. */
+            reason?: string | null;
+            reason_by?: string | null;
+            /**
+             * @description `other` when the import names other payers or parts, `unclear` when it does not say clearly who pays,
+             *     `unread` when it has the membership and Harbor could not read it, and `missing` when it does not have it.
+             */
+            says: string;
+            /**
+             * Format: int64
+             * @description What Harbor charges for a whole period, whoever pays it.
+             */
+            whole_minor: number;
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -9327,6 +9387,12 @@ export interface components {
              * @description The last day the previous system billed. Left out when it did not bill these days and Harbor should.
              */
             through?: string | null;
+        };
+        /** @description One payer, and what they pay for a whole period. */
+        WhoPays: {
+            /** Format: int64 */
+            amount_minor: number;
+            payer: string;
         };
         WhoShares: {
             /** @description Memberships that payments or bills show with more payers than one. With any of these, nobody can say that no bill is shared. */
@@ -15146,6 +15212,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPayersApart: {
+        parameters: {
+            query?: {
+                /** @description Only what this switch is about. Without it, the whole club. */
+                turn?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayersApart"][];
                 };
             };
         };

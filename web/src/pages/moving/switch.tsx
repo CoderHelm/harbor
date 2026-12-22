@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { ago, date, local, many, weekdayDate } from "../../format";
 import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, PersonField, Problem, Section, type Someone, TextButton, Tick } from "../../ui";
+import { WhoPays } from "./apart";
 import { match, type Move, turnWords, useDo, viewOf } from "./use";
 import { Why } from "./why";
 
@@ -34,11 +35,12 @@ export function Switch({ move: m }: { move: Move }) {
       ) : m.state === "preparing" && (
         <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : first.length ? "One thing comes first" : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind="blue" disabled={shut.length > 0 || first.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
           <p>Your current system runs this club. The switch is one press, and there is a way back.</p>
-          {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> <Link className="link" to={m.last_import_id ? `/move/${m.last_import_id}` : viewOf(m.id, w.step)}>{m.last_import_id ? "Open the last import" : "Go to the files"}</Link></p>)}
+          {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> {w.step !== "who_pays" && <Link className="link" to={m.last_import_id ? `/move/${m.last_import_id}` : viewOf(m.id, w.step)}>{m.last_import_id ? "Open the last import" : "Go to the files"}</Link>}</p>)}
           {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
         </Now>
       )}
       {stop.error && <Failed error={stop.error} />}
+      {m.state === "preparing" && <WhoPays move={m} />}
       <Gates move={m} />
       {m.state === "preparing" && (
         <Section title="The last import" aside={<TextButton disabled={freeze.isPending} onClick={() => freeze.mutate(!m.frozen_at)}>{m.frozen_at ? "Let regular updates run again" : "Stop the regular updates"}</TextButton>}>

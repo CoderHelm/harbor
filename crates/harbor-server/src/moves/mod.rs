@@ -9,6 +9,7 @@ pub mod handback;
 pub mod joins;
 pub mod look;
 pub mod owner;
+pub mod payers;
 pub mod proof;
 pub mod shares;
 pub mod sheet;
@@ -516,7 +517,8 @@ pub async fn save_ask(
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewReason {
     /// `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
-    /// needs no payment method, `gone` for a record that is missing from a complete export.
+    /// needs no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a
+    /// membership where Harbor is right about who pays and the last import is not.
     pub about: String,
     pub key: String,
     pub reason: String,
@@ -527,8 +529,8 @@ pub struct NewReason {
 pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewReason>) -> Result<Answer> {
     let permission = match body.about.as_str() {
         "refused" | "gone" => "imports.run",
-        "billing" | "payer" => "billing.write",
-        _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
+        "billing" | "payer" | "who_pays" => "billing.write",
+        _ => return Err(Error::invalid("about", "Say refused, billing, payer, gone or who_pays.")),
     };
     caller.need(permission)?;
     if body.reason.trim().len() < 3 {

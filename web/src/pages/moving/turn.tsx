@@ -5,6 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
+import { WhoPays } from "./apart";
 import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
 import { Why } from "./why";
 
@@ -32,6 +33,7 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
       </Now>
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
+      {bills && !t.confirmed_at && <WhoPays move={m} turn={t.id} />}
       {["switched", "back", "closed"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Parts move={m} here={t.state !== "back"} />}
       {["back"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Billed move={m} turn={t} />}
       {t.state === "back" && <Changes move={m} turn={t} />}

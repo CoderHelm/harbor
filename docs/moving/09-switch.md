@@ -27,6 +27,13 @@ Somebody with the right to manage settings can let a club pass without one of th
 
 If payments or invoices show more than one payer, only the file counts. Harbor names those memberships. It asks again at the moment of the switch, and once more before it charges anybody.
 
+**Who pays has to be the same on both sides** as well. Harbor compares every membership with your last complete import, from the first day that is not billed yet. This matters most for an export that comes after the switch: it changes nothing here, so a second payer who is only in that file would pay nothing, and the first one would pay for both. Harbor lists such a membership under **Who pays is not the same**, with what the import says beside what Harbor has. For each one, do one of these:
+
+- set it right in Harbor
+- press **Harbor is right** and say why. It is kept with your name, and Harbor asks again when either side changes
+
+> **Not built yet.** No page in Harbor adds a second payer. It is done through the [API](../api.md), with `splitBill`. A membership that your last import does not have at all is listed too, because Harbor would charge for it.
+
 > **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
 
 > **Not built yet.** Harbor does not run doors. What opens them today has to go on working after the switch. [Find that out](questions.md#what-opens-the-doors) before you choose a date.

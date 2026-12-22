@@ -19,7 +19,7 @@ use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
-use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
+use crate::moves::{self, after, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
 use crate::{
     billing, blocks, change, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web,
 };
@@ -293,6 +293,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(turn::confirm))
         .routes(routes!(turn::unbilled_now, turn::who_billed))
         .routes(routes!(shares::list))
+        .routes(routes!(payers::list))
         .routes(routes!(shares::file))
         .routes(routes!(shares::parts))
         .routes(routes!(shares::bill))

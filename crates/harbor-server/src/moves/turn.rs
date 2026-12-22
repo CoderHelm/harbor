@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, shares, steps};
+use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -213,7 +213,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                     // Named first, because it is what somebody has to do now.
                     left_open(tx, &about, "club", &[]).await?;
                     Box::pin(closed_gates(tx, &about)).await?;
-                    shares::settled(tx, &about).await?;
+                    payers::settled(tx, &about, None).await?;
                 }
                 None => {}
             }
@@ -235,7 +235,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             }
             if !body.rehearsal {
                 left_open(tx, &about, "people", &ids).await?;
-                shares::settled(tx, &about).await?;
+                payers::settled(tx, &about, Some(&ids)).await?;
             }
             let company: Option<String> = sqlx::query_scalar(
                 "SELECT w.name FROM platform.who_pays($1) w JOIN platform.who_pays($1) o ON o.membership_id = w.membership_id JOIN memberships.membership m ON m.id = w.membership_id
@@ -413,7 +413,8 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
                 left_open(&mut tx, &about, "club", &[]).await?;
             }
             if work.what != "classes" && !work.rehearsal {
-                shares::settled(&mut tx, &about).await?;
+                let people = if let Scope::People(_, people) = &scope { Some(people.as_slice()) } else { None };
+                payers::settled(&mut tx, &about, people).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;
@@ -679,6 +680,8 @@ pub async fn confirm(
                 "{due} bills fell due since the last import. Say for each who billed it, so that nobody pays twice and nobody is missed."
             )));
         }
+        let people = payers::people(tx, &now).await?;
+        payers::agree(tx, &about, people.as_deref()).await?;
         if listed != body.payers {
             return Err(Error::invalid(
                 "payers",
