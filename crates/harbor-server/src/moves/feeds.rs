@@ -83,7 +83,7 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
          FROM platform.import_batch b JOIN platform.feed f ON f.id = b.feed_id WHERE b.id = $1",
     )
     .bind(batch)
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
     let (source, feed): (String, String) = (row.get("source"), row.get("feed"));
     let mut why = Vec::new();
@@ -94,7 +94,16 @@ async fn odd(db: &mut PgConnection, batch: Uuid) -> Result<Vec<String>> {
     if let (Some(taken), Some(newest)) = (taken, newest)
         && taken <= newest
     {
-        why.push(format!("This export was made at {}, and a newer or equal one is in Harbor already.", taken.format("%Y-%m-%d %H:%M UTC")));
+        // Clubs in different time zones have no clock in common.
+        let club: Option<Uuid> = sqlx::query_scalar(
+            "SELECT min(c.id::text)::uuid FROM platform.import_record r JOIN platform.club c ON c.id = r.target_id WHERE r.source = $1 AND r.file = 'clubs'
+             HAVING count(DISTINCT c.time_zone) = 1",
+        )
+        .bind(&source)
+        .fetch_optional(&mut *db)
+        .await?;
+        let made = super::clock(db, club, taken).await?;
+        why.push(format!("This export was made at {made}, and a newer or equal one is in Harbor already."));
     }
     let before: Option<Value> = row.get("before");
     if !row.get::<bool, _>("whole") {

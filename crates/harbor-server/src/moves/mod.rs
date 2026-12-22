@@ -108,6 +108,17 @@ pub(crate) async fn changing_hands(db: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
+/// A moment for a sentence, by the clock of the club.
+pub(crate) async fn clock(db: &mut PgConnection, club: Option<Uuid>, at: DateTime<Utc>) -> Result<String> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce((SELECT to_char($2 AT TIME ZONE time_zone, 'YYYY-MM-DD HH24:MI') FROM platform.club WHERE id = $1), to_char($2 AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"'))",
+    )
+    .bind(club)
+    .bind(at)
+    .fetch_one(db)
+    .await?)
+}
+
 pub(crate) async fn no_load(db: &mut PgConnection, source: &str) -> Result<()> {
     let busy: Option<String> =
         sqlx::query_scalar("SELECT name FROM platform.import_batch WHERE source = $1 AND state = 'loading' LIMIT 1").bind(source).fetch_optional(db).await?;
