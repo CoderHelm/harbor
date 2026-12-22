@@ -14,9 +14,10 @@ use uuid::Uuid;
 
 use super::changes::{SetPrice, account, agreement, by_hand, person_name, reason};
 use super::effect::{Outlook, outlook};
-use super::{store, terms};
+use super::{Known, store, terms};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 
@@ -188,6 +189,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         free: vec![],
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
+    let next = ahead::of(db, &Known { membership_id: Uuid::nil(), version: 1, billed_through: None, life: life.clone() }).await?.next;
     let quote = Quote {
         plan: terms.plan.clone(),
         cadence: terms.cadence.text().into(),
@@ -199,7 +201,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         first_until: first.as_ref().map(|f| f.to).filter(|t| *t < NaiveDate::MAX),
         company_minor: first.as_ref().map_or(0, |f| f.lines.iter().map(|l| l.company_minor).sum()),
         company: life.shares.first().map(|s| s.company.clone()),
-        outlook: outlook(&life, starts_on, None),
+        outlook: outlook(&life, starts_on, next),
         commitment_ends_on: commitment,
         notice_days: terms.notice_days,
         cool_off_until: today + chrono::Duration::days(terms.cool_off_days),

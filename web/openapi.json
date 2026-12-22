@@ -857,6 +857,65 @@
         }
       }
     },
+    "/v1/billing/credits/{id}": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.\nA credit for billed days counts when those days are corrected, so nobody gets the money twice.",
+        "operationId": "sayWhatCreditWasFor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditAbout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditAbout"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/debts": {
       "get": {
         "tags": [
@@ -10183,7 +10242,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, or `left_out` when it changed after the preview and was not billed."
+            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
           },
           "membership_id": {
             "type": "string",
@@ -10380,7 +10439,8 @@
               "by_how",
               "by_change",
               "odd",
-              "by_line"
+              "by_line",
+              "corrections"
             ],
             "properties": {
               "by_change": {
@@ -10402,13 +10462,16 @@
                 "items": {
                   "$ref": "#/components/schemas/Tally"
                 },
-                "description": "By the words on the lines, without tax."
+                "description": "By the words on the lines, without tax. All corrections are together under `Corrections`."
               },
               "by_state": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/Tally"
                 }
+              },
+              "corrections": {
+                "$ref": "#/components/schemas/RunCorrections"
               },
               "net_minor": {
                 "type": "integer",
@@ -11451,6 +11514,19 @@
           }
         }
       },
+      "CreditAbout": {
+        "type": "object",
+        "properties": {
+          "membership_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The membership whose billed days it made good. None when it was for something else."
+          }
+        }
+      },
       "CreditNote": {
         "type": "object",
         "required": [
@@ -11898,6 +11974,7 @@
           "terms",
           "needs_waiver",
           "paid_ahead_minor",
+          "paid_elsewhere_minor",
           "fee_minor",
           "set_aside"
         ],
@@ -11942,7 +12019,12 @@
           "paid_ahead_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "Already paid for days this makes cheaper, to be given back. Below zero is still to be paid."
+            "description": "How much less the next bill takes, for days Harbor has billed that this makes cheaper. Below zero is more."
+          },
+          "paid_elsewhere_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same for days that another system billed. Harbor does not give this back or take it by itself."
           },
           "set_aside": {
             "type": "array",
@@ -12356,7 +12438,7 @@
             "items": {
               "$ref": "#/components/schemas/ExpectedPart"
             },
-            "description": "What the sum is made of, line by line. They add up to it."
+            "description": "What the sum is made of, line by line. They add up to it. A line that corrects days billed before says so in words, tax that\nis not in the prices is a line of its own, and so is credit that is used or left."
           }
         }
       },
@@ -12665,8 +12747,20 @@
             "type": "integer",
             "format": "int64"
           },
+          "membership_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The membership whose billed days it makes good, such as days that were frozen too late. What a correction of those days gives back\nis then less by this much."
+          },
           "reason": {
             "type": "string"
+          },
+          "something_else": {
+            "type": "boolean",
+            "description": "It is for something else than billed days. When neither is said, Harbor asks before it corrects any."
           }
         }
       },
@@ -14502,6 +14596,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "credit_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The credit to explain, for `credit_unclear`."
+          },
           "days": {
             "type": "integer",
             "format": "int64",
@@ -14535,7 +14637,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a\ncharge, `paid_too_much`, or `cost_changed` when something changed after the days were billed. The amount is then what is still\nowed, or below zero what is to be given back."
+            "description": "`not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a\ncharge, or `paid_too_much`. For billed days that cost something else now and are not corrected: `credit_unclear` when a person may\nhave given it back already, `payment_open` when the payment for them is disputed, was taken back or has no answer, `other_club` when\nthe membership has moved, or `cost_changed`. The amount is then what is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
           }
         }
       },
@@ -17342,7 +17444,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ExpectedPayment",
-                "description": "The next time something is paid, after what was billed already."
+                "description": "What the next bill takes for this membership, by the run that will take it. Other memberships of the same payer come on top."
               },
               {
                 "type": "null"
@@ -20054,7 +20156,10 @@
           "billed",
           "excused",
           "endless_freezes",
-          "listed"
+          "listed",
+          "corrected_next",
+          "credit_left",
+          "old_days"
         ],
         "properties": {
           "billed": {
@@ -20063,6 +20168,20 @@
               "$ref": "#/components/schemas/Tally"
             },
             "description": "Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later."
+          },
+          "corrected_next": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOver"
+            },
+            "description": "They cost something else now than when their days were billed. The next run corrects that by itself, by this amount.\nThey are in one of the lists above too."
+          },
+          "credit_left": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOver"
+            },
+            "description": "Payers with nothing left to bill here, who have credit from a correction. Somebody has to give it back."
           },
           "endless_freezes": {
             "type": "array",
@@ -20089,6 +20208,45 @@
             "type": "integer",
             "format": "int64",
             "description": "Every membership that runs on some day of the month. Each is in exactly one of the three lists."
+          },
+          "old_days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOver"
+            },
+            "description": "Something was changed for days that another system billed. Harbor never corrects those."
+          }
+        }
+      },
+      "RunCorrections": {
+        "type": "object",
+        "description": "Days that were billed before and cost something else now, with tax.",
+        "required": [
+          "count",
+          "less_minor",
+          "more_minor",
+          "to_credit_minor"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many memberships have one."
+          },
+          "less_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What bills are less by. Below zero."
+          },
+          "more_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What bills are more by."
+          },
+          "to_credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What goes back as account credit, because it is more than the bill comes to. It pays that bill first."
           }
         }
       },
@@ -20101,6 +20259,7 @@
           "net_minor",
           "tax_minor",
           "total_minor",
+          "credit_minor",
           "previous_minor",
           "currency",
           "how",
@@ -20118,6 +20277,18 @@
             "items": {
               "$ref": "#/components/schemas/BillChange"
             }
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What goes back as account credit, because corrections come to more than the bill."
+          },
+          "credit_note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "currency": {
             "type": "string"
@@ -20221,6 +20392,10 @@
             "format": "int64",
             "description": "The price as the club writes prices, with or without tax in it."
           },
+          "corrects": {
+            "type": "boolean",
+            "description": "It corrects days that were billed before. The words say which days, and why."
+          },
           "description": {
             "type": "string"
           },
@@ -20266,6 +20441,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "to_credit": {
+            "type": "boolean",
+            "description": "It goes back as account credit and is not on the bill."
           }
         }
       },

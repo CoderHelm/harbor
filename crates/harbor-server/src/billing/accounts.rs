@@ -11,6 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::corrections;
 use super::debts::{self, Debt};
 use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
@@ -140,7 +141,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     let splits = sqlx::query_as(fixed(splits)).bind(id).fetch_all(&mut *db).await?;
     let entries = sqlx::query_as(
         "SELECT x.kind, x.source_id, x.on, x.memo, x.amount_minor, x.credit_minor, x.owes_after_minor,
-           CASE WHEN x.kind IN ('invoice', 'credit_note') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
+           CASE WHEN x.kind IN ('invoice', 'credit_note', 'correction') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
              WHEN x.kind = 'payment' THEN (SELECT coalesce(m.label, p.how) FROM billing.payment p LEFT JOIN billing.payment_method m ON m.id = p.method_id WHERE p.id = x.source_id) END AS label
          FROM (SELECT kind, source_id, entry_date AS on, min(memo) AS memo, coalesce(sum(amount_minor) FILTER (WHERE ledger_code = 'receivable'), 0)::bigint AS amount_minor,
              coalesce(-sum(amount_minor) FILTER (WHERE ledger_code = 'credit'), 0)::bigint AS credit_minor, max(created_at) AS at, txn_id,
@@ -721,7 +722,7 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 }
 
 /// Puts account credit against what is owed.
-async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency: &str, actor: &serde_json::Value) -> Result<()> {
+pub(super) async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency: &str, actor: &serde_json::Value) -> Result<()> {
     let amount = ledger::credit(tx, account).await?.min(ledger::owes(tx, account).await?);
     if amount <= 0 {
         return Ok(());
@@ -737,6 +738,13 @@ async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency:
 pub struct GiveCredit {
     pub amount_minor: i64,
     pub reason: String,
+    /// The membership whose billed days it makes good, such as days that were frozen too late. What a correction of those days gives back
+    /// is then less by this much.
+    #[serde(default)]
+    pub membership_id: Option<Uuid>,
+    /// It is for something else than billed days. When neither is said, Harbor asks before it corrects any.
+    #[serde(default)]
+    pub something_else: bool,
 }
 
 /// Give somebody account credit. It pays what they owe first, and then the next bills.
@@ -754,8 +762,11 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_at("billing.write", payer.club_id)?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
-    let actor = caller.actor();
-    let p = Post { club: club.id, kind: "credit_given", source: Uuid::now_v7(), on: club.today, currency: &payer.currency, memo: why, actor: &actor };
+    let (source, actor) = (Uuid::now_v7(), caller.actor());
+    if body.membership_id.is_some() || body.something_else {
+        corrections::say(tx, id, source, body.membership_id, &actor).await?;
+    }
+    let p = Post { club: club.id, kind: "credit_given", source, on: club.today, currency: &payer.currency, memo: why, actor: &actor };
     post(tx, p, &[("goodwill", None, body.amount_minor), ("credit", Some(id), -body.amount_minor)]).await?;
     use_credit(tx, &club, id, &payer.currency, &actor).await?;
     audit(
@@ -838,6 +849,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
             period: None,
             days: None,
             once_key: None,
+            fixed: None,
         };
         let made = invoices::issue(tx, &club, &payer, New { lines: vec![line], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor })
             .await?;

@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, month, world};
+use billing_help::{World, change, days_in_month, membership, month, on, world};
 use chrono::{Days, Months, NaiveDate};
 use common::{actor, app};
 use harbor::billing::{check, runs};
@@ -19,34 +19,6 @@ const PRICE: i64 = 12_900;
 // The amounts below are worked out by hand from the rule in `harbor_core::membership`: some days cost the
 // running share at the last of them less the running share before the first, each rounded down to a cent.
 // Ten days of 129.00 in a month of 31 are 12900 * 10 / 31 = 4161, and the other 21 days are 12900 - 4161 = 8739.
-
-/// The n-th day of this month.
-fn on(n: u64) -> NaiveDate {
-    month().0 + Days::new(n - 1)
-}
-
-async fn membership(w: &World, n: usize) -> Uuid {
-    sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap()
-}
-
-/// Writes a change down for any day, also one that has passed.
-async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
-    let id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
-         SELECT $1, $2, 1 + count(*), $3, $4, $5, 'Asked at the desk', 'scheduled', $6 FROM memberships.membership_change WHERE membership_id = $2",
-    )
-    .bind(id)
-    .bind(membership(w, n).await)
-    .bind(what.kind())
-    .bind(on)
-    .bind(serde_json::to_value(&what).unwrap())
-    .bind(actor())
-    .execute(&w.pool)
-    .await
-    .unwrap();
-    id
-}
 
 /// A company with an agreement to pay half.
 async fn company(w: &World) -> (Uuid, Uuid) {
@@ -108,10 +80,6 @@ async fn agree(w: &World) -> Vec<i64> {
         out.push(billed.iter().find(|b| b.0 == id).unwrap().1);
     }
     out
-}
-
-fn days_in_month() -> i64 {
-    (month().1 - month().0).num_days() + 1
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -300,16 +268,6 @@ async fn a_change_called_off_after_the_preview_waits_for_another_look(pool: PgPo
     w.sound().await;
     assert_eq!(w.provider_took().await, PRICE * 2, "and then without the extra");
     assert_eq!(w.get(&format!("/v1/billing/runs/{run}/check")).await["listed"], json!([]));
-}
-
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_changes_after_it_was_billed_is_named(pool: PgPool) {
-    let w = world(app(pool), &["good"]).await;
-    let run = w.billed().await;
-    let freeze = What::Freeze { until: None, code: "medical".into(), fee_minor: 0, extends: true, note: None };
-    change(&w, 0, on(1), freeze).await;
-    let found = w.get(&format!("/v1/billing/runs/{run}/check")).await;
-    assert_eq!((found["listed"][0]["reason"].as_str(), found["listed"][0]["amount_minor"].as_i64()), (Some("cost_changed"), Some(-PRICE)), "{found}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

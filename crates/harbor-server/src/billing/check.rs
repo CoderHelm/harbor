@@ -5,16 +5,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
-use chrono::NaiveDate;
+use chrono::{Months, NaiveDate};
 use harbor_core::membership::{Cadence, Item, Life, State as Is, due, once};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::corrections::{self, Unsettled, first_day};
 use super::ledger::PAYER;
 use super::owed::{AT_CLUB, billed_once, once_key};
 use super::runs::Tally;
+use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
@@ -34,6 +36,13 @@ pub struct RunCheck {
     pub endless_freezes: Vec<LeftOver>,
     /// Somebody has to look at these.
     pub listed: Vec<LeftOver>,
+    /// They cost something else now than when their days were billed. The next run corrects that by itself, by this amount.
+    /// They are in one of the lists above too.
+    pub corrected_next: Vec<LeftOver>,
+    /// Payers with nothing left to bill here, who have credit from a correction. Somebody has to give it back.
+    pub credit_left: Vec<LeftOver>,
+    /// Something was changed for days that another system billed. Harbor never corrects those.
+    pub old_days: Vec<LeftOver>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -44,13 +53,24 @@ pub struct LeftOver {
     pub payer: Option<String>,
     pub plan: String,
     /// `not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a
-    /// charge, `paid_too_much`, or `cost_changed` when something changed after the days were billed. The amount is then what is still
-    /// owed, or below zero what is to be given back.
+    /// charge, or `paid_too_much`. For billed days that cost something else now and are not corrected: `credit_unclear` when a person may
+    /// have given it back already, `payment_open` when the payment for them is disputed, was taken back or has no answer, `other_club` when
+    /// the membership has moved, or `cost_changed`. The amount is then what is still owed, or below zero what is to be given back.
+    /// The lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`.
     pub reason: String,
     /// The days of the month nobody was billed for.
     pub days: i64,
     pub amount_minor: i64,
     pub note: Option<String>,
+    /// The credit to explain, for `credit_unclear`.
+    pub credit_id: Option<Uuid>,
+}
+
+impl RunCheck {
+    /// How many somebody has to look at.
+    pub fn left_over(&self) -> usize {
+        self.listed.len() + self.credit_left.len() + self.old_days.len()
+    }
 }
 
 #[derive(FromRow)]
@@ -73,6 +93,8 @@ struct Stretch {
     last_day: NaiveDate,
     billed_by: String,
     amount_minor: Option<i64>,
+    /// What corrections changed that by.
+    corrected_minor: i64,
     /// The invoices it is on: one for each payer.
     invoices: Vec<Uuid>,
 }
@@ -105,7 +127,17 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     let ids: Vec<Uuid> = abouts.iter().map(|a| a.id).collect();
     let mut abouts: HashMap<Uuid, About> = abouts.into_iter().map(|a| (a.id, a)).collect();
     let mut by: HashMap<Uuid, Vec<Stretch>> = HashMap::new();
-    let mut out = RunCheck { memberships: 0, billed: Vec::new(), excused: Vec::new(), endless_freezes: Vec::new(), listed: Vec::new() };
+    let mut out = RunCheck {
+        memberships: 0,
+        billed: Vec::new(),
+        excused: Vec::new(),
+        endless_freezes: Vec::new(),
+        listed: Vec::new(),
+        corrected_next: Vec::new(),
+        credit_left: credit_left(db, club, last).await?,
+        old_days: Vec::new(),
+    };
+    let the_club = settings::club(db, club).await?;
     let (mut billed, mut excused) = (BTreeMap::new(), BTreeMap::new());
     for some in ids.chunks(500) {
         let found = stretches(db, some).await?;
@@ -115,6 +147,11 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         }
         let all = known(db, some).await?;
         let done = billed_once(db, &all).await?;
+        let pending = corrections::of(db, &the_club, &all).await?;
+        let to_fix: HashSet<Uuid> = pending.fixes.iter().map(|f| f.membership_id).collect();
+        let unsettled: HashMap<Uuid, Unsettled> = pending.unsettled.into_iter().map(|u| (u.membership_id, u)).collect();
+        let harbor_from = first_day(db, some).await?;
+        let changed = changed_since(db, some, first - Months::new(1)).await?;
         let endless: HashSet<Uuid> = sqlx::query_scalar("SELECT membership_id FROM memberships.endless_freeze WHERE membership_id = ANY($1)")
             .bind(some)
             .fetch_all(&mut *db)
@@ -127,11 +164,20 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
             let fees = once(&k.life, first, last).into_iter().filter(|l| l.club_id == club);
             let (paid, open): (Vec<_>, Vec<_>) = fees.partition(|l| matches!(&l.item, Item::Once { change_id, .. } if done.contains(&once_key(*change_id))));
             let sum = |lines: &[harbor_core::membership::Line]| lines.iter().map(|l| l.amount_minor).sum::<i64>();
-            let m = Member { life: &k.life, days: &days, billed_through: k.billed_through, fees: sum(&paid), open_fees: sum(&open) };
+            let m = Member {
+                life: &k.life,
+                days: &days,
+                billed_through: k.billed_through,
+                fees: sum(&paid),
+                open_fees: sum(&open),
+                corrected_next: to_fix.contains(&k.membership_id),
+                unsettled: unsettled.get(&k.membership_id),
+            };
             let fees: Vec<String> = k.life.charges.iter().filter(|c| c.on >= first && c.on <= last).map(|c| once_key(c.change_id)).collect();
             let mut known = by.remove(&k.membership_id).unwrap_or_default();
             known.retain(|s| s.once_key.as_ref().is_none_or(|o| fees.contains(o)));
-            let Some(place) = place(&m, &known, &standings, (first, last)) else { continue };
+            let off = off(&k.life, &known);
+            let Some(place) = place(&m, &known, &standings, (first, last), off) else { continue };
             let Some(about) = abouts.remove(&k.membership_id) else { continue };
             out.memberships += 1;
             let left = |reason: &str, days: i64, amount_minor: i64| LeftOver {
@@ -144,7 +190,16 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
                 days,
                 amount_minor,
                 note: about.note.clone(),
+                credit_id: None,
             };
+            if off != 0 && m.corrected_next {
+                out.corrected_next.push(left("corrected_next", 0, off));
+            }
+            // The last day another system billed, and whether something was changed on a day up to it.
+            let old = harbor_from.get(&k.membership_id).and_then(|f| f.pred_opt()).or(k.billed_through);
+            if let Some((old, on)) = old.zip(changed.get(&k.membership_id)).filter(|(old, on)| on <= &old) {
+                out.old_days.push(left("old_days", (old - *on).num_days() + 1, 0));
+            }
             let frozen = days.iter().filter(|d| k.life.freeze_on(**d).is_some()).count() as i64;
             let endless = frozen > 0 && endless.contains(&k.membership_id);
             if endless {
@@ -154,11 +209,17 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
                 Place::Excused("frozen") if endless => tally(&mut excused, "endless_freeze", 0),
                 Place::Billed(key, amount) => tally(&mut billed, key, amount),
                 Place::Excused(key) => tally(&mut excused, key, 0),
-                Place::Listed(reason, days, amount_minor) => out.listed.push(left(reason, days, amount_minor)),
+                Place::Listed(reason, days, amount_minor) => {
+                    let mut row = left(reason, days, amount_minor);
+                    if let Some(u) = m.unsettled.filter(|u| u.reason == reason) {
+                        (row.note, row.credit_id) = (Some(u.note.clone()), u.credit_id);
+                    }
+                    out.listed.push(row);
+                }
             }
         }
     }
-    for names in [&mut out.listed, &mut out.endless_freezes] {
+    for names in [&mut out.listed, &mut out.endless_freezes, &mut out.corrected_next, &mut out.old_days] {
         names.sort_by(|a, b| (&a.payer, a.membership_id).cmp(&(&b.payer, b.membership_id)));
     }
     let listed = |all: BTreeMap<&str, (i64, i64)>| all.into_iter().map(|(key, (count, amount_minor))| Tally { key: key.into(), count, amount_minor }).collect();
@@ -167,13 +228,66 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     Ok(out)
 }
 
+/// Payers at a club with credit from a correction, and no membership that goes on after a day.
+async fn credit_left(db: &mut PgConnection, club: Uuid, last: NaiveDate) -> Result<Vec<LeftOver>> {
+    #[derive(FromRow)]
+    struct Row {
+        membership_id: Uuid,
+        account_id: Uuid,
+        person_id: Option<Uuid>,
+        payer: Option<String>,
+        plan: String,
+        credit: i64,
+    }
+    let sql = format!(
+        "SELECT x.membership_id, a.id AS account_id, a.person_id, {PAYER} AS payer, p.name AS plan, x.credit FROM (
+           SELECT DISTINCT ON (c.account_id) c.account_id, d.membership_id,
+             (SELECT coalesce(-sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE account_id = c.account_id AND ledger_code = 'credit') AS credit
+           FROM billing.correction c JOIN billing.billed_days d ON d.id = c.billed_days_id WHERE c.how = 'credit' AND d.club_id = $1 ORDER BY c.account_id, c.id DESC) x
+         JOIN billing.account a ON a.id = x.account_id JOIN memberships.membership m ON m.id = x.membership_id JOIN catalog.plan p ON p.id = m.plan_id
+         WHERE x.credit > 0
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership o WHERE o.account_id = a.id AND o.state <> 'ended' AND (o.ends_on IS NULL OR o.ends_on > $2))
+           AND NOT EXISTS (SELECT 1 FROM billing.split s WHERE s.account_id = a.id AND (s.ends_on IS NULL OR s.ends_on > $2))
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_share s WHERE s.company_id = a.company_id AND (s.ends_on IS NULL OR s.ends_on > $2))
+         ORDER BY payer, a.id"
+    );
+    let rows: Vec<Row> = sqlx::query_as(fixed(sql)).bind(club).bind(last).fetch_all(db).await?;
+    let left = |r: Row| LeftOver {
+        membership_id: r.membership_id,
+        account_id: r.account_id,
+        person_id: r.person_id,
+        payer: r.payer,
+        plan: r.plan,
+        reason: "credit_left".into(),
+        days: 0,
+        amount_minor: r.credit,
+        note: None,
+        credit_id: None,
+    };
+    Ok(rows.into_iter().map(left).collect())
+}
+
+/// The first day from a day on for which somebody changed what a membership costs.
+async fn changed_since(db: &mut PgConnection, memberships: &[Uuid], from: NaiveDate) -> Result<HashMap<Uuid, NaiveDate>> {
+    let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT membership_id, min(effective_on) FROM memberships.membership_change WHERE membership_id = ANY($1) AND effective_on >= $2 AND state <> 'undone'
+           AND details ->> 'what' IN ('freeze', 'unfreeze', 'cancel', 'buy_out', 'cool_off', 'change_plan', 'free_days', 'price', 'change_payer', 'start_share', 'end_share') GROUP BY 1",
+    )
+    .bind(memberships)
+    .bind(from)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 async fn stretches(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Vec<Stretch>> {
     Ok(sqlx::query_as(
         "SELECT d.membership_id, NULL::text AS once_key, d.addon_id, d.first_day, d.last_day, d.billed_by, d.amount_minor,
+           (SELECT coalesce(sum(c.net_minor + CASE WHEN d.prices_include_tax THEN c.tax_minor ELSE 0 END), 0)::bigint FROM billing.correction c WHERE c.billed_days_id = d.id) AS corrected_minor,
            ARRAY(SELECT DISTINCT l.invoice_id FROM billing.invoice_line l WHERE l.billed_days_id = d.id) AS invoices
          FROM billing.billed_days d WHERE d.membership_id = ANY($1)
          UNION ALL
-         SELECT l.membership_id, l.once_key, NULL, i.issued_on, i.issued_on, 'harbor', NULL, ARRAY[i.id]
+         SELECT l.membership_id, l.once_key, NULL, i.issued_on, i.issued_on, 'harbor', NULL, 0, ARRAY[i.id]
          FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = ANY($1) AND l.once_key LIKE 'once:%'
          ORDER BY 1, 4",
     )
@@ -217,6 +331,9 @@ struct Member<'a> {
     /// What was billed of what is owed once this month, and what was not.
     fees: i64,
     open_fees: i64,
+    /// The next run corrects it by itself, or a person has to decide first.
+    corrected_next: bool,
+    unsettled: Option<&'a Unsettled>,
 }
 
 fn runs(life: &Life, day: NaiveDate) -> bool {
@@ -232,8 +349,14 @@ fn cost(life: &Life, s: &Stretch) -> i64 {
     due(life, s.first_day, s.last_day, 1).iter().filter(|l| ours(&l.item)).map(|l| l.amount_minor + l.company_minor).sum()
 }
 
-/// None when there is nothing to say: it ran on no day here and was billed for none.
-fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (first, last): (NaiveDate, NaiveDate)) -> Option<Place> {
+/// How much more all the days that Harbor billed cost now than what they were billed and corrected to.
+fn off(life: &Life, known: &[Stretch]) -> i64 {
+    let ours = known.iter().filter(|s| s.billed_by == "harbor" && s.once_key.is_none());
+    ours.map(|s| cost(life, s) - s.amount_minor.unwrap_or(0) - s.corrected_minor).sum()
+}
+
+/// `off` is how much more the billed days cost now. None when there is nothing to say: it ran on no day here and was billed for none.
+fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (first, last): (NaiveDate, NaiveDate), off: i64) -> Option<Place> {
     let begins = known.iter().filter(|s| s.once_key.is_none() && s.addon_id.is_none()).map(|s| s.first_day).min();
     // Days before the first stretch on record are covered only as far as the membership is said to be paid.
     let ahead = |day: NaiveDate| m.billed_through.is_some_and(|b| day <= b) && begins.is_none_or(|b| day < b);
@@ -276,9 +399,11 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     if bills.iter().any(|b| b.unknown) {
         return Some(Place::Listed("unknown", 0, open));
     }
-    let off: Vec<i64> = ours().filter(|s| s.once_key.is_none()).map(|s| cost(m.life, s) - s.amount_minor.unwrap_or(0)).filter(|o| *o != 0).collect();
-    if !off.is_empty() {
-        return Some(Place::Listed("cost_changed", 0, off.iter().sum()));
+    if let Some(u) = m.unsettled {
+        return Some(Place::Listed(u.reason, 0, u.amount_minor));
+    }
+    if off != 0 && !m.corrected_next {
+        return Some(Place::Listed("cost_changed", 0, off));
     }
     if owed > 0 {
         return Some(match (open, bills.iter().all(|b| b.later || b.open_minor == 0), bills.iter().all(|b| b.moving || b.later || b.open_minor == 0)) {

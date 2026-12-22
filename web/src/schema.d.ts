@@ -261,6 +261,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/credits/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
+         *     A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+         */
+        post: operations["sayWhatCreditWasFor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/debts": {
         parameters: {
             query?: never;
@@ -3107,7 +3127,7 @@ export interface components {
             amount_minor: number;
             /**
              * @description `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-             *     `leaving` for the price of leaving early, or `left_out` when it changed after the preview and was not billed.
+             *     `leaving` for the price of leaving early, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
              */
             kind: string;
             /** Format: uuid */
@@ -3168,9 +3188,10 @@ export interface components {
             by_change: components["schemas"]["Tally"][];
             /** @description How it will be collected: `card`, `bank`, `invoice` or `none`. */
             by_how: components["schemas"]["Tally"][];
-            /** @description By the words on the lines, without tax. */
+            /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
             by_line: components["schemas"]["Tally"][];
             by_state: components["schemas"]["Tally"][];
+            corrections: components["schemas"]["RunCorrections"];
             /** Format: int64 */
             net_minor: number;
             odd: components["schemas"]["Tally"][];
@@ -3504,6 +3525,13 @@ export interface components {
             person_id: string;
             role: string;
         };
+        CreditAbout: {
+            /**
+             * Format: uuid
+             * @description The membership whose billed days it made good. None when it was for something else.
+             */
+            membership_id?: string | null;
+        };
         CreditNote: {
             /** Format: uuid */
             id: string;
@@ -3668,9 +3696,14 @@ export interface components {
             on: string;
             /**
              * Format: int64
-             * @description Already paid for days this makes cheaper, to be given back. Below zero is still to be paid.
+             * @description How much less the next bill takes, for days Harbor has billed that this makes cheaper. Below zero is more.
              */
             paid_ahead_minor: number;
+            /**
+             * Format: int64
+             * @description The same for days that another system billed. Harbor does not give this back or take it by itself.
+             */
+            paid_elsewhere_minor: number;
             /** @description Planned changes that will not happen any more. */
             set_aside: components["schemas"]["Set"][];
             terms: components["schemas"]["Says"][];
@@ -3822,7 +3855,10 @@ export interface components {
             amount_minor: number;
             /** Format: date */
             on: string;
-            /** @description What the sum is made of, line by line. They add up to it. */
+            /**
+             * @description What the sum is made of, line by line. They add up to it. A line that corrects days billed before says so in words, tax that
+             *     is not in the prices is a line of its own, and so is credit that is used or left.
+             */
             parts: components["schemas"]["ExpectedPart"][];
         };
         Export: {
@@ -3921,7 +3957,15 @@ export interface components {
         GiveCredit: {
             /** Format: int64 */
             amount_minor: number;
+            /**
+             * Format: uuid
+             * @description The membership whose billed days it makes good, such as days that were frozen too late. What a correction of those days gives back
+             *     is then less by this much.
+             */
+            membership_id?: string | null;
             reason: string;
+            /** @description It is for something else than billed days. When neither is said, Harbor asks before it corrects any. */
+            something_else?: boolean;
         };
         Group: {
             /** Format: uuid */
@@ -4497,6 +4541,11 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             /**
+             * Format: uuid
+             * @description The credit to explain, for `credit_unclear`.
+             */
+            credit_id?: string | null;
+            /**
              * Format: int64
              * @description The days of the month nobody was billed for.
              */
@@ -4510,8 +4559,10 @@ export interface components {
             plan: string;
             /**
              * @description `not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a
-             *     charge, `paid_too_much`, or `cost_changed` when something changed after the days were billed. The amount is then what is still
-             *     owed, or below zero what is to be given back.
+             *     charge, or `paid_too_much`. For billed days that cost something else now and are not corrected: `credit_unclear` when a person may
+             *     have given it back already, `payment_open` when the payment for them is disputed, was taken back or has no answer, `other_club` when
+             *     the membership has moved, or `cost_changed`. The amount is then what is still owed, or below zero what is to be given back.
+             *     The lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`.
              */
             reason: string;
         };
@@ -6297,6 +6348,13 @@ export interface components {
         RunCheck: {
             /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
             billed: components["schemas"]["Tally"][];
+            /**
+             * @description They cost something else now than when their days were billed. The next run corrects that by itself, by this amount.
+             *     They are in one of the lists above too.
+             */
+            corrected_next: components["schemas"]["LeftOver"][];
+            /** @description Payers with nothing left to bill here, who have credit from a correction. Somebody has to give it back. */
+            credit_left: components["schemas"]["LeftOver"][];
             /** @description The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too. */
             endless_freezes: components["schemas"]["LeftOver"][];
             /**
@@ -6311,11 +6369,43 @@ export interface components {
              * @description Every membership that runs on some day of the month. Each is in exactly one of the three lists.
              */
             memberships: number;
+            /** @description Something was changed for days that another system billed. Harbor never corrects those. */
+            old_days: components["schemas"]["LeftOver"][];
+        };
+        /** @description Days that were billed before and cost something else now, with tax. */
+        RunCorrections: {
+            /**
+             * Format: int64
+             * @description How many memberships have one.
+             */
+            count: number;
+            /**
+             * Format: int64
+             * @description What bills are less by. Below zero.
+             */
+            less_minor: number;
+            /**
+             * Format: int64
+             * @description What bills are more by.
+             */
+            more_minor: number;
+            /**
+             * Format: int64
+             * @description What goes back as account credit, because it is more than the bill comes to. It pays that bill first.
+             */
+            to_credit_minor: number;
         };
         RunItem: {
             /** Format: uuid */
             account_id: string;
             changes: components["schemas"]["BillChange"][];
+            /**
+             * Format: int64
+             * @description What goes back as account credit, because corrections come to more than the bill.
+             */
+            credit_minor: number;
+            /** Format: uuid */
+            credit_note_id?: string | null;
             currency: string;
             how: string;
             /** Format: uuid */
@@ -6348,6 +6438,8 @@ export interface components {
              * @description The price as the club writes prices, with or without tax in it.
              */
             amount_minor: number;
+            /** @description It corrects days that were billed before. The words say which days, and why. */
+            corrects?: boolean;
             description: string;
             /** @description How the amount came about. */
             detail?: string | null;
@@ -6363,6 +6455,8 @@ export interface components {
             tax_minor: number;
             /** Format: date */
             to?: string | null;
+            /** @description It goes back as account credit and is not on the bill. */
+            to_credit?: boolean;
         };
         RunRow: {
             approved_by?: string | null;
@@ -7818,6 +7912,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PayingCompany"][];
+                };
+            };
+        };
+    };
+    sayWhatCreditWasFor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditAbout"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditAbout"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

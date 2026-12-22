@@ -7,10 +7,12 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use harbor_core::membership::{Billed, Cadence, Item, Line, once, unbilled};
+use harbor_core::membership::{Billed, Cadence, Item, Line, due, once, unbilled};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::corrections::{Again, made_of};
+use super::settings::{Club, Rates};
 use crate::error::{Error, Result};
 use crate::memberships::{Known, known};
 
@@ -44,7 +46,7 @@ pub struct Owed {
     pub to: NaiveDate,
     pub lines: Vec<Line>,
     /// The name of each plan it was ever on.
-    plans: Vec<(Uuid, String)>,
+    pub(super) plans: Vec<(Uuid, String)>,
     /// It was not billed for longer than this looks back, so older months are left out.
     pub gap: bool,
     /// Another club has not billed its days before these yet.
@@ -125,18 +127,71 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
     for some in ids.chunks(500) {
         let all = known(db, some).await?;
         let (billed, done) = if since == Since::Never { Default::default() } else { behind(db, &all).await? };
-        let holders: Vec<Uuid> = all.iter().flat_map(|k| k.life.people.iter().map(|p| p.person_id)).collect();
-        let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)")
-            .bind(holders)
-            .fetch_all(&mut *db)
-            .await?
-            .into_iter()
-            .collect();
+        let names = names(db, &all).await?;
         for k in &all {
             of(k, club, (floor, last), since, billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default(), &done, &names, &mut out);
         }
     }
     Ok(out)
+}
+
+/// The first month from this one on for which a run at the club bills this membership something, by how it would stand then.
+pub(super) async fn next(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Option<(NaiveDate, Vec<Owed>)>> {
+    let all = std::slice::from_ref(k);
+    let (billed, done) = behind(db, all).await?;
+    let names = names(db, all).await?;
+    let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
+    let mut month = month_of(club.today.max(k.life.starts_on)).0;
+    // Two years ahead is past the next payment of anything that still has one.
+    for _ in 0..25 {
+        let mut out = Vec::new();
+        of(k, club.id, (month - Months::new(1), month_of(month).1), Since::LastBilled, billed, &done, &names, &mut out);
+        if out.iter().flat_map(|o| &o.lines).any(|l| l.amount_minor != 0) {
+            return Ok(Some((month, out)));
+        }
+        month = month + Months::new(1);
+    }
+    Ok(None)
+}
+
+pub(super) async fn names(db: &mut PgConnection, all: &[Known]) -> Result<HashMap<Uuid, String>> {
+    let people: Vec<Uuid> = all.iter().flat_map(|k| k.life.people.iter().map(|p| p.person_id)).collect();
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)").bind(people).fetch_all(db).await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Days that were billed, with what they cost by what is known now.
+pub(super) fn again(k: &Known, d: &Again, names: &HashMap<Uuid, String>) -> Owed {
+    let ours = |item: &Item| match item {
+        Item::Addon { id, .. } => d.addon_id == Some(*id),
+        _ => d.addon_id.is_none(),
+    };
+    let lines = due(&k.life, d.first_day, d.last_day, 1).into_iter().filter(|l| ours(&l.item)).collect();
+    Owed { id: d.id, lines, ..blank(k, names, d.addon_id.map_or(For::Plan, For::Extra), k.life.term_on(d.first_day).cadence, d.first_day, d.last_day) }
+}
+
+fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, from: NaiveDate, to: NaiveDate) -> Owed {
+    let life = &k.life;
+    let term = life.term_on(from);
+    let person_id = life.people_on(from).chain(&life.people).max_by_key(|p| p.role == "holder" && p.from <= from).map(|p| p.person_id);
+    Owed {
+        id: Uuid::now_v7(),
+        membership_id: k.membership_id,
+        what,
+        plan: term.plan.clone(),
+        plan_id: term.plan_id,
+        person_id,
+        person: person_id.and_then(|p| names.get(&p).cloned()),
+        account_id: term.account_id,
+        cadence,
+        from,
+        to,
+        lines: Vec::new(),
+        plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
+        gap: false,
+        waits: false,
+    }
 }
 
 /// What is behind each membership and never billed again: the days, and the keys of what is owed once.
@@ -172,27 +227,6 @@ fn of(
     out: &mut Vec<Owed>,
 ) {
     let life = &k.life;
-    let blank = |what, cadence, from: NaiveDate, to| {
-        let term = life.term_on(from);
-        let person_id = life.people_on(from).chain(&life.people).max_by_key(|p| p.role == "holder" && p.from <= from).map(|p| p.person_id);
-        Owed {
-            id: Uuid::now_v7(),
-            membership_id: k.membership_id,
-            what,
-            plan: term.plan.clone(),
-            plan_id: term.plan_id,
-            person_id,
-            person: person_id.and_then(|p| names.get(&p).cloned()),
-            account_id: term.account_id,
-            cadence,
-            from,
-            to,
-            lines: Vec::new(),
-            plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
-            gap: false,
-            waits: false,
-        }
-    };
     let mut elsewhere = None;
     for p in unbilled(life, floor, last, 1, billed) {
         let what = p.addon_id.map_or(For::Plan, For::Extra);
@@ -211,14 +245,14 @@ fn of(
             gap: since != Since::Never && p.cadence == Cadence::Monthly && open_since < floor,
             waits: elsewhere.is_some(),
             lines: p.lines,
-            ..blank(what, p.cadence, p.from, to)
+            ..blank(k, names, what, p.cadence, p.from, to)
         });
     }
     let from = if since == Since::Never { floor } else { NaiveDate::MIN };
     for l in once(life, from, last) {
         let Item::Once { change_id, .. } = l.item else { continue };
         if l.club_id == club && l.amount_minor != 0 && !done.contains(&once_key(change_id)) {
-            out.push(Owed { lines: vec![l.clone()], ..blank(For::Once(change_id), Cadence::Once, l.from, l.to) });
+            out.push(Owed { lines: vec![l.clone()], ..blank(k, names, For::Once(change_id), Cadence::Once, l.from, l.to) });
         }
     }
 }
@@ -226,14 +260,15 @@ fn of(
 /// Says that Harbor bills a membership for these days. The database refuses a day it has already.
 /// The invoice lines for them have to follow in the same transaction. Something owed once has no days:
 /// its invoice line is the record, and the database refuses a second one for the same change.
-pub async fn billed(tx: &mut PgConnection, o: &Owed) -> Result<()> {
+pub async fn billed(tx: &mut PgConnection, o: &Owed, club: &Club, rates: &Rates) -> Result<()> {
     let addon_id = match o.what {
         For::Plan => None,
         For::Extra(id) => Some(id),
         For::Once(_) => return Ok(()),
     };
     sqlx::query(
-        "INSERT INTO billing.billed_days (id, membership_id, addon_id, first_day, last_day, billed_by, amount_minor) VALUES ($1, $2, $3, $4, $5, 'harbor', $6)",
+        "INSERT INTO billing.billed_days (id, membership_id, addon_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of)
+         VALUES ($1, $2, $3, $4, $5, 'harbor', $6, $7, $8, $9, $10)",
     )
     .bind(o.id)
     .bind(o.membership_id)
@@ -241,6 +276,10 @@ pub async fn billed(tx: &mut PgConnection, o: &Owed) -> Result<()> {
     .bind(o.from)
     .bind(o.to)
     .bind(o.amount())
+    .bind(club.id)
+    .bind(serde_json::to_value(rates)?)
+    .bind(club.settings.prices_include_tax)
+    .bind(serde_json::to_value(made_of(o))?)
     .execute(&mut *tx)
     .await?;
     // While another club still has to bill the days before these, the membership is not billed up to here.

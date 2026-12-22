@@ -65,6 +65,17 @@ pub struct Line {
     /// The billed days this line is for.
     pub days: Option<Uuid>,
     pub once_key: Option<String>,
+    /// Set on a line that corrects days billed before. Its amounts are not worked out again.
+    pub fixed: Option<Fixed>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Fixed {
+    pub correction_id: Uuid,
+    pub net: i64,
+    pub tax: i64,
+    /// The rates the days were billed with.
+    pub rates: Vec<(String, i32)>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -121,6 +132,33 @@ pub fn price(lines: &[(i64, &str)], rates: &Rates, included: bool) -> Priced {
     out
 }
 
+/// The same for whole lines. Corrections keep the amounts and the rates they came with.
+pub fn priced(lines: &[Line], rates: &Rates, included: bool) -> Priced {
+    let usual: Vec<(i64, &str)> = lines.iter().filter(|l| l.fixed.is_none()).map(|l| (l.amount_minor, l.tax_category.as_str())).collect();
+    let mut out = price(&usual, rates, included);
+    let mut worked_out = std::mem::take(&mut out.lines).into_iter();
+    for l in lines {
+        let Some(f) = &l.fixed else {
+            out.lines.push(worked_out.next().unwrap_or_default());
+            continue;
+        };
+        out.lines.push((f.net, f.tax));
+        out.net += f.net;
+        out.tax += f.tax;
+        let weights: Vec<i64> = f.rates.iter().map(|r| i64::from(r.1)).collect();
+        for ((name, rate), tax) in f.rates.iter().zip(spread(f.tax, &weights)) {
+            match out.taxes.iter_mut().find(|t| (&t.category, &t.name, t.rate_ppm) == (&l.tax_category, name, *rate)) {
+                Some(t) => {
+                    t.base_minor += f.net;
+                    t.tax_minor += tax;
+                }
+                None => out.taxes.push(TaxLine { category: l.tax_category.clone(), name: name.clone(), rate_ppm: *rate, base_minor: f.net, tax_minor: tax }),
+            }
+        }
+    }
+    out
+}
+
 pub struct New<'a> {
     pub lines: Vec<Line>,
     pub due_on: Option<NaiveDate>,
@@ -138,21 +176,24 @@ pub struct Made {
     pub open: i64,
 }
 
+/// Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
+pub async fn paid_ahead(db: &mut PgConnection, account: Uuid) -> Result<i64> {
+    let open: i64 = sqlx::query_scalar("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1")
+        .bind(account)
+        .fetch_one(&mut *db)
+        .await?;
+    Ok((open - ledger::owes(db, account).await?).max(0))
+}
+
 /// Issues an invoice, posts it, and uses up what the payer had paid ahead. The payer must be held.
 pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'_>) -> Result<Made> {
     let rates = settings::rates(tx, club.id, new.taxed_on).await?;
-    let amounts: Vec<(i64, &str)> = new.lines.iter().map(|l| (l.amount_minor, l.tax_category.as_str())).collect();
-    let priced = price(&amounts, &rates, club.settings.prices_include_tax);
+    let priced = priced(&new.lines, &rates, club.settings.prices_include_tax);
     let total = priced.total();
     if total <= 0 || priced.net < 0 || priced.tax < 0 {
         return Err(Error::invalid("lines", "An invoice has to come to more than zero."));
     }
-    let open: i64 = sqlx::query_scalar("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1")
-        .bind(payer.id)
-        .fetch_one(&mut *tx)
-        .await?;
-    // Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
-    let ahead = (open - ledger::owes(tx, payer.id).await?).max(0);
+    let ahead = paid_ahead(tx, payer.id).await?;
     let id = Uuid::now_v7();
     let terms = payer.terms_days.unwrap_or(club.settings.terms_days).max(0) as u64;
     let due_on = new.due_on.unwrap_or(if payer.collect == "invoice" { club.today + Days::new(terms) } else { club.today });
@@ -251,8 +292,8 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
     stops::here().await;
     for (n, (l, (net, tax))) in lines.iter().zip(&priced.lines).enumerate() {
         sqlx::query(
-            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, billed_days_id, once_key)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, billed_days_id, once_key, correction_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
         )
         .bind(Uuid::now_v7())
         .bind(w.id)
@@ -270,6 +311,7 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
         .bind(l.period.map(|p| p.1))
         .bind(l.days)
         .bind(&l.once_key)
+        .bind(l.fixed.as_ref().map(|f| f.correction_id))
         .execute(&mut *tx)
         .await?;
         stops::here().await;
@@ -410,6 +452,7 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
             period: None,
             days: None,
             once_key: None,
+            fixed: None,
         })
         .collect();
     let id = Uuid::now_v7();
@@ -443,6 +486,32 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
     )
     .await?;
     event(tx, actor, "invoice.credited", ("invoice", invoice), 2, json!({ "account_id": payer.id, "credit_note_id": id })).await?;
+    Ok(id)
+}
+
+/// Gives money back as account credit, with a credit note that says what for. For days that cost less now than what
+/// was billed, when there is no bill it could come off. The lines count what is given back.
+pub async fn give_back(tx: &mut PgConnection, club: &Club, payer: &Payer, lines: Vec<Line>, run: Uuid, actor: &Value) -> Result<Uuid> {
+    let priced = priced(&lines, &Rates::new(), club.settings.prices_include_tax);
+    let id = Uuid::now_v7();
+    let reason = Some("These days cost less than what was billed for them.");
+    write(
+        tx,
+        club,
+        payer,
+        Written { id, kind: "credit_note", credits: None, reason, due_on: club.today, period: None, run_id: Some(run), actor },
+        &lines,
+        &priced,
+    )
+    .await?;
+    let income = by_code(&lines, priced.lines.iter().map(|l| l.0));
+    let mut posted = vec![("credit", Some(payer.id), -priced.total()), ("tax", None, priced.tax)];
+    posted.extend(income.iter().map(|(code, net)| (*code, None, *net)));
+    let p = Post { club: club.id, kind: "correction", source: id, on: club.today, currency: &payer.currency, memo: "Billed days that cost less now", actor };
+    post(tx, p, &posted).await?;
+    let about = json!({ "amount_minor": priced.total(), "currency": payer.currency });
+    audit(tx, actor, "credit_note.issued", ("invoice", id), payer.person_id, None, Some(about)).await?;
+    event(tx, actor, "credit_note.issued", ("invoice", id), 1, json!({ "account_id": payer.id })).await?;
     Ok(id)
 }
 
@@ -760,6 +829,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             period: None,
             days: None,
             once_key: None,
+            fixed: None,
         });
     }
     let actor = caller.actor();
