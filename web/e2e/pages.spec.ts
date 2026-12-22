@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test as plain } from "@playwright/test";
+import { expect, type Page, test as plain } from "@playwright/test";
 import { link } from "./sign-in";
 
 /** Each worker signs in once and keeps the session for its tests. */
@@ -21,23 +21,46 @@ const places: Record<string, string | ((get: (path: string) => Promise<unknown>)
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
+  "signing in": "/sign-in",
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
+/** What opens on top of a page. */
+const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
+  "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
+  "choosing a day": ["/members", async (page) => {
+    await page.getByRole("button", { name: "Add a member" }).click();
+    await page.locator(".date-field .icon-button").click();
+    await expect(page.locator(".calendar")).toBeVisible();
+  }],
+  "choosing a club": ["/members", async (page) => {
+    await page.getByRole("button", { name: /^Club: / }).click();
+    await expect(page.getByRole("listbox", { name: "Club" })).toBeVisible();
+  }],
+  searching: ["/members", async (page) => {
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.keyboard.type("Almeida");
+    await expect(page.getByRole("option").first()).toContainText("Almeida");
+  }],
+};
+
 for (const colorScheme of ["light", "dark"] as const) {
-  for (const [name, place] of Object.entries(places)) {
+  for (const [name, place] of [...Object.entries(places), ...Object.entries(opened).map(([name, [on]]) => [name, on] as const)]) {
     test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       const path = typeof place === "string" ? place : await place(async (p) => (await page.request.get(p)).json());
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
+      await opened[name]?.[1](page);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
+        // Soft, so every width is looked at. The test still fails.
+        expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
         if (width === 1024) continue;
         const { violations } = await new AxeBuilder({ page }).analyze();
-        expect(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+        expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
       }
     });
   }
