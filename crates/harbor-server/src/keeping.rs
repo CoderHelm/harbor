@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, and, audit, begun, event};
+use crate::change::{Answer, and, audit, begin_change, event};
 use crate::db::{fixed, lock_key};
 use crate::documents::{self, club_of, of_person, paper_of};
 use crate::error::{Error, Problem, Result};
@@ -68,7 +68,7 @@ pub struct RightProof {
 pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RightProof>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
     let how = words("how", &body.how, "Say in a few words how you know.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/relationships/{id}/proof"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/relationships/{id}/proof"));
     let tx = &mut change.tx;
     let tie: Option<(Uuid, Uuid, bool)> =
         sqlx::query_as("SELECT from_person_id, to_person_id, 'sign_for' = ANY(rights) FROM people.relationship WHERE id = $1 FOR UPDATE")
@@ -89,7 +89,7 @@ pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .await?;
     audit(tx, &actor, "right_proof.noted", ("relationship", id), Some(child), None, Some(json!({ "how": how, "with_id": guardian }))).await?;
     event(tx, &actor, "right_proof.noted", ("relationship", id), 1, json!({ "person_id": child })).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: json!({ "how": how }) }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &json!({ "how": how }))?).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -105,7 +105,7 @@ pub struct TakeBack {
 pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeBack>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
     let why = words("why", &body.why, "Say why it no longer counts.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/documents/{id}/take-back"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/documents/{id}/take-back"));
     let tx = &mut change.tx;
     let person = paper_of(tx, &caller, "documents.write", id).await?;
     let signed: bool = sqlx::query_scalar("SELECT signed_name IS NOT NULL FROM documents.document WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
@@ -129,7 +129,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let line = json!({ "reason": why, "with_id": body.said_by, "club_id": club_of(tx, id).await? });
     audit(tx, &actor, "document.taken_back", ("document", id), Some(person), None, Some(line)).await?;
     event(tx, &actor, "document.taken_back", ("document", id), 2, json!({ "person_id": person })).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// A paper signed in the system a club used before.
@@ -264,7 +264,7 @@ pub async fn before(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         return Err(Error::invalid("papers", "Send between 1 and 500 papers at once."));
     }
     let signed_in = words("signed_in", &body.signed_in, "Say in which system they were signed.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/documents/signed-before");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/documents/signed-before");
     let all = Uuid::now_v7();
     let mut said = PapersBeforeResult { written: 0, known: 0, problems: vec![] };
     for (row, paper) in body.papers.iter().enumerate() {
@@ -278,7 +278,7 @@ pub async fn before(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         let line = json!({ "signed_in": signed_in, "club_id": body.club_id, "part_of": all, "count": said.written });
         audit(&mut change.tx, &caller.actor(), "documents.recorded", ("papers_before", all), None, None, Some(line)).await?;
     }
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&said)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &said)?).await
 }
 
 /// How long one kind of paper is kept.
@@ -311,7 +311,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     if !(1..=100).contains(&body.years) {
         return Err(Error::invalid("years", "Choose between 1 and 100 years."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/document-keeping");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/document-keeping");
     let tx = &mut change.tx;
     let was: Option<KeepRule> = sqlx::query_as(fixed(format!("{RULES} WHERE kind = $1 FOR UPDATE"))).bind(&body.kind).fetch_optional(&mut **tx).await?;
     let was = was.ok_or_else(|| Error::not_found("kind"))?;
@@ -363,7 +363,7 @@ pub struct NewPaperHold {
 pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPaperHold>) -> Result<Answer> {
     let clubs = caller.clubs("settings.manage")?;
     let why = words("why", &body.why, "Say why it is kept.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/hold"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/hold"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -381,7 +381,7 @@ pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<U
     audit(tx, &actor, "hold.placed", ("hold", hold), Some(id), None, Some(json!({ "reason": why }))).await?;
     event(tx, &actor, "hold.placed", ("hold", hold), 1, json!({ "person_id": id })).await?;
     let made = hold_of(tx, id).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(made)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
 /// End a hold. What is past its time can be deleted again, at every club, so it takes someone who works for all of them.
@@ -389,7 +389,7 @@ pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<U
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("settings.manage")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/hold/end"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/hold/end"));
     let tx = &mut change.tx;
     let actor = caller.actor();
     let ended: Vec<Uuid> =
@@ -401,7 +401,7 @@ pub async fn end_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let hold = *ended.first().ok_or_else(|| Error::not_found("hold"))?;
     audit(tx, &actor, "hold.ended", ("hold", hold), Some(id), None, None).await?;
     event(tx, &actor, "hold.ended", ("hold", hold), 2, json!({ "person_id": id })).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// Something that stays, although its deletion was asked for.
@@ -527,7 +527,7 @@ pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need("documents.write")?;
     caller.need("settings.manage")?;
     let why = words("why", &body.why, "Say who asked for it, and when.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/papers/forget"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/papers/forget"));
     let tx = &mut change.tx;
     let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::not_found("person"))?;
@@ -545,7 +545,7 @@ pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     audit(tx, &actor, "papers.forget_asked", ("person", id), Some(id), None, Some(json!({ "reason": why, "goes": said.goes, "stays": said.stays.len() })))
         .await?;
     event(tx, &actor, "papers.forget_asked", ("person", id), 1, json!({ "person_id": id })).await?;
-    change.finish(&app, Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(&said)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &said)?).await
 }
 
 /// Agree that the papers are deleted. It takes a member of staff who is signed in, and another one than who asked,
@@ -558,7 +558,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let Caller::Staff { id: staff, .. } = &caller else {
         return Err(Error::conflict("A program can ask for this. A member of staff who is signed in has to agree."));
     };
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/papers/forget/agree"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/papers/forget/agree"));
     let tx = &mut change.tx;
     let asked: Option<(Option<String>, bool)> =
         sqlx::query_as("SELECT asked_by->>'id', approved_at IS NOT NULL FROM documents.forget_request WHERE person_id = $1 FOR UPDATE")
@@ -585,7 +585,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let line = json!({ "reason": said.request.why, "count": said.goes, "stays": said.stays.len(), "part_of": part_of(tx, id).await? });
     audit(tx, &actor, "papers.forget_agreed", ("person", id), Some(id), None, Some(line)).await?;
     event(tx, &actor, "papers.forget_agreed", ("person", id), 2, json!({ "person_id": id })).await?;
-    let answer = change.finish(&app, Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(&said)? }).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::ACCEPTED, &said)?).await?;
     app.start(Job::Keep).await?;
     Ok(answer)
 }
@@ -596,7 +596,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 pub async fn stop(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("documents.write")?;
     caller.need("settings.manage")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/papers/forget/stop"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/papers/forget/stop"));
     let tx = &mut change.tx;
     let had = sqlx::query("DELETE FROM documents.forget_request WHERE person_id = $1").bind(id).execute(&mut **tx).await?;
     if had.rows_affected() == 0 {
@@ -605,7 +605,7 @@ pub async fn stop(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let actor = caller.actor();
     audit(tx, &actor, "papers.forget_stopped", ("person", id), Some(id), None, None).await?;
     event(tx, &actor, "papers.forget_stopped", ("person", id), 3, json!({ "person_id": id })).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// What every line about the papers of one request has in common.
@@ -740,7 +740,7 @@ pub async fn sweep(app: &App) -> Result<()> {
 pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("export.read")?;
     caller.need("health.read")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/people/{id}/export"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/people/{id}/export"));
     let tx = &mut change.tx;
     let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     known.ok_or_else(|| Error::not_found("person"))?;

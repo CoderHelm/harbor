@@ -45,6 +45,7 @@ pub async fn run() -> anyhow::Result<()> {
         "worker" => worker().await,
         "migrate" => migrate().await,
         "relay" => relay().await,
+        "payments" => payments().await,
         "keeper" => keeper().await,
         "directory" => directory().await,
         "courier" => courier().await,
@@ -360,6 +361,26 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
             files.remove(&key).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({ "batchItemFailures": [] }))
+    }))
+    .await
+}
+
+/// Asks payment providers what the bucket says to ask, and hands back what they said. Runs outside
+/// the database's network, and is the only function that reads the providers' keys.
+async fn payments() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: String::new() };
+    let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), var("HARBOR_PAYMENT_SECRET")?);
+    let (files, secrets, name) = (&files, &secrets, &name);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        // Read each time, so a changed key counts at once.
+        let secret = secrets.get_secret_value().secret_id(name).send().await?;
+        let provider_keys = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
+            .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
+        for key in keys(&event.payload)? {
+            crate::billing::payments::tell(files, &provider_keys, &key).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
     }))
     .await
 }

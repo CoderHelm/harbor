@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
-use crate::change::{Answer, and, audit, begun, event, expected_version};
+use crate::change::{Answer, Secret, and, audit, begin_change, event, expected_version};
 use crate::error::{Error, Problem, Result};
 use crate::outside::check_url;
 
@@ -92,9 +92,7 @@ fn checked(body: &EndpointFields) -> Result<()> {
 pub struct WithSecret {
     pub endpoint: Endpoint,
     /// Proves a call came from this Harbor. Shown once.
-    pub secret: Option<String>,
-    /// This is the answer to a repeat. What is shown once is no longer in it.
-    pub shown_before: bool,
+    pub secret: Option<Secret>,
 }
 
 /// Tell another program what happens. The answer has the secret that signs each call.
@@ -103,7 +101,7 @@ pub struct WithSecret {
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EndpointFields>) -> Result<Answer> {
     caller.need("webhooks.manage")?;
     checked(&body)?;
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/webhooks");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/webhooks");
     let tx = &mut change.tx;
     let (id, secret) = (Uuid::now_v7(), format!("hbs_{}", auth::secret()));
     sqlx::query("INSERT INTO platform.webhook_endpoint (id, name, url, events, secret) VALUES ($1, $2, $3, $4, $5)")
@@ -117,8 +115,8 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let actor = caller.actor();
     audit(tx, &actor, "webhook.added", ("webhook", id), None, None, Some(line(&body, &body.url)?)).await?;
     event(tx, &actor, "webhook.added", ("webhook", id), 1, json!({})).await?;
-    let made = WithSecret { endpoint: endpoint(tx, id).await?, secret: Some(secret), shown_before: false };
-    change.finish_once(&app, Answer::new(StatusCode::CREATED, 1, &made)?, &["secret"]).await
+    let made = WithSecret { endpoint: endpoint(tx, id).await?, secret: Some(Secret(secret)) };
+    change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
 
 /// A webhook in the audit log. The rest of its address may hold a key, so only where it goes is written down.
@@ -140,7 +138,7 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need("webhooks.manage")?;
     checked(&body)?;
     let expected = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/webhooks/{id} {expected}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/webhooks/{id} {expected}"));
     let tx = &mut change.tx;
     let before = locked(tx, id, expected).await?;
     sqlx::query(
@@ -177,7 +175,7 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub async fn new_secret(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("webhooks.manage")?;
     let expected = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/webhooks/{id}/secret {expected}"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/webhooks/{id}/secret {expected}"));
     let tx = &mut change.tx;
     locked(tx, id, expected).await?;
     let secret = format!("hbs_{}", auth::secret());
@@ -191,8 +189,8 @@ pub async fn new_secret(State(app): State<App>, caller: Caller, Path(id): Path<U
     let (actor, version) = (caller.actor(), endpoint.version);
     audit(tx, &actor, "webhook.secret_renewed", ("webhook", id), None, None, None).await?;
     event(tx, &actor, "webhook.secret_changed", ("webhook", id), version, json!({})).await?;
-    let made = WithSecret { endpoint, secret: Some(secret), shown_before: false };
-    change.finish_once(&app, Answer::new(StatusCode::OK, version, &made)?, &["secret"]).await
+    let made = WithSecret { endpoint, secret: Some(Secret(secret)) };
+    change.finish(&app, Answer::new(StatusCode::OK, version, &made)?).await
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -287,7 +285,7 @@ pub async fn delivery(State(app): State<App>, caller: Caller, Path(id): Path<Uui
 pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("webhooks.manage")?;
     app.may_send()?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/webhook-deliveries/{id}/resend"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/webhook-deliveries/{id}/resend"));
     let tx = &mut change.tx;
     let made = Uuid::now_v7();
     let done = sqlx::query(
@@ -304,7 +302,7 @@ pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let actor = caller.actor();
     audit(tx, &actor, "webhook.sent_again", ("webhook_delivery", made), None, None, Some(json!({ "with_id": id }))).await?;
     let row: WebhookDelivery = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(made).fetch_one(&mut **tx).await?;
-    let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&row)? }).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::CREATED, &row)?).await?;
     app.start(Job::Send).await?;
     Ok(answer)
 }
@@ -315,7 +313,7 @@ pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub async fn test(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("webhooks.manage")?;
     app.may_send()?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/webhooks/{id}/test"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/webhooks/{id}/test"));
     let tx = &mut change.tx;
     if endpoint(tx, id).await?.switched_off_at.is_some() {
         return Err(Error::conflict("This webhook is switched off."));
@@ -331,7 +329,7 @@ pub async fn test(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .await?;
     let row: WebhookDelivery = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(made).fetch_one(&mut **tx).await?;
     audit(tx, &caller.actor(), "webhook.tested", ("webhook", id), None, None, None).await?;
-    let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&row)? }).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::CREATED, &row)?).await?;
     app.start(Job::Send).await?;
     Ok(answer)
 }

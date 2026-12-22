@@ -79,7 +79,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
       {link && (
         <Dialog title={link.sent ? "The link is on its way" : "A link to sign"} onClose={() => setLink(undefined)}>
           <p>{link.sent ? `${link.signer} gets it by email.` : `For ${link.signer} only.`} It works until {moment(link.expires_at)}.</p>
-          {link.url ? <><p>The paper will say that you passed this link on by hand.</p><p><code className="command">{link.url}</code></p></> : link.shown_before && !link.sent && <p>It was shown once already. Make a new one if you lost it.</p>}
+          {link.url ? <><p>The paper will say that you passed this link on by hand.</p><p><code className="command">{link.url}</code></p></> : !link.sent && <p>It was shown once already. Make a new one if you lost it.</p>}
           <footer>{link.url && <Button onClick={() => navigator.clipboard.writeText(link.url!).then(() => toast("Copied."))}>Copy</Button>}<Button kind="main" onClick={() => setLink(undefined)}>Done</Button></footer>
         </Dialog>
       )}

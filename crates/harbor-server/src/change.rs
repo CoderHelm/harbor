@@ -1,28 +1,143 @@
 //! One way to change a record: once per request key, with its audit entry and event.
 
+use std::cell::Cell;
+
 use axum::Json;
+use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use chrono::{Duration, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use sqlx::{PgConnection, Postgres, Transaction};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::{self, Caller};
+use crate::developer::door::Member;
 use crate::error::{Error, Result};
+
+/// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
+/// repeats one after a timeout would otherwise do it twice.
+pub const NEEDS_KEY: &[(&str, &str)] = &[
+    ("PATCH", "/v1/billing/accounts/{id}"),
+    ("POST", "/v1/billing/accounts/{id}/credit"),
+    ("POST", "/v1/billing/accounts/{id}/gift-card"),
+    ("POST", "/v1/billing/credits/{id}"),
+    ("POST", "/v1/billing/debts/{id}/charge"),
+    ("POST", "/v1/billing/debts/{id}/write-off"),
+    ("POST", "/v1/billing/deposits"),
+    ("POST", "/v1/billing/deposits/{id}/match"),
+    ("POST", "/v1/billing/gift-cards"),
+    ("POST", "/v1/billing/payout-lines/{id}/settle"),
+    ("POST", "/v1/billing/runs/{id}"),
+    ("POST", "/v1/billing/splits"),
+    ("POST", "/v1/billing/splits/{id}"),
+    ("POST", "/v1/billing/splits/{id}/end"),
+    ("POST", "/v1/billing/write-offs/{id}"),
+    ("POST", "/v1/bookings/{id}/bill-fee"),
+    ("POST", "/v1/bookings/{id}/waive-fee"),
+    ("PATCH", "/v1/clubs/{id}/billing"),
+    ("POST", "/v1/clubs/{id}/billing"),
+    ("PUT", "/v1/companies/{id}/billing"),
+    ("PATCH", "/v1/company-agreements/{id}"),
+    ("POST", "/v1/company-people/{id}/leave"),
+    ("POST", "/v1/desk/drawers/{id}/count"),
+    ("POST", "/v1/desk/payments"),
+    ("POST", "/v1/desk/sales"),
+    ("POST", "/v1/desk/sales/{id}/returns"),
+    ("POST", "/v1/invoices"),
+    ("POST", "/v1/invoices/{id}/credit"),
+    ("POST", "/v1/invoices/{id}/installments"),
+    ("POST", "/v1/me/memberships"),
+    ("POST", "/v1/me/memberships/{id}/changes"),
+    ("POST", "/v1/me/payment-pages"),
+    ("POST", "/v1/membership-changes/{id}/undo"),
+    ("POST", "/v1/memberships"),
+    ("POST", "/v1/memberships/{id}/changes"),
+    ("POST", "/v1/payments"),
+    ("POST", "/v1/payments/{id}/refunds"),
+    ("POST", "/v1/people/{id}/merge"),
+    ("POST", "/v1/price-increases/{id}/commit"),
+    ("POST", "/v1/price-increases/{id}/drop"),
+    ("POST", "/v1/price-increases/{id}/members"),
+];
+
+/// The key a caller sent, when it can be used.
+fn sent_key(headers: &HeaderMap) -> Option<&str> {
+    headers.get("idempotency-key").and_then(|v| v.to_str().ok()).filter(|k| !k.is_empty() && k.len() <= 200)
+}
+
+/// Stands before every route and turns back a request that needs a key and has none.
+pub async fn needs_key(State(app): State<App>, path: MatchedPath, request: Request, next: Next) -> Response {
+    if sent_key(request.headers()).is_some() || !NEEDS_KEY.contains(&(request.method().as_str(), path.as_str())) {
+        return next.run(request).await;
+    }
+    // Whoever is not signed in hears that first.
+    let of_member = path.as_str().starts_with("/v1/me/");
+    let (mut parts, _) = request.into_parts();
+    let known =
+        if of_member { Member::from_request_parts(&mut parts, &app).await.map(|_| ()) } else { Caller::from_request_parts(&mut parts, &app).await.map(|_| ()) };
+    known.err().unwrap_or_else(Error::needs_key).into_response()
+}
+
+thread_local! {
+    /// Set while an answer is written down to be kept. True once a secret was left out of it.
+    static KEEPING: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept.
+#[derive(Clone, PartialEq, Deserialize, sqlx::Type, ToSchema)]
+#[sqlx(transparent)]
+pub struct Secret(pub String);
+
+impl Serialize for Secret {
+    fn serialize<S: Serializer>(&self, to: S) -> std::result::Result<S::Ok, S::Error> {
+        if KEEPING.get().is_some() {
+            KEEPING.set(Some(true));
+            return to.serialize_none();
+        }
+        to.serialize_str(&self.0)
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret")
+    }
+}
+
+/// An answer as it is kept for a repeat, without its secrets.
+fn without_secrets(body: &impl Serialize) -> Result<Value> {
+    KEEPING.set(Some(false));
+    let kept = serde_json::to_value(body);
+    let left_out = KEEPING.take() == Some(true);
+    let mut kept = kept?;
+    if left_out && let Some(all) = kept.as_object_mut() {
+        all.insert("shown_once".into(), true.into());
+    }
+    Ok(kept)
+}
 
 /// The answer to a change, kept so a repeat gets the same one.
 pub struct Answer {
     pub status: StatusCode,
     pub version: Option<i32>,
     pub body: Value,
+    /// What a repeat of the request gets.
+    kept: Value,
 }
 
 impl Answer {
     pub fn new(status: StatusCode, version: i32, body: &impl Serialize) -> Result<Self> {
-        Ok(Self { status, version: Some(version), body: serde_json::to_value(body)? })
+        Ok(Self { status, version: Some(version), body: serde_json::to_value(body)?, kept: without_secrets(body)? })
+    }
+
+    /// For what has no version of its own to change next.
+    pub fn unversioned(status: StatusCode, body: &impl Serialize) -> Result<Self> {
+        Ok(Self { version: None, ..Self::new(status, 0, body)? })
     }
 }
 
@@ -59,7 +174,7 @@ pub enum Begin {
 }
 
 /// Begins a change. With an `Idempotency-Key`, a repeat of the same request gets
-/// the first answer, and waits for it if it is still being made.
+/// the first answer without its secrets, and waits for it if it is still being made.
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     begin_for(app, caller.id().to_string(), headers, request, route).await
 }
@@ -68,8 +183,7 @@ pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &im
 pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
     let fingerprint = auth::hash(&format!("{route}\n{}", serde_json::to_string(request)?));
     let mut tx = app.pool.begin().await?;
-    let key = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).filter(|k| !k.is_empty() && k.len() <= 200);
-    let Some(key) = key else { return Ok(Begin::New(Change { tx, key: None })) };
+    let Some(key) = sent_key(headers) else { return Ok(Begin::New(Change { tx, key: None })) };
     // The insert waits here while another request holds the same key.
     let fresh = sqlx::query(
         "INSERT INTO platform.request_key (caller, key, request_hash, expires_at) VALUES ($1, $2, $3, $4)
@@ -97,24 +211,21 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
         return Err(Error::key_reused());
     }
     let status = StatusCode::from_u16(status as u16).unwrap_or(StatusCode::OK);
-    Ok(Begin::Repeat(Answer { status, version, body }))
+    Ok(Begin::Repeat(Answer { status, version, body, kept: Value::Null }))
 }
 
-impl Change {
-    /// The same as `finish`, for an answer with something that is shown once. What is kept for a
-    /// repeat has these fields empty and says that it was shown before.
-    pub async fn finish_once(mut self, app: &App, answer: Answer, once: &[&str]) -> Result<Answer> {
-        let mut kept = answer.body.clone();
-        for field in once {
-            kept[field] = Value::Null;
+/// Begins a change, or answers with what the same request got before.
+macro_rules! begin_change {
+    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
+        match $crate::change::begin(&$app, &$caller, &$headers, &$body, $route).await? {
+            $crate::change::Begin::New(change) => change,
+            $crate::change::Begin::Repeat(answer) => return Ok(answer),
         }
-        kept["shown_before"] = true.into();
-        self.keep(&Answer { status: answer.status, version: answer.version, body: kept }).await?;
-        self.tx.commit().await?;
-        app.publish().await;
-        Ok(answer)
-    }
+    };
+}
+pub(crate) use begin_change;
 
+impl Change {
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.
     pub async fn finish(mut self, app: &App, answer: Answer) -> Result<Answer> {
         self.keep(&answer).await?;
@@ -130,7 +241,7 @@ impl Change {
                 .bind(key)
                 .bind(i32::from(answer.status.as_u16()))
                 .bind(answer.version)
-                .bind(&answer.body)
+                .bind(&answer.kept)
                 .execute(&mut *self.tx)
                 .await?;
         }
@@ -214,17 +325,6 @@ pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&
     .await?;
     Ok(())
 }
-
-/// Begins a change, or answers with what the same request was told before.
-macro_rules! begun {
-    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
-        match $crate::change::begin($app, $caller, $headers, $body, $route).await? {
-            $crate::change::Begin::New(change) => change,
-            $crate::change::Begin::Repeat(answer) => return Ok(answer),
-        }
-    };
-}
-pub(crate) use begun;
 
 /// Turns a refusal by one of the database's own rules into words.
 pub fn refused(constraint: &str, detail: &str) -> impl FnOnce(sqlx::Error) -> Error {

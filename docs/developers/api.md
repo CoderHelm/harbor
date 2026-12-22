@@ -28,8 +28,9 @@ Show `detail` to a person. Let your program look at `type`, and accept types you
 | Status | Type | Means |
 |---|---|---|
 | 400, 422 | `invalid` | Something you sent is not right. `field` says what |
+| 400 | `key_needed` | What moves money or changes what is owed needs an `Idempotency-Key` |
 | 401 | `signed_out` | No key or token, or one that has ended |
-| 401 | `key_needed`, `key_unknown` | The publishable key is missing or wrong |
+| 401 | `site_key_needed`, `key_unknown` | The publishable key is missing or wrong |
 | 403 | `forbidden`, `scope_needed` | Not something this key or sign-in was given |
 | 403 | `origin_refused` | The page is not on one of the app's origins |
 | 403 | `join_closed` | The app does not take new members |
@@ -44,7 +45,7 @@ Show `detail` to a person. Let your program look at `type`, and accept types you
 
 ## Doing it once
 
-Send an `Idempotency-Key` with every change: a new random one for each thing a person means to do, and the same one when you try that again. Harbor then does it once and gives the same answer each time, for 24 hours. The client does this by itself.
+Send an `Idempotency-Key` with every change: a new random one for each thing a person means to do, and the same one when you try that again. Harbor then does it once and gives the same answer each time, for 24 hours. Joining, changing a membership and asking for a page to pay on are refused without one. The client sends it by itself.
 
 A change to something you read takes its `version` in `If-Match: "3"`.
 

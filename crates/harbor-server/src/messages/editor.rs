@@ -20,7 +20,7 @@ use super::text::{self, LINKS, Mail, MessageText, Values, Wrong};
 use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 use crate::events;
 
@@ -132,7 +132,7 @@ pub struct KindChoice {
     responses((status = 200, body = MessageKind), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<KindChoice>) -> Result<Answer> {
     caller.need("messages.send")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/message-kinds/{key}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-kinds/{key}"));
     let tx = &mut change.tx;
     let before = row(tx, &key).await?;
     if body.switched_on
@@ -223,7 +223,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     if !events::MADE.contains(&body.event_type.as_str()) {
         return Err(Error::invalid("event_type", "Choose what sets it off from the list."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/message-kinds");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/message-kinds");
     let tx = &mut change.tx;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     let key = format!("own_{}", id.simple());
@@ -254,14 +254,14 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let made = row(tx, &key).await?;
     audit(tx, &actor, "message_kind.added", ("message_kind", id), None, None, Some(serde_json::to_value(&made)?)).await?;
     event(tx, &actor, "message_kind.added", ("message_kind", id), 1, json!({ "kind": key })).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: Some(1), body: serde_json::to_value(&made)? }).await
+    change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
 
 /// End a message of your own. What was sent stays in the log.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/end", operation_id = "endMessageKind", tag = "Messages", params(("kind" = String, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap) -> Result<Answer> {
     caller.need("messages.send")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/message-kinds/{key}/end"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/message-kinds/{key}/end"));
     let tx = &mut change.tx;
     let done = sqlx::query("UPDATE messages.own_kind SET ended_at = now() WHERE kind = $1 AND ended_at IS NULL").bind(&key).execute(&mut **tx).await?;
     if done.rows_affected() == 0 {
@@ -271,7 +271,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(key): Path<String>
     let (actor, subject) = (caller.actor(), ("message_kind", key.strip_prefix("own_").and_then(|k| Uuid::try_parse(k).ok()).unwrap_or_default()));
     audit(tx, &actor, "message_kind.ended", subject, None, None, None).await?;
     event(tx, &actor, "message_kind.ended", subject, 2, json!({ "kind": key })).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -438,7 +438,7 @@ pub async fn save_draft(
     if !text::fits(&body.text) {
         return Err(Error::invalid("blocks", "This is too long for one message."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/message-kinds/{key}/draft"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-kinds/{key}/draft"));
     let tx = &mut change.tx;
     let k = prepare::one(tx, &key).await?;
     let number = turn(tx, &key).await?;
@@ -494,7 +494,7 @@ pub async fn publish(
     Json(body): Json<PublishMessageText>,
 ) -> Result<Answer> {
     need_for(&caller, "messages.send", body.club_id)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-kinds/{key}/publish"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/publish"));
     let tx = &mut change.tx;
     let k = prepare::one(tx, &key).await?;
     turn(tx, &key).await?;
@@ -558,7 +558,7 @@ pub struct MessageTextBack {
     responses((status = 200, body = MessageTextVersion), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<MessageTextBack>) -> Result<Answer> {
     need_for(&caller, "messages.send", body.club_id)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-kinds/{key}/back"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/back"));
     let tx = &mut change.tx;
     let k = prepare::one(tx, &key).await?;
     let number = turn(tx, &key).await?;
@@ -677,7 +677,7 @@ pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String
         return Err(Error::forbidden("Only a person who signed in can do this. It goes to their own address."));
     };
     app.may_send()?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-kinds/{key}/test"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/test"));
     let tx = &mut change.tx;
     let made = preview_of(tx, &key, &body).await?;
     let mail = made.mail.ok_or_else(|| Error::conflict("There is nothing to send yet. Write a subject and a text."))?;
@@ -697,8 +697,7 @@ pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String
         .await?;
     audit(tx, &actor, "message.tested", ("message", id), None, None, Some(json!({ "kind": key }))).await?;
     event(tx, &actor, "message.tested", ("message", id), 1, json!({ "kind": key })).await?;
-    let answer =
-        change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(TestSent { address: email.clone() })? }).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::CREATED, &TestSent { address: email.clone() })?).await?;
     app.start(Job::Send).await?;
     Ok(answer)
 }

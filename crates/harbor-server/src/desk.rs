@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, audit, begun, event};
+use crate::change::{self, Answer, audit, begin_change, event};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people::{self, age, like};
@@ -387,7 +387,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if text.is_empty() || text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/scan");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/scan");
     let tx = &mut change.tx;
     let (club, now, actor) = (Club::read(tx, body.club_id).await?, Utc::now(), caller.actor());
     point_at(tx, body.point_id, club.id).await?;
@@ -467,7 +467,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if let Some(card) = answer.card.as_mut() {
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
     }
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&answer)? };
+    let answer = Answer::unversioned(StatusCode::OK, &answer)?;
     change.finish(&app, answer).await
 }
 
@@ -637,7 +637,7 @@ pub struct NewDeskEntry {
 pub async fn record_entry(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskEntry>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/entries");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/entries");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     point_at(tx, body.point_id, club.id).await?;
@@ -677,7 +677,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         note,
     };
     let made = record(tx, &caller.actor(), new).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
 /// Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer.
@@ -685,7 +685,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
     responses((status = 200, body = EntryRow), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/desk/entries/{id}/undo"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/entries/{id}/undo"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
         "SELECT club_id, person_id, guest_pass_id, machine_id IS NULL AND happened_at > now() - interval '10 minutes' FROM access.entry WHERE id = $1",
@@ -711,7 +711,7 @@ pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<U
     audit(tx, &actor, "entry.undone", ("entry", id), person, None, Some(json!({ "club_id": club }))).await?;
     event(tx, &actor, "entry.undone", ("entry", id), 2, json!({ "club_id": club, "person_id": person })).await?;
     let now = entry(tx, id).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -808,7 +808,7 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Write the guest's name."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/guests");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/guests");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     let day = body.valid_on.unwrap_or_else(|| club.today());
@@ -846,7 +846,7 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
         .await?;
     event(tx, &actor, "guest.added", ("guest_pass", id), 1, json!({ "club_id": club.id, "host_id": body.host_person_id })).await?;
     let made = guest(tx, id).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
 /// Cancel a guest pass that was not used.
@@ -854,7 +854,7 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
     responses((status = 200, body = Guest), (status = 409, body = Problem)))]
 pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/desk/guests/{id}/cancel"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/guests/{id}/cancel"));
     let tx = &mut change.tx;
     let had = guest(tx, id).await?.ok_or_else(|| Error::not_found("guest pass"))?;
     caller.need_of("desk.use", had.club_id, "guest pass")?;
@@ -869,7 +869,7 @@ pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path
     audit(tx, &actor, "guest.cancelled", ("guest_pass", id), had.host_id, None, Some(json!({ "club_id": had.club_id }))).await?;
     event(tx, &actor, "guest.cancelled", ("guest_pass", id), 2, json!({ "club_id": had.club_id })).await?;
     let now = guest(tx, id).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
 }
 
 /// Say a note at the desk was dealt with. It stays on the person, and stops coming up.
@@ -877,7 +877,7 @@ pub async fn cancel_guest(State(app): State<App>, caller: Caller, Path(id): Path
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn note_done(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     let clubs = caller.clubs("desk.use")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/desk/notes/{id}/done"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/notes/{id}/done"));
     let tx = &mut change.tx;
     let note: Option<(Uuid, i32)> = sqlx::query_as(
         "UPDATE people.person_note SET at_desk = false, version = version + 1, updated_at = now()
@@ -892,7 +892,7 @@ pub async fn note_done(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let actor = caller.actor();
     audit(tx, &actor, "note.done", ("person_note", id), Some(person), None, None).await?;
     event(tx, &actor, "person.note_done", ("person_note", id), version, json!({ "person_id": person })).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// Set a person's photo: a JPEG, PNG or WebP of up to 2 MB.

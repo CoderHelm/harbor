@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::access::{AtClub, Club, need_for};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event, expected_version, looked, refused};
+use crate::change::{Answer, audit, begin_change, event, expected_version, looked, refused};
 use crate::demo_desk;
 use crate::error::{Error, Problem, Result};
 use crate::keeping::{self, Signer};
@@ -226,7 +226,7 @@ pub async fn add_template(State(app): State<App>, caller: Caller, headers: Heade
         return Err(Error::invalid("name", "Give it a name staff will know."));
     }
     check(&body.kind, &body.text)?;
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/document-templates");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/document-templates");
     let tx = &mut change.tx;
     let known: Option<(String,)> =
         sqlx::query_as("SELECT code FROM documents.template_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
@@ -243,7 +243,7 @@ pub async fn add_template(State(app): State<App>, caller: Caller, headers: Heade
     let actor = caller.actor();
     audit(tx, &actor, "template.added", ("template", id), None, None, Some(json!({ "name": made.name }))).await?;
     event(tx, &actor, "template.added", ("template", id), 1, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: Some(1), body: serde_json::to_value(&made)? }).await
+    change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
 
 async fn insert_draft(tx: &mut PgConnection, template: Uuid, number: i32, text: &Text) -> Result<()> {
@@ -265,7 +265,7 @@ async fn insert_draft(tx: &mut PgConnection, template: Uuid, number: i32, text: 
 pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Text>) -> Result<Answer> {
     caller.need("documents.write")?;
     let expected = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/document-templates/{id}/draft {expected}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/document-templates/{id}/draft {expected}"));
     let tx = &mut change.tx;
     let now = read_template(tx, id, true).await?;
     check(&now.kind, &body)?;
@@ -291,7 +291,7 @@ pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<U
     let actor = caller.actor();
     audit(tx, &actor, "template.draft_saved", ("template", id), None, None, Some(json!({ "name": after.name }))).await?;
     event(tx, &actor, "template.draft_saved", ("template", id), version, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: Some(version), body: serde_json::to_value(&after)? }).await
+    change.finish(&app, Answer::new(StatusCode::OK, version, &after)?).await
 }
 
 #[derive(Serialize, ToSchema)]
@@ -321,7 +321,7 @@ pub async fn publish_effect(State(app): State<App>, caller: Caller, Path(id): Pa
 pub async fn publish(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("documents.write")?;
     let expected = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/document-templates/{id}/publish {expected}"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/document-templates/{id}/publish {expected}"));
     let tx = &mut change.tx;
     let before = read_template(tx, id, true).await?;
     let draft = before.versions.first().filter(|v| v.published_at.is_none()).ok_or_else(|| Error::conflict("There is no draft to publish."))?;
@@ -337,7 +337,7 @@ pub async fn publish(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let after = read_template(tx, id, false).await?;
     audit(tx, &actor, "template.published", ("template", id), None, None, Some(json!({ "name": after.name, "number": draft.number }))).await?;
     event(tx, &actor, "template.published", ("template", id), draft.number, json!({ "version_id": draft.id })).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: Some(expected), body: serde_json::to_value(&after)? }).await
+    change.finish(&app, Answer::new(StatusCode::OK, expected, &after)?).await
 }
 
 /// Stop using a template. What was signed stays, and nothing may still ask for it.
@@ -345,7 +345,7 @@ pub async fn publish(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     responses((status = 204), (status = 409, body = Problem)))]
 pub async fn retire_template(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("documents.write")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/document-templates/{id}/retire"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/document-templates/{id}/retire"));
     let tx = &mut change.tx;
     let had = read_template(tx, id, true).await?;
     let used: (bool,) = sqlx::query_as(
@@ -362,7 +362,7 @@ pub async fn retire_template(State(app): State<App>, caller: Caller, Path(id): P
     let actor = caller.actor();
     audit(tx, &actor, "template.retired", ("template", id), None, Some(json!({ "name": had.name })), None).await?;
     event(tx, &actor, "template.retired", ("template", id), 1_000_000, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -434,7 +434,7 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
     if activity.is_some() && body.stops_entry {
         return Err(Error::invalid("stops_entry", "A paper for one activity cannot stop someone at the door."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/document-requirements");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/document-requirements");
     let tx = &mut change.tx;
     let template = read_template(tx, body.template_id, true).await?;
     if !matches!(template.kind.as_str(), "waiver" | "contract" | "form") {
@@ -474,7 +474,7 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end_requirement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/document-requirements/{id}/end"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/document-requirements/{id}/end"));
     let tx = &mut change.tx;
     let had: Option<Requirement> =
         sqlx::query_as(crate::db::fixed(format!("{REQUIREMENT} WHERE r.id = $1 AND r.ended_at IS NULL"))).bind(id).fetch_optional(&mut **tx).await?;
@@ -488,7 +488,7 @@ pub async fn end_requirement(State(app): State<App>, caller: Caller, Path(id): P
     let actor = caller.actor();
     audit(tx, &actor, "requirement.ended", ("requirement", id), None, Some(serde_json::to_value(&had)?), None).await?;
     event(tx, &actor, "requirement.ended", ("requirement", id), 2, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// A paper someone still has to sign.
@@ -937,7 +937,7 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     event(&mut tx, &actor, "attachment.added", ("attachment", attachment), 1, json!({ "person_id": id })).await?;
     tx.commit().await?;
     app.publish().await;
-    Ok(Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? })
+    Answer::unversioned(StatusCode::CREATED, &made)
 }
 
 /// An attached file.
@@ -982,7 +982,7 @@ pub struct TakeOff {
 pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeOff>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
     let why = keeping::words("why", &body.why, "Say why it is taken off.")?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/attachments/{id}/remove"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/attachments/{id}/remove"));
     let tx = &mut change.tx;
     let actor = caller.actor();
     let had: Option<(Uuid, String)> =
@@ -997,7 +997,7 @@ pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     // Not its name, which may say what is in it and would stay here for good.
     audit(tx, &actor, "attachment.removed", ("attachment", id), Some(person), None, Some(json!({ "kind": kind, "reason": why }))).await?;
     event(tx, &actor, "attachment.removed", ("attachment", id), 2, json!({ "person_id": person })).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// The values a text about someone can use.
@@ -1120,7 +1120,7 @@ pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: He
     if !crate::events::MADE.contains(&kind.split(':').next().unwrap_or_default()) {
         return Err(Error::invalid("event_type", "Choose what sets it off."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/letter-rules");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/letter-rules");
     let tx = &mut change.tx;
     let template = read_template(tx, body.template_id, true).await?;
     if template.kind != "letter" || template.versions.iter().all(|v| v.published_at.is_none()) {
@@ -1145,7 +1145,7 @@ pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: He
 #[utoipa::path(post, path = "/v1/letter-rules/{id}/end", operation_id = "endLetterRule", tag = "Documents", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end_letter_rule(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("documents.write")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/letter-rules/{id}/end"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/letter-rules/{id}/end"));
     let tx = &mut change.tx;
     let done = sqlx::query("UPDATE documents.letter_rule SET ended_at = now() WHERE id = $1 AND ended_at IS NULL").bind(id).execute(&mut **tx).await?;
     if done.rows_affected() == 0 {
@@ -1154,7 +1154,7 @@ pub async fn end_letter_rule(State(app): State<App>, caller: Caller, Path(id): P
     let actor = caller.actor();
     audit(tx, &actor, "letter_rule.ended", ("letter_rule", id), None, None, None).await?;
     event(tx, &actor, "letter_rule.ended", ("letter_rule", id), 2, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// Files the letters an event calls for. One event files one letter once, however often it is looked at.

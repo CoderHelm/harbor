@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begun, event, expected_version, refused};
+use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people;
@@ -369,7 +369,7 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if !["card", "band", "barcode"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use card, band or barcode."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     match who(tx, value, Uuid::nil(), Utc::now()).await? {
@@ -410,7 +410,7 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say why, such as lost."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards/end"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards/end"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     if !matches!(who(tx, &body.value, Uuid::nil(), Utc::now()).await?, Some(Found::Person(p, "card")) if p == id) {
@@ -466,7 +466,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     if let Some((field, _, words)) = bounds.iter().find(|b| !b.1) {
         return Err(Error::invalid(field, *words));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/access/rules");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/access/rules");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let before = rule(tx, body.club_id).await?;
@@ -554,7 +554,7 @@ pub async fn save_plan_access(
             return Err(Error::invalid("closes", "This must be later than when it opens."));
         }
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/access/plans/{id}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/access/plans/{id}"));
     let tx = &mut change.tx;
     // The lock keeps two changes to one plan from mixing.
     let plan: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM catalog.plan WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
@@ -579,7 +579,7 @@ pub async fn save_plan_access(
     let before = before.into_iter().map(|b| b.0).collect::<Vec<_>>();
     audit(tx, &actor, "plan_access.set", ("plan", id), None, Some(json!({ "stretches": before })), Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "plan_access.changed", ("plan", id), 1, json!({})).await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&body)? };
+    let answer = Answer::unversioned(StatusCode::OK, &body)?;
     change.finish(&app, answer).await
 }
 
@@ -635,7 +635,7 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
     if !["desk", "door"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use desk or door."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/access/points");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/access/points");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let made: Point = sqlx::query_as("INSERT INTO access.point (id, club_id, name, kind) VALUES ($1, $2, $3, $4) RETURNING id, club_id, name, kind, version")
@@ -658,7 +658,7 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
 pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
     let version = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/access/points/{id}/close {version}"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/access/points/{id}/close {version}"));
     let tx = &mut change.tx;
     let point: Option<Point> = sqlx::query_as("SELECT id, club_id, name, kind, version FROM access.point WHERE id = $1 AND closed_at IS NULL FOR UPDATE")
         .bind(id)

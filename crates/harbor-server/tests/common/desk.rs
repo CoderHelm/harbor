@@ -141,7 +141,9 @@ pub async fn agrees(phone: &Client) {
 
 impl Place {
     pub async fn post(&self, path: &str, body: Value) -> super::Reply {
-        self.staff.send("POST", path, Some(body)).await
+        let mut c = Client::new(&self.app);
+        c.headers.clone_from(&self.staff.headers);
+        c.with("idempotency-key", &Uuid::now_v7().to_string()).send("POST", path, Some(body)).await
     }
     pub async fn made(&self, path: &str, body: Value) -> Value {
         let r = self.post(path, body).await;

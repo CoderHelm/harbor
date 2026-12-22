@@ -33,12 +33,16 @@ flowchart TD
   files -- events --> q2[Queue]
   q2 --> relay[Relay function]
   relay --> bus[EventBridge]
-  files -- messages --> q3[Queue]
-  q3 --> courier[Courier function]
+  files -- charges --> q5[Queue]
+  q5 --> payments[Payments function]
+  payments --> provider[Payment provider]
+  payments -- answers --> files
+  files -- messages --> q4[Queue]
+  q4 --> courier[Courier function]
   courier --> out[Email and webhooks]
 ```
 
-- **The API and the worker have no route to the internet.** They reach the database and the install's own buckets, and nothing else. The relay can reach the event bus and cannot reach the database. The courier sends email through Amazon SES and calls webhooks, and writes a file with how each one ended. It cannot reach the database either.
+- **The API and the worker have no route to the internet.** They reach the database and the install's own buckets, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and the courier sends email through Amazon SES and calls webhooks. Each writes a file with how it ended, and none of them can reach the database.
 - **Company directories are asked by a function of their own.** The API leaves a question as a file under `directory/requests/`, and the answer comes back as one. That function holds the client secrets and cannot reach the database. What the API must keep, such as the pass for the hourly check, is sealed so that only that function can open it.
 - **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
 - **Nothing is shared.** One install is one account's own stack. There is no service of this project in the path of a request.

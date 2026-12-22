@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::access::Club;
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, and, audit, begun, event, expected_version, refused};
+use crate::change::{Answer, and, audit, begin_change, event, expected_version, refused};
 use crate::error::{Error, Problem, Result};
 use crate::people::like;
 
@@ -184,7 +184,7 @@ async fn set_barcodes(tx: &mut PgConnection, item: Uuid, barcodes: &[String]) ->
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
     let (name, category, barcodes) = check(&body)?;
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/stock");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/stock");
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
@@ -230,7 +230,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_at("desk.use", body.club_id)?;
     let version = expected_version(&headers)?;
     let (name, category, barcodes) = check(&body)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/stock/{id} {version}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/stock/{id} {version}"));
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     sqlx::query("SELECT 1 FROM desk.item WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -273,7 +273,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 #[utoipa::path(post, path = "/v1/stock/{id}/retire", operation_id = "retireItem", tag = "Stock", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn retire(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("desk.use")?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/stock/{id}/retire"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/stock/{id}/retire"));
     let tx = &mut change.tx;
     let done: Option<(i32,)> =
         sqlx::query_as("UPDATE desk.item SET retired_at = now(), version = version + 1 WHERE id = $1 AND retired_at IS NULL RETURNING version")
@@ -286,7 +286,7 @@ pub async fn retire(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let actor = caller.actor();
     audit(tx, &actor, "item.retired", ("item", id), None, None, None).await?;
     event(tx, &actor, "item.retired", ("item", id), version, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -341,7 +341,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
         caller.need_at("desk.use", to)?;
     }
     let why = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/stock/{id}/movements"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/stock/{id}/movements"));
     let tx = &mut change.tx;
     // A recount is a difference from what is there now, so the row is held while it is worked out.
     // Both shelves of a transfer are taken in one order, so two transfers never wait for each other.

@@ -111,7 +111,7 @@ pub fn wrongs(text: &MessageText, about: About, needs: &[&str]) -> Vec<Wrong> {
     }
     let in_mail = used.clone();
     used.clear();
-    let mut look = |part: &str| {
+    let look = |part: &str| {
         named(part).map(|names| {
             let bad = names.iter().find(|n| !known.contains(n) && **n != "link_sign").map(|n| (*n).to_string());
             (names.contains(&"code"), bad)

@@ -182,7 +182,7 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
     may_join(tx, &me, &body.ask).await?;
     let actor = me.actor();
     let made = parts.join(tx, Asker { person: me.id, actor: &actor }, &body.ask, &body.return_url).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
 // -------------------------------------------------------------------- changing
@@ -230,5 +230,5 @@ pub async fn change(
     mine(tx, &me, id).await?;
     let actor = me.actor();
     let effect = parts.change(tx, Asker { person: me.id, actor: &actor }, id, &body).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&effect)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &effect)?).await
 }

@@ -1,0 +1,62 @@
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router";
+import api, { ask, type Schemas } from "../../api";
+import { count, date, money, month } from "../../format";
+import { Button, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
+import { OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
+
+export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
+export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
+
+/** The runs of a club, and what waits for somebody. */
+export const Runs = () => <OneClub title="Billing runs">{(club) => <Those key={club.id} club={club} />}</OneClub>;
+
+function Those({ club }: { club: Schemas["Club"] }) {
+  const go = useNavigate(), can = useCan(club.id);
+  const q = useQuery({ queryKey: ["billing", "overview", club.id], queryFn: () => ask(api.GET("/v1/billing", { params: { query: { club_id: club.id } } })), refetchInterval: (it) => (it.state.data?.runs.some((r) => ["running", "previewing"].includes(r.state)) ? 3000 : false) });
+  const look = useDo((next: { month: string; compare: boolean }, key) => ask(api.POST("/v1/billing/runs", { headers: key, body: { club_id: club.id, month: next.month, compare: next.compare, needs_approval: false } })), (run) => go(`/billing/${run.id}`));
+  if (q.error) return <Page title="Billing runs"><Failed error={q.error} again={() => q.refetch()} /></Page>;
+  if (!q.data) return <Page title="Billing runs"><Loading rows={8} /></Page>;
+  const b = q.data, live = b.runs.find((r) => r.kind === "bill" && alive(r.state));
+  const ask_ = (compare: boolean) => { if (!look.isPending) look.mutate({ month: b.next_month, compare }); };
+  const named = month(b.next_month, true);
+  return (
+    <Page title="Billing runs" about={club.name} actions={can("billing.write") &&
+      <>
+        <Button onClick={() => ask_(true)}>Compare with another system</Button>
+        {!live && <Button kind="main" busy={look.isPending} onClick={() => ask_(false)}>Work out {named}</Button>}
+      </>
+    }>
+      <WhoCan to={live ? "compare a month with another system" : `work out ${named}`} needs={["billing.write"]} club={club.id} />
+      <Wrong error={look.error} />
+      {!b.has_provider && <Now title="No payment provider is switched on" action={can("settings.manage") && <LinkButton to="/billing-setup/provider">Set one up</LinkButton>}><p>Members can be billed, but no card or bank account can be charged.</p><WhoCan to="set one up" needs={["settings.manage"]} club={club.id} /></Now>}
+      {live && <Now title={`${month(live.period_start, true)}: ${(runWord[live.state] ?? live.state).toLowerCase()}`} action={<LinkButton kind="main" to={`/billing/${live.id}`}>{live.state === "running" ? "Watch it" : "Open it"}</LinkButton>}><p>{money(live.total_minor, live.currency)} for {count(live.payers)} payers{live.state === "ready" || live.state === "previewing" ? ". Nobody has been billed yet." : "."}</p></Now>}
+      <Section title="Needs attention"><Waiting overview={b} /></Section>
+      <Section title="Runs">
+        {!b.runs.length ? <p className="quiet">None yet. Working a month out bills nobody.</p> : (
+          <List label="Runs" first="Month" rows={b.runs} id={(r) => r.id} to={(r) => `/billing/${r.id}`} name={(r) => month(r.period_start, true)} sub={(r) => (r.kind === "compare" ? "Only to compare" : r.started_by ? `Started by ${r.started_by}` : null)} columns={[
+            { name: "Status", cell: (r) => <>{runWord[r.state] ?? r.state}{r.left_over ? <small><Problem>{count(r.left_over)} to look at</Problem></small> : null}</> },
+            { name: "Finished", cell: (r) => r.finished_at && date(r.finished_at.slice(0, 10)) },
+            { name: "Payers", right: true, cell: (r) => count(r.payers) },
+            { name: "Total", right: true, phone: true, cell: (r) => money(r.total_minor, r.currency) },
+          ]} />
+        )}
+      </Section>
+    </Page>
+  );
+}
+
+function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
+  const n = (many: number, one: string, more: string) => `${count(many)} ${many === 1 ? one : more}`;
+  const all: { say: string; to: string; more?: string; n: number }[] = [
+    { n: b.debts, say: n(b.debts, "payer owes money", "payers owe money"), more: money(b.debts_minor, b.currency), to: "/owed" },
+    { n: b.needs_person, say: n(b.needs_person, "payer needs a call", "payers need a call"), to: "/owed?filter=person" },
+    { n: b.write_offs, say: n(b.write_offs, "write off to approve", "write offs to approve"), to: "/owed?filter=write_off" },
+    { n: b.unanswered, say: n(b.unanswered, "charge has no answer from the provider", "charges have no answer from the provider"), to: "/payments?state=open" },
+    { n: b.look, say: n(b.look, "payment to look at", "payments to look at"), to: "/payments?state=look" },
+    { n: b.unmatched, say: n(b.unmatched, "line in a payout that does not match", "lines in payouts that do not match"), to: "/matching" },
+  ];
+  const rows = all.filter((r) => r.n > 0);
+  if (!rows.length) return <p className="quiet">Nothing right now.</p>;
+  return <List label="Needs attention" rows={rows} id={(r) => r.to} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more ?? <span className="link" aria-hidden="true">View</span> }]} />;
+}

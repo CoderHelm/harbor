@@ -30,6 +30,7 @@ export function access() {
     allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
     // The database's own password, which RDS makes and keeps. Only the helper's role is also given it.
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
+    allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
     allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], [arn("ssm", `parameter/${NAME}/directory`), arn("ssm", `parameter/${NAME}/directory/*`)]),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
@@ -54,6 +55,8 @@ export function access() {
     allow("cloudwatch:DescribeAlarms", "*"),
     allow(["rds:*"], ["cluster:", "db:", "subgrp:", "cluster-snapshot:"].map((k) => own("rds", k))),
     allow("rds:Describe*", "*"),
+    // It can make the secret for payment keys, and cannot read what is put in it.
+    allow(["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:UpdateSecret", "secretsmanager:DeleteSecret", "secretsmanager:TagResource", "secretsmanager:UntagResource"], arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow(["apigateway:*"], ["arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis", "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*", "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*"]),
     // These services give resources ids and not names, so the install's tag is what limits them.
     allow(["cognito-idp:*"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),

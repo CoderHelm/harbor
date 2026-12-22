@@ -6,3 +6,4 @@ pub mod check;
 pub mod format;
 pub mod membership;
 pub mod money;
+pub mod tax;

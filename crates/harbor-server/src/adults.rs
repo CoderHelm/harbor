@@ -66,7 +66,7 @@ pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             .fetch_one(&mut **tx)
             .await?;
     let actor = caller.actor();
-    let after = json!({ "adult_said": body.adult, "how": how });
+    let after = json!({ "adult_said": body.adult, "reason": how });
     audit(tx, &actor, "person.adult_said", ("person", id), Some(id), Some(json!({ "adult_said": before })), Some(after)).await?;
     event(tx, &actor, "person.updated", ("person", id), version, json!({ "changed": ["adult_said"] })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, version, &AdultSaid { person_id: id, birth_date, adult_said: body.adult })?).await

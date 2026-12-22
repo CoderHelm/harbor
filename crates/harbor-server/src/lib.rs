@@ -12,7 +12,7 @@ pub mod app;
 pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;
-pub mod balance;
+pub mod billing;
 pub mod blocks;
 pub mod change;
 pub mod companies;

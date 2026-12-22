@@ -256,7 +256,6 @@ CREATE TABLE desk.sale (
   tax_minor     bigint NOT NULL CHECK (tax_minor >= 0),
   total_minor   bigint NOT NULL CHECK (total_minor = net_minor + tax_minor),
   reason        text,
-  ledger_txn    uuid NOT NULL,
   sold_on       date NOT NULL,
   actor         jsonb NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
@@ -296,6 +295,12 @@ CREATE TABLE desk.sale_payment (
 );
 CREATE INDEX sale_payment_sale ON desk.sale_payment (sale_id);
 CREATE INDEX sale_payment_drawer ON desk.sale_payment (drawer_id) WHERE drawer_id IS NOT NULL;
+
+-- The payment that money toward a balance became.
+CREATE TABLE desk.balance_payment (
+  sale_payment_id uuid PRIMARY KEY REFERENCES desk.sale_payment (id),
+  payment_id      uuid NOT NULL UNIQUE REFERENCES billing.payment (id)
+);
 
 CREATE TABLE desk.stock_movement (
   id          uuid PRIMARY KEY,
@@ -594,20 +599,13 @@ CREATE TABLE documents.forget_request (
 );
 
 -- Whether everything about a person has to stay: somebody put a hold on it, or a bank is still asking about a payment
--- of theirs, or of whoever pays for them, and a signed paper may be the proof. Asked of the tables as they are now.
-CREATE FUNCTION documents.held(who uuid) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
-DECLARE disputed boolean := false;
-BEGIN
-  IF EXISTS (SELECT 1 FROM documents.hold WHERE person_id = who AND ended_at IS NULL) THEN
-    RETURN true;
-  END IF;
-  IF to_regclass('billing.dispute') IS NOT NULL THEN
-    EXECUTE 'SELECT EXISTS (SELECT 1 FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id JOIN billing.account a ON a.id = p.account_id WHERE d.state = ''open''
-      AND (a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership m JOIN memberships.membership_person mp ON mp.membership_id = m.id WHERE m.account_id = a.id AND mp.person_id = $1)
-        OR EXISTS (SELECT 1 FROM documents.document s WHERE s.person_id = $1 AND s.signer_person_id = a.person_id)))' INTO disputed USING who;
-  END IF;
-  RETURN disputed;
-END $$;
+-- of theirs, or of whoever pays for them, and a signed paper may be the proof.
+CREATE FUNCTION documents.held(who uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM documents.hold WHERE person_id = who AND ended_at IS NULL)
+    OR EXISTS (SELECT 1 FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id JOIN billing.account a ON a.id = p.account_id WHERE d.state = 'open'
+      AND (a.person_id = who OR EXISTS (SELECT 1 FROM memberships.membership m JOIN memberships.membership_person mp ON mp.membership_id = m.id WHERE m.account_id = a.id AND mp.person_id = who)
+        OR EXISTS (SELECT 1 FROM documents.document s WHERE s.person_id = who AND s.signer_person_id = a.person_id)));
+$$;
 
 -- The first day a paper may be deleted. Empty while a membership goes on or something holds it.
 CREATE FUNCTION documents.kept_until(who uuid, what text, day date) RETURNS date LANGUAGE sql STABLE AS $$
@@ -961,7 +959,7 @@ CREATE INDEX outbox_unrouted ON platform.outbox_event (id) WHERE routed_at IS NU
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['access.entry_undone', 'desk.sale_line', 'desk.stock_movement', 'platform.webhook_try'] LOOP
+  FOREACH t IN ARRAY ARRAY['access.entry_undone', 'desk.sale_line', 'desk.balance_payment', 'desk.stock_movement', 'platform.webhook_try'] LOOP
     EXECUTE format('CREATE TRIGGER only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t);
   END LOOP;
 END $$;

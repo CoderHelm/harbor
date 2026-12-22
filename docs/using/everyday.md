@@ -5,7 +5,7 @@ description: Finding people, reading and changing a member's page, and seeing wh
 
 # Everyday work
 
-This is what staff can do in Harbor today. Classes and bookings have [a page of their own](schedule.md). The front desk, papers to sign and messages have no page here yet. Cards cannot be charged yet: see [what works today](../status.md).
+This is what staff can do in Harbor today. Classes and bookings have [a page of their own](schedule.md). How bills and payments work is in [Billing](../spec/10-billing.md). The front desk, papers to sign and messages have no page here yet: see [what works today](../status.md).
 
 ![The members page: views, a search, and a row for each person with plan, club and what is owed](images/members-light.webp)
 

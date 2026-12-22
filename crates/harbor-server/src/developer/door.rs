@@ -140,7 +140,7 @@ impl FromRequestParts<App> for Site {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
         let key = parts.headers.get("x-harbor-key").and_then(|v| v.to_str().ok());
-        let key = key.ok_or_else(|| refuse(401, "key_needed", "Send the publishable key of your app in X-Harbor-Key."))?;
+        let key = key.ok_or_else(|| refuse(401, "site_key_needed", "Send the publishable key of your app in X-Harbor-Key."))?;
         let site = Site::by_key(app, key).await?.ok_or_else(|| refuse(401, "key_unknown", "This publishable key does not work. Copy it again from Harbor."))?;
         site.check_origin(&parts.headers)?;
         let slot = parts.extensions.get::<Slot>();

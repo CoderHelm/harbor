@@ -2,11 +2,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { Failure, once, type Schemas } from "../../api";
+import { useClub } from "../../club";
 import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useOneClub, wrong } from "./data";
+import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, wrong } from "./data";
 import { dayOf, span } from "./plan";
 
 type Detail = Schemas["SessionDetail"];
@@ -17,7 +18,7 @@ const said: Record<string, string> = { attended: "Here", no_show: "Did not come"
 export function SessionPanel({ id, own, onClose }: { id: string; /** It is taught by whoever looks at it. */ own?: boolean; onClose: () => void }) {
   const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
   const [doing, setDoing] = useState<"change" | "cancel" | "cover">();
-  const { clubs } = useOneClub();
+  const { clubs } = useClub();
   const writes = useMay("schedule.write"), looks = useMay("schedule.read");
   const s = q.data;
   if (!s) return <SidePanel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</SidePanel>;

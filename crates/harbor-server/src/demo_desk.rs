@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::access::Club;
 use crate::app::App;
+use crate::billing::ledger::{Post, post};
 use crate::documents::{Question, fill, print_of, values};
 use crate::messages::facts::{Happened, gather};
 use crate::messages::prepare;
@@ -381,10 +382,10 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
     let actor = staff();
     for n in 0..9usize {
         let Some((item, name, price, rate, counted)) = items.get(n * 5 % items.len().max(1)) else { break };
-        let (sale, txn, at) = (Uuid::now_v7(), Uuid::now_v7(), Utc::now() - Duration::minutes(170 - n as i64 * 19));
+        let (sale, at) = (Uuid::now_v7(), Utc::now() - Duration::minutes(170 - n as i64 * 19));
         let tax = (price * i64::from(*rate) + 5_000) / 10_000;
         let mut tx = db.begin().await?;
-        sqlx::query("INSERT INTO desk.sale (id, club_id, point_id, kind, currency, net_minor, tax_minor, total_minor, ledger_txn, sold_on, actor, created_at) VALUES ($1, $2, $3, 'sale', $4, $5, $6, $7, $8, $9, $10, $11)")
+        sqlx::query("INSERT INTO desk.sale (id, club_id, point_id, kind, currency, net_minor, tax_minor, total_minor, sold_on, actor, created_at) VALUES ($1, $2, $3, 'sale', $4, $5, $6, $7, $8, $9, $10)")
             .bind(sale)
             .bind(club.id)
             .bind(desk)
@@ -392,7 +393,6 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
             .bind(price)
             .bind(tax)
             .bind(price + tax)
-            .bind(txn)
             .bind(club.clock(at).date())
             .bind(&actor)
             .bind(at)
@@ -417,20 +417,9 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
         if *counted {
             sqlx::query("INSERT INTO desk.stock_movement (id, item_id, club_id, kind, quantity, sale_id, actor, created_at) VALUES ($1, $2, $3, 'sale', -1, $4, $5, $6)").bind(Uuid::now_v7()).bind(item).bind(club.id).bind(sale).bind(&actor).bind(at).execute(&mut *tx).await?;
         }
-        for (code, amount) in [("desk_cash", price + tax), ("desk_sales", -price), ("sales_tax", -tax)] {
-            if amount != 0 {
-                sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, amount_minor, currency, memo, actor) VALUES ($1, $2, $3, $4, $5, $6, 'Desk sale', $7)")
-                    .bind(Uuid::now_v7())
-                    .bind(txn)
-                    .bind(club.clock(at).date())
-                    .bind(code)
-                    .bind(amount)
-                    .bind(&club.currency)
-                    .bind(&actor)
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
+        let on = club.clock(at).date();
+        let p = Post { club: club.id, kind: "desk_sale", source: sale, on, currency: &club.currency, memo: "Desk sale", actor: &actor };
+        post(&mut tx, p, &[("desk_cash", None, price + tax), ("desk_sales", None, -price), ("sales_tax", None, -tax)]).await?;
         tx.commit().await?;
     }
     Ok(())

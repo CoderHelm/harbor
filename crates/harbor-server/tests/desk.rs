@@ -283,6 +283,64 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_toward_a_balance_is_a_payment_like_any_other(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    let account = common::desk::account(db, p.ada, p.club).await;
+    owe(db, account, 1_500).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
+    let pays = |parts: Value| p.post("/v1/desk/payments", json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": parts }));
+    let cash = |n: i64| json!([{ "method": "cash", "amount_minor": n }]);
+    assert_eq!(pays(cash(1_600)).await.status, 409, "more than is owed");
+    let r = pays(json!([{ "method": "cash", "amount_minor": 500 }, { "method": "check", "amount_minor": 300, "reference": "1042" }])).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!((on(&p, "receivable").await, on(&p, "undeposited").await, on(&p, "desk_cash").await), (700, 800, 0));
+    let taken: Vec<(String, i64, String, Option<String>)> =
+        sqlx::query_as("SELECT how, taken_minor, state, reference FROM billing.payment ORDER BY amount_minor").fetch_all(db).await.unwrap();
+    assert_eq!(taken, [("check".into(), 300, "paid".into(), Some("1042".into())), ("cash".into(), 500, "paid".into(), None)]);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM desk.balance_payment").await, 2);
+    let drawers = p.staff.get(&format!("/v1/desk/drawers?club_id={}", p.club)).await.body;
+    assert_eq!(drawers[0]["taken_minor"], 500);
+
+    // The rest, from two desks at once: only what is owed is taken.
+    let mut codes: Vec<u16> = futures(vec![pays(cash(700)), pays(cash(700))]).await.iter().map(|r| r.status.as_u16()).collect();
+    codes.sort_unstable();
+    assert_eq!((codes, on(&p, "receivable").await), (vec![201, 409], 0));
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_is_taken_while_a_card_charge_has_no_answer(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    let account = common::desk::account(db, p.ada, p.club).await;
+    owe(db, account, 1_500).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
+    sqlx::query("INSERT INTO billing.payment (id, club_id, account_id, how, amount_minor, currency, state, cause, actor) VALUES (gen_random_uuid(), $1, $2, 'card', 1500, 'USD', 'sent', 'staff', '{}')")
+        .bind(p.club)
+        .bind(account)
+        .execute(db)
+        .await
+        .unwrap();
+    let pays = || {
+        p.post(
+            "/v1/desk/payments",
+            json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": [{ "method": "cash", "amount_minor": 1500 }] }),
+        )
+    };
+    for state in ["sent", "unknown", "pending"] {
+        sqlx::query("UPDATE billing.payment SET state = $1").bind(state).execute(db).await.unwrap();
+        let r = pays().await;
+        assert!(r.status == 409 && r.body["detail"].as_str().unwrap().contains("still on its way"), "{state}: {}", r.body);
+    }
+    assert_eq!((on(&p, "receivable").await, p.one::<i64>("SELECT count(*) FROM desk.sale").await), (1_500, 0));
+    sqlx::query("UPDATE billing.payment SET state = 'declined'").execute(db).await.unwrap();
+    assert_eq!(pays().await.status, 201);
+    assert_eq!(on(&p, "receivable").await, 0);
+    balanced(&p).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_repeated_sale_is_one_sale(pool: PgPool) {
     let p = place(pool).await;
     let water = item(&p, "Water", 200, 5).await;

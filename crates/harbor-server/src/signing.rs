@@ -17,7 +17,7 @@ use crate::access::{self, AtClub, Club};
 use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event, looked};
+use crate::change::{Answer, Secret, audit, begin_change, event, looked};
 use crate::developer::limits::{self, Limit};
 use crate::documents::{self, FILES, Question, club_for, download, fill, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
@@ -46,8 +46,8 @@ pub struct SignLink {
 
 impl FromRequestParts<App> for SignLink {
     type Rejection = Error;
-    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let Address(from) = Address::from_request_parts(parts, app).await?;
+    async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
+        let Address(from) = Address::of(parts);
         let read = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).map(auth::hash);
         Ok(Self { token: read("x-harbor-link").ok_or_else(no_link)?, pass: read("x-harbor-pass"), from })
     }
@@ -75,9 +75,7 @@ pub struct NewSignLink {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SigningLink {
     /// Shown once, and never when Harbor sends it. It opens the papers for whoever holds it.
-    pub url: Option<String>,
-    /// This is the answer to a repeat. What is shown once is no longer in it.
-    pub shown_before: bool,
+    pub url: Option<Secret>,
     pub signer_person_id: Uuid,
     pub signer: String,
     /// What it covers, such as "Waiver for Leo Reyes".
@@ -212,7 +210,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     if !(address.starts_with("https://") || address.starts_with("http://")) || address.len() > 300 || address.contains(char::is_whitespace) {
         return Err(Error::invalid("address", "Send Harbor's own address."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/sign-links"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/sign-links"));
     let tx = &mut change.tx;
     // Whoever stands at a desk can sign there for this club, though their record belongs to another.
     let id = if body.at_desk && caller.clubs("desk.use").is_ok() { access::at_desk(tx, &caller, id).await? } else { people::known_at(tx, id, &clubs).await? };
@@ -317,8 +315,8 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     )
     .await?;
     event(tx, &actor, "sign_link.made", ("sign_link", link), 1, json!({ "person_id": id, "signer_id": signer, "handed": handed })).await?;
-    let made = SigningLink { url: (!sent).then_some(url), shown_before: false, signer_person_id: signer, signer: name, papers: says, expires_at, sent };
-    let answer = change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }, &["url"]).await?;
+    let made = SigningLink { url: (!sent).then_some(Secret(url)), signer_person_id: signer, signer: name, papers: says, expires_at, sent };
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await?;
     if sent {
         app.start(crate::app::Job::Send).await?;
     }
@@ -451,7 +449,7 @@ pub async fn read_rule(State(app): State<App>, caller: Caller, Query(q): Query<A
     responses((status = 200, body = SigningRule), (status = 412, body = Problem)))]
 pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SigningRule>) -> Result<Answer> {
     caller.need_at("settings.manage", body.club_id)?;
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/document-rules");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/document-rules");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let before = rule(tx, body.club_id).await?;
@@ -486,7 +484,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;
     let actor = caller.actor();
-    audit(tx, &actor, "signing_rule.changed", ("club", body.club_id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    audit(tx, &actor, "signing_rule.set", ("club", body.club_id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
     event(tx, &actor, "signing_rule.changed", ("club", body.club_id), saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }

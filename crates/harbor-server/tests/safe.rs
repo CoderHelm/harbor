@@ -330,19 +330,20 @@ async fn an_open_dispute_keeps_the_papers_of_everybody_it_is_about(pool: PgPool)
     let t = waiver(&p, json!([])).await;
     let old = |who: Uuid| json!({ "person_id": who, "template_id": t, "signed_on": "2001-03-05", "signed_name": "Ada Moss" });
     p.post("/v1/documents/signed-before", json!({ "signed_in": "Old Desk", "papers": [old(p.ada), old(p.leo)] })).await;
-    // The two columns a dispute is found by, where payments are not part of this database yet.
-    let there: bool = p.one("SELECT to_regclass('billing.dispute') IS NOT NULL").await;
-    if !there {
-        for sql in [
-            "CREATE TABLE billing.payment (id uuid PRIMARY KEY, account_id uuid)",
-            "CREATE TABLE billing.dispute (id uuid PRIMARY KEY, payment_id uuid, state text)",
-        ] {
-            sqlx::query(sql).execute(db).await.unwrap();
-        }
-    }
     let payment = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.payment (id, account_id) SELECT $1, account_id FROM memberships.membership").bind(payment).execute(db).await.unwrap();
-    sqlx::query("INSERT INTO billing.dispute (id, payment_id, state) VALUES (gen_random_uuid(), $1, 'open')").bind(payment).execute(db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO billing.payment (id, club_id, account_id, how, amount_minor, taken_minor, currency, state, cause, actor)
+         SELECT $1, club_id, account_id, 'card', 5000, 5000, 'USD', 'paid', 'staff', '{}' FROM memberships.membership",
+    )
+    .bind(payment)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, state) VALUES (gen_random_uuid(), $1, 'one', 5000, 'open')")
+        .bind(payment)
+        .execute(db)
+        .await
+        .unwrap();
     let (ben, eva) = (staff(&p, "Ben").await, staff(&p, "Eva").await);
     for who in [p.ada, p.leo] {
         let forget = format!("/v1/people/{who}/papers/forget");

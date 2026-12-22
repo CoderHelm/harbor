@@ -17,6 +17,7 @@ use super::terms;
 use super::words::{Names, describe};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::ahead;
 use crate::error::{Error, Problem, Result};
 use crate::people;
 
@@ -285,6 +286,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             _ => r.row.starts_on,
         };
         let cool_off = bought + chrono::Duration::days(allows.cool_off_days);
+        let next = ahead::of(db, &r.known_as(&built.life)).await?.next;
         let price = |p: &harbor_core::membership::Price, for_a_while: bool| HeldPrice {
             from: p.from,
             to: p.to,
@@ -317,7 +319,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             notice_days: term.notice_days,
             earliest_end: earliest_end(raw, r.today),
             cool_off_until: (!ended && r.today <= cool_off).then_some(cool_off),
-            outlook: outlook(&life, r.today, r.row.billed_through),
+            outlook: outlook(&life, r.today, next),
             people: shown
                 .people
                 .iter()
@@ -457,7 +459,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
                     Some(false) => "Said they are a child",
                     None => "Took back whether they are an adult",
                 };
-                (title, after["how"].as_str().unwrap_or_default().to_string())
+                (title, after["reason"].as_str().unwrap_or_default().to_string())
             }
             "member.signed_out" => ("Signed out everywhere", String::new()),
             _ => (after["title"].as_str().unwrap_or("Changed"), after["says"].as_str().unwrap_or_default().to_string()),

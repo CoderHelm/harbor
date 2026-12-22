@@ -435,7 +435,8 @@ impl Directory {
                 _ => return Err(trouble(TroubleKind::Setup, "The client secret is missing. Paste it again.")),
             },
         };
-        let kept = Kept { kind, issuer, client_id, authorize_url: authorize_url.clone(), token_url, keys_url, person_url, in_form, secret: Some(secret) };
+        let kept =
+            Kept { kind, issuer, client_id, authorize_url: authorize_url.clone(), token_url, keys_url, person_url, in_form, secret: Some(Secret(secret)) };
         self.keep.put(&name, &serde_json::to_string(&kept).map_err(anyhow::Error::from)?, true).await?;
         Ok((authorize_url, scopes))
     }

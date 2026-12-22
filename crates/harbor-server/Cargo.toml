@@ -27,6 +27,7 @@ aws-sdk-rds = { version = "1.171.0", default-features = false, features = ["rt-t
 aws-sdk-sesv2 = { version = "1.154.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-sqs = { version = "1.126.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-s3 = { version = "1.166.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
+aws-sdk-secretsmanager = { version = "1.133.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-ssm = { version = "1.143.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-lc-rs = "1.20.0"
 axum = { version = "0.8.9", features = ["macros"] }
@@ -35,8 +36,10 @@ chrono = { version = "0.4.46", features = ["serde"] }
 chrono-tz = "0.10.4"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 csv = "1.4.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 harbor-core = { path = "../harbor-core" }
 hex = "0.4.3"
+hmac = "0.13.0"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 krilla = { version = "0.8.2", default-features = false, features = ["simple-text"] }
 lambda_http = { version = "1.3.3", optional = true }
@@ -69,8 +72,9 @@ zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 futures-util = "0.3.31"
 http-body-util = "0.1.5"
 jsonwebtoken = { version = "12.0.0", features = ["use_pem"] }
+proptest = "1.12.0"
 tempfile = "3.27.0"
 
 [features]
 # Everything the AWS install needs. Off for a plain server.
-aws = ["dep:aws-config", "dep:aws-sdk-cognitoidentityprovider", "dep:aws-sdk-eventbridge", "dep:aws-sdk-rds", "dep:aws-sdk-s3", "dep:aws-sdk-sesv2", "dep:aws-sdk-sqs", "dep:aws-sdk-ssm", "dep:lambda_http", "dep:lambda_runtime"]
+aws = ["dep:aws-config", "dep:aws-sdk-cognitoidentityprovider", "dep:aws-sdk-eventbridge", "dep:aws-sdk-rds", "dep:aws-sdk-s3", "dep:aws-sdk-secretsmanager", "dep:aws-sdk-sesv2", "dep:aws-sdk-sqs", "dep:aws-sdk-ssm", "dep:lambda_http", "dep:lambda_runtime"]

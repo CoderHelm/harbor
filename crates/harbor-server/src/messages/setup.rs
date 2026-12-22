@@ -19,7 +19,7 @@ use super::{CLUB_RULE, ClubRule, club_rule, prepare};
 use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event, expected_version};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 use crate::outside::{check_url, signed_by};
 use crate::people;
@@ -74,7 +74,7 @@ pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         *to = to.trim().to_string();
         check_url(to).map_err(|why| Error::invalid(name, why))?;
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/message-setup");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/message-setup");
     let tx = &mut change.tx;
     let before: MessageSetup = sqlx::query_as(crate::db::fixed(format!("{SETUP} FOR UPDATE"))).fetch_one(&mut **tx).await?;
     if before.version != body.version {
@@ -119,7 +119,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     }
     let short = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(|v| v.chars().take(300).collect::<String>());
     let (postal, phone) = (short(&body.postal), short(&body.phone));
-    let mut change = begun!(&app, &caller, &headers, &body, "PUT /v1/message-rules");
+    let mut change = begin_change!(app, caller, headers, body, "PUT /v1/message-rules");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let before = club_rule(tx, body.club_id).await?;
@@ -202,7 +202,7 @@ pub async fn save_person_language(
     if let Some(l) = &body.language {
         language("language", l)?;
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/people/{id}/language"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/people/{id}/language"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -214,7 +214,7 @@ pub async fn save_person_language(
     let actor = caller.actor();
     audit(tx, &actor, "language.set", ("person", id), Some(id), None, Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "person.updated", ("person", id), 1, json!({ "changed": ["language"] })).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&body)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &body)?).await
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -233,7 +233,7 @@ pub struct AddressStop {
 }
 
 /// Why nothing goes to this address, when that is so. Phones are the same when their last ten digits are.
-pub(super) async fn stopped(db: &mut PgConnection, channel: &str, address: &str) -> Result<Option<String>> {
+pub(crate) async fn stopped(db: &mut PgConnection, channel: &str, address: &str) -> Result<Option<String>> {
     let why: Option<(String,)> = sqlx::query_as(
         "SELECT why FROM messages.address_stop WHERE channel = $1 AND lifted_at IS NULL
            AND (lower(address) = lower($2) OR ($1 = 'sms' AND right(regexp_replace(address, '\\D', '', 'g'), 10) = right(regexp_replace($2, '\\D', '', 'g'), 10))) LIMIT 1",
@@ -279,7 +279,7 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if body.how.trim().is_empty() {
         return Err(Error::invalid("how", "Say how you know."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-stops/{id}/lift"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-stops/{id}/lift"));
     let tx = &mut change.tx;
     let had: Option<(String,)> =
         sqlx::query_as("SELECT why FROM messages.address_stop s WHERE id = $1 AND lifted_at IS NULL AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.person_contact c WHERE lower(c.value) = lower(s.address) AND c.ended_at IS NULL AND people.at_clubs(c.person_id, $2))) FOR UPDATE").bind(id).bind(clubs).fetch_optional(&mut **tx).await?;
@@ -290,7 +290,7 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     sqlx::query("UPDATE messages.address_stop SET lifted_at = now(), lifted_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
     audit(tx, &actor, "address.allowed", ("address_stop", id), None, None, Some(json!({ "how": body.how.trim() }))).await?;
     event(tx, &actor, "address.allowed", ("address_stop", id), 2, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
 /// What came back about an address.

@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::access::{Club, Found, MaybeClub, facts, may_enter, rule, signing, who};
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event};
+use crate::change::{Answer, Secret, audit, begin_change, event};
 use crate::error::{Error, Problem, Result};
 
 /// A machine that has not been heard from for this long is not connected.
@@ -99,9 +99,7 @@ pub struct NewMachine {
 pub struct PairCode {
     pub machine_id: Uuid,
     /// Shown once.
-    pub code: Option<String>,
-    /// This is the answer to a repeat. What is shown once is no longer in it.
-    pub shown_before: bool,
+    pub code: Option<Secret>,
     pub expires_at: DateTime<Utc>,
 }
 
@@ -121,7 +119,7 @@ async fn new_code(tx: &mut PgConnection, id: Uuid) -> Result<PairCode> {
         .bind(expires_at)
         .execute(tx)
         .await?;
-    Ok(PairCode { machine_id: id, code: Some(code), shown_before: false, expires_at })
+    Ok(PairCode { machine_id: id, code: Some(Secret(code)), expires_at })
 }
 
 /// Add a machine. The answer has a code that pairs it once, within 15 minutes.
@@ -132,7 +130,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name staff will know."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/access/machines");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/access/machines");
     let tx = &mut change.tx;
     let point: Option<(Uuid,)> =
         sqlx::query_as("SELECT club_id FROM access.point WHERE id = $1 AND closed_at IS NULL FOR UPDATE").bind(body.point_id).fetch_optional(&mut **tx).await?;
@@ -154,7 +152,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let actor = caller.actor();
     audit(tx, &actor, "machine.added", ("machine", id), None, None, Some(json!({ "name": body.name.trim(), "kind": body.kind, "club_id": club }))).await?;
     event(tx, &actor, "machine.added", ("machine", id), 1, json!({ "club_id": club })).await?;
-    change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }, &["code"]).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &code)?).await
 }
 
 /// A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired.
@@ -162,7 +160,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     responses((status = 201, body = PairCode), (status = 409, body = Problem)))]
 pub async fn code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
-    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/access/machines/{id}/code"));
+    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/access/machines/{id}/code"));
     let tx = &mut change.tx;
     let had = machine(tx, id).await?;
     caller.need_of("access.manage", had.club_id, "machine")?;
@@ -173,7 +171,7 @@ pub async fn code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let actor = caller.actor();
     audit(tx, &actor, "machine.code_made", ("machine", id), None, None, Some(json!({ "name": had.name, "club_id": had.club_id }))).await?;
     event(tx, &actor, "machine.code_made", ("machine", id), 2, json!({ "club_id": had.club_id })).await?;
-    change.finish_once(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }, &["code"]).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &code)?).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -191,7 +189,7 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say why, such as lost."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/access/machines/{id}/switch-off"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/access/machines/{id}/switch-off"));
     let tx = &mut change.tx;
     let had = machine(tx, id).await?;
     caller.need_of("access.manage", had.club_id, "machine")?;
@@ -210,7 +208,7 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
     audit(tx, &actor, "machine.switched_off", ("machine", id), None, None, Some(json!({ "name": had.name, "reason": why, "club_id": had.club_id }))).await?;
     event(tx, &actor, "machine.switched_off", ("machine", id), 1_000_000, json!({ "club_id": had.club_id })).await?;
     let now = machine(tx, id).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
 }
 
 /// A machine has no sign in, so it is told in its own words that it has to be paired again.

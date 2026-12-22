@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::access::Club;
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event, expected_version};
+use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
 use crate::error::{Error, Problem, Result};
 use crate::outside::check_url;
 use crate::people;
@@ -74,9 +74,7 @@ fn email() -> String {
 pub struct MadeAdapter {
     pub adapter: Adapter,
     /// Signs what a webhook is sent. Shown once.
-    pub secret: Option<String>,
-    /// This is the answer to a repeat. What is shown once is no longer in it.
-    pub shown_before: bool,
+    pub secret: Option<Secret>,
 }
 
 /// Add a way out for messages.
@@ -111,7 +109,7 @@ pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: Header
         }
         _ => return Err(Error::invalid("kind", "Use ses or webhook.")),
     };
-    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/message-adapters");
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/message-adapters");
     let tx = &mut change.tx;
     let before = ways_to_tell(tx).await?;
     let id = Uuid::now_v7();
@@ -128,8 +126,8 @@ pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: Header
     audit(tx, &actor, "adapter.added", ("message_adapter", id), None, None, Some(json!({ "name": adapter.name, "kind": adapter.kind }))).await?;
     event(tx, &actor, "adapter.added", ("message_adapter", id), 1, json!({})).await?;
     tell_owners(tx, before, &caller, &format!("added a way for messages to leave Harbor: {}", described(&adapter))).await?;
-    let made = MadeAdapter { adapter, secret, shown_before: false };
-    let answer = change.finish_once(&app, Answer { status: StatusCode::CREATED, version: Some(1), body: serde_json::to_value(made)? }, &["secret"]).await?;
+    let made = MadeAdapter { adapter, secret: secret.map(Secret) };
+    let answer = change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await?;
     app.start(Job::Send).await?;
     Ok(answer)
 }
@@ -187,7 +185,7 @@ pub async fn change_adapter(
 ) -> Result<Answer> {
     caller.need("settings.manage")?;
     let expected = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/message-adapters/{id} {expected}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-adapters/{id} {expected}"));
     let tx = &mut change.tx;
     held(tx, id, expected).await?;
     let before = ways_to_tell(tx).await?;
@@ -233,7 +231,7 @@ pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Pat
         return Err(Error::forbidden("Only a person who signed in can do this. A key cannot."));
     };
     let expected = expected_version(&headers)?;
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/message-adapters/{id}/links {expected}"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-adapters/{id}/links {expected}"));
     let tx = &mut change.tx;
     let had = held(tx, id, expected).await?;
     if had.kind == "webhook" {
@@ -371,7 +369,7 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
     if body.how.trim().is_empty() {
         return Err(Error::invalid("how", "Say how they told you."));
     }
-    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/consents"));
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/consents"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -389,7 +387,7 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
     audit(tx, &actor, if body.agreed { "consent.given" } else { "consent.refused" }, ("consent", consent), Some(id), None, Some(serde_json::to_value(&body)?))
         .await?;
     event(tx, &actor, "person.consent_noted", ("person", id), 1, json!({ "consent_id": consent })).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&body)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &body)?).await
 }
 
 /// The newest word on it. With none, what they hold may be written about by email. News and every text message need a yes.

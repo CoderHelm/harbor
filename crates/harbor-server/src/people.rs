@@ -95,7 +95,7 @@ const MATCHES: &str = "
         WHERE ($5 = 'ending_soon' AND m.state = 'active' AND m.ends_on BETWEEN current_date AND current_date + 30)
           OR ($5 = 'nobody_covered' AND m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id))
           OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
-            AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id)
+            AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND is_default)
             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
     OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
@@ -263,8 +263,11 @@ pub struct Account {
     pub currency: String,
     /// What is owed. Negative when there is credit.
     pub owes_minor: i64,
+    /// What is charged by itself.
     pub pays_with: Option<String>,
     pub pays_with_expires_on: Option<NaiveDate>,
+    /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
+    pub way_to_pay: String,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -432,9 +435,10 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let accounts: Vec<Account> = sqlx::query_as(
         "SELECT a.id, c.name AS club, a.currency::text AS currency,
            coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint AS owes_minor,
-           pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
+           pm.label AS pays_with, pm.expires_on AS pays_with_expires_on,
+           CASE WHEN pm.label IS NOT NULL THEN 'chosen' WHEN EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL) THEN 'none_chosen' ELSE 'none_stored' END AS way_to_pay
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id
-         LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id ORDER BY is_default DESC, id LIMIT 1) pm ON true
+         LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default) pm ON true
          WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
     ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
     let notes: Vec<Note> = sqlx::query_as(
@@ -500,7 +504,8 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
         let account = accounts.iter().find(|a| a.club == t.club && a.currency == t.currency);
         if pays && let Some(a) = account {
             if a.pays_with.is_none() {
-                add("warn", "no_payment_method", format!("No way to pay is stored for {}.", t.plan));
+                let is = if a.way_to_pay == "none_chosen" { "chosen" } else { "stored" };
+                add("warn", "no_payment_method", format!("No way to pay is {is} for {}.", t.plan));
             } else if a.pays_with_expires_on.is_some_and(|d| d < today) {
                 add("warn", "payment_method_expired", format!("{} has expired.", a.pays_with.as_deref().unwrap_or("The stored way to pay")));
             }

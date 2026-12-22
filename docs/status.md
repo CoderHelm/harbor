@@ -3,7 +3,7 @@
 This is the one page that says how far along Harbor is. Everything else links here.
 
 <!-- short -->
-**Harbor is being built and is not ready to run a club yet.** Moving a club in and out, people, families, memberships with their freezes and plan changes, the schedule, the front desk and signing work today. Harbor charges no card yet. No real door has been opened with it, and members cannot book for themselves yet.
+**Harbor is being built and is not ready to run a club yet.** Moving a club in and out, people, families, memberships with their freezes and plan changes, the schedule, the front desk and signing work today. Billing and payments are built and have only been tried with a pretend payment provider. No real door has been opened with it, and members cannot book for themselves yet.
 <!-- /short -->
 
 ## The install on AWS
@@ -16,20 +16,22 @@ When you do install it, use an account that holds nothing you need, and [tell us
 
 ## Works
 
+- **A public demo.** [Look around](https://demo.harborforclubs.com) in an invented company with four clubs. No account is needed, and each visitor gets a copy of their own for three hours.
 - **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
-- **Memberships.** Sell, freeze, end, change the plan, the price or who pays, and raise a price for everyone on a plan. Each change is shown first and can be undone before its day. Payments are worked out and not taken.
+- **Memberships.** Sell, freeze, end, change the plan, the price or who pays, and raise a price for everyone on a plan. Each change is shown first and can be undone before its day. What a membership owes goes on the next bill.
 - **Households and companies.** Who may do what for whom, and companies that pay a part for their people.
 - **Balances**, as they were brought in.
-- **The schedule**, for staff: classes and the weekly plan, coaches and cover, rooms and closures, lessons, camps and leagues, bookings, waitlists and check in. A fee or a program is noted and not charged.
-- **The front desk.** Who comes in and why somebody may not, by name, card or a code that changes, guests, sales from stock, returns and the cash drawer. Money is noted as taken in cash, by check or on account. No card terminal is connected.
+- **The schedule**, for staff: classes and the weekly plan, coaches and cover, rooms and closures, lessons, camps and leagues, bookings, waitlists and check in. Fees for late cancels and no shows go on the next bill. A program is noted and not charged.
+- **Billing and payments, with a pretend payment provider only.** Invoices and credit notes, the monthly run with its preview, payments, refunds, what is owed and what happens next, gift cards, payouts matched to payments, and the export for finance. The Stripe adapter follows Stripe's documentation. No payment provider has been tried with a real account, and no club has billed with Harbor. Do not charge real people with it yet.
+- **The front desk.** Who comes in and why somebody may not, by name, card or a code that changes, guests, sales from stock, returns and the cash drawer. Money is taken in cash, by check, by wire or on account, and money toward what somebody owes settles their oldest bill. No card terminal is connected.
 - **Doors**, up to the lock: codes, cards, when a plan opens a door, and a small program beside the door that keeps working without the internet. It is proven with a scanner and a door made of software. No real door relay has an adapter yet.
 - **Papers.** Waivers, contracts and forms signed on a phone or at the desk, letters written by themselves, who still has to sign, how long each is kept, and everything about one person in one file.
 - **Email** to people, with texts you can change, such as for a booking or a freeze, news that can be stopped with one click, and quiet hours. The texts are in English. No email has been sent from a real AWS account yet.
 - **Webhooks** that are signed and tried again.
 - **Staff, roles and signing in.** Roles by club, with Microsoft, Okta, Google or any OpenID Connect provider, or a password and a second step. It is tested against a provider made for the tests, and not yet against a real one. [Signing in](sign-in.md) has the details.
-- **The back office** for all of that: today, the front desk, schedule, members, plans, documents, messages, access, moving data, activity and updates. Light, dark and on a phone.
+- **The back office** for all of that: today, the front desk, schedule, members, plans, billing, documents, messages, access, moving data, activity and updates. Light, dark and on a phone.
 - **The API** behind it, with keys made on screen, permissions, an audit log, and events on AWS.
 - **Installing and removing** as one CloudFormation stack.
 
@@ -38,7 +40,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - Updating on AWS, which is written and has not been tried there.
 - People joining by themselves online.
 - Publishing what you sell and show: draft, preview, a second person approves, publish on a date, go back.
-- Invoices, monthly billing runs, payments and refunds.
+- Billing proven with a real account at a payment provider, and payments for programs.
 - Booking by members themselves.
 - Bringing classes and bookings over from an old system.
 - Cards taken at the desk, and adapters for real doors.

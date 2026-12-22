@@ -24,6 +24,11 @@ pub enum Item {
         id: Uuid,
         name: String,
     },
+    /// Something owed once, such as the price of leaving early.
+    Once {
+        change_id: Uuid,
+        what: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -54,9 +59,19 @@ pub struct Line {
 pub struct Owed {
     /// None for the plan itself.
     pub addon_id: Option<Uuid>,
+    pub cadence: Cadence,
     pub from: Day,
     pub to: Day,
     pub lines: Vec<Line>,
+}
+
+/// Days of the plan, or of an extra, that were billed already.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Billed {
+    /// None for the plan itself.
+    pub addon_id: Option<Uuid>,
+    pub from: Day,
+    pub to: Day,
 }
 
 impl Owed {
@@ -109,7 +124,7 @@ enum Stream<'a> {
 
 impl Life {
     /// The day the current run of one cadence began, which is where its years are counted from.
-    fn cadence_began(&self, day: Day) -> Day {
+    pub fn cadence_began(&self, day: Day) -> Day {
         let cadence = self.term_on(day).cadence;
         let mut began = self.starts_on;
         for t in self.terms.iter().filter(|t| t.from <= day).rev() {
@@ -260,29 +275,27 @@ impl Line {
     }
 }
 
-/// What these days cost, day by day, by everything known now: prices, freezes, free days and extras.
-/// Things owed once, such as the price of leaving early, are in `Life::charges` and not here.
-pub fn due(life: &Life, from: Day, to: Day, first_day: u32) -> Vec<Line> {
-    life.streams().flat_map(|s| life.lines(s, from, to, first_day)).collect()
+impl Stream<'_> {
+    fn addon_id(self) -> Option<Uuid> {
+        if let Stream::Extra(a) = self { Some(a.id) } else { None }
+    }
 }
 
-/// Every period that begins in these dates, with what is owed for the whole of it. This is what a
-/// billing run asks for: a year is paid when it begins, and a membership that starts in the middle
-/// of a month has a first period that is only the rest of it.
-pub fn owed(life: &Life, from: Day, to: Day, first_day: u32) -> Vec<Owed> {
-    let mut out = Vec::new();
-    for s in life.streams() {
-        let Some((begins, ends)) = life.span(s, Day::MIN, Day::MAX) else { continue };
+impl Life {
+    /// The periods of a stream that meet these dates, each cut to the days the stream runs.
+    fn periods(&self, s: Stream, from: Day, to: Day, first_day: u32) -> Vec<(Cadence, Day, Day)> {
+        let mut out = Vec::new();
+        let Some((begins, ends)) = self.span(s, Day::MIN, Day::MAX) else { return out };
         let mut day = from.max(begins);
         while day <= to && day <= ends {
-            let (cadence, whole) = life.stream_period(s, first_day, day);
-            let next_term = life.terms.iter().map(|t| t.from).find(|t| *t > day);
+            let (cadence, whole) = self.stream_period(s, first_day, day);
+            let next_term = self.terms.iter().map(|t| t.from).find(|t| *t > day);
             let mut start = whole.0.max(begins);
             let mut end = whole.1.min(ends);
             if let Stream::Plan = s {
                 // A new cadence begins its own period.
-                start = start.max(life.cadence_began(day));
-                if let Some(next) = next_term.filter(|n| life.term_on(*n).cadence != cadence) {
+                start = start.max(self.cadence_began(day));
+                if let Some(next) = next_term.filter(|n| self.term_on(*n).cadence != cadence) {
                     end = if cadence == Cadence::Once { before(next) } else { end.min(before(next)) };
                 } else if cadence == Cadence::Once {
                     end = ends;
@@ -290,17 +303,101 @@ pub fn owed(life: &Life, from: Day, to: Day, first_day: u32) -> Vec<Owed> {
             } else if cadence == Cadence::Once {
                 end = ends;
             }
-            if start >= from {
-                // One that is paid once has no other day to add up.
-                let until = if cadence == Cadence::Once { start } else { end };
-                let lines = life.lines(s, start, until, first_day);
-                let addon_id = if let Stream::Extra(a) = s { Some(a.id) } else { None };
-                out.push(Owed { addon_id, from: start, to: end, lines });
-            }
+            out.push((cadence, start, end));
             if end == Day::MAX {
                 break;
             }
             day = after(end);
+        }
+        out
+    }
+
+    fn owed_for(&self, s: Stream, cadence: Cadence, from: Day, to: Day, first_day: u32) -> Owed {
+        // One that is paid once has no other day to add up.
+        let until = if cadence == Cadence::Once { from } else { to };
+        Owed { addon_id: s.addon_id(), cadence, from, to, lines: self.lines(s, from, until, first_day) }
+    }
+}
+
+/// What these days cost, day by day, by everything known now: prices, freezes, free days and extras.
+/// Things owed once, such as the price of leaving early, are in [`once`] and not here.
+pub fn due(life: &Life, from: Day, to: Day, first_day: u32) -> Vec<Line> {
+    life.streams().flat_map(|s| life.lines(s, from, to, first_day)).collect()
+}
+
+/// What is owed once on a day in these dates. Nothing is, for a membership that was called off.
+pub fn once(life: &Life, from: Day, to: Day) -> Vec<Line> {
+    let charges = life.charges.iter().filter(|c| life.void_from.is_none() && within(from, Some(to), c.on));
+    charges
+        .map(|c| {
+            let term = life.term_on(c.on);
+            Line {
+                item: Item::Once { change_id: c.change_id, what: c.what.clone() },
+                from: c.on,
+                to: c.on,
+                of_days: 1,
+                whole_minor: c.amount_minor,
+                reasons: Vec::new(),
+                amount_minor: c.amount_minor,
+                company_minor: 0,
+                company_id: None,
+                agreement_id: None,
+                account_id: term.account_id,
+                club_id: term.club_id,
+                plan_id: term.plan_id,
+                currency: term.currency.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Every period that begins in these dates, with what is owed for the whole of it: a year is paid
+/// when it begins, and a membership that starts in the middle of a month has a first period that is
+/// only the rest of it.
+pub fn owed(life: &Life, from: Day, to: Day, first_day: u32) -> Vec<Owed> {
+    let mut out = Vec::new();
+    for s in life.streams() {
+        let periods = life.periods(s, from, to, first_day).into_iter().filter(|p| p.1 >= from);
+        out.extend(periods.map(|(cadence, start, end)| life.owed_for(s, cadence, start, end, first_day)));
+    }
+    out.sort_by_key(|o| o.from);
+    out
+}
+
+/// What a billing run asks for: the days nobody was billed for yet, of every period, when the first
+/// of them is in these dates. Days that were billed stay billed, whatever they would cost now.
+/// A period ends where the membership moves to another club, since each club bills its own days.
+pub fn unbilled(life: &Life, from: Day, to: Day, first_day: u32, billed: &[Billed]) -> Vec<Owed> {
+    let mut out = Vec::new();
+    let moves: Vec<Day> = life.terms.windows(2).filter(|t| t[0].club_id != t[1].club_id).map(|t| t[1].from).collect();
+    for s in life.streams() {
+        let mut done: Vec<&Billed> = billed.iter().filter(|b| b.addon_id == s.addon_id()).collect();
+        done.sort_by_key(|b| b.from);
+        for (cadence, start, end) in life.periods(s, from, to, first_day) {
+            if cadence == Cadence::Once {
+                if start >= from && !done.iter().any(|b| b.from <= end && b.to >= start) {
+                    out.push(life.owed_for(s, cadence, start, end, first_day));
+                }
+                continue;
+            }
+            let mut begins = vec![start];
+            begins.extend(moves.iter().filter(|m| **m > start && **m <= end));
+            for (n, begin) in begins.iter().enumerate() {
+                let end = begins.get(n + 1).map_or(end, |next| before(*next));
+                let mut day = *begin;
+                let mut open = Vec::new();
+                for b in &done {
+                    if b.from > day && day <= end {
+                        open.push((day, before(b.from).min(end)));
+                    }
+                    day = day.max(after(b.to));
+                }
+                if day <= end {
+                    open.push((day, end));
+                }
+                let open = open.into_iter().filter(|o| o.0 >= from && o.0 <= to);
+                out.extend(open.map(|(a, b)| life.owed_for(s, cadence, a, b, first_day)));
+            }
         }
     }
     out.sort_by_key(|o| o.from);
@@ -314,8 +411,8 @@ pub fn next_charge(life: &Life, day: Day, first_day: u32) -> Option<(Day, i64)> 
     for _ in 0..25 {
         let to = before(from + Months::new(1));
         let periods = owed(life, from, to, first_day).into_iter().map(|o| (o.from, o.total()));
-        let once = life.charges.iter().filter(|c| within(from, Some(to), c.on)).map(|c| (c.on, c.amount_minor));
-        let mut all: Vec<(Day, i64)> = periods.chain(once).filter(|p| p.1 > 0).collect();
+        let charges = once(life, from, to).into_iter().map(|l| (l.from, l.amount_minor));
+        let mut all: Vec<(Day, i64)> = periods.chain(charges).filter(|p| p.1 > 0).collect();
         all.sort();
         if let Some(first) = all.first().map(|p| p.0) {
             return Some((first, all.iter().filter(|p| p.0 == first).map(|p| p.1).sum()));
