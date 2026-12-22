@@ -1700,7 +1700,22 @@ async fn keep_payers(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> R
         .bind(&keys)
         .execute(&mut *db)
         .await?;
-    // Where the file with the parts did not come this time, what an earlier one said still stands.
+    // Where the file with the parts did not come this time, the parts an earlier one named still stand. The rest is as it says now.
+    let still: Vec<Value> = told
+        .iter()
+        .filter(|(id, _)| checked.as_is.contains(**id))
+        .map(|(id, p)| json!({ "membership_key": id, "told": { "own": p.own, "currency": p.currency, "prices": p.prices, "last": p.last } }))
+        .collect();
+    for chunk in still.chunks(5_000) {
+        sqlx::query(
+            "UPDATE platform.payers_told t SET told = t.told || r.told FROM jsonb_to_recordset($2) r(membership_key text, told jsonb)
+             WHERE t.source = $1 AND t.membership_key = r.membership_key AND t.told IS NOT NULL AND t.told IS DISTINCT FROM t.told || r.told",
+        )
+        .bind(&checked.source)
+        .bind(json!(chunk))
+        .execute(&mut *db)
+        .await?;
+    }
     let clear = told.iter().filter(|(id, _)| !checked.as_is.contains(**id)).map(|(id, p)| json!({ "membership_key": id, "told": p }));
     let rows: Vec<Value> = clear.chain(checked.unsettled.iter().map(|u| json!({ "membership_key": u.id, "told": null }))).collect();
     for chunk in rows.chunks(5_000) {

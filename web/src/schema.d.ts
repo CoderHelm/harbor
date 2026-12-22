@@ -2832,10 +2832,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Memberships on which Harbor and the last complete import do not agree who pays, to set right in Harbor or to explain. */
+        /** Memberships on which Harbor and the last complete import do not agree who pays or how much, to set right in Harbor or to explain. */
         get: operations["listPayersApart"];
         put?: never;
-        post?: never;
+        /** Say for these memberships that Harbor is right and the import is not. Each is kept by itself, with your name and the reason. A key cannot say it. */
+        post: operations["sayHarborIsRight"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4419,6 +4420,13 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
+        /** @description Where Harbor and the last complete import do not agree. */
+        Apart: {
+            compared_with?: null | components["schemas"]["ComparedImport"];
+            memberships: components["schemas"]["PayersApart"][];
+            /** @description The newest of each kind. */
+            newer: components["schemas"]["NewerImport"][];
+        };
         ApiKey: {
             /** @description Null is every club. */
             clubs?: string[] | null;
@@ -5074,6 +5082,19 @@ export interface components {
             /** Format: int64 */
             there_minor: number;
             with_tax: boolean;
+        };
+        /** @description The import that Harbor was held against. */
+        ComparedImport: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            loaded_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the export was made, or when it came where that is not known.
+             */
+            taken_at: string;
         };
         Comparison: {
             by?: string | null;
@@ -5817,6 +5838,16 @@ export interface components {
             role: string;
             /** Format: uuid */
             role_id: string;
+        };
+        HarborIsRight: {
+            /** @description The `key` of each membership. Several have to differ for the same cause. */
+            keys: string[];
+            reason: string;
+            /**
+             * Format: uuid
+             * @description The switch whose list they are on, as in the question. Without it, the whole club.
+             */
+            turn?: string | null;
         };
         Health: {
             version: string;
@@ -7271,8 +7302,7 @@ export interface components {
         NewReason: {
             /**
              * @description `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
-             *     needs no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a
-             *     membership where Harbor is right about who pays and the last import is not.
+             *     needs no payment method, `gone` for a record that is missing from a complete export.
              */
             about: string;
             key: string;
@@ -7418,6 +7448,16 @@ export interface components {
              */
             amount_minor?: number | null;
             reason: string;
+        };
+        /** @description An import that came later and was not compared. */
+        NewerImport: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            taken_at: string;
+            /** @description `not_loaded` when it is complete and was only checked, `changes` when it holds only what changed. */
+            why: string;
         };
         NextDelivery: {
             /**
@@ -7821,7 +7861,7 @@ export interface components {
              */
             state: string;
         };
-        /** @description A membership that Harbor would bill to others than the last complete import says. */
+        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says. */
         PayersApart: {
             currency: string;
             /**
@@ -7829,13 +7869,23 @@ export interface components {
              * @description The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
              */
             from: string;
+            /** @description By Harbor, from its own price. */
             harbor: components["schemas"]["WhoPays"][];
-            /** @description By the import. Empty when it does not say. */
-            import: components["schemas"]["WhoPays"][];
             /**
-             * @description Send this as the key of a reason about `who_pays` to say that Harbor is right. It is another one as soon as
-             *     either side changes.
+             * Format: int64
+             * @description What a whole period costs in Harbor.
              */
+            harbor_minor: number;
+            /** @description By the import, from its own price. Empty when it does not say. */
+            import: components["schemas"]["WhoPays"][];
+            /** @description In what the import counts. Nothing when it does not say. */
+            import_currency?: string | null;
+            /**
+             * Format: int64
+             * @description What a whole period costs by the import, whoever pays it. Nothing when it does not say.
+             */
+            import_minor?: number | null;
+            /** @description Names it when somebody says that Harbor is right. It is another one as soon as either side changes. */
             key: string;
             /** Format: uuid */
             membership_id: string;
@@ -7853,15 +7903,11 @@ export interface components {
             reason?: string | null;
             reason_by?: string | null;
             /**
-             * @description `other` when the import names other payers or parts, `unclear` when it does not say clearly who pays,
-             *     `unread` when it has the membership and Harbor could not read it, and `missing` when it does not have it.
+             * @description What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
+             *     the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
+             *     could not read it, and `missing` when it does not have it.
              */
             says: string;
-            /**
-             * Format: int64
-             * @description What Harbor charges for a whole period, whoever pays it.
-             */
-            whole_minor: number;
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -15987,7 +16033,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PayersApart"][];
+                    "application/json": components["schemas"]["Apart"];
+                };
+            };
+        };
+    };
+    sayHarborIsRight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HarborIsRight"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Apart"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

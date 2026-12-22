@@ -105,6 +105,8 @@ pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
 
 /// Somebody who signed in a moment ago and may do these things.
 pub async fn someone(app: &App, permissions: &[&str]) -> Client {
+    // Whoever comes in first becomes the administrator, who may do everything.
+    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
     let name = format!("p{}", uuid::Uuid::now_v7().simple());
     sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
     let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;

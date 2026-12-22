@@ -1,14 +1,17 @@
-//! Whether Harbor and the last complete import agree on who pays for each membership. Files change nobody's bill at a
-//! club that Harbor runs, so what a later one says would otherwise be known and still not be charged.
+//! Whether Harbor and the last complete import agree on who pays how much for each membership. Files change nobody's
+//! bill at a club that Harbor runs, so what a later one says would otherwise be known and still not be charged.
 
 use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use chrono::{Days, NaiveDate};
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, Days, NaiveDate, Utc};
+use harbor_core::membership::Life;
 use harbor_core::money;
-use harbor_core::shares::{Listed, Part, Paying, Sides, apart};
+use harbor_core::shares::{Listed, Part, Paying, Side, Sides, apart, both};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::types::Json as Held;
 use sqlx::{FromRow, PgConnection};
@@ -16,10 +19,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, one, reasons, shares};
+use super::{MoveRow, Why, decides, explain, hold, one, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::error::{Error, Result};
+use crate::change::{Answer, begin_change};
+use crate::error::{Error, Problem, Result};
 use crate::imports::held_parts;
 
 /// One payer, and what they pay for a whole period.
@@ -29,11 +33,10 @@ pub struct WhoPays {
     pub amount_minor: i64,
 }
 
-/// A membership that Harbor would bill to others than the last complete import says.
+/// A membership for which Harbor would ask others, or for another amount, than the last complete import says.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PayersApart {
-    /// Send this as the key of a reason about `who_pays` to say that Harbor is right. It is another one as soon as
-    /// either side changes.
+    /// Names it when somebody says that Harbor is right. It is another one as soon as either side changes.
     pub key: String,
     pub membership_id: Uuid,
     /// The membership's number in the current system.
@@ -43,20 +46,56 @@ pub struct PayersApart {
     pub payer: String,
     /// Nothing for a company.
     pub person_id: Option<Uuid>,
-    /// `other` when the import names other payers or parts, `unclear` when it does not say clearly who pays,
-    /// `unread` when it has the membership and Harbor could not read it, and `missing` when it does not have it.
+    /// What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
+    /// the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
+    /// could not read it, and `missing` when it does not have it.
     pub says: String,
     /// The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
     pub from: NaiveDate,
-    /// What Harbor charges for a whole period, whoever pays it.
-    pub whole_minor: i64,
+    /// What a whole period costs by the import, whoever pays it. Nothing when it does not say.
+    pub import_minor: Option<i64>,
+    /// In what the import counts. Nothing when it does not say.
+    pub import_currency: Option<String>,
+    /// What a whole period costs in Harbor.
+    pub harbor_minor: i64,
     pub currency: String,
-    /// By the import. Empty when it does not say.
+    /// By the import, from its own price. Empty when it does not say.
     pub import: Vec<WhoPays>,
+    /// By Harbor, from its own price.
     pub harbor: Vec<WhoPays>,
     /// Why Harbor is right, once somebody has said so.
     pub reason: Option<String>,
     pub reason_by: Option<String>,
+}
+
+/// The import that Harbor was held against.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct ComparedImport {
+    pub id: Uuid,
+    pub name: String,
+    /// When the export was made, or when it came where that is not known.
+    pub taken_at: DateTime<Utc>,
+    pub loaded_at: Option<DateTime<Utc>>,
+}
+
+/// An import that came later and was not compared.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct NewerImport {
+    pub id: Uuid,
+    pub name: String,
+    pub taken_at: DateTime<Utc>,
+    /// `not_loaded` when it is complete and was only checked, `changes` when it holds only what changed.
+    pub why: String,
+}
+
+/// Where Harbor and the last complete import do not agree.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Apart {
+    /// Nothing as long as no complete import was loaded.
+    pub compared_with: Option<ComparedImport>,
+    /// The newest of each kind.
+    pub newer: Vec<NewerImport>,
+    pub memberships: Vec<PayersApart>,
 }
 
 #[derive(FromRow)]
@@ -76,14 +115,19 @@ struct Membership {
     billed_through: Option<NaiveDate>,
 }
 
-type Line = (NaiveDate, Option<NaiveDate>, i64);
-
 /// A mark for somebody whom the files name and Harbor does not know.
 fn stranger(l: &Listed) -> Uuid {
     let hash = Sha256::digest(format!("{} {}", l.file, l.key));
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&hash[..16]);
     Uuid::from_bytes(bytes)
+}
+
+/// The first of these days, or `from` itself, on which this holds.
+fn costs(days: impl Iterator<Item = NaiveDate>, from: NaiveDate, until: Option<NaiveDate>, holds: &dyn Fn(NaiveDate) -> bool) -> Option<NaiveDate> {
+    let mut days: Vec<NaiveDate> = days.filter(|d| *d > from && until.is_none_or(|u| *d <= u)).chain([from]).collect();
+    days.sort_unstable();
+    days.into_iter().find(|d| holds(*d))
 }
 
 /// The memberships of a club, or of these people there, on which the two do not agree.
@@ -112,16 +156,9 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
     }
     let ids: Vec<Uuid> = memberships.iter().map(|m| m.id).collect();
     let mut held = held_parts(db, &ids).await?;
-    let mut prices: HashMap<Uuid, Vec<Line>> = HashMap::new();
-    let lines: Vec<(Uuid, NaiveDate, Option<NaiveDate>, i64)> =
-        sqlx::query_as("SELECT membership_id, starts_on, ends_on, amount_minor FROM memberships.membership_price_line WHERE membership_id = ANY($1)")
-            .bind(&ids)
-            .fetch_all(&mut *db)
-            .await?;
-    for (id, from, to, minor) in lines {
-        prices.entry(id).or_default().push((from, to, minor));
-    }
-    let named: HashSet<&Listed> = memberships.iter().filter_map(|m| m.told.as_ref()).flat_map(|t| &t.0.who).collect();
+    let mut lives: HashMap<Uuid, Life> = crate::memberships::known(db, &ids).await?.into_iter().map(|k| (k.membership_id, k.life)).collect();
+    let told = memberships.iter().filter_map(|m| m.told.as_ref());
+    let named: HashSet<&Listed> = told.flat_map(|t| t.0.parts.iter().map(|p| &p.who).chain([&t.0.own])).collect();
     let (files, keys): (Vec<&str>, Vec<&str>) = named.iter().map(|l| (l.file.as_str(), l.key.as_str())).unzip();
     let known: Vec<(String, String, Uuid)> = sqlx::query_as(
         "SELECT r.file, r.source_key, r.target_id FROM unnest($2::text[], $3::text[]) k(file, key) JOIN platform.import_record r ON r.source = $1 AND r.file = k.file AND r.source_key = k.key",
@@ -141,36 +178,53 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
         if m.ends_on.is_some_and(|last| last < from) {
             continue;
         }
+        let Some(life) = lives.remove(&m.id) else { continue };
         let ours = held.remove(&m.id).unwrap_or_default();
-        let lines = prices.remove(&m.id).unwrap_or_default();
-        let theirs: Option<(Uuid, Vec<Part<Uuid>>)> = m.told.as_ref().map(|t| {
-            let mut who = |n: usize| {
-                let l = &t.0.who[n];
+        let (harbor_price, turns) = (|day| life.price_on(day), life.turns());
+        let harbor = Side { own: m.own, parts: &ours, price: &harbor_price, turns: &turns };
+        let differ = if let Some(Held(told)) = &m.told {
+            let mut who = |l: &Listed| {
                 known.get(l).copied().unwrap_or_else(|| {
                     let id = stranger(l);
                     strangers.insert(id, format!("Number {}, who is not in Harbor", l.key));
                     id
                 })
             };
-            (who(0), t.0.parts.iter().map(|p| Part { who: who(p.who), pays: p.pays, from: p.from, to: p.to }).collect())
-        });
-        let says = match (&theirs, m.known, m.gone) {
-            (Some(_), ..) => "other",
-            (None, true, _) => "unclear",
-            (None, false, false) => "unread",
-            (None, false, true) => "missing",
-        };
-        let differ = match &theirs {
-            Some((own, parts)) => apart(&lines, (*own, parts.as_slice()), (m.own, ours.as_slice()), from, m.ends_on),
-            None => {
-                let whole = lines.iter().filter(|l| l.0 <= from && l.1.is_none_or(|to| from <= to)).map(|l| l.2).sum();
-                let sides = harbor_core::shares::share(whole, m.own, &ours, from);
-                // Nobody is charged for a membership that costs nothing.
-                lines.iter().any(|l| l.2 != 0).then(|| (from, sides.into_iter().map(|(who, n)| (who, 0, n)).collect()))
+            let own = who(&told.own);
+            let parts: Vec<Part<Uuid>> = told.parts.iter().map(|p| Part { who: who(&p.who), pays: p.pays, from: p.from, to: p.to }).collect();
+            let (import_price, import_turns) = (|day| told.price_on(day), told.turns());
+            let import = Side { own, parts: &parts, price: &import_price, turns: &import_turns };
+            if told.currency == m.currency {
+                apart(&import, &harbor, from, m.ends_on).map(|(day, sides)| {
+                    let price_differs = import_price(day) != harbor_price(day);
+                    let payers_differ = apart(&Side { price: &harbor_price, turns: &turns, ..import }, &harbor, from, m.ends_on).is_some();
+                    let says = match (payers_differ, price_differs) {
+                        _ if told.last.is_some_and(|last| last < day) => "ended",
+                        (true, true) => "payer_and_price",
+                        (true, false) => "payer",
+                        _ => "price",
+                    };
+                    (says, day, sides)
+                })
+            } else {
+                let days = turns.iter().chain(&import_turns).copied();
+                costs(days, from, m.ends_on, &|day| harbor_price(day) != 0 || import_price(day) != 0).map(|day| ("currency", day, both(&import, &harbor, day)))
             }
+        } else {
+            let says = match (m.known, m.gone) {
+                (true, _) => "unclear",
+                (false, false) => "unread",
+                (false, true) => "missing",
+            };
+            // Nobody is charged for a membership that costs nothing.
+            costs(turns.iter().copied(), from, m.ends_on, &|day| harbor_price(day) != 0)
+                .map(|day| (says, day, harbor_core::shares::share(harbor_price(day), m.own, &ours, day).into_iter().map(|(who, n)| (who, 0, n)).collect()))
         };
-        let Some((day, sides)) = differ else { continue };
-        let mark = serde_json::to_vec(&(says, &theirs, m.own, &ours)).map_err(|e| Error::Broken(e.into()))?;
+        let Some((says, day, sides)) = differ else { continue };
+        let mut segments: Vec<(NaiveDate, i64)> = turns.iter().map(|d| (*d, harbor_price(*d))).collect();
+        segments.dedup_by_key(|c| c.1);
+        let mark =
+            serde_json::to_vec(&(says, m.told.as_ref().map(|t| &t.0), m.own, &ours, &m.currency, m.ends_on, segments)).map_err(|e| Error::Broken(e.into()))?;
         let row = PayersApart {
             key: format!("{} {}", m.id, hex::encode(&Sha256::digest(mark)[..12])),
             membership_id: m.id,
@@ -180,7 +234,9 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
             person_id: m.person_id,
             says: says.into(),
             from: day,
-            whole_minor: sides.iter().map(|s| s.2).sum(),
+            import_minor: m.told.as_ref().map(|t| t.0.price_on(day)),
+            import_currency: m.told.as_ref().map(|t| t.0.currency.clone()),
+            harbor_minor: harbor_price(day),
             currency: m.currency.clone(),
             import: Vec::new(),
             harbor: Vec::new(),
@@ -236,28 +292,33 @@ pub(super) async fn apart_now(db: &mut PgConnection, about: &MoveRow, people: Op
         return Ok(None);
     }
     let one = |a: &PayersApart| {
-        let list = |side: &[WhoPays]| {
-            let all: Vec<String> = side.iter().map(|p| format!("{} {}", p.payer, money::format(p.amount_minor, &a.currency))).collect();
+        let list = |side: &[WhoPays], currency: &str| {
+            let all: Vec<String> = side.iter().map(|p| format!("{} {}", p.payer, money::format(p.amount_minor, currency))).collect();
             if all.is_empty() { "nobody".into() } else { all.join(" and ") }
         };
         let import = match a.says.as_str() {
-            "other" => format!("the import says {}", list(&a.import)),
+            "ended" => "it has ended in the import".into(),
             "unclear" => "the import does not say clearly who pays".into(),
             "unread" => "Harbor could not read it in the import".into(),
-            _ => "the import does not have it".into(),
+            "missing" => "the import does not have it".into(),
+            _ => {
+                let theirs = a.import_currency.as_deref().unwrap_or(&a.currency);
+                let named = if theirs == a.currency { String::new() } else { format!(" {theirs}") };
+                format!("the import says {}{named}", list(&a.import, theirs))
+            }
         };
-        format!("{} of {} ({}): {import}, and Harbor has {} {}.", a.plan, a.payer, a.old_id, list(&a.harbor), a.currency)
+        format!("{} of {} ({}): {import}, and Harbor has {} {}.", a.plan, a.payer, a.old_id, list(&a.harbor, &a.currency), a.currency)
     };
     let shown: Vec<String> = open.iter().take(NAMED).map(one).collect();
     let more = if open.len() > NAMED { format!(" And {} more.", open.len() - NAMED) } else { String::new() };
     let head = if open.len() == 1 { "one membership".into() } else { format!("{} memberships", open.len()) };
     Ok(Some(format!(
-        "Harbor and the last complete import do not agree on who pays for {head}. {}{more} Set each right in Harbor, or say why Harbor is right.",
+        "Harbor and the last complete import do not agree on who pays how much for {head}. {}{more} Set each right in Harbor, or say why Harbor is right.",
         shown.join(" ")
     )))
 }
 
-/// Refuses while Harbor would bill others than the last complete import says, and nobody has said that this is right.
+/// Refuses while Harbor would bill others, or another amount, than the last complete import says, and nobody has said that this is right.
 pub(super) async fn agree(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<()> {
     apart_now(db, about, people).await?.map_or(Ok(()), |why| Err(Error::conflict(why)))
 }
@@ -283,18 +344,92 @@ pub struct ApartFind {
     pub turn: Option<Uuid>,
 }
 
-/// Memberships on which Harbor and the last complete import do not agree who pays, to set right in Harbor or to explain.
-#[utoipa::path(get, path = "/v1/moves/{id}/who-pays", operation_id = "listPayersApart", tag = "Moving data", params(("id" = Uuid, Path), ApartFind), responses((status = 200, body = [PayersApart])))]
-pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ApartFind>) -> Result<Json<Vec<PayersApart>>> {
+/// The people a switch is about, by the number in the address. Nothing is compared for a rehearsal or for classes.
+async fn about_whom(db: &mut PgConnection, id: Uuid, at: Option<Uuid>) -> Result<Option<Option<Vec<Uuid>>>> {
+    let Some(at) = at else { return Ok(Some(None)) };
+    let at = turn(db, id, at).await?;
+    if at.rehearsal || at.what == "classes" { Ok(None) } else { people(db, &at).await.map(Some) }
+}
+
+async fn compared(db: &mut PgConnection, about: &MoveRow, whom: Option<Option<Vec<Uuid>>>) -> Result<Apart> {
+    let compared_with: Option<ComparedImport> = sqlx::query_as(
+        "SELECT id, name, coalesce(taken_at, created_at) AS taken_at, finished_at AS loaded_at FROM platform.import_batch
+         WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1",
+    )
+    .bind(&about.source)
+    .fetch_optional(&mut *db)
+    .await?;
+    let newer: Vec<NewerImport> = sqlx::query_as(
+        "SELECT DISTINCT ON (x.why) x.id, x.name, x.taken_at, x.why FROM (
+           SELECT id, name, coalesce(taken_at, created_at) AS taken_at, created_at, CASE WHEN whole THEN 'not_loaded' ELSE 'changes' END AS why FROM platform.import_batch
+           WHERE source = $1 AND state <> 'receiving' AND NOT (whole AND state = 'done') AND created_at > coalesce((SELECT created_at FROM platform.import_batch WHERE id = $2), '-infinity')) x
+         ORDER BY x.why, x.created_at DESC, x.id DESC",
+    )
+    .bind(&about.source)
+    .bind(compared_with.as_ref().map(|c| c.id))
+    .fetch_all(&mut *db)
+    .await?;
+    let memberships = match whom {
+        Some(people) => all(db, about, people.as_deref()).await?,
+        None => Vec::new(),
+    };
+    Ok(Apart { compared_with, newer, memberships })
+}
+
+/// Memberships on which Harbor and the last complete import do not agree who pays or how much, to set right in Harbor or to explain.
+#[utoipa::path(get, path = "/v1/moves/{id}/who-pays", operation_id = "listPayersApart", tag = "Moving data", params(("id" = Uuid, Path), ApartFind), responses((status = 200, body = Apart)))]
+pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ApartFind>) -> Result<Json<Apart>> {
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
-    let mut only = None;
-    if let Some(at) = q.turn {
-        let at = turn(&mut db, id, at).await?;
-        if at.rehearsal || at.what == "classes" {
-            return Ok(Json(Vec::new()));
-        }
-        only = people(&mut db, &at).await?;
+    let whom = about_whom(&mut db, id, q.turn).await?;
+    Ok(Json(compared(&mut db, &about, whom).await?))
+}
+
+/// The most that can be answered at once.
+const TOGETHER: usize = 1_000;
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct HarborIsRight {
+    /// The `key` of each membership. Several have to differ for the same cause.
+    pub keys: Vec<String>,
+    pub reason: String,
+    /// The switch whose list they are on, as in the question. Without it, the whole club.
+    pub turn: Option<Uuid>,
+}
+
+/// Say for these memberships that Harbor is right and the import is not. Each is kept by itself, with your name and the reason. A key cannot say it.
+#[utoipa::path(post, path = "/v1/moves/{id}/who-pays", operation_id = "sayHarborIsRight", tag = "Moving data", params(("id" = Uuid, Path)), request_body = HarborIsRight, responses((status = 200, body = Apart), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn harbor_is_right(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<HarborIsRight>,
+) -> Result<Answer> {
+    caller.need("billing.write")?;
+    decides(&caller)?;
+    let why = Why { reason: body.reason.clone() }.text()?.to_string();
+    let keys: HashSet<&str> = body.keys.iter().map(String::as_str).collect();
+    if keys.is_empty() || keys.len() > TOGETHER {
+        return Err(Error::invalid("keys", format!("Choose between 1 and {TOGETHER} memberships.")));
     }
-    Ok(Json(all(&mut db, &about, only.as_deref()).await?))
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/who-pays"));
+    let tx = &mut change.tx;
+    let about = hold(tx, &caller, "billing.write", id).await?;
+    let whom = about_whom(tx, id, body.turn).await?;
+    let listed = compared(tx, &about, whom.clone()).await?.memberships;
+    let these: Vec<&PayersApart> = listed.iter().filter(|a| keys.contains(a.key.as_str())).collect();
+    if these.len() != keys.len() {
+        return Err(Error::conflict("Something changed since this list was read. Read it again."));
+    }
+    if these.iter().any(|a| a.says != these[0].says) {
+        return Err(Error::invalid("keys", "Choose only memberships that differ for the same cause."));
+    }
+    let actor = caller.actor();
+    for a in these {
+        let what = json!({ "about": "who_pays", "key": a.key, "reason": why, "membership_id": a.membership_id, "cause": a.says });
+        explain(tx, id, ("who_pays", &a.key, &why), a.person_id, &actor, what).await?;
+    }
+    let answer = Answer::unversioned(StatusCode::OK, &compared(tx, &about, whom).await?)?;
+    change.finish(&app, answer).await
 }

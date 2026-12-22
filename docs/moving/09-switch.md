@@ -27,12 +27,17 @@ Somebody with the right to manage settings can let a club pass without one of th
 
 If payments or invoices show more than one payer, only the file counts. Harbor names those memberships. It asks again at the moment of the switch, and once more before it charges anybody.
 
-**Who pays has to be the same on both sides** as well. Harbor compares every membership with your last complete import, from the first day that is not billed yet. This matters most for an export that comes after the switch: it changes nothing here, so a second payer who is only in that file would pay nothing, and the first one would pay for both. Harbor lists such a membership under **Who pays is not the same**, with what the import says beside what Harbor has. For each one, do one of these:
+**Who pays how much has to be the same on both sides** as well. Harbor compares the payers, the price and the currency of every membership with your last complete import, from the first day that is not billed yet. This matters most for an export that comes after the switch: it changes nothing here. A second payer who is only in that file would pay nothing, and a price that was raised there last week would be charged as it was.
 
-- set it right in Harbor
-- press **Harbor is right** and say why. It is kept with your name, and Harbor asks again when either side changes
+Harbor lists each one under **Who pays how much is not the same**. Beside each other stand what the import asks of everybody, from its own price, and what Harbor would charge. The list names the import it was compared with and its day. If a newer one was only checked, or holds only what changed, the list says that too, because it was not compared.
 
-> **Not built yet.** No page in Harbor adds a second payer. It is done through the [API](../api.md), with `splitBill`. A membership that your last import does not have at all is listed too, because Harbor would charge for it.
+For each membership, do one of these:
+
+- **Change who pays.** The link leads to the payments of the member, where you add a second payer or end a part.
+- **Change the price** on the membership, from the first day that is not billed.
+- Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
+
+A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
 
 > **Not joined yet.** The third question needs what the payment part of Harbor finds out. Until your version has it, that question stays shut, and can only be passed over with a reason. Do not pass over it with real cards.
 
