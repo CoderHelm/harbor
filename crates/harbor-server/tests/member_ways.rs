@@ -94,7 +94,7 @@ impl Visit<'_> {
     async fn begin<'a>(w: &'a World, came: &Reply) -> Visit<'a> {
         assert_eq!((came.status, came.headers["location"].to_str().unwrap()), (303, MINE), "{}", came.text);
         let set = came.headers["set-cookie"].to_str().unwrap();
-        assert!(set.contains("HttpOnly") && set.contains("SameSite=Strict"), "{set}");
+        assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax"), "{set}");
         Visit { w, cookie: set.split(';').next().unwrap().into() }
     }
     async fn show(&self) -> Reply {

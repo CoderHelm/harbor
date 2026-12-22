@@ -82,10 +82,11 @@ fn cookie_name(secure: bool) -> &'static str {
     if secure { "__Host-harbor-visit" } else { "harbor-visit" }
 }
 
-/// Strict, since nobody comes to this page from another site while they are on it.
+/// Lax, since somebody who signed in with a provider arrives from another site. A form another site sends
+/// comes without it, and the page changes nothing when it is only opened.
 fn cookie(app: &App, token: &str, seconds: i64) -> Result<HeaderValue> {
     let secure = if app.secure_cookie { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!("{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}{secure}", cookie_name(app.secure_cookie)))
+    HeaderValue::from_str(&format!("{}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={seconds}{secure}", cookie_name(app.secure_cookie)))
         .map_err(|e| Error::Broken(e.into()))
 }
 
