@@ -362,14 +362,12 @@ CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS b
   END
 $$;
 
--- The same for something that happened at a moment, such as a late cancel. Harbor's part begins with the day it
--- began to charge this payer, by the clock of the club. Anything from before belongs to whoever charged then.
+-- The same for a fee, which goes by the moment it happened and not by the day as dues do. The current system may
+-- already have taken a fee from the morning of the day Harbor began, so a person decides about that one.
 CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT platform.may_charge(club, person) AND coalesce((
-    SELECT (happened_at AT TIME ZONE c.time_zone)::date >= (coalesce(
-        (SELECT h.charge_from FROM platform.person_here h WHERE h.person_id = person AND h.club_id = club AND h.ended_at IS NULL AND h.since IS NOT NULL),
-        (SELECT r.charge_from FROM platform.run_by r WHERE r.club_id = club AND r.area = 'payments')) AT TIME ZONE c.time_zone)::date
-    FROM platform.club c WHERE c.id = club), true)
+  SELECT platform.may_charge(club, person) AND coalesce(happened_at >= coalesce(
+      (SELECT h.charge_from FROM platform.person_here h WHERE h.person_id = person AND h.club_id = club AND h.ended_at IS NULL AND h.since IS NOT NULL),
+      (SELECT r.charge_from FROM platform.run_by r WHERE r.club_id = club AND r.area = 'payments')), true)
 $$;
 
 -- Why Harbor bills nobody for something that happened at a moment, or NULL when it does. A person decides what becomes of it.
@@ -377,8 +375,8 @@ $$;
 -- theirs: the current system ran it then and charges now.
 CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
   WITH ours AS (
-    SELECT t.switched_at, t.returned_at, (t.confirmed_at AT TIME ZONE c.time_zone)::date <= (happened_at AT TIME ZONE c.time_zone)::date AS charged
-    FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id JOIN platform.club c ON c.id = m.club_id
+    SELECT t.switched_at, t.returned_at, t.confirmed_at <= happened_at AS charged
+    FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id
     WHERE m.club_id = club AND NOT t.rehearsal AND t.switched_at IS NOT NULL AND (t.returned_at IS NULL OR happened_at <= t.returned_at)
       AND (t.what = 'club' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = t.id AND h.person_id = person AND h.club_id = club)))
   SELECT CASE
