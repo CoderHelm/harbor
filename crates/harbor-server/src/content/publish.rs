@@ -151,7 +151,7 @@ pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path
     }
     go(tx, &caller, &[draft], body.starts_on, None).await?;
     let made = item(tx, &caller, id).await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&made)? };
+    let answer = Answer::unversioned(StatusCode::OK, &made)?;
     change.finish(&app, answer).await
 }
 
@@ -211,6 +211,6 @@ pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             .await?;
     }
     let made = item(tx, &caller, id).await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&made)? };
+    let answer = Answer::unversioned(StatusCode::OK, &made)?;
     change.finish(&app, answer).await
 }
