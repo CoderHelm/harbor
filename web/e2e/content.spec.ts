@@ -64,11 +64,31 @@ test("what two people type at once is never lost", async ({ browser }) => {
   await expect(other.getByLabel("Title")).toHaveValue("The sauna is being rebuilt");
   await other.getByLabel("In one sentence").fill("Back in spring.");
   await expect(other.locator(".saving")).toContainText("Saved");
-  await other.getByLabel("Title").fill("A new sauna");
+  // Both write the same field, and the other's words arrive first, whatever the clock does.
+  let arrive = () => {};
+  const held = new Promise<void>((done) => { arrive = done; });
+  const draft = /\/v1\/content\/[^/]+\/draft$/;
+  await page.route(draft, async (route) => { await held; await route.continue(); });
+  const sending = page.waitForRequest(draft);
   await page.getByLabel("Title").fill("The sauna closes");
-  await expect(page.getByRole("alert").or(other.getByRole("alert")).first()).toBeVisible();
+  await sending;
+  await other.getByLabel("Title").fill("A new sauna");
+  await expect(other.locator(".saving")).toContainText("Saved");
+  arrive();
+  // Whoever comes second is told, keeps their words and chooses. The first has nothing to decide.
+  const both = page.getByRole("alert");
+  await expect(both).toContainText("Theirs: A new sauna");
+  await expect(page.getByLabel("Title")).toHaveValue("The sauna closes");
+  await expect(other.getByRole("alert")).toHaveCount(0);
+  await expect(other.getByLabel("Title")).toHaveValue("A new sauna");
   // Another field from the other person comes in by itself.
-  await expect(page.getByLabel("In one sentence")).toHaveValue("Back in spring.", { timeout: 20_000 });
+  await expect(page.getByLabel("In one sentence")).toHaveValue("Back in spring.");
+  await both.getByRole("button", { name: "Keep mine" }).click();
+  await expect(both).toHaveCount(0);
+  await saved();
+  await other.reload();
+  await expect(other.getByLabel("Title")).toHaveValue("The sauna closes");
+  await page.unroute(draft);
   await other.close();
 });
 
