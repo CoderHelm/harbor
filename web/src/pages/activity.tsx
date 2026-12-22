@@ -1,8 +1,8 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { ago, count, date, moment } from "../format";
-import { Button, Empty, Failed, Loading, Page } from "../ui";
+import { clock, count, date, dayOf, moment, today } from "../format";
+import { Empty, Failed, Loading, More, Page } from "../ui";
 
 type AuditEntry = Schemas["AuditEntry"];
 const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };
@@ -11,46 +11,56 @@ const show = (field: string, v: unknown) => (v == null ? "empty" : field === "bi
 function sentence(e: AuditEntry) {
   const after = (e.after ?? {}) as Record<string, number | string>;
   switch (e.action) {
-    case "person.created": return "added";
-    case "person.updated": return "changed";
-    case "note.added": return "wrote a note about";
-    case "session.started": return "signed in";
-    case "import.started": return "sent files to move in";
-    case "import.finished": return `moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
-    case "export.started": return "took a copy of everything";
-    case "update.asked": return `asked for the update to ${after.version}`;
+    case "person.created": return "Added";
+    case "person.updated": return "Changed";
+    case "note.added": return "Wrote a note about";
+    case "session.started": return "Signed in";
+    case "import.started": return "Sent files to move in";
+    case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
+    case "export.started": return "Took a copy of everything";
+    case "update.asked": return `Asked for the update to ${after.version}`;
     default: return e.action;
   }
 }
 
-/** One line of the audit log, in words. `own` leaves out the person when the page is about them. */
-export function Entry({ entry: e, own }: { entry: AuditEntry; own?: boolean }) {
-  const who = String((e.actor as { name?: string }).name ?? "Harbor");
-  const changed = e.action === "person.updated" ? Object.keys((e.after ?? {}) as object) : [];
-  const name = e.person_name ?? "someone";
+/** The audit log in words, one row for each change. `own` leaves out the person when the page is about them. */
+export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean }) {
   return (
-    <li>
-      <p>
-        <strong>{who}</strong> {own && e.action === "person.created" ? "added this person" : own && e.action === "note.added" ? "wrote a note" : own && changed.length ? "made a change" : sentence(e)}
-        {!own && e.person_id && <> <Link to={`/members/${e.person_id}`}>{name}</Link></>}
-        {e.subject_type === "import" && <> <Link to={`/move/${e.subject_id}`}>See it</Link></>}
-      </p>
-      {changed.map((f) => <p key={f} className="sub change">{fields[f] ?? f}: <del>{show(f, (e.before as Record<string, unknown>)?.[f])}</del> to <ins>{show(f, (e.after as Record<string, unknown>)?.[f])}</ins></p>)}
-      <time className="sub" dateTime={e.occurred_at} title={moment(e.occurred_at)}>{ago(e.occurred_at)}</time>
-    </li>
+    <table className="log">
+      <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
+      <tbody>
+        {entries.map((e) => {
+          const changed = e.action === "person.updated" ? Object.keys((e.after ?? {}) as object) : [];
+          return (
+            <tr key={e.id}>
+              <td><time dateTime={e.occurred_at}>{dayOf(e.occurred_at) === today() ? clock(e.occurred_at) : moment(e.occurred_at)}</time></td>
+              <td>
+                {own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e) : sentence(e)}
+                {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}>{e.person_name ?? "someone"}</Link></>}
+                {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
+                {changed.map((f) => <small key={f}>{fields[f] ?? f}: {show(f, (e.before as Record<string, unknown>)?.[f])}, now {show(f, (e.after as Record<string, unknown>)?.[f])}</small>)}
+              </td>
+              <td>{String((e.actor as { name?: string }).name ?? "Harbor")}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
-export function Activity() {
+/** All of it, or what is about one person. */
+export function Log({ person }: { person?: string }) {
   const q = useInfiniteQuery({
-    queryKey: ["audit"], initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { after: pageParam } } })),
+    queryKey: ["audit", person], initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { person_id: person, after: pageParam } } })),
     getNextPageParam: (last) => last.next ?? undefined,
   });
   const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
-  return (
-    <Page title="Activity" about="Everything people and programs changed. It cannot be edited, by anyone.">
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={10} /> : !entries.length ? <Empty title="Nothing has happened yet" /> : <div className="panel narrow"><ol className="entries">{entries.map((e) => <Entry key={e.id} entry={e} />)}</ol>{q.hasNextPage && <div className="more"><Button busy={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>Show more</Button></div>}</div>}
-    </Page>
-  );
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data) return <Loading rows={8} />;
+  if (!entries.length) return <Empty title={person ? "Nothing has changed since this person was moved in" : "Nothing has happened yet"} />;
+  return <><Entries entries={entries} own={Boolean(person)} />{q.hasNextPage && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</>;
 }
+
+export const Activity = () => <Page title="Activity" about="Every change, by people and programs. Nobody can edit it."><Log /></Page>;
