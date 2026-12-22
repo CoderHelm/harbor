@@ -224,6 +224,8 @@ impl Take for Writing<'_> {
 #[derive(Debug)]
 pub struct Taken {
     pub at: DateTime<Utc>,
+    /// The source said so itself. Otherwise it is when the read began, and the data may be older.
+    pub refreshed: bool,
     pub whole: bool,
     /// The rows of each file, in the order they are loaded.
     pub rows: Vec<(String, u64)>,
@@ -260,7 +262,7 @@ impl Reader {
                 self.source.end().await?;
                 return Ok(None);
             }
-            let mut taken = Taken { at, whole: matches!(ask, Ask::Everything), rows: Vec::new() };
+            let mut taken = Taken { at, refreshed: before.is_some(), whole: matches!(ask, Ask::Everything), rows: Vec::new() };
             for pull in &recipe.files {
                 let rows = self.file(recipe, pull, ask, folder).await?;
                 taken.rows.push((pull.name.clone(), rows));

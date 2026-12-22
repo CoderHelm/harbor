@@ -78,6 +78,8 @@ How old the data there is. Leave it out only if nothing there says so.
 
 With it, Harbor does not bring the same data twice, and notices when the data was refreshed in the middle of a read.
 
+Take the time from a table that the refresh itself writes. **Never use the clock, such as `now()`, or the newest change of a member.** Harbor relies on this time to know that it has seen a change over there.
+
 ## `[files.<name>]`
 
 `<name>` is a file of the import format without `.csv`. Leave out the files you have nothing for.

@@ -4939,6 +4939,8 @@ export interface components {
             stopped: boolean;
         };
         FeedDelivery: {
+            /** @description The other system said itself that its data is from `taken_at`. Leave it out when that is only when it was read. */
+            refreshed?: boolean;
             /** @description The short name of the system, as in its earlier imports. */
             source: string;
             /**

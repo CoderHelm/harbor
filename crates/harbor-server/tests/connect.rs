@@ -242,6 +242,7 @@ async fn changes_come_alone_and_a_deletion_is_seen_in_a_full_read(pool: PgPool) 
     p.bring().await;
     let part = &p.deliveries().await[0];
     assert_eq!(part["whole"], false);
+    assert_eq!(p.count("platform.import_batch WHERE refreshed AND taken_at = (SELECT max(finished) FROM desk.refreshes)").await, 1);
     assert_eq!((&counts(part, "people")["rows"], &counts(part, "people")["updated"]), (&json!(1), &json!(1)));
     assert_eq!(counts(part, "memberships")["rows"], 1);
     assert_eq!(p.count("people.person WHERE first_name = 'Bea'").await, 1);
@@ -433,4 +434,15 @@ async fn a_mariadb_is_read_the_same_way(pool: PgPool) {
     p.fails(|c| c.env_remove("HARBOR_SOURCE_CERTIFICATES"), "It is not from a public authority").await;
     sqlx::raw_sql("ALTER TABLE player DROP COLUMN family").execute(&theirs).await.unwrap();
     p.fails(|c| c, "people: a table or a column in the recipe is not there any more").await;
+}
+
+#[sqlx::test]
+async fn only_a_source_that_says_when_it_was_refreshed_is_known_to_be_that_fresh(pool: PgPool) {
+    let p = place(pool).await;
+    let (start, rest) = RECIPE.split_once("[fresh]").unwrap();
+    let silent = format!("{start}{}", &rest[rest.find("\n[").unwrap()..]);
+    std::fs::write(p.dir.join("silent.toml"), silent).unwrap();
+    let (good, last) = p.run(|c| c.env("HARBOR_RECIPE", "silent.toml")).await;
+    assert!(good, "{last}");
+    assert_eq!(p.count("platform.import_batch WHERE taken_at IS NOT NULL AND NOT refreshed").await, 1);
 }

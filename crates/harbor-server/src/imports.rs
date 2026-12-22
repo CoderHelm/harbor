@@ -1489,6 +1489,9 @@ pub struct Delivery {
     pub whole: bool,
     /// When the export was made. An older one than the last is never loaded.
     pub taken_at: Option<DateTime<Utc>>,
+    /// The other system said itself that its data is from `taken_at`. Leave it out when that is only when it was read.
+    #[serde(default)]
+    pub refreshed: bool,
 }
 
 fn yes() -> bool {

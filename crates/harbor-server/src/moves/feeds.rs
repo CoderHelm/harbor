@@ -29,14 +29,18 @@ const READY: &str = "ready.json";
 
 /// Marks an import as a delivery of a source that is followed.
 pub async fn deliver(db: &mut PgConnection, batch: Uuid, d: &Delivery) -> Result<()> {
+    if d.refreshed && d.taken_at.is_none() {
+        return Err(Error::invalid("delivery", "Say in taken_at when the data was refreshed."));
+    }
     let done = sqlx::query(
-        "UPDATE platform.import_batch b SET feed_id = f.id, source = f.source, whole = $3, taken_at = $4, chosen = f.chosen
+        "UPDATE platform.import_batch b SET feed_id = f.id, source = f.source, whole = $3, taken_at = $4, refreshed = $5, chosen = f.chosen
          FROM platform.feed f WHERE b.id = $1 AND f.source = $2 AND f.stopped_at IS NULL",
     )
     .bind(batch)
     .bind(&d.source)
     .bind(d.whole)
     .bind(d.taken_at)
+    .bind(d.refreshed)
     .execute(db)
     .await?;
     if done.rows_affected() == 0 {
@@ -199,6 +203,8 @@ struct Ready {
     #[serde(default = "whole")]
     whole: bool,
     taken_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    refreshed: bool,
 }
 
 fn whole() -> bool {
@@ -259,7 +265,7 @@ async fn collect(app: &App) -> Result<()> {
         let mut id = [0; 16];
         id.copy_from_slice(&hash.finalize()[..16]);
         let id = Uuid::new_v8(id);
-        let delivery = Delivery { source: source.into(), whole: told.whole, taken_at: told.taken_at };
+        let delivery = Delivery { source: source.into(), whole: told.whole, taken_at: told.taken_at, refreshed: told.refreshed };
         match take(app, id, name, &delivery, files).await {
             Ok(true) => app.start(Job::Check(id)).await?,
             Ok(false) => {}

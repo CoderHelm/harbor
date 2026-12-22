@@ -352,7 +352,7 @@ impl Harbor {
             let entry = entry?;
             files.push(json!({ "name": entry.file_name().to_string_lossy(), "size": entry.metadata()?.len() }));
         }
-        let delivery = json!({ "source": source, "whole": taken.whole, "taken_at": taken.at });
+        let delivery = json!({ "source": source, "whole": taken.whole, "taken_at": taken.at, "refreshed": taken.refreshed });
         let receiving: Receiving = self.ask(Method::POST, "/v1/imports", Some(&json!({ "files": files, "delivery": delivery }))).await?;
         for to in &receiving.files {
             self.file(to, &folder.join(&to.name)).await?;

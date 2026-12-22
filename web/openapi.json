@@ -15764,6 +15764,10 @@
           "source"
         ],
         "properties": {
+          "refreshed": {
+            "type": "boolean",
+            "description": "The other system said itself that its data is from `taken_at`. Leave it out when that is only when it was read."
+          },
           "source": {
             "type": "string",
             "description": "The short name of the system, as in its earlier imports."

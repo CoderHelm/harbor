@@ -29,7 +29,7 @@
 
 ![Regular updates, with what each delivery changed](images/files.png)
 
-**Whole deliveries and changes.** Most systems can only export everything, and that is fine: Harbor finds what changed. If yours can export only what changed, send that often, and everything about once a week. Mark a delivery of changes with `--changes`, or `{"whole": false}` in `ready.json`. Only a whole one can show that somebody was deleted.
+**Whole deliveries and changes.** Most systems can only export everything, and that is fine: Harbor finds what changed. If yours can export only what changed, send that often, and everything about once a week. Mark a delivery of changes with `--changes`, or `{"whole": false}` in `ready.json`. If your system says itself when its data was last refreshed, give that time as `taken_at` with `"refreshed": true`. Only a whole one can show that somebody was deleted.
 
 **Nothing is ever erased by a delivery.** A member who is missing from a whole export is marked as missing, and stays until somebody decides.
 
