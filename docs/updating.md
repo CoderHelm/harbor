@@ -1,0 +1,25 @@
+# Updating
+
+> Updating to a newer version has not been tried on AWS yet. This is how it is built to work. See [what works today](status.md).
+
+Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
+
+## By itself
+
+Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. A release that was taken back once is not tried again by itself.
+
+## From a terminal
+
+```sh
+npx -y github:CoderHelm/harbor update
+```
+
+It says how many things will change and waits for a yes. Harbor only moves forward: an older release is refused.
+
+## When a release needs more permission
+
+The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once by updating the stack in the CloudFormation console with a role of their own.
+
+## If an update is taken back
+
+Harbor keeps running the release it had, and **Updates** says what happened. Alarms go to the email you installed with. Look at the stack's events in the CloudFormation console for the first thing that failed, and [open an issue](https://github.com/CoderHelm/harbor/issues) with it.
