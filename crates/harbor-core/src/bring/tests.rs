@@ -192,8 +192,11 @@ fn an_agreement_listed_twice_is_one_only_when_both_rows_agree() {
     let shared = (1, 2, vec![]);
     assert_eq!(through("1,Swim,2030-01-01,2030-12-31,2030-07-31"), shared);
     assert_eq!(through(",Swim,2030-01-01,,"), shared);
-    // Another payer, another end, another day it is paid to.
-    for second in ["2,Swim,2030-01-01,2030-12-31,2030-07-31", "1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31"] {
+    // Nobody knows which of two payers is right, so neither row is taken.
+    let (memberships, _, said) = through("2,Swim,2030-01-01,2030-12-31,2030-07-31");
+    assert_eq!((memberships, said), (0, vec!["A1".to_string(), "A1".to_string()]));
+    // Another end, another day it is paid to.
+    for second in ["1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31"] {
         assert_eq!(through(second).2, ["A1"], "{second}");
     }
 }
