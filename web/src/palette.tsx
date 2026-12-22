@@ -2,7 +2,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask } from "./api";
-import { places } from "./areas";
+import { areasFor } from "./areas";
+import { may, useSession } from "./session";
 import { stateWord, useOptions } from "./ui";
 
 type Choice = { key: string; to: string; name: string; note?: string | null; state?: string | null };
@@ -14,10 +15,11 @@ export function Palette({ onClose }: { onClose: () => void }) {
   const search = useDeferredValue(text.trim());
   const go = useNavigate();
   const list = useId();
+  const session = useSession().data;
   const people = useQuery({
     queryKey: ["people", "find", search],
     queryFn: () => ask(api.GET("/v1/people", { params: { query: { search, limit: 8 } } })),
-    enabled: search.length > 1,
+    enabled: search.length > 1 && may(session, ["people.read"]),
     placeholderData: keepPreviousData,
   });
   // Before the page is taken away, so focus goes back to where it was.
@@ -26,7 +28,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
-  const pages: Choice[] = places.filter((p) => `${p.area} ${p.name} ${p.also ?? ""}`.toLowerCase().includes(text.trim().toLowerCase())).map((p) => ({ key: p.to, to: p.to, name: p.name, note: p.area === p.name ? undefined : p.area }));
+  const pages: Choice[] = areasFor(session).flatMap((a) => a.pages).filter((p) => `${p.area} ${p.name} ${p.also ?? ""}`.toLowerCase().includes(text.trim().toLowerCase())).map((p) => ({ key: p.to, to: p.to, name: p.name, note: p.area === p.name ? undefined : p.area }));
   const found: Choice[] = search.length > 1 ? (people.data?.people ?? []).map((p) => ({ key: p.id, to: `/members/${p.id}`, name: `${p.first_name} ${p.last_name}`, note: p.email ?? p.home_club, state: p.membership_state })) : [];
   const all = [...found, ...pages];
   const open = (c?: Choice) => { if (c) { onClose(); go(c.to); } };

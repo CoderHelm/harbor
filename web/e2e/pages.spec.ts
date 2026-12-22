@@ -17,11 +17,16 @@ test.describe.configure({ mode: "parallel" });
 
 type Row = { id: string };
 const places: Record<string, string | ((get: (path: string) => Promise<unknown>) => Promise<string>)> = {
-  today: "/", members: "/members", plans: "/plans", "move data": "/move", activity: "/activity", updates: "/updates", "a wrong address": "/nowhere",
+  today: "/", members: "/members", plans: "/plans", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
-  "signing in": "/sign-in",
+  "signing in": "/sign-in", "signing in with a company account": "/sign-in",
+  users: "/settings/staff", "inviting someone": "/settings/staff/invite", roles: "/settings/roles", "adding a role": "/settings/roles/new", "sign-in": "/settings/sign-in",
+  "connecting microsoft": "/settings/sign-in/new/microsoft", "api keys": "/settings/keys", "adding a key": "/settings/keys/new", "your account": "/account",
+  "a user": async (get) => `/settings/staff/${((await get("/v1/staff")) as Row[])[1]!.id}`,
+  "a role": async (get) => `/settings/roles/${((await get("/v1/roles")) as { roles: Row[] }).roles[2]!.id}`,
+  "what someone can do": async (get) => `/settings/roles/check?person=${((await get("/v1/staff")) as Row[])[1]!.id}`,
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
@@ -39,11 +44,40 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
   }],
 };
 
+/** One letter longer each, so that a line that ends anywhere ends inside a word of one of them. */
+const refused = ["omar", "grace", "nadine"].map((name, n) => {
+  const email = `${name}@reservations.tidewater.example.com`;
+  return { id: `0000000${n}-0000-7000-8000-000000000000`, occurred_at: `2030-03-0${n + 1}T15:04:00Z`, action: "sign_in.refused", actor: { name: email }, subject_type: "session", subject_id: "00000000-0000-7000-8000-000000000009", after: { email, why: "this account is turned off" } };
+});
+
+/** What the server would say, for pictures of a Harbor that is set up in another way. */
+const said: Record<string, [path: string, answer: object]> = {
+  "signing in with a company account": ["**/v1/session/options", { links: false, ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
+  "activity with long addresses": ["**/v1/audit-log*", { entries: refused, next: null }],
+};
+
+/** Words that are split over two lines. */
+const broken = () => {
+  const seen = new Set<string>();
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange();
+  const hidden = (e: Element | null) => { for (let x = e; x; x = x.parentElement) if (getComputedStyle(x).clipPath !== "none") return true; return false; };
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    for (const { 0: word, index } of node.textContent!.matchAll(/[\p{L}\p{N}:]+/gu)) {
+      range.setStart(node, index); range.setEnd(node, index + word.length);
+      const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+      if (lines.size > 1 && !hidden(node.parentElement)) seen.add(word);
+    }
+  }
+  return [...seen];
+};
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const [name, place] of [...Object.entries(places), ...Object.entries(opened).map(([name, [on]]) => [name, on] as const)]) {
     test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       const path = typeof place === "string" ? place : await place(async (p) => (await page.request.get(p)).json());
+      const answer = said[name];
+      if (answer) await page.route(answer[0], (route) => route.fulfill({ json: answer[1] }));
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
@@ -53,6 +87,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        expect.soft(await page.evaluate(broken), `broken words at ${width}`).toEqual([]);
         if (width === 1024) continue;
         const { violations } = await new AxeBuilder({ page }).analyze();
         expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);

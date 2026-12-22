@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { count, date, local } from "../../format";
+import { useMay } from "../../session";
 import { Button, Empty, Failed, List, Loading, Page, TextButton } from "../../ui";
 import { useTakeBack } from "./data";
 
@@ -16,7 +17,7 @@ export function Coming() {
   const { id: club, clubs } = useClub();
   const [query, setQuery] = useSearchParams();
   const kind = query.get("kind") ?? "";
-  const takeBack = useTakeBack();
+  const takeBack = useTakeBack(), writes = useMay("memberships.write");
   const q = useInfiniteQuery({
     queryKey: ["coming", club, kind], initialPageParam: undefined as string | undefined, placeholderData: keepPreviousData,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/membership-changes", { params: { query: { club_id: club || undefined, kind: kind || undefined, after: pageParam } } })),
@@ -34,7 +35,7 @@ export function Coming() {
             { name: "Change", cell: (e) => <>{e.title}<small>{local(e.text)}</small>{e.why_not && <small>Will not happen. {local(e.why_not)}</small>}</> },
             { name: "On", phone: true, cell: (e) => <>{date(e.on)}<small className="only-small">{e.title}</small></> },
             { name: "By", cell: (e) => <>{e.by}<small>{e.reason}</small></> },
-            { name: "Undo", quiet: true, right: true, cell: (e) => e.can_undo && <TextButton aria-label={`Undo ${e.title} for ${e.person ?? "nobody"}`} onClick={() => takeBack(e)}>Undo</TextButton> },
+            { name: "Undo", quiet: true, right: true, cell: (e) => writes && e.can_undo && <TextButton aria-label={`Undo ${e.title} for ${e.person ?? "nobody"}`} onClick={() => takeBack(e)}>Undo</TextButton> },
           ]}
           more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => q.fetchNextPage() } : undefined}
         />

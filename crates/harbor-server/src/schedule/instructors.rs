@@ -78,6 +78,27 @@ async fn one(db: &mut PgConnection, id: Uuid) -> Result<Instructor> {
     sqlx::query_as(fixed(format!("{INSTRUCTOR} WHERE i.id = $1"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("instructor"))
 }
 
+/// Someone who works at none of these clubs is not known here.
+fn seen(who: &Instructor, clubs: &Option<Vec<Uuid>>) -> Result<()> {
+    if clubs.as_ref().is_none_or(|c| who.club_ids.iter().any(|x| c.contains(x))) { Ok(()) } else { Err(Error::not_found("instructor")) }
+}
+
+/// What an instructor may teach, when and for how much counts at every club they work at,
+/// so it takes someone who looks after the schedule of each. `what` was asked for, and is not there for
+/// someone who has none of these clubs.
+fn may_change(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
+    if who.club_ids.is_empty() {
+        return caller.need("schedule.write");
+    }
+    let mine = caller.clubs("schedule.write")?;
+    seen(who, &mine).map_err(|_| Error::not_found(what))?;
+    who.club_ids.iter().try_for_each(|c| caller.need_at("schedule.write", *c))
+}
+
+fn only_at(sessions: Vec<Session>, clubs: &Option<Vec<Uuid>>) -> Vec<Session> {
+    sessions.into_iter().filter(|s| clubs.as_ref().is_none_or(|c| c.contains(&s.club_id))).collect()
+}
+
 /// Why this person may not teach this on that date, in words. Nothing when they may.
 pub async fn not_qualified(db: &mut PgConnection, who: Uuid, activity: Uuid, club: Uuid, date: NaiveDate) -> Result<Option<String>> {
     let row: Option<(String, String)> = sqlx::query_as("SELECT name, state FROM bookings.instructor WHERE id = $1").bind(who).fetch_optional(&mut *db).await?;
@@ -173,21 +194,22 @@ pub struct InstructorDetail {
 #[utoipa::path(get, path = "/v1/instructors/{id}", operation_id = "readInstructor", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, body = InstructorDetail), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need("schedule.read")?;
+    let clubs = caller.clubs("schedule.read")?;
     let mut db = app.pool.acquire().await?;
     let instructor = one(&mut db, id).await?;
+    seen(&instructor, &clubs)?;
     let away = sqlx::query_as("SELECT id, starts_at, ends_at, reason FROM bookings.instructor_away WHERE instructor_id = $1 AND ended_at IS NULL AND ends_at > now() ORDER BY starts_at")
         .bind(id)
         .fetch_all(&mut *db)
         .await?;
-    let rates = if caller.need("schedule.write").is_ok() {
+    let rates = if may_change(&caller, &instructor, "instructor").is_ok() {
         let sql = "SELECT r.id, r.activity_id, a.name AS activity, r.basis, r.amount_minor, r.currency::text AS currency, r.starts_on FROM bookings.pay_rate r
            LEFT JOIN bookings.activity a ON a.id = r.activity_id WHERE r.instructor_id = $1 ORDER BY r.starts_on DESC, a.name NULLS FIRST";
         Some(sqlx::query_as(sql).bind(id).fetch_all(&mut *db).await?)
     } else {
         None
     };
-    let sessions = sessions_of(&mut db, id, Utc::now(), Utc::now() + chrono::Duration::days(14)).await?;
+    let sessions = only_at(sessions_of(&mut db, id, Utc::now(), Utc::now() + chrono::Duration::days(14)).await?, &clubs);
     let version = instructor.version;
     Ok(([(header::ETAG, change::etag(version)?)], Json(InstructorDetail { instructor, away, rates, sessions })).into_response())
 }
@@ -226,7 +248,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 }
 
 async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: InstructorForm) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let name = filled("name", &body.name)?;
     if body.club_ids.is_empty() {
         return Err(Error::invalid("club_ids", "Choose at least one club."));
@@ -240,7 +262,9 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
     let before = match id {
         Some(id) => {
             sqlx::query("SELECT 1 FROM bookings.instructor WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
-            Some(one(tx, id).await?)
+            let was = one(tx, id).await?;
+            may_change(&caller, &was, "instructor")?;
+            Some(was)
         }
         None => None,
     };
@@ -318,7 +342,8 @@ fn picture(bytes: &[u8]) -> Option<&'static str> {
 #[utoipa::path(get, path = "/v1/instructors/{id}/photo", operation_id = "readInstructorPhoto", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "image/*", body = Vec<u8>), (status = 404, body = Problem)))]
 pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need("schedule.read")?;
+    let clubs = caller.clubs("schedule.read")?;
+    seen(&one(&mut *app.pool.acquire().await?, id).await?, &clubs)?;
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT photo_key FROM bookings.instructor WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
     let key = row.and_then(|r| r.0).ok_or_else(|| Error::not_found("photo"))?;
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;
@@ -330,10 +355,11 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 #[utoipa::path(put, path = "/v1/instructors/{id}/photo", operation_id = "setInstructorPhoto", tag = "Instructors", params(("id" = Uuid, Path)),
     request_body(content = Vec<u8>, content_type = "image/*"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     if bytes.len() > MAX_PHOTO || picture(&bytes).is_none() {
         return Err(Error::invalid("photo", "Choose a JPEG, PNG or WebP picture of at most one megabyte."));
     }
+    may_change(&caller, &one(&mut *app.pool.acquire().await?, id).await?, "instructor")?;
     let key = format!("photos/{}", Uuid::now_v7());
     // Stored before it is named, so a record never points at a picture that is not there.
     app.files.put(&key, bytes.to_vec()).await?;
@@ -378,7 +404,7 @@ async fn note(tx: &mut PgConnection, actor: &By, id: Uuid, action: &str, about: 
 #[utoipa::path(post, path = "/v1/instructors/{id}/qualifications", operation_id = "addInstructorQualification", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewHolds,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
 pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHolds>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let level = body.level.unwrap_or(1);
     within("level", level, 1, 9)?;
     if body.issued_on.zip(body.expires_on).is_some_and(|(a, b)| b < a) {
@@ -387,6 +413,7 @@ pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id):
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/qualifications"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
+    may_change(&caller, &who, "instructor")?;
     let kind: Option<(String,)> =
         sqlx::query_as("SELECT name FROM bookings.qualification_kind WHERE id = $1").bind(body.qualification_id).fetch_optional(&mut **tx).await?;
     let (kind,) = kind.ok_or_else(|| Error::invalid("qualification_id", "Choose one from the list."))?;
@@ -415,7 +442,7 @@ pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id):
 #[utoipa::path(post, path = "/v1/instructor-qualifications/{id}/end", operation_id = "endInstructorQualification", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, body = Instructor), (status = 404, body = Problem)))]
 pub async fn end_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/instructor-qualifications/{id}/end");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let row: Option<(Uuid, String, String)> = sqlx::query_as(
@@ -426,6 +453,7 @@ pub async fn end_qualification(State(app): State<App>, caller: Caller, Path(id):
     .fetch_optional(&mut **tx)
     .await?;
     let (who, name, kind) = row.ok_or_else(|| Error::not_found("qualification"))?;
+    may_change(&caller, &one(tx, who).await?, "qualification")?;
     let answer = note(tx, &actor, who, "instructor.qualification_ended", json!({ "name": name, "qualification": kind })).await?;
     change.finish(&app, answer).await
 }
@@ -439,10 +467,11 @@ pub struct AllHours {
 #[utoipa::path(put, path = "/v1/instructors/{id}/hours", operation_id = "setInstructorHours", tag = "Instructors", params(("id" = Uuid, Path)), request_body = AllHours,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
 pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AllHours>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/instructors/{id}/hours"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
+    may_change(&caller, &who, "instructor")?;
     sqlx::query("UPDATE bookings.instructor_hours SET ended_at = now() WHERE instructor_id = $1 AND ended_at IS NULL").bind(id).execute(&mut **tx).await?;
     for h in &body.hours {
         within("weekday", h.weekday, 1, 7)?;
@@ -479,7 +508,7 @@ pub struct NewAway {
 #[utoipa::path(post, path = "/v1/instructors/{id}/away", operation_id = "addInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewAway,
     responses((status = 200, body = Instructor), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAway>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     if body.last_day < body.first_day {
         return Err(Error::invalid("last_day", "This is before the first day."));
     }
@@ -487,6 +516,7 @@ pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_instructors(tx, &[id]).await?;
     let who = one(tx, id).await?;
+    may_change(&caller, &who, "instructor")?;
     let club = *who.club_ids.first().ok_or_else(|| Error::conflict("They work at no club."))?;
     let (from, to) = time::span(site(tx, club).await?.zone, body.first_day, body.last_day);
     let teaching = sessions_of(tx, id, from, to).await?;
@@ -516,7 +546,7 @@ pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
 #[utoipa::path(post, path = "/v1/instructor-away/{id}/end", operation_id = "endInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, body = Instructor), (status = 404, body = Problem)))]
 pub async fn end_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/instructor-away/{id}/end");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let row: Option<(Uuid,)> =
@@ -525,7 +555,9 @@ pub async fn end_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             .fetch_optional(&mut **tx)
             .await?;
     let (who,) = row.ok_or_else(|| Error::not_found("time away"))?;
-    let name = one(tx, who).await?.name;
+    let was = one(tx, who).await?;
+    may_change(&caller, &was, "time away")?;
+    let name = was.name;
     let answer = note(tx, &actor, who, "instructor.away_ended", json!({ "name": name })).await?;
     change.finish(&app, answer).await
 }
@@ -545,7 +577,7 @@ pub struct NewRate {
 #[utoipa::path(post, path = "/v1/instructors/{id}/rates", operation_id = "addPayRate", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewRate,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
 pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRate>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     if !["session", "hour"].contains(&body.basis.as_str()) {
         return Err(Error::invalid("basis", "Pay by session or by hour."));
     }
@@ -558,6 +590,7 @@ pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/rates"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
+    may_change(&caller, &who, "instructor")?;
     sqlx::query(
         "INSERT INTO bookings.pay_rate (id, instructor_id, activity_id, basis, amount_minor, currency, starts_on) VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (instructor_id, activity_id, starts_on) DO UPDATE SET basis = excluded.basis, amount_minor = excluded.amount_minor, currency = excluded.currency",
@@ -715,22 +748,21 @@ pub struct MyDay {
 /// An instructor's own day.
 #[utoipa::path(get, path = "/v1/my-day", operation_id = "readMyDay", tag = "Instructors", params(DayFind), responses((status = 200, body = MyDay)))]
 pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayFind>) -> Result<Json<MyDay>> {
-    caller.need("schedule.read")?;
+    caller.need_any(&["schedule.own", "schedule.read"])?;
     let mut db = app.pool.acquire().await?;
-    let who: Option<(Uuid,)> = match q.instructor_id {
-        Some(id) => Some((id,)),
-        None => {
-            sqlx::query_as("SELECT id FROM bookings.instructor WHERE staff_user_id = $1 AND state = 'active'")
-                .bind(caller.id())
-                .fetch_optional(&mut *db)
-                .await?
-        }
-    };
-    let Some((who,)) = who else {
+    let own: Option<Uuid> = sqlx::query_scalar("SELECT id FROM bookings.instructor WHERE staff_user_id = $1 AND state = 'active'")
+        .bind(caller.id())
+        .fetch_optional(&mut *db)
+        .await?;
+    let who = q.instructor_id.or(own);
+    // Somebody else's day is a part of the schedule of their clubs.
+    let clubs = if who == own { None } else { caller.clubs("schedule.read")? };
+    let Some(who) = who else {
         let date = q.date.unwrap_or_else(|| Utc::now().date_naive());
         return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
     };
     let instructor = one(&mut db, who).await?;
+    seen(&instructor, &clubs)?;
     let zone = match instructor.club_ids.first() {
         Some(club) => site(&mut db, *club).await?.zone,
         None => chrono_tz::UTC,
@@ -738,11 +770,12 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let date = q.date.unwrap_or_else(|| time::today(zone));
     let monday = date - chrono::Days::new(time::weekday(date) as u64 - 1);
     let (from, to) = time::span(zone, monday, monday + chrono::Days::new(6));
-    let week = sessions_of(&mut db, who, from, to).await?;
+    let week = only_at(sessions_of(&mut db, who, from, to).await?, &clubs);
     let mut busy_days: Vec<NaiveDate> = week.iter().map(|s| s.on_date).collect();
     busy_days.dedup();
     let sessions = week.into_iter().filter(|s| s.on_date == date).collect();
-    let covers = super::cover::open_for(&mut db, who).await?;
+    let mut covers = super::cover::open_for(&mut db, who).await?;
+    covers.retain(|c| clubs.as_ref().is_none_or(|at| at.contains(&c.club_id)));
     Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers }))
 }
 
