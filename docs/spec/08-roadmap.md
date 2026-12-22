@@ -19,7 +19,7 @@ Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought ou
 
 Milestone 4 is built and has only been tried with a pretend payment provider. The Stripe adapter follows Stripe's documentation and has never been used with a real account, and no club has billed with it.
 
-Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a fee or a program is noted but not charged.
+Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a program is noted but not charged. Fees for late cancels and no shows are on the next bill.
 
 Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Milestones ship when their "done when" is true, so there are no dates here.
 

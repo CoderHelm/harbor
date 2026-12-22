@@ -22,7 +22,7 @@ export function MemberPayments({ person }: { person: string }) {
 }
 
 function One({ account: a, many }: { account: Account; many: boolean }) {
-  const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>();
+  const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const c = a.currency, close = () => setAsking(undefined);
   const change = useDo((x: { id: string; action: string; instead?: string | null }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead } })), () => { setRemoving(undefined); toast("Saved."); });
   const goes = (e: Schemas["AccountEntry"]) => (e.source_id && ["invoice", "credit_note", "correction"].includes(e.kind) ? `/invoices/${e.source_id}` : undefined);
@@ -45,6 +45,15 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
         {!removing && <Wrong error={change.error} />}
       </Section>
       {a.splits.length > 0 && <Section title="Shared bills"><Facts rows={a.splits.map((s) => [s.plan, <>{s.share_ppm ? `${s.share_ppm / 10_000}%` : money(s.amount_minor ?? 0, c)} {s.account_id === a.id ? `of the membership of ${s.member ?? "somebody"}` : `paid by ${s.payer}`}{(s.note || s.ends_on) && <small>{[s.note, s.ends_on && `Until ${date(s.ends_on)}`].filter(Boolean).join(". ")}</small>}</>])} /></Section>}
+      {a.booking_fees.length > 0 && (
+        <Section title="Late cancels and no shows">
+          <p className="quiet">Fees that are not billed yet come with the next bill.</p>
+          <Facts rows={a.booking_fees.map((f) => [date(f.on), (
+            <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}{f.reason === "give_back" && ". Billed, and not owed any more"}</small></span>
+              <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : "Let it go"}</TextButton></span></span>
+          )])} />
+        </Section>
+      )}
       <Section title="History">
         {!a.entries.length ? <p className="quiet">Nothing yet.</p> : (
           <List label="History" first="What" rows={a.entries} id={(e) => `${e.kind}${e.source_id}${e.owes_after_minor}${e.amount_minor}`} name={(e) => { const to = goes(e); return to ? <Link to={to} className="opens">{named(e)}</Link> : e.kind === "payment" && e.source_id ? <button type="button" className="opens" onClick={() => setOpen(e.source_id!)}>{named(e)}</button> : named(e); }} sub={(e) => date(e.on)} columns={[
@@ -58,8 +67,25 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       {asking === "credit" && <Credit account={a} onClose={close} />}
       {asking === "card" && <GiftCard account={a} onClose={close} />}
       {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead) => change.mutate({ id: removing.id, action: "remove", instead })} onClose={() => setRemoving(undefined)} />}
+      {waiving && <WaiveFee fee={waiving} currency={c} onClose={() => setWaiving(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
+  );
+}
+
+/** Lets a fee go. One that was billed is taken off that bill. */
+export function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
+  const [reason, setReason] = useState(""), billed = f.reason === "give_back";
+  const waive = useDo((_: void, key) => ask(api.POST("/v1/bookings/{id}/waive-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { reason } })), () => { toast(billed ? "Given back." : "The fee is let go."); onClose(); });
+  return (
+    <Dialog title={billed ? `Give back ${money(f.amount_minor, currency)}?` : `Let the fee of ${money(f.amount_minor, currency)} go?`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!waive.isPending) waive.mutate(); }}>
+        <p>{f.person}, {f.what} on {date(f.on)}. {billed ? "It is taken off the bill with a credit note. What was paid is kept as credit." : "It will not be on the next bill."}</p>
+        <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(waive.error, "reason")} />
+        <Wrong error={waive.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={waive.isPending} disabled={!reason.trim()}>{billed ? "Give it back" : "Let it go"}</Button></footer>
+      </form>
+    </Dialog>
   );
 }
 

@@ -279,6 +279,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::companies))
         .routes(routes!(billing::accounts::company_billing))
         .routes(routes!(billing::accounts::split))
+        .routes(routes!(billing::fees::waive))
         .routes(routes!(billing::accounts::end_split))
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))

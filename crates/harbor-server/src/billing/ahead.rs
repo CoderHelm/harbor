@@ -6,8 +6,9 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::corrections::{self, first_day};
+use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
-use super::runs::{books, dues, payers};
+use super::runs::{Part, books, dues, payers};
 use super::{invoices, ledger, settings};
 use crate::error::Result;
 use crate::memberships::Known;
@@ -36,12 +37,14 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     let mut fixes = corrections::of(db, &club, std::slice::from_ref(k)).await?.fixes;
     fixes.retain(|f| f.account_id == own && f.given.is_none());
     let corrected_minor = fixes.iter().map(|f| f.total()).sum();
+    let mut noted = fees::open(db, club.id, Which { account: Some(own), ..Which::default() }).await?;
+    noted.retain(|f| f.membership_id == Some(k.membership_id));
     let mut out = Ahead { next: None, corrected_minor, billed_elsewhere };
 
     let (month, owed) = match next {
         Some(next) => next,
         // Nothing more is billed, so only something still to pay makes a bill.
-        None if corrected_minor > 0 => (month_of(club.today).0 + Months::new(1), Vec::new()),
+        None if corrected_minor > 0 || !noted.is_empty() => (month_of(club.today).0 + Months::new(1), Vec::new()),
         None => return Ok(out),
     };
     let mut all = dues(&owed, &payers(db, &club, &owed).await?, &books(db, club.id).await?, &club);
@@ -50,6 +53,11 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     // Shared with another payer, so the lines are not the whole price.
     if parts.iter().map(|p| p.amount_minor).sum::<i64>() != due.lines.iter().map(|l| l.1.amount_minor).sum::<i64>() {
         parts = due.lines.iter().map(|(_, l)| part(l.description.clone(), l.period, l.amount_minor)).collect();
+    }
+    for f in &noted {
+        let line = f.line(&club);
+        parts.push(part(line.description.clone(), None, line.amount_minor));
+        due.lines.push((Part::Fee, line));
     }
     parts.extend(fixes.iter().map(|f| part(f.description.clone(), None, f.amount)));
     due.fixes = fixes;

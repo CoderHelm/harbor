@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
-use chrono::{Months, NaiveDate};
+use chrono::{DateTime, Months, NaiveDate, Utc};
 use harbor_core::membership::{Cadence, Item, Life, State as Is, due, once};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection};
@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::corrections::{self, Unsettled, first_day};
-use super::fees::{self, BookingFee};
+use super::fees::{self, BookingFee, Which};
 use super::ledger::PAYER;
 use super::owed::{AT_CLUB, billed_once, once_key};
 use super::runs::Tally;
@@ -44,9 +44,9 @@ pub struct RunCheck {
     pub credit_left: Vec<LeftOver>,
     /// Something was changed for days that another system billed. Harbor never corrects those.
     pub old_days: Vec<LeftOver>,
-    /// Fees for late cancels and no shows up to the end of the month that are on no bill.
+    /// Fees for late cancels and no shows that were noted before the preview and are on no bill, and billed ones that are to be given back.
     pub booking_fees: Vec<BookingFee>,
-    /// What those fees come to, before tax.
+    /// What the ones on no bill come to.
     pub booking_fees_minor: i64,
 }
 
@@ -117,11 +117,12 @@ struct Standing {
 }
 
 pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
-    let (club, first, last): (Uuid, NaiveDate, NaiveDate) = sqlx::query_as("SELECT club_id, period_start, period_end FROM billing.run WHERE id = $1")
-        .bind(run)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or_else(|| Error::not_found("billing run"))?;
+    let (club, first, last, previewed_at): (Uuid, NaiveDate, NaiveDate, Option<DateTime<Utc>>) =
+        sqlx::query_as("SELECT club_id, period_start, period_end, previewed_at FROM billing.run WHERE id = $1")
+            .bind(run)
+            .fetch_optional(&mut *db)
+            .await?
+            .ok_or_else(|| Error::not_found("billing run"))?;
     let members = format!(
         "SELECT m.id, m.account_id, a.person_id, {PAYER} AS payer,
            (SELECT i.note FROM billing.run_item i WHERE i.run_id = $4 AND m.id = ANY(i.memberships) AND i.note IS NOT NULL LIMIT 1) AS note
@@ -132,7 +133,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     let ids: Vec<Uuid> = abouts.iter().map(|a| a.id).collect();
     let mut abouts: HashMap<Uuid, About> = abouts.into_iter().map(|a| (a.id, a)).collect();
     let mut by: HashMap<Uuid, Vec<Stretch>> = HashMap::new();
-    let booking_fees = fees::not_billed(db, club, last).await?;
+    let booking_fees = fees::to_do(db, club, Which { until: previewed_at, ..Which::default() }).await?;
     let mut out = RunCheck {
         memberships: 0,
         billed: Vec::new(),
@@ -142,7 +143,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         corrected_next: Vec::new(),
         credit_left: credit_left(db, club, last).await?,
         old_days: Vec::new(),
-        booking_fees_minor: booking_fees.iter().map(|f| f.amount_minor).sum(),
+        booking_fees_minor: booking_fees.iter().filter(|f| f.reason == "not_billed").map(|f| f.amount_minor).sum(),
         booking_fees,
     };
     let the_club = settings::club(db, club).await?;

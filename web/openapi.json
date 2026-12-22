@@ -2827,6 +2827,75 @@
         }
       }
     },
+    "/v1/bookings/{id}/waive-fee": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "waiveBookingFee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaiveFee"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaivedFee"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/clubs": {
       "get": {
         "tags": [
@@ -10262,7 +10331,6 @@
         "description": "Why a payer's bill is not what it was last month.",
         "required": [
           "kind",
-          "membership_id",
           "plan",
           "amount_minor"
         ],
@@ -10273,11 +10341,15 @@
           },
           "kind": {
             "type": "string",
-            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
+            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
           },
           "membership_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None for a fee, which belongs to a booking."
           },
           "person": {
             "type": [
@@ -10304,7 +10376,8 @@
           "way_to_pay",
           "splits",
           "entries",
-          "version"
+          "version",
+          "booking_fees"
         ],
         "properties": {
           "blocked_since": {
@@ -10313,6 +10386,13 @@
               "null"
             ],
             "format": "date"
+          },
+          "booking_fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookingFee"
+            },
+            "description": "Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back."
           },
           "club": {
             "type": "string"
@@ -10669,23 +10749,30 @@
       },
       "BookingFee": {
         "type": "object",
-        "description": "A fee that was noted on a booking and is on no bill.",
+        "description": "A fee for a late cancel or a no show that something is still to be done about.",
         "required": [
           "amount_minor",
           "booking_id",
           "on",
           "person",
           "person_id",
-          "what"
+          "what",
+          "missed",
+          "reason"
         ],
         "properties": {
           "amount_minor": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "The fee as the club writes prices. One that is to be given back is with its tax."
           },
           "booking_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "missed": {
+            "type": "boolean",
+            "description": "They did not come. Otherwise they cancelled late."
           },
           "on": {
             "type": "string",
@@ -10697,6 +10784,10 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`not_billed`, or `give_back` when it was billed and the booking has no fee any more."
           },
           "what": {
             "type": "string",
@@ -20248,12 +20339,12 @@
             "items": {
               "$ref": "#/components/schemas/BookingFee"
             },
-            "description": "Fees for late cancels and no shows up to the end of the month that are on no bill."
+            "description": "Fees for late cancels and no shows that were noted before the preview and are on no bill, and billed ones that are to be given back."
           },
           "booking_fees_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "What those fees come to, before tax."
+            "description": "What the ones on no bill come to."
           },
           "corrected_next": {
             "type": "array",
@@ -20477,6 +20568,14 @@
             "type": "integer",
             "format": "int64",
             "description": "The price as the club writes prices, with or without tax in it."
+          },
+          "booking_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The booking a fee is for."
           },
           "corrects": {
             "type": "boolean",
@@ -21192,7 +21291,8 @@
           "refund_limit_minor",
           "approve_runs",
           "grace_days",
-          "version"
+          "version",
+          "fee_ledger_code"
         ],
         "properties": {
           "address": {
@@ -21213,6 +21313,17 @@
           },
           "default_tax": {
             "type": "string"
+          },
+          "fee_ledger_code": {
+            "type": "string",
+            "description": "The income account for fees for late cancels and no shows."
+          },
+          "fee_tax": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How those fees are taxed. The usual tax when empty."
           },
           "grace_days": {
             "type": "integer",
@@ -21286,6 +21397,18 @@
             ]
           },
           "default_tax": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fee_ledger_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fee_tax": {
             "type": [
               "string",
               "null"
@@ -23007,6 +23130,37 @@
           "write_offs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "WaiveFee": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "WaivedFee": {
+        "type": "object",
+        "required": [
+          "booking_id"
+        ],
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credit_note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set when the fee was billed already. What was paid of it is then account credit."
           }
         }
       },

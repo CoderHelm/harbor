@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::corrections;
 use super::debts::{self, Debt};
+use super::fees::{self, BookingFee, Which};
 use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
@@ -110,6 +111,8 @@ pub struct BillingAccount {
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
     pub splits: Vec<SplitRow>,
+    /// Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back.
+    pub booking_fees: Vec<BookingFee>,
     pub debt: Option<Debt>,
     /// The latest first.
     pub entries: Vec<AccountEntry>,
@@ -173,6 +176,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         way_to_pay: way_to_pay.into(),
         methods,
         splits,
+        booking_fees: fees::to_do(db, b.club_id, Which { account: Some(id), ..Which::default() }).await?,
         debt: debts::of(db, id).await?,
         entries,
         provider: b.provider,

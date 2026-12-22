@@ -38,6 +38,7 @@ function General({ all }: Shown) {
       <Facts rows={[
         ["Made out by", s.legal_name ?? all.club], ["Address", s.address], ["Tax number", s.tax_number], ["Numbers", `${s.invoice_prefix}00001 and ${s.credit_prefix}00001`], ["At the end", s.invoice_note],
         ["Time to pay", s.terms_days ? many(s.terms_days, "day") : "At once"], ["Days of grace", many(s.grace_days, "day")], ["Prices", s.prices_include_tax ? "Include tax" : "Are before tax"],
+        ["Booking fees go to", all.accounts.find((a) => a.code === s.fee_ledger_code)?.name ?? s.fee_ledger_code], ["Tax on booking fees", all.tax_categories.find((t) => t.code === (s.fee_tax ?? s.default_tax))?.name],
         ["Refunds by staff", `Up to ${money(s.refund_limit_minor, all.currency)} for each payment`], ["Billing runs", s.approve_runs ? "Somebody else approves each one" : "Start without approval"],
       ]} />
       {editing && <EditGeneral all={all} onClose={() => setEditing(false)} />}
@@ -48,20 +49,24 @@ function General({ all }: Shown) {
 function EditGeneral({ all, onClose }: Shown & { onClose: () => void }) {
   const s = all.settings, [limit, setLimit] = useState<number | null>(s.refund_limit_minor);
   const save = useDo((body: Schemas["SettingsChange"], key) => ask(api.PATCH("/v1/clubs/{id}/billing", { params: { path: { id: all.club_id }, header: { "If-Match": `"${s.version}"` } }, headers: key, body })), () => { toast("Changes saved."); onClose(); });
-  const fields = ["invoice_prefix", "credit_prefix", "terms_days", "grace_days", "refund_limit_minor"], bad = (f: string) => wrong(save.error, f);
+  const fields = ["invoice_prefix", "credit_prefix", "terms_days", "grace_days", "refund_limit_minor", "fee_tax"], bad = (f: string) => wrong(save.error, f);
   return (
     <Dialog title="Invoices and billing" wide onClose={onClose}>
       <form noValidate onSubmit={(e) => {
         e.preventDefault();
         if (save.isPending) return;
         const f = new FormData(e.currentTarget), get = (n: string) => String(f.get(n) ?? ""), days = (n: string) => Number(get(n).replace(/\D/g, "") || 0);
-        save.mutate({ legal_name: get("legal_name"), address: get("address"), tax_number: get("tax_number"), invoice_note: get("invoice_note"), invoice_prefix: get("invoice_prefix"), credit_prefix: get("credit_prefix"), terms_days: days("terms_days"), grace_days: days("grace_days"), prices_include_tax: f.has("prices_include_tax"), approve_runs: f.has("approve_runs"), refund_limit_minor: limit ?? 0 });
+        save.mutate({ legal_name: get("legal_name"), address: get("address"), tax_number: get("tax_number"), invoice_note: get("invoice_note"), invoice_prefix: get("invoice_prefix"), credit_prefix: get("credit_prefix"), terms_days: days("terms_days"), grace_days: days("grace_days"), prices_include_tax: f.has("prices_include_tax"), approve_runs: f.has("approve_runs"), refund_limit_minor: limit ?? 0, fee_ledger_code: get("fee_ledger_code"), fee_tax: get("fee_tax") });
       }}>
         <div className="two"><Field label="Made out by" optional name="legal_name" defaultValue={s.legal_name ?? ""} placeholder={all.club} /><Field label="Tax number" optional name="tax_number" defaultValue={s.tax_number ?? ""} /></div>
         <Area label="Address" optional rows={2} name="address" defaultValue={s.address ?? ""} />
         <Area label="Printed at the end" optional rows={2} name="invoice_note" defaultValue={s.invoice_note ?? ""} />
         <div className="two"><Field label="Invoice numbers begin with" name="invoice_prefix" defaultValue={s.invoice_prefix} error={bad("invoice_prefix")} /><Field label="Credit notes begin with" name="credit_prefix" defaultValue={s.credit_prefix} error={bad("credit_prefix")} /></div>
         <div className="two"><Field label="Days to pay an invoice" name="terms_days" inputMode="numeric" defaultValue={s.terms_days} error={bad("terms_days")} /><Field label="Days of grace" name="grace_days" inputMode="numeric" defaultValue={s.grace_days} error={bad("grace_days")} hint="Before a late invoice counts as owed." /></div>
+        <div className="two">
+          <Choose label="Booking fees go to" name="fee_ledger_code" defaultValue={s.fee_ledger_code}>{all.accounts.filter((a) => a.kind === "income").map((a) => <option key={a.code} value={a.code}>{a.name}</option>)}</Choose>
+          <Choose label="Tax on booking fees" name="fee_tax" defaultValue={s.fee_tax ?? ""} error={bad("fee_tax")}><option value="">As usual</option>{all.tax_categories.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}</Choose>
+        </div>
         <MoneyField label="Refunds by staff up to" currency={all.currency} value={limit} onChange={setLimit} error={bad("refund_limit_minor")} />
         <div><Tick label="Prices include tax" name="prices_include_tax" defaultChecked={s.prices_include_tax} /><Tick label="Somebody else approves each billing run" name="approve_runs" defaultChecked={s.approve_runs} /></div>
         <Wrong error={save.error} fields={fields} />

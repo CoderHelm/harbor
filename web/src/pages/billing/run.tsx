@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
+import { WaiveFee } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
 import { how, NothingHere, signed, Sure, useDo, wrong, Wrong } from "./shared";
@@ -16,6 +17,7 @@ const change: Record<string, (n: number) => string> = {
   price: (n) => `${many(n, "price")} changed`, part_month: (n) => `${count(n)} billed for a part of the month`, yearly: (n) => `${many(n, "yearly payment")}`, once: (n) => `${many(n, "single payment")}`,
   caught_up: (n) => `${count(n)} with days from before`, billed: (n) => `${count(n)} billed already`, shared: (n) => `${many(n, "bill")} shared differently`,
   extra: (n) => `${many(n, "extra")} added, ended or changed`, free_days: (n) => `${count(n)} with a different number of free days`, leaving: (n) => `${count(n)} paying to leave early`,
+  booking_fee: (n) => `${many(n, "payer")} with other fees for late cancels and no shows`,
   corrected: (n) => `${count(n)} corrected for days billed before`,
   left_out: (n) => `${many(n, "membership")} changed after the preview and left out`,
 };
@@ -141,7 +143,7 @@ function Progress({ run: r }: { run: Run }) {
 
 /** Every membership of the month: billed, excused, or to look at. */
 function Check({ run: r }: { run: Run }) {
-  const [asking, setAsking] = useState<Schemas["LeftOver"]>();
+  const [asking, setAsking] = useState<Schemas["LeftOver"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const q = useQuery({ queryKey: ["billing", "check", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/check", { params: { path: { id: r.id } } })) });
   if (q.error) return <Section title="Was anybody missed?"><Failed error={q.error} again={() => q.refetch()} /></Section>;
   if (!q.data) return <Section title="Was anybody missed?"><Loading rows={2} /></Section>;
@@ -178,14 +180,15 @@ function Check({ run: r }: { run: Run }) {
       <Names title="Changed for days another system billed" about="Harbor never corrects these days." rows={c.old_days} what="Days" cell={(l) => count(l.days)} />
       <Names title="Corrected with the next run" rows={c.corrected_next} what="Amount" cell={(l) => signed(l.amount_minor, r.currency)} />
       {c.booking_fees.length > 0 && (
-        <Section title="Booking fees not billed">
-          <p className="quiet">{money(c.booking_fees_minor, r.currency)} for late cancels and no shows. Nobody has been charged for them.</p>
-          <List label="Booking fees not billed" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => f.what} to={(f) => `/members/${f.person_id}`} columns={[
-            { name: "Date", cell: (f) => date(f.on) }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
+        <Section title="Booking fees to look at">
+          {c.booking_fees_minor > 0 && <p className="quiet">{money(c.booking_fees_minor, r.currency)} for late cancels and no shows is on no bill.</p>}
+          <List label="Booking fees to look at" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => `${f.what}, ${date(f.on)}`} open={setWaiving} columns={[
+            { name: "Why", cell: (f) => <Problem>{f.reason === "give_back" ? "Billed, and not owed any more" : "Not billed"}</Problem> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
           ]} />
           {c.booking_fees.length > 100 && <p className="quiet">The first 100 of {count(c.booking_fees.length)}.</p>}
         </Section>
       )}
+      {waiving && <WaiveFee fee={waiving} currency={r.currency} onClose={() => setWaiving(undefined)} />}
       {asking && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
     </>
   );
@@ -262,7 +265,7 @@ function Payers({ run: r }: { run: Run }) {
 }
 
 function OnePayer({ item: i, onClose }: { item: Item; onClose: () => void }) {
-  const kinds: Record<string, string> = { started: "Started", ended: "Ended", frozen: "Frozen", back: "Back from a freeze", price: "New price", part_month: "A part of the month", yearly: "Yearly payment", once: "Single payment", caught_up: "Days from before", billed: "Billed already", shared: "Shared differently", extra: "Extras", free_days: "Free days", leaving: "Leaving early", corrected: "Correction of days billed before", left_out: "Left out, changed after the preview" };
+  const kinds: Record<string, string> = { started: "Started", ended: "Ended", frozen: "Frozen", back: "Back from a freeze", price: "New price", part_month: "A part of the month", yearly: "Yearly payment", once: "Single payment", caught_up: "Days from before", billed: "Billed already", shared: "Shared differently", extra: "Extras", free_days: "Free days", leaving: "Leaving early", booking_fee: "Late cancels and no shows", corrected: "Correction of days billed before", left_out: "Left out, changed after the preview" };
   const back = i.lines.filter((l) => l.to_credit);
   return (
     <SidePanel title={i.payer ?? "Unknown"} about={itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>

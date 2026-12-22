@@ -15,6 +15,9 @@ CREATE TABLE billing.club_settings (
   prices_include_tax  boolean NOT NULL DEFAULT false,
   default_ledger_code text NOT NULL DEFAULT 'income' REFERENCES billing.ledger_account (code),
   default_tax         text NOT NULL DEFAULT 'none',
+  -- where fees for late cancels and no shows go, and how they are taxed. The usual tax when empty
+  fee_ledger_code     text NOT NULL DEFAULT 'other_income' REFERENCES billing.ledger_account (code),
+  fee_tax             text,
   -- the most that may be given back on one payment without the permission billing.refund
   refund_limit_minor  bigint NOT NULL DEFAULT 10000 CHECK (refund_limit_minor >= 0),
   -- whether somebody else has to approve a billing run before it starts
@@ -891,3 +894,8 @@ $$;
 
 -- Whether Harbor may take money from a payer at a club. Asked again before every charge is sent.
 CREATE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
+
+-- Whether it may take money for something that happened at a moment. Nothing from before it took over is ever billed.
+CREATE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT platform.may_charge(club, person)
+$$;

@@ -868,6 +868,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bookings/{id}/waive-fee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["waiveBookingFee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs": {
         parameters: {
             query?: never;
@@ -3212,17 +3232,22 @@ export interface components {
             amount_minor: number;
             /**
              * @description `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-             *     `leaving` for the price of leaving early, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
+             *     `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
              */
             kind: string;
-            /** Format: uuid */
-            membership_id: string;
+            /**
+             * Format: uuid
+             * @description None for a fee, which belongs to a booking.
+             */
+            membership_id?: string | null;
             person?: string | null;
             plan: string;
         };
         BillingAccount: {
             /** Format: date */
             blocked_since?: string | null;
+            /** @description Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back. */
+            booking_fees: components["schemas"]["BookingFee"][];
             club: string;
             /** Format: uuid */
             club_id: string;
@@ -3323,17 +3348,24 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
-        /** @description A fee that was noted on a booking and is on no bill. */
+        /** @description A fee for a late cancel or a no show that something is still to be done about. */
         BookingFee: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The fee as the club writes prices. One that is to be given back is with its tax.
+             */
             amount_minor: number;
             /** Format: uuid */
             booking_id: string;
+            /** @description They did not come. Otherwise they cancelled late. */
+            missed: boolean;
             /** Format: date */
             on: string;
             person: string;
             /** Format: uuid */
             person_id: string;
+            /** @description `not_billed`, or `give_back` when it was billed and the booking has no fee any more. */
+            reason: string;
             /** @description The class or court. */
             what: string;
         };
@@ -6446,11 +6478,11 @@ export interface components {
         RunCheck: {
             /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
             billed: components["schemas"]["Tally"][];
-            /** @description Fees for late cancels and no shows up to the end of the month that are on no bill. */
+            /** @description Fees for late cancels and no shows that were noted before the preview and are on no bill, and billed ones that are to be given back. */
             booking_fees: components["schemas"]["BookingFee"][];
             /**
              * Format: int64
-             * @description What those fees come to, before tax.
+             * @description What the ones on no bill come to.
              */
             booking_fees_minor: number;
             /**
@@ -6543,6 +6575,11 @@ export interface components {
              * @description The price as the club writes prices, with or without tax in it.
              */
             amount_minor: number;
+            /**
+             * Format: uuid
+             * @description The booking a fee is for.
+             */
+            booking_id?: string | null;
             /** @description It corrects days that were billed before. The words say which days, and why. */
             corrects?: boolean;
             description: string;
@@ -6758,6 +6795,10 @@ export interface components {
             credit_prefix: string;
             default_ledger_code: string;
             default_tax: string;
+            /** @description The income account for fees for late cancels and no shows. */
+            fee_ledger_code: string;
+            /** @description How those fees are taxed. The usual tax when empty. */
+            fee_tax?: string | null;
             /** Format: int32 */
             grace_days: number;
             /** @description Printed at the end of every invoice. */
@@ -6780,6 +6821,8 @@ export interface components {
             credit_prefix?: string | null;
             default_ledger_code?: string | null;
             default_tax?: string | null;
+            fee_ledger_code?: string | null;
+            fee_tax?: string | null;
             /** Format: int32 */
             grace_days?: number | null;
             invoice_note?: string | null;
@@ -7321,6 +7364,18 @@ export interface components {
             unmatched: number;
             /** Format: int64 */
             write_offs: number;
+        };
+        WaiveFee: {
+            reason: string;
+        };
+        WaivedFee: {
+            /** Format: uuid */
+            booking_id: string;
+            /**
+             * Format: uuid
+             * @description Set when the fee was billed already. What was paid of it is then account credit.
+             */
+            credit_note_id?: string | null;
         };
         /** @description What to change. Days are days at the club. */
         Wanted: {
@@ -9280,6 +9335,55 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    waiveBookingFee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaiveFee"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaivedFee"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
