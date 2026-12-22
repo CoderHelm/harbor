@@ -2204,7 +2204,7 @@ pub async fn nobody_shares(State(app): State<App>, caller: Caller, Path(id): Pat
         .execute(&mut **tx)
         .await?;
     audit(tx, &caller.actor(), "import.nobody_shares", ("import", id), None, None, Some(json!({ "source": source, "name": name }))).await?;
-    let answer = Answer::new(StatusCode::OK, 1, &one(tx, id).await?)?;
+    let answer = Answer::unversioned(StatusCode::OK, &one(tx, id).await?)?;
     change.finish(&app, answer).await
 }
 
