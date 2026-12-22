@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::invoices::{self, Line, New, hold};
 use super::ledger::PAYER;
 use super::owed::{self, Owed, Since, month_of};
-use super::payments::{self, Began, Want, begin_charge, send};
+use super::payments::{self, Began, NOT_OURS, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
@@ -35,8 +35,6 @@ use crate::error::{Error, Problem, Result};
 
 /// How many payers are worked on at once.
 const AT_ONCE: usize = 8;
-
-// ------------------------------------------------------------- working it out
 
 /// What one payer is to be billed.
 #[derive(Default)]
@@ -450,8 +448,6 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-// ------------------------------------------------------------------ billing it
-
 /// Bills and charges whoever is left in a run. False when time ran out before the end.
 pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool> {
     let row: Option<(Uuid, NaiveDate, Value)> = sqlx::query_as("SELECT club_id, period_start, started_by FROM billing.run WHERE id = $1 AND state = 'running'")
@@ -646,6 +642,13 @@ impl Run<'_> {
         for i in &items {
             payers.insert(i.account_id, hold(&mut tx, i.account_id).await?);
         }
+        for account in payers.keys() {
+            if !may_charge(&mut tx, *account).await? {
+                self.aside(&mut tx, &items, "held", NOT_OURS).await?;
+                tx.commit().await?;
+                return Ok(Some(Vec::new()));
+            }
+        }
         let memberships: Vec<Uuid> = items.iter().flat_map(|i| i.memberships.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
         sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
         let club = self.club;
@@ -754,8 +757,6 @@ impl Run<'_> {
         Ok(())
     }
 }
-
-// --------------------------------------------------------------------- the API
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct RunRow {

@@ -299,8 +299,6 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-// ------------------------------------------------------------------ companies
-
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Company {
     pub id: Uuid,
@@ -367,8 +365,6 @@ pub async fn add_company(State(app): State<App>, caller: Caller, headers: Header
     let answer = Answer::new(StatusCode::CREATED, 1, &company)?;
     change.finish(&app, answer).await
 }
-
-// --------------------------------------------------------------------- splits
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewSplit {
@@ -486,8 +482,6 @@ pub async fn end_split(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let answer = Answer::new(StatusCode::OK, account.version, &account)?;
     change.finish(&app, answer).await
 }
-
-// --------------------------------------------------------------- ways to pay
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Setup {
@@ -698,8 +692,6 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let answer = Answer::new(StatusCode::OK, account.version, &account)?;
     change.finish(&app, answer).await
 }
-
-// --------------------------------------------------------- credit and gift cards
 
 /// Puts account credit against what is owed.
 async fn use_credit(tx: &mut PgConnection, club: &Club, account: Uuid, currency: &str, actor: &serde_json::Value) -> Result<()> {

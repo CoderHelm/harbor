@@ -13,7 +13,7 @@ use billing_help::month;
 use chrono::{Days, Months};
 use common::app;
 use harbor::billing::owed::{Before, billed_before};
-use harbor::billing::runs;
+use harbor::billing::{payments, runs};
 use harbor::moving_payments::proving;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -460,6 +460,25 @@ async fn a_card_that_vanished_is_a_debt_and_not_a_second_try(pool: PgPool) {
     assert_eq!(m.fake.taken().len(), 1);
     assert_eq!(m.texts("SELECT state FROM billing.payment ORDER BY 1").await, ["missed", "paid"]);
     assert_eq!(m.number("SELECT count(*) FROM billing.debt_case WHERE state = 'open'").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_lost_charge_is_not_sent_again_for_somebody_harbor_no_longer_charges(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    let account = m.account(1).await;
+    let mut tx = m.pool.begin().await.unwrap();
+    let payer = harbor::billing::invoices::hold(&mut tx, account).await.unwrap();
+    let actor = common::actor();
+    let want = payments::Want { amount: 5_000, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
+    let payments::Began::Asked(..) = payments::begin_charge(&mut tx, &payer, want).await.unwrap() else { panic!("Harbor charges here") };
+    tx.commit().await.unwrap();
+    let no = "CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$";
+    sqlx::query(no).execute(&m.pool).await.unwrap();
+    payments::loose_ends(&m.app, m.club, None).await.unwrap();
+    assert_eq!(m.fake.taken(), []);
+    assert_eq!(m.texts("SELECT state FROM billing.payment").await, ["unknown"]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

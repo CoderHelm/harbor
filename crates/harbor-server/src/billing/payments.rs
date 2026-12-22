@@ -54,8 +54,6 @@ pub struct Pay {
 const PAY: &str = "SELECT id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency::text AS currency, state, cause, terminal_id,
    provider_ref, created_at, version FROM billing.payment";
 
-// ------------------------------------------------------------ asking a provider
-
 #[derive(FromRow, Clone)]
 pub struct ProviderAccount {
     pub id: Uuid,
@@ -88,9 +86,34 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
     Ok(ask)
 }
 
+pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
+
+/// Whether Harbor may take money from a payer at this moment.
+pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT platform.may_charge(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
+}
+
 /// Asks. Here the answer is recorded before this returns. On AWS the question goes to the
 /// function that can reach the provider, and the answer comes back as a job.
+///
+/// Every charge leaves through here, also one that is sent again, and who may be charged can
+/// have changed since it was saved.
 pub async fn send(app: &App, ask: Ask) -> Result<()> {
+    if let What::Charge(charge) | What::ChargeState(charge) = &ask.what {
+        // At Adyen, asking what became of a charge sends it again.
+        let first = matches!(ask.what, What::Charge(_));
+        let sends = first || ask.provider == "adyen";
+        let mut db = app.pool.acquire().await?;
+        let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.payment WHERE id = $1").bind(charge.reference).fetch_one(&mut *db).await?;
+        if sends && !may_charge(&mut db, account).await? {
+            drop(db);
+            // One that left before may have been taken, so it stays open.
+            let why = NOT_OURS.into();
+            let said = if first { Said::Refused { why } } else { Said::Unknown { why } };
+            record(app.clone(), Heard { ask, said }).await?;
+            return Ok(());
+        }
+    }
     match app.work {
         Work::Queue => app.files.put(&format!("payments/asks/{}.json", ask.id), serde_json::to_vec(&ask)?).await?,
         // On its own, so that a browser that goes away cannot stop it halfway.
@@ -104,14 +127,16 @@ pub async fn send(app: &App, ask: Ask) -> Result<()> {
     Ok(())
 }
 
+async fn ask_now(app: App, ask: Ask) -> Result<Taken> {
+    stops::here().await;
+    let said = provider::answer(&app.files, &provider::local_keys(), &ask).await;
+    stops::here().await;
+    record(app, Heard { ask, said }).await
+}
+
 /// Boxed, since an answer can lead to another question.
-fn ask_now(app: App, ask: Ask) -> Pin<Box<dyn Future<Output = Result<Taken>> + Send>> {
-    Box::pin(async move {
-        stops::here().await;
-        let said = provider::answer(&app.files, &provider::local_keys(), &ask).await;
-        stops::here().await;
-        heard(&app, &Heard { ask, said }).await
-    })
+fn record(app: App, h: Heard) -> Pin<Box<dyn Future<Output = Result<Taken>> + Send>> {
+    Box::pin(async move { heard(&app, &h).await })
 }
 
 /// A question with its answer, as it comes back from the function outside the network.
@@ -313,8 +338,6 @@ pub async fn loose_ends(app: &App, club: Uuid, run: Option<Uuid>) -> Result<()> 
     Ok(())
 }
 
-// ---------------------------------------------------------------- charging
-
 pub struct Want<'a> {
     pub amount: i64,
     pub invoice: Option<Uuid>,
@@ -341,6 +364,9 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
         payer_ref: Option<String>,
         kind: String,
         merchant_account: Option<String>,
+    }
+    if !may_charge(tx, payer.id).await? {
+        return Ok(Began::No(NOT_OURS));
     }
     let method: Option<Method> = sqlx::query_as(
         "SELECT id, provider, token_ref, payer_ref, kind, merchant_account FROM billing.payment_method WHERE account_id = $1 AND ended_at IS NULL AND CASE WHEN $2::uuid IS NULL THEN is_default ELSE id = $2 END",
@@ -556,8 +582,6 @@ async fn item_said(tx: &mut PgConnection, pay: &Pay, state: &str, note: Option<&
     Ok(())
 }
 
-// ----------------------------------------------------------------- refunds
-
 /// Takes money back off the invoices a payment had settled, the newest first.
 async fn unsettle(tx: &mut PgConnection, pay: Uuid, amount: i64, kind: &str, source: Uuid) -> Result<Vec<(Uuid, i64)>> {
     let settled: Vec<(Uuid, i64)> = sqlx::query_as(
@@ -717,8 +741,6 @@ async fn gave_back(tx: &mut PgConnection, payer: &Payer, pay: &Pay, id: Uuid, ba
     event(tx, &back.actor, "payment.refunded", ("payment", pay.id), pay.version + back.version, json!({ "account_id": payer.id, "refund_id": id })).await?;
     debts::look(tx, &club, payer.id).await
 }
-
-// ------------------------------------------------------- notices and disputes
 
 /// Records a notice once, whatever order it comes in.
 async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
@@ -1012,8 +1034,6 @@ pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: Heade
         Taken::Later => StatusCode::SERVICE_UNAVAILABLE,
     })
 }
-
-// --------------------------------------------------------------------- the API
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
