@@ -287,7 +287,8 @@ async fn companies(db: &PgPool) -> Result<()> {
 
 /// Someone who signed up again with another number, for two records to make one.
 async fn twice(db: &PgPool) -> Result<()> {
-    let first: Option<(Uuid, String, String, Option<NaiveDate>, Option<Uuid>)> = sqlx::query_as(
+    type Someone = (Uuid, String, String, Option<NaiveDate>, Option<Uuid>);
+    let first: Option<Someone> = sqlx::query_as(
         "SELECT p.id, p.first_name, p.last_name, p.birth_date, p.home_club_id FROM people.person p JOIN platform.import_record r ON r.target_id = p.id AND r.file = 'people'
          JOIN people.person_contact c ON c.person_id = p.id AND c.kind = 'email' WHERE p.birth_date < current_date - interval '25 years' ORDER BY r.source_key OFFSET 6 LIMIT 1",
     )

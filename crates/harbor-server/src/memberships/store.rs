@@ -146,8 +146,9 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     if ids.is_empty() {
         return Ok(out);
     }
-    type Dates = (Uuid, NaiveDate, Option<NaiveDate>);
-    let prices: Vec<(Uuid, NaiveDate, Option<NaiveDate>, i64, String, Option<String>)> = sqlx::query_as(
+    type PriceRow = (Uuid, NaiveDate, Option<NaiveDate>, i64, String, Option<String>);
+    type CoverRow = (Uuid, NaiveDate, Option<NaiveDate>, Uuid, String);
+    let prices: Vec<PriceRow> = sqlx::query_as(
         "SELECT membership_id, starts_on, ends_on, amount_minor, reason, note FROM memberships.membership_price_line WHERE membership_id = ANY($1) AND NOT for_a_while ORDER BY starts_on",
     ).bind(ids).fetch_all(&mut *db).await?;
     for (id, from, to, amount_minor, reason, note) in prices {
@@ -161,16 +162,13 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     for (id, from, to, note) in freezes {
         out.entry(id).or_default().freezes.push(Freeze { from, to, code: None, fee_minor: 0, extends: false, note });
     }
-    let people: Vec<(Dates, Uuid, String)> = sqlx::query_as::<_, (Uuid, NaiveDate, Option<NaiveDate>, Uuid, String)>(
+    let people: Vec<CoverRow> = sqlx::query_as(
         "SELECT membership_id, starts_on, ends_on, person_id, role FROM memberships.membership_person WHERE membership_id = ANY($1) ORDER BY starts_on, id",
     )
     .bind(ids)
     .fetch_all(&mut *db)
-    .await?
-    .into_iter()
-    .map(|r| ((r.0, r.1, r.2), r.3, r.4))
-    .collect();
-    for ((id, from, to), person_id, role) in people {
+    .await?;
+    for (id, from, to, person_id, role) in people {
         out.entry(id).or_default().people.push(Cover { person_id, role, from, to });
     }
     Ok(out)
