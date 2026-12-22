@@ -1,0 +1,305 @@
+//! A request that is repeated after a timeout does nothing twice, and a secret in its answer is not kept.
+#![allow(clippy::unwrap_used)]
+
+mod billing_help;
+mod common;
+
+use std::collections::BTreeSet;
+
+use axum::http::StatusCode;
+use billing_help::{EVERYTHING, World, world};
+use common::{Client, app, with_key};
+use harbor::change::NEEDS_KEY;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+/// Changes that move no money and change nothing that is owed, or that cannot happen twice by themselves.
+const FREE: &[&str] = &[
+    // Repeated, these find what the first one made or did.
+    "POST /v1/billing/accounts",
+    "POST /v1/billing/accounts/{id}/methods",
+    "POST /v1/billing/debts/{id}/promise",
+    "POST /v1/billing/methods/{id}",
+    "POST /v1/billing/runs",
+    "POST /v1/billing/runs/{id}/comparisons",
+    "POST /v1/billing/setups/{id}/pretend",
+    "POST /v1/payments/{id}/pretend",
+    "POST /v1/payments/{id}/ask",
+    "POST /v1/payments/{id}/let-go",
+    "POST /v1/payments/{id}/looked",
+    "POST /v1/price-increases",
+    // A person can be booked or enrolled once, and a booking cancelled once.
+    "POST /v1/appointments",
+    "POST /v1/bookings",
+    "POST /v1/bookings/{id}/cancel",
+    "POST /v1/bookings/{id}/promote",
+    "POST /v1/bookings/{id}/spot",
+    "POST /v1/enrolments/{id}/cancel",
+    "POST /v1/programs/{id}/enrolments",
+    "POST /v1/schedule/sessions/{id}/attendance",
+    // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
+    "POST /v1/moves",
+    "PUT /v1/moves/{id}",
+    "PUT /v1/moves/{id}/asks/{kind}",
+    "PUT /v1/moves/{id}/changes/{change}",
+    "POST /v1/moves/{id}/close",
+    "PUT /v1/moves/{id}/days/{day}",
+    "POST /v1/moves/{id}/drop",
+    "PUT /v1/moves/{id}/freeze",
+    "DELETE /v1/moves/{id}/gates/{gate}/pass",
+    "PUT /v1/moves/{id}/gates/{gate}/pass",
+    "POST /v1/moves/{id}/incoming/{change}/settle",
+    "POST /v1/moves/{id}/people",
+    "POST /v1/moves/{id}/proofs",
+    "POST /v1/moves/{id}/reasons",
+    "POST /v1/moves/{id}/sample",
+    "PUT /v1/moves/{id}/sample/{person}",
+    "POST /v1/moves/{id}/sheet",
+    "PUT /v1/moves/{id}/sheet/{line}",
+    "PUT /v1/moves/{id}/staff",
+    "POST /v1/moves/{id}/turns/{turn}/stop",
+    "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "PUT /v1/feeds/{source}",
+    // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
+    "POST /v1/billing/provider-accounts/{id}/test",
+    "POST /v1/clubs/{id}/method-links",
+    "POST /v1/clubs/{id}/moving/exceptions",
+    "POST /v1/clubs/{id}/moving/stored-file",
+    "POST /v1/clubs/{id}/proving",
+    "POST /v1/clubs/{id}/proving/fix",
+    "POST /v1/clubs/{id}/terminals",
+    "POST /v1/method-links/back",
+    "POST /v1/method-links/open",
+    // The second one takes the place of the first, and only the provider's answer moves money.
+    "POST /v1/billing/accounts/{id}/pay-link",
+    "POST /v1/method-links/read",
+    "DELETE /v1/switch-exceptions/{id}",
+    "DELETE /v1/terminals/{id}",
+    // Nothing is written.
+    "POST /v1/imports/{id}/mapping/try",
+    "POST /v1/memberships/preview",
+    "POST /v1/memberships/{id}/changes/preview",
+    // No money.
+    "POST /v1/activities",
+    "PUT /v1/activities/{id}",
+    "PUT /v1/activities/{id}/club",
+    "POST /v1/activity-groups",
+    "PUT /v1/activity-groups/{id}",
+    "POST /v1/blocks/{id}/lift",
+    "POST /v1/booking-rules",
+    "PUT /v1/booking-rules/{id}",
+    "POST /v1/companies",
+    "PATCH /v1/companies/{id}",
+    "POST /v1/companies/{id}/agreements",
+    "POST /v1/companies/{id}/people",
+    "POST /v1/cover/{id}/take",
+    "POST /v1/cover/{id}/withdraw",
+    "POST /v1/exports",
+    "PUT /v1/games/{id}/score",
+    "PATCH /v1/household-people/{id}",
+    "POST /v1/household-people/{id}/leave",
+    "POST /v1/households",
+    "PATCH /v1/households/{id}",
+    "POST /v1/households/{id}/people",
+    "POST /v1/imports",
+    "POST /v1/imports/{id}/check",
+    "POST /v1/imports/{id}/load",
+    "PUT /v1/imports/{id}/mapping",
+    "POST /v1/instructor-away/{id}/end",
+    "POST /v1/instructor-qualifications/{id}/end",
+    "POST /v1/instructors",
+    "PUT /v1/instructors/{id}",
+    "POST /v1/instructors/{id}/away",
+    "PUT /v1/instructors/{id}/hours",
+    "PUT /v1/instructors/{id}/photo",
+    "POST /v1/instructors/{id}/qualifications",
+    "POST /v1/instructors/{id}/rates",
+    "POST /v1/keys",
+    "DELETE /v1/keys/{id}",
+    "POST /v1/levels",
+    "POST /v1/people",
+    "PATCH /v1/people/{id}",
+    "POST /v1/people/{id}/blocks",
+    "POST /v1/people/{id}/notes",
+    "POST /v1/programs",
+    "PUT /v1/programs/{id}",
+    "POST /v1/programs/{id}/games",
+    "POST /v1/programs/{id}/levels",
+    "POST /v1/programs/{id}/parts",
+    "POST /v1/programs/{id}/teams",
+    "POST /v1/qualifications",
+    "POST /v1/relationships",
+    "PATCH /v1/relationships/{id}",
+    "POST /v1/relationships/{id}/end",
+    "POST /v1/rentals",
+    "POST /v1/rentals/{id}/answer",
+    "POST /v1/roles",
+    "DELETE /v1/roles/{id}",
+    "PUT /v1/roles/{id}",
+    "POST /v1/schedule/holds",
+    "POST /v1/schedule/holds/{id}/remove",
+    "POST /v1/schedule/patterns",
+    "PATCH /v1/schedule/patterns/{id}",
+    "POST /v1/schedule/patterns/{id}/end",
+    "POST /v1/schedule/publish",
+    "POST /v1/schedule/sessions",
+    "PATCH /v1/schedule/sessions/{id}",
+    "POST /v1/schedule/sessions/{id}/cancel",
+    "POST /v1/schedule/sessions/{id}/cover",
+    "POST /v1/seasons",
+    "PUT /v1/seasons/{id}",
+    "POST /v1/seasons/{id}/roll",
+    "DELETE /v1/session",
+    "POST /v1/session",
+    "POST /v1/session/begin",
+    "POST /v1/session/lock",
+    "DELETE /v1/session/open/{id}",
+    "POST /v1/session/return",
+    "POST /v1/sign-in/providers",
+    "DELETE /v1/sign-in/providers/{id}",
+    "PATCH /v1/sign-in/providers/{id}",
+    "POST /v1/sign-in/providers/{id}/groups",
+    "DELETE /v1/sign-in/providers/{id}/groups/{rule}",
+    "POST /v1/sign-in/providers/{id}/off",
+    "POST /v1/sign-in/providers/{id}/on",
+    "PUT /v1/sign-in/settings",
+    "POST /v1/spaces",
+    "PUT /v1/spaces/{id}",
+    "POST /v1/staff",
+    "PATCH /v1/staff/{id}",
+    "POST /v1/staff/{id}/second-step",
+    "DELETE /v1/staff/{id}/sessions",
+    "POST /v1/team-members/{id}/answer",
+    "POST /v1/teams/{id}/invites",
+    "POST /v1/updates",
+];
+
+/// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, and addresses that need signing in.
+const NO_SECRET: &[(&str, &str)] = &[
+    ("Export", "url"),
+    ("LedgerAccount", "code"),
+    ("LedgerAccount", "export_code"),
+    ("PlanAccounting", "ledger_code"),
+    ("ProviderField", "code"),
+    ("ProviderKind", "code"),
+    ("Settings", "default_ledger_code"),
+    ("Settings", "fee_ledger_code"),
+    ("TaxCategory", "code"),
+    ("Trip", "url"),
+];
+
+fn changes(spec: &Value) -> Vec<(String, String, &Value)> {
+    let paths = spec["paths"].as_object().unwrap().iter();
+    let all = paths.flat_map(|(path, methods)| methods.as_object().unwrap().iter().map(move |(method, what)| (method.to_uppercase(), path.clone(), what)));
+    all.filter(|(method, ..)| method != "GET").collect()
+}
+
+#[test]
+fn every_change_says_whether_it_needs_a_key() {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let all: BTreeSet<String> = changes(&spec).into_iter().map(|(method, path, _)| format!("{method} {path}")).collect();
+    let keyed: BTreeSet<String> = NEEDS_KEY.iter().map(|(method, path)| format!("{method} {path}")).collect();
+    let free: BTreeSet<String> = FREE.iter().map(|f| f.to_string()).collect();
+    assert_eq!(keyed.intersection(&free).collect::<Vec<_>>(), Vec::<&String>::new(), "in both lists");
+    let said: BTreeSet<String> = keyed.union(&free).cloned().collect();
+    assert_eq!(all.difference(&said).collect::<Vec<_>>(), Vec::<&String>::new(), "if it moves money or changes what is owed, add it to NEEDS_KEY");
+    assert_eq!(said.difference(&all).collect::<Vec<_>>(), Vec::<&String>::new(), "there is no such route any more");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn without_a_key_no_money_moves(pool: PgPool) {
+    let app = app(pool);
+    let desk = with_key(&app, harbor::auth::PERMISSIONS).await;
+    for (method, path) in NEEDS_KEY {
+        let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
+        let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
+        for sent in
+            [Client::new(&app).with("x-api-key", &desk.headers[0].1), Client::new(&app).with("x-api-key", &desk.headers[0].1).with("idempotency-key", "")]
+        {
+            let r = sent.send(method, &path, Some(json!({}))).await;
+            assert_eq!((r.status, r.body["type"].as_str()), (StatusCode::BAD_REQUEST, Some("key_needed")), "{method} {path}: {}", r.body);
+        }
+        let r = Client::new(&app).with("x-api-key", &desk.headers[0].1).with("idempotency-key", "one").send(method, &path, Some(json!({}))).await;
+        assert_ne!(r.body["type"], "key_needed", "{method} {path}");
+    }
+}
+
+/// The desk with one key, as a program that repeats a request has it.
+async fn again(w: &World, key: &str) -> Client {
+    with_key(&w.app, EVERYTHING).await.with("idempotency-key", key)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cash_that_is_sent_twice_is_taken_once(pool: PgPool) {
+    let w = world(app(pool), &[""]).await;
+    w.billed().await;
+    let cash = json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "cash" });
+    let desk = again(&w, "till 1").await;
+    let (one, two) = (desk.send("POST", "/v1/payments", Some(cash.clone())).await, desk.send("POST", "/v1/payments", Some(cash)).await);
+    assert_eq!((one.status, two.status), (StatusCode::CREATED, StatusCode::CREATED), "{} {}", one.body, two.body);
+    assert_eq!(one.body["id"], two.body["id"]);
+    assert_eq!(w.owes(0).await, 12_900 - 5_000);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_gift_card_code_is_given_once_and_not_kept(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let card = json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "cash" });
+    let desk = again(&w, "card 1").await;
+    let (one, two) = (desk.send("POST", "/v1/billing/gift-cards", Some(card.clone())).await, desk.send("POST", "/v1/billing/gift-cards", Some(card)).await);
+    assert_eq!((one.status, two.status), (StatusCode::CREATED, StatusCode::CREATED), "{} {}", one.body, two.body);
+    let code = one.body["code"].as_str().unwrap();
+    assert_eq!((&two.body["id"], &two.body["code"], &two.body["shown_once"]), (&one.body["id"], &Value::Null, &json!(true)));
+    assert_eq!(one.body["shown_once"], Value::Null);
+    let kept: Vec<String> = sqlx::query_scalar("SELECT response::text FROM platform.request_key WHERE response IS NOT NULL").fetch_all(&w.pool).await.unwrap();
+    assert!(!kept.is_empty() && kept.iter().all(|k| !k.contains(code)), "the code is in the database");
+}
+
+/// Every type an answer is made of, starting from one part of the description.
+fn types<'a>(spec: &'a Value, from: &'a Value, found: &mut BTreeSet<&'a str>) {
+    match from {
+        Value::Object(o) => {
+            if let Some(name) = o.get("$ref").and_then(Value::as_str).and_then(|r| r.rsplit('/').next())
+                && found.insert(name)
+            {
+                types(spec, &spec["components"]["schemas"][name], found);
+            }
+            o.values().for_each(|v| types(spec, v, found));
+        }
+        Value::Array(all) => all.iter().for_each(|v| types(spec, v, found)),
+        _ => {}
+    }
+}
+
+/// The names of the fields a type has, also when it is put together from others.
+fn fields<'a>(of: &'a Value, out: &mut Vec<(&'a str, &'a Value)>) {
+    out.extend(of["properties"].as_object().into_iter().flatten().map(|(name, what)| (name.as_str(), what)));
+    for part in ["allOf", "oneOf"].iter().filter_map(|p| of[*p].as_array()).flatten() {
+        fields(part, out);
+    }
+}
+
+#[test]
+fn a_secret_in_an_answer_is_marked() {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut found = BTreeSet::new();
+    for (_, _, what) in changes(&spec) {
+        types(&spec, &what["responses"], &mut found);
+    }
+    let mut open = Vec::new();
+    let mut marked = 0;
+    for name in found {
+        let mut all = Vec::new();
+        fields(&spec["components"]["schemas"][name], &mut all);
+        for (field, what) in all {
+            let sounds = ["code", "secret", "token", "link", "url", "password"].iter().any(|s| field == *s || field.ends_with(&format!("_{s}")));
+            if what.to_string().contains("\"#/components/schemas/Secret\"") {
+                marked += 1;
+            } else if sounds && !NO_SECRET.contains(&(name, field)) {
+                open.push(format!("{name}.{field}"));
+            }
+        }
+    }
+    assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
+    assert_eq!(marked, 7);
+}

@@ -8,6 +8,7 @@ pub mod cover;
 pub mod demo;
 pub mod holds;
 pub mod instructors;
+pub mod joining;
 pub mod outside;
 pub mod patterns;
 pub mod programs;
@@ -31,6 +32,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::app::App;
+use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
 
 /// Begins a change, or answers a repeat of one with its first answer.
@@ -154,6 +156,20 @@ pub async fn site(db: &mut PgConnection, club: Uuid) -> Result<Site> {
         sqlx::query_as("SELECT name, time_zone, currency::text FROM platform.club WHERE id = $1").bind(club).fetch_optional(db).await?;
     let (name, zone, currency) = row.ok_or_else(|| Error::not_found("club"))?;
     Ok(Site { id: club, name, zone: time::zone(&zone)?, currency })
+}
+
+/// For one session: someone who may do this at its club, or whoever teaches it.
+pub async fn need_session(db: &mut PgConnection, caller: &Caller, permission: &str, club: Uuid, session: Uuid) -> Result<()> {
+    let Err(refused) = caller.need_of(permission, club, "session") else { return Ok(()) };
+    let (teaches,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
+         WHERE st.session_id = $1 AND st.removed_at IS NULL AND i.staff_user_id = $2 AND i.state = 'active')",
+    )
+    .bind(session)
+    .bind(caller.id())
+    .fetch_one(db)
+    .await?;
+    if teaches && caller.need_any(&["schedule.own"]).is_ok() { Ok(()) } else { Err(refused) }
 }
 
 /// Changes to one club's schedule happen one after another, so what is in the way can always be named.

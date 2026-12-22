@@ -2,10 +2,11 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 use axum::http::StatusCode;
-use chrono::{Datelike, Months, NaiveDate};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor::app::App;
 use harbor::billing::provider::{About, Notice, Outcome, sign_demo_notice};
 use harbor::imports::run_folder;
+use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -19,6 +20,38 @@ pub fn month() -> (NaiveDate, NaiveDate) {
     let today = harbor::billing::settings::today("America/New_York");
     let first = today.with_day(1).unwrap();
     (first, first + Months::new(1) - chrono::Days::new(1))
+}
+
+/// The n-th day of this month.
+pub fn on(n: u64) -> NaiveDate {
+    month().0 + Days::new(n - 1)
+}
+
+pub async fn membership(w: &World, n: usize) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap()
+}
+
+/// Writes a change down for any day, also one that has passed.
+pub async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
+         SELECT $1, $2, 1 + count(*), $3, $4, $5, 'Asked at the desk', 'scheduled', $6 FROM memberships.membership_change WHERE membership_id = $2",
+    )
+    .bind(id)
+    .bind(membership(w, n).await)
+    .bind(what.kind())
+    .bind(on)
+    .bind(serde_json::to_value(&what).unwrap())
+    .bind(actor())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    id
+}
+
+pub fn days_in_month() -> i64 {
+    (month().1 - month().0).num_days() + 1
 }
 
 pub struct World {
@@ -114,7 +147,11 @@ impl World {
 
     /// Works this month out.
     pub async fn looked(&self, compare: bool) -> Uuid {
-        let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month().0, "compare": compare })).await;
+        self.looked_at(month().0, compare).await
+    }
+
+    pub async fn looked_at(&self, month: NaiveDate, compare: bool) -> Uuid {
+        let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month, "compare": compare })).await;
         let id = run["id"].as_str().unwrap().parse().unwrap();
         harbor::billing::runs::preview(&self.app, id).await.unwrap();
         id
@@ -258,7 +295,46 @@ pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
         amount_minor,
         state: state.into(),
         reason: Some("not recognized".into()),
+        code: None,
     }
+}
+
+/// A class on a day, and a place in it that cost a fee.
+pub async fn missed(w: &World, n: usize, day: NaiveDate, fee: Option<i64>) -> Uuid {
+    let (group, class, session, booking) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO bookings.activity_group (id, name) VALUES ($1, $1::text)").bind(group).execute(&w.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.activity (id, group_id, kind, name, minutes, capacity, rule_id)
+         SELECT $1, $2, (SELECT min(code) FROM bookings.activity_kind), 'Row', 45, 10, id FROM bookings.booking_rule WHERE is_default",
+    )
+    .bind(class)
+    .bind(group)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.session (id, activity_id, club_id, starts_at, ends_at, on_date, capacity, state)
+         VALUES ($1, $2, $3, ($4::date + time '12:00') AT TIME ZONE 'America/New_York', ($4::date + time '12:45') AT TIME ZONE 'America/New_York', $4, 10, 'published')",
+    )
+    .bind(session)
+    .bind(class)
+    .bind(w.club)
+    .bind(day)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.booking (id, session_id, person_id, state, late, penalty, fee_minor, cancelled_at)
+         SELECT $1, $2, person_id, 'cancelled', true, CASE WHEN $4::bigint IS NULL THEN 'lose_session' ELSE 'fee' END, $4, now() FROM billing.account WHERE id = $3",
+    )
+    .bind(booking)
+    .bind(session)
+    .bind(w.accounts[n])
+    .bind(fee)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    booking
 }
 
 pub async fn send(client: &Client, method: &str, path: &str, body: Value, version: Option<i64>) -> Reply {

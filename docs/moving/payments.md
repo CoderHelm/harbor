@@ -50,7 +50,7 @@ Card numbers go from the old provider to the new one, and never through you or H
 1. Load the people, the memberships and the old list of agreements, as in A.
 2. Download **the list to send**. It has a reference for each payer and for each stored card, the last four digits, and no names, addresses or card numbers.
 3. Ask the old provider to export the cards to the new one, with your list. Both have a team for this, and they exchange the file encrypted. Ask for the payer reference to be the first column of your list, and for the second column to be sent along untouched. Adyen calls these `shopperReference` and `echodata`.
-4. The new provider gives you a file with its own references. Read it under **Read a file from the provider**. Harbor first shows what it would store: who was matched, who was skipped and why, and who is not in the file.
+4. The new provider gives you a file with its own references. Read it under **Read a file from the provider**. Harbor first shows what it would store: who was matched, who was skipped and why, and who is not in the file. A row with a number that Harbor does not know is listed as such. That says nothing about the card: the payer may not be loaded yet, or belong to another club.
 5. Go on with [Proving it](#proving-it). The file says a card was brought in. Only the lookup shows that it is there.
 
 Plan some weeks for this. Bank debits often cannot be moved this way, because the payer agreed to be charged by a named company. Ask the new provider.
@@ -111,9 +111,21 @@ One payer may rightly have several charges in a month. Harbor therefore looks fo
 
 ## Watching the old system
 
-Point the provider's notices at Harbor as well as at the old system. Harbor then shows the payments, refunds and failures of the old system as they happen, marked as made there. They change nothing in Harbor. A payment by somebody Harbor does not know is noted and left alone.
+Point the provider's notices at Harbor as well as at the old system. Harbor then shows the payments, refunds and failures of the old system as they happen, marked as made there. They change nothing in Harbor. The payer is looked for at every club with the same merchant account. A payment that fits nobody, or several people, is listed and left alone.
 
-If the provider can send its notices to only one place, leave them with the old system until the day of the switch.
+**Before the switch, the notices have to say enough.** They are how Harbor finds out that the old system charged somebody after all. The page counts what those of the last 31 days left out:
+
+| A notice that does not say | What happens after the switch |
+| --- | --- |
+| who paid | Harbor cannot tell whom the old system charged. Nobody is held back or listed, and somebody can pay twice |
+| how it was paid | Harbor takes it for a charge of the old system and holds the payer back until a person decides. That can be half a club on the first day |
+
+At Adyen these are settings of the standard webhook, and a club has to turn them on: in the Customer Area under **Developers**, **Webhooks**, edit the webhook, and under **Additional Settings** tick **Include Shopper Details** (who paid), **Include Shopper Interaction** (how) and **Include the originalReference for CHARGEBACK_REVERSED webhook events** (which payment a returned dispute was about). Do it at least one billing day before the switch.
+
+**Payments do not move while something is missing:** the newest notice leaves one of the two out, no notice about the old system came in the last 31 days, or your provider is Stripe, where Harbor does not recognize payments of another system. This goes for a whole club and for people who move first. Moving only the classes, or a rehearsal, is not held up.
+
+- **Turn the settings on.** Harbor sees it in the next notice and lets the payments move.
+- **Or take it on by name,** if the provider can send its notices to only one place, for example. You then take on this: Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month. If you take it on for people who move first, it counts for that group only. The next group and the rest of the club are asked again. Your name, your reason and the time are kept, and the club stays under **Billing**, **Owed**, **To decide**, until you say how you know that the old system charges nobody any more.
 
 ## The day of the switch
 
@@ -137,6 +149,13 @@ A lost connection, a restart, a second press or two people at once do not charge
 
 Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Whoever the old system still charges is in the last one, under that reason. Work through the last one. It has to be empty, or explained, before you call the move done.
 
+**If the old system charges somebody after all**, Harbor hears of it from the provider's notice, when the notices come here and the payer's reference is known. Harbor then charges this payer nothing by itself, and lists them at once under **Billing**, **Owed**, **To decide**, as **Charged by the old system too**. The same goes for a payment made shortly before the switch that is in none of your files. For each one:
+
+- **Harbor has not charged them:** say which days it paid for, and Harbor never bills those. If it was for something else, say so, and Harbor goes on as usual.
+- **Both have charged them:** give one of the two back, here or in the old system.
+
+Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.
+
 ## Going back
 
 1. Press **Go back** in the club's move and say why. From then on Harbor charges none of them. It refuses while a charge has no answer yet, since the old system might take the same money again.
@@ -157,6 +176,12 @@ Try this once with the test club.
 ## Dates
 
 A paid through date is a day at the club. Harbor reads `2030-01-31`, and also a time that stands for the start or the end of a day in the club's time zone. Any other time, such as the middle of the afternoon, is refused and named, because it could be the day before or after.
+
+## Who may do it
+
+Looking takes `billing.read`, and proving, links and saying what a payment was for take `billing.write`. Taking on a risk by name, settling it later and deciding about a payment take `billing.refund`. All of it counts only at the clubs a person has it for, so somebody who moves one club sees nothing of the others.
+
+Bringing in the tokens of stored cards, pointing a card at another token, taking on a risk, letting a payment page go and settling what the old system took also ask for a new sign in when the last one is older than ten minutes.
 
 ## Not covered yet
 

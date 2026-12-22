@@ -12,11 +12,12 @@ use sqlx::types::Json as Stored;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::changes::{SetPrice, account, agreement, by_hand, person_name, reason};
+use super::changes::{SetPrice, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
-use super::{store, terms};
+use super::{Known, store, terms};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 
@@ -75,7 +76,12 @@ struct Ready {
     quote: Quote,
 }
 
-async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
+async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
+    named(db, caller, "holder_id", ask.holder_id).await?;
+    named(db, caller, "payer_id", ask.payer_id).await?;
+    for p in &ask.covers {
+        named(db, caller, "covers", *p).await?;
+    }
     let today = store::club_today(db, ask.club_id).await?;
     let starts_on = ask.starts_on.unwrap_or(today);
     if starts_on < today {
@@ -188,6 +194,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         free: vec![],
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
+    let next = ahead::of(db, &Known { membership_id: Uuid::nil(), version: 1, billed_through: None, life: life.clone() }).await?.next;
     let quote = Quote {
         plan: terms.plan.clone(),
         cadence: terms.cadence.text().into(),
@@ -199,7 +206,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         first_until: first.as_ref().map(|f| f.to).filter(|t| *t < NaiveDate::MAX),
         company_minor: first.as_ref().map_or(0, |f| f.lines.iter().map(|l| l.company_minor).sum()),
         company: life.shares.first().map(|s| s.company.clone()),
-        outlook: outlook(&life, starts_on, None),
+        outlook: outlook(&life, starts_on, next),
         commitment_ends_on: commitment,
         notice_days: terms.notice_days,
         cool_off_until: today + chrono::Duration::days(terms.cool_off_days),
@@ -214,7 +221,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
 pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<NewMembership>) -> Result<Json<Quote>> {
     caller.need_at("memberships.write", body.club_id)?;
     let mut tx = app.pool.begin().await?;
-    Ok(Json(prepare(&mut tx, &body).await?.quote))
+    Ok(Json(prepare(&mut tx, &caller, &body).await?.quote))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -236,7 +243,7 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let ready = prepare(tx, &body).await?;
+    let ready = prepare(tx, &caller, &body).await?;
     let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")

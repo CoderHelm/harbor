@@ -164,14 +164,17 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
             "method": i.method_id, "finding": finding.code(),
             "found": { "account": h.account, "fits": one, "methods": if finding == Finding::Several { h.methods.as_slice() } else { &[] } },
             "expires_on": same.and_then(|l| l.expires_on), "last_four": same.and_then(|l| l.last_four.clone()), "label": same.map(|l| l.label.clone()),
+            "same_account": same.and_then(|l| l.same_account.clone()),
         }));
     }
     let found = Value::Array(found);
     // The version stays, so that a corrected list from the old system still comes in.
     sqlx::query(
         "UPDATE billing.payment_method m SET proof = r.finding, proved_at = now(), proof_found = r.found, expires_on = coalesce(r.expires_on, m.expires_on), last_four = coalesce(m.last_four, r.last_four),
-           label = coalesce(m.label, r.label), updated_at = now()
-         FROM jsonb_to_recordset($1) r(method uuid, finding text, found jsonb, expires_on date, last_four text, label text) WHERE m.id = r.method",
+           label = coalesce(m.label, r.label), same_account = coalesce(r.same_account, m.same_account), updated_at = now(),
+           finished = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > current_date THEN NULL ELSE m.finished END,
+           finished_cause = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > current_date THEN NULL ELSE m.finished_cause END
+         FROM jsonb_to_recordset($1) r(method uuid, finding text, found jsonb, expires_on date, last_four text, label text, same_account text) WHERE m.id = r.method",
     )
     .bind(&found)
     .execute(&mut *tx)
@@ -340,7 +343,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("stop" | "carry_on", _) => return Err(Error::conflict("Nothing is being looked up that this could be done with.")),
         _ => return Err(Error::invalid("action", "Choose start, stop or carry_on.")),
     };
-    let answer = Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(state(tx, id).await?)? };
+    let answer = Answer::unversioned(StatusCode::ACCEPTED, &state(tx, id).await?)?;
     let answer = change.finish(&app, answer).await?;
     if let Some(run) = go {
         app.start(Job::Prove(run)).await?;
@@ -466,6 +469,7 @@ pub struct Fixed {
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
 pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Fixes>) -> Result<Answer> {
     caller.need_at("billing.write", id)?;
+    caller.just_proved()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
     let tx = &mut change.tx;
     let next_run: Option<NaiveDate> = sqlx::query_scalar("SELECT next_run FROM billing.proof_run WHERE club_id = $1 ORDER BY created_at DESC LIMIT 1")
@@ -520,7 +524,7 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         out.fixed += 1;
         audit(tx, &actor, "payment_method.reference_fixed", ("payment_method", method), None, None, Some(json!({ "label": one.label }))).await?;
     }
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(out)? };
+    let answer = Answer::unversioned(StatusCode::OK, &out)?;
     change.finish(&app, answer).await
 }
 
@@ -543,10 +547,10 @@ async fn tested(db: &mut PgConnection, id: Uuid) -> Result<ConnectionTest> {
 /// Try a provider account's keys with a call that charges nothing.
 #[utoipa::path(post, path = "/v1/billing/provider-accounts/{id}/test", operation_id = "testProviderAccount", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = ConnectionTest)))]
 pub async fn works(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ConnectionTest>> {
-    caller.need("settings.manage")?;
+    caller.need_any(&["settings.manage"])?;
     let mut tx = app.pool.begin().await?;
     let account = provider_account(&mut tx, id).await?;
-    caller.need_at("settings.manage", account.club_id)?;
+    caller.need_of("settings.manage", account.club_id, "payment provider")?;
     let ask = question(&mut tx, &account, "works", id, What::Works).await?;
     tx.commit().await?;
     let asked = ask.id;
@@ -557,6 +561,13 @@ pub async fn works(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 /// What came of trying a provider account's keys.
 #[utoipa::path(get, path = "/v1/billing/provider-tests/{id}", operation_id = "readProviderTest", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = ConnectionTest)))]
 pub async fn test_result(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ConnectionTest>> {
-    caller.need("settings.manage")?;
+    caller.need_any(&["settings.manage"])?;
+    let club: Option<Uuid> = sqlx::query_scalar(
+        "SELECT v.club_id FROM billing.provider_ask q JOIN billing.provider_account v ON v.id = q.provider_account_id WHERE q.id = $1 AND q.what = 'works'",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    caller.need_of("settings.manage", club.ok_or_else(|| Error::not_found("connection test"))?, "connection test")?;
     Ok(Json(tested(&mut *app.pool.acquire().await?, id).await?))
 }

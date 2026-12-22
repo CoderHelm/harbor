@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{self, Answer, Begin, Secret, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
@@ -184,6 +184,16 @@ impl Links {
             }
             out.insert(file, rows.into_iter().collect());
         }
+        let removed: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT id::text, id FROM billing.payment_method WHERE ended_at IS NOT NULL AND $1 = $2
+             UNION ALL SELECT r.source_key, p.id FROM platform.import_record r JOIN billing.payment_method p ON p.id = r.target_id
+             WHERE r.source = $1 AND r.file = 'payment_methods' AND p.ended_at IS NOT NULL AND $1 <> $2",
+        )
+        .bind(source)
+        .bind(HARBOR_SOURCE)
+        .fetch_all(db)
+        .await?;
+        out.insert(check::REMOVED, removed.into_iter().collect());
         Ok(Self(out))
     }
 
@@ -1596,8 +1606,8 @@ fn yes() -> bool {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SendTo {
     pub name: String,
-    /// Send the file here with PUT within 15 minutes.
-    pub url: String,
+    /// Send the file here with PUT within 15 minutes. None when the request is repeated: start another import then.
+    pub url: Option<Secret>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1662,7 +1672,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             Upload::Url(url) => url,
             Upload::Here => format!("/v1/imports/{id}/files/{n}"),
         };
-        files.push(SendTo { name: f.name.clone(), url });
+        files.push(SendTo { name: f.name.clone(), url: Some(Secret(url)) });
     }
     audit(tx, &actor, "import.started", ("import", id), None, None, Some(json!({ "files": body.files.len() }))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &Receiving { id, files })?;
@@ -1719,7 +1729,18 @@ pub struct LoadChoice {
 #[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    begin_load(&mut *app.pool.acquire().await?, id, &body).await?;
+    let mut db = app.pool.acquire().await?;
+    let cards: Option<bool> =
+        sqlx::query_scalar("SELECT coalesce(preview, '[]') @> '[{\"file\": \"payment_methods\"}]' FROM platform.import_batch WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?;
+    // Whoever says which card is charged for whom has just signed in.
+    if cards == Some(true) {
+        caller.just_proved()?;
+    }
+    begin_load(&mut db, id, &body).await?;
+    drop(db);
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
 }
@@ -1804,7 +1825,8 @@ pub fn zip_up(folder: &Folder) -> anyhow::Result<Vec<u8>> {
 
 /// Blank files to fill in, as a zip.
 #[utoipa::path(get, path = "/v1/imports/template", operation_id = "importTemplate", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
-pub async fn template(_caller: Caller) -> Result<Response> {
+pub async fn template(caller: Caller) -> Result<Response> {
+    caller.need("imports.run")?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())
 }

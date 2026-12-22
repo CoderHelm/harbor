@@ -1,9 +1,10 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useDeferredValue, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, once, type Schemas, sure } from "../api";
 import { useClub } from "../club";
 import { ago, count, date, many, money, month } from "../format";
+import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Search, Section, TextButton, Tick, toast, Views } from "../ui";
 import { Tools } from "./provider-tools";
 import "./moving-payments.css";
@@ -26,6 +27,7 @@ const problems: Record<string, [name: string, todo: string]> = {
   other_last_four: ["The provider has other last four digits", "Ask the member which card is right"],
   other_reference: ["The number is not the provider's, and one there fits", "Accept the one that fits"],
   several: ["Several at the provider could be meant", "Choose the right one"],
+  finished: ["No longer works, or the member took back the permission", "Send them a link to add another"],
   not_for_subscriptions: ["May not be charged without the member", "Send them a link to add another"],
   not_found: ["Not known to the provider", "Send them a link to add one"],
   no_payer: ["No reference for the payer", "Ask the provider for a report of stored cards, and read it here"],
@@ -37,10 +39,11 @@ const problems: Record<string, [name: string, todo: string]> = {
   taken_twice: ["The old system took it twice", "Give one back in the old system"],
   open_differs: ["The open bills do not add up to the balance", "Correct one of the two in the old system"],
   days_billed_twice: ["The old system billed the same days twice", "Look at both bills"],
+  old_charges_unseen: ["Harbor may not see whom the old system still charges", "Turn on what is missing at the provider, or take it on by name"],
   rows_refused: ["Rows of the last files were refused", "Correct them and send the files again"],
 };
 const saying = (problem: string) => problems[problem]?.[0] ?? problem.replaceAll("_", " ");
-const cards = ["unproven", "expired", "expiring", "other_last_four", "other_reference", "several", "not_for_subscriptions", "not_found", "no_payer"];
+const cards = ["unproven", "expired", "finished", "expiring", "other_last_four", "other_reference", "several", "not_for_subscriptions", "not_found", "no_payer"];
 const ofLastRun = ["no_last_run", "missed", "one_too_many", "other_method", "other_amount", "taken_twice"];
 
 export function MovingPayments() {
@@ -95,6 +98,12 @@ function Overview({ club }: { club: Club }) {
           ["People who pay", count(r.payers)],
           ["Confirmed by the provider", <>{count(r.proven)} {r.proven === 1 ? "card or account" : "cards and accounts"}</>],
           ["Paid with", r.rules.filter((x) => rules[x.rule]).map((x) => `${rules[x.rule]}: ${count(x.count)}`).join(". ")],
+          ["Notices about the old system's payments", !r.notices.heard ? "None in the last 31 days" : <>{count(r.notices.heard)} in the last 31 days{r.notices.still && (
+            <small>
+              {[r.notices.no_payer > 0 && `${count(r.notices.no_payer)} do not say who paid`, r.notices.no_how > 0 && `${count(r.notices.no_how)} do not say how`].filter(Boolean).join(", ")}.
+              Turn on the shopper details and the shopper interaction in the webhook at your provider.
+            </small>
+          )}</>],
         ]} />
       </Section>
       <Section title="What stands in the way">
@@ -121,7 +130,7 @@ const LIMIT = 50;
 function Cards({ club }: { club: Club }) {
   const [query, setQuery] = useSearchParams();
   const [text, setText] = useState("");
-  const [choosing, setChoosing] = useState<Schemas["ProvedMethod"]>();
+  const [choosing, setChoosing] = useState<Schemas["ProvedMethod"]>(), writes = useMay("billing.write");
   const [asking, setAsking] = useState(false);
   const search = useDeferredValue(text.trim()), only = query.get("finding") ?? "";
   const path = { path: { id: club.id } };
@@ -133,7 +142,7 @@ function Cards({ club }: { club: Club }) {
     getNextPageParam: (last, all) => (last.length === LIMIT ? all.length * LIMIT : undefined),
   });
   const act = useAct((body: Schemas["ProvingAction"]) => ask(api.POST("/v1/clubs/{id}/proving", { params: path, headers: once(), body })), () => setAsking(false));
-  const fix = useAct((fixes: Schemas["Fix"][]) => ask(api.POST("/v1/clubs/{id}/proving/fix", { params: path, headers: once(), body: { fixes } })), (r) => { setChoosing(undefined); toast(`${many(r.fixed, "reference")} replaced.${r.left.length ? ` ${count(r.left.length)} could not be, because the card is on file for somebody else.` : ""}`); });
+  const fix = useAct((fixes: Schemas["Fix"][]) => sure(() => api.POST("/v1/clubs/{id}/proving/fix", { params: path, headers: once(), body: { fixes } })), (r) => { setChoosing(undefined); toast(`${many(r.fixed, "reference")} replaced.${r.left.length ? ` ${count(r.left.length)} could not be, because the card is on file for somebody else.` : ""}`); });
   if (state.error) return <Failed error={state.error} again={() => state.refetch()} />;
   if (!state.data) return <Loading rows={8} />;
   const { last, findings: counts } = state.data;
@@ -143,7 +152,7 @@ function Cards({ club }: { club: Club }) {
     <>
       <Now
         label="Looking them up" title={running ? "Looking them up" : !last ? "Look every card up before anybody is charged" : last.state === "stopped" ? "It stopped before the end" : `Looked up ${ago(last.finished_at ?? last.created_at)}`} problem={Boolean(last?.failure) && !running}
-        action={running ? <Button busy={act.isPending} onClick={() => act.mutate({ action: "stop", only_open: false })}>Stop</Button> : last?.state === "stopped"
+        action={!writes ? undefined : running ? <Button busy={act.isPending} onClick={() => act.mutate({ action: "stop", only_open: false })}>Stop</Button> : last?.state === "stopped"
           ? <><Button onClick={() => setAsking(true)}>Start again</Button><Button kind="main" busy={act.isPending} onClick={() => act.mutate({ action: "carry_on", only_open: false })}>Carry on</Button></>
           : <Button kind="main" onClick={() => setAsking(true)}>{last ? "Look them up again" : "Look them all up"}</Button>}
       >
@@ -152,7 +161,7 @@ function Cards({ club }: { club: Club }) {
       </Now>
       {act.error && !asking && <Failed error={act.error} />}
       <Section title="What was found" aside={<a href={`/v1/clubs/${club.id}/proving/methods.csv${only ? `?finding=${only}` : ""}`} download>Download as a spreadsheet</a>}>
-        {fits > 0 && !running && <p className="note">{many(fits, "number is", "numbers are")} only the old system's own, and the provider holds exactly one card that fits. <TextButton disabled={fix.isPending} onClick={() => fix.mutate([])}>Use the provider's</TextButton></p>}
+        {fits > 0 && !running && writes && <p className="note">{many(fits, "number is", "numbers are")} only the old system's own, and the provider holds exactly one card that fits. <TextButton disabled={fix.isPending} onClick={() => fix.mutate([])}>Use the provider's</TextButton></p>}
         {fix.error && !choosing && <Failed error={fix.error} />}
         <Search label="Search cards on file" hint="Name of the payer" value={text} onChange={setText}>
           <select aria-label="What was found" value={only} onChange={(e) => setQuery(e.target.value ? { finding: e.target.value } : {}, { replace: true })}>
@@ -166,7 +175,7 @@ function Cards({ club }: { club: Club }) {
             columns={[
               { name: "Reference", cell: (m) => <><span className="code">{m.token_ref}</span>{m.payer_ref && <small>{m.payer_ref}</small>}</> },
               { name: "Expires", cell: (m) => m.expires_on && month(m.expires_on, true) },
-              { name: "Found", phone: true, right: true, cell: (m) => <>{m.finding === "matched" || m.finding === "new" ? finding(m.finding) : <Problem>{finding(m.finding)}</Problem>}{m.found_in && <small>{m.found_in}</small>}{(m.finding === "several" || m.finding === "other_reference") && <small><TextButton onClick={() => setChoosing(m)}>Choose</TextButton></small>}</> },
+              { name: "Found", phone: true, right: true, cell: (m) => <>{m.finding === "matched" || m.finding === "new" ? finding(m.finding) : <Problem>{finding(m.finding)}</Problem>}{m.found_in && <small>{m.found_in}</small>}{writes && (m.finding === "several" || m.finding === "other_reference") && <small><TextButton onClick={() => setChoosing(m)}>Choose</TextButton></small>}</> },
             ]}
           />
         )}
@@ -261,7 +270,7 @@ const keyOf = (o: Open) => `${o.problem} ${o.account_id} ${o.membership_id}`;
 function OpenOnes({ club }: { club: Club }) {
   const [query, setQuery] = useSearchParams();
   const [chosen, setChosen] = useState<Map<string, Open>>(new Map());
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(false), decides = useMay("billing.refund");
   // People who come before their club have a list of their own.
   const turn = query.get("turn") ?? undefined;
   const only = query.get("problem") ?? "", path = { path: { id: club.id } };
@@ -288,7 +297,7 @@ function OpenOnes({ club }: { club: Club }) {
             label="What stands in the way" first="Who" rows={rows} id={keyOf} name={(o) => (o.person_id ? <Link to={`/members/${o.person_id}`}>{o.payer}</Link> : o.payer ?? "The whole club")} sub={(o) => o.plan}
             columns={[
               { name: "What", phone: true, cell: (o) => <>{o.accepted_by ? saying(o.problem) : <Problem>{saying(o.problem)}</Problem>}<small>{o.note ?? problems[o.problem]?.[1]}</small></> },
-              { name: "Take on", right: true, cell: (o) => (o.accepted_by ? `Taken on by ${o.accepted_by}` : <input type="checkbox" aria-label={`Take on ${o.payer ?? "the whole club"}: ${saying(o.problem)}`} checked={chosen.has(keyOf(o))} onChange={(e) => pick(o, e.target.checked)} />) },
+              { name: "Take on", right: true, cell: (o) => (o.accepted_by ? `Taken on by ${o.accepted_by}` : decides && <input type="checkbox" aria-label={`Take on ${o.payer ?? "the whole club"}: ${saying(o.problem)}`} checked={chosen.has(keyOf(o))} onChange={(e) => pick(o, e.target.checked)} />) },
             ]}
           />
         )}
@@ -297,9 +306,9 @@ function OpenOnes({ club }: { club: Club }) {
       {taken.data && taken.data.length > 0 && (
         <Section title="Taken on by name">
           {back.error && <Failed error={back.error} />}
-          <List label="Taken on by name" first="Who" rows={taken.data} id={(e) => e.id} name={(e) => e.payer ?? "The whole club"} sub={(e) => saying(e.problem)} columns={[
+          <List label="Taken on by name" first="Who" rows={taken.data} id={(e) => e.id} name={(e) => e.payer ?? (e.covers === "people" ? e.group ?? "The next people who move first" : "The whole club")} sub={(e) => saying(e.problem)} columns={[
             { name: "Why", cell: (e) => <>{e.note}<small>{[e.accepted_by, ago(e.created_at)].filter(Boolean).join(", ")}</small></> },
-            { name: "Take back", quiet: true, right: true, phone: true, cell: (e) => <Button small disabled={back.isPending} onClick={() => back.mutate(e.id)}>Take back</Button> },
+            { name: "Take back", quiet: true, right: true, phone: true, cell: (e) => decides && <Button small disabled={back.isPending} onClick={() => back.mutate(e.id)}>Take back</Button> },
           ]} />
         </Section>
       )}
@@ -309,13 +318,16 @@ function OpenOnes({ club }: { club: Club }) {
 }
 
 function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: string; chosen: Open[]; onDone: () => void; onClose: () => void }) {
-  const [note, setNote] = useState("");
-  const save = useAct(() => ask(api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, turn, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
+  const [note, setNote] = useState(""), [first, setFirst] = useState(false);
+  // What is about the whole club can be taken on for those who move first alone.
+  const wide = !turn && chosen.some((o) => !o.account_id);
+  const save = useAct(() => sure(() => api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, turn, covers: wide && first ? "people" : undefined, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
   return (
     <Dialog title={`Take ${many(chosen.length, "one", "of them")} on`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(undefined); }}>
         <p>They no longer stop the switch. Your name and the reason stay in the activity log.</p>
-        <ul className="links-made">{chosen.map((o) => <li key={keyOf(o)}>{o.payer ?? "The whole club"}: {saying(o.problem).toLowerCase()}</li>)}</ul>
+        <ul className="links-made">{chosen.map((o) => <li key={keyOf(o)}>{o.payer ?? "The whole club"}: {saying(o.problem).toLowerCase()}{o.note && <small>{o.note}</small>}</li>)}</ul>
+        {wide && <Tick label="Only for the next people who move before their club" checked={first} onChange={(e) => setFirst(e.target.checked)} />}
         <Field label="Why it is fine, or who takes care of it" required value={note} onChange={(e) => setNote(e.target.value)} error={wrong(save.error, "note")} />
         {save.error && !wrong(save.error, "note") && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Take on</Button></footer>
@@ -327,14 +339,14 @@ function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: st
 const linkWords: Record<string, ReactNode> = { made: "Not opened yet", opened: "Opened", done: "Card added", expired: <Problem>Expired</Problem> };
 
 function NewCards({ club }: { club: Club }) {
-  const [made, setMade] = useState<Schemas["MethodLinkMade"][]>();
+  const [made, setMade] = useState<Schemas["MethodLinkMade"][]>(), writes = useMay("billing.write");
   const [asking, setAsking] = useState(false);
   const links = useQuery({ queryKey: ["moving", "links", club.id], queryFn: () => ask(api.GET("/v1/clubs/{id}/method-links", { params: { path: { id: club.id } } })) });
   const make = useAct((body: Schemas["NewLinks"]) => ask(api.POST("/v1/clubs/{id}/method-links", { params: { path: { id: club.id } }, headers: once(), body })), (all) => { setAsking(false); setMade(all); });
   return (
     <>
-      <div className="both"><ToSend club={club} /><FromFile club={club} /></div>
-      <Section title="Links to add a card" aside={<TextButton onClick={() => setAsking(true)}>Make links</TextButton>}>
+      {writes && <div className="both"><ToSend club={club} /><FromFile club={club} /></div>}
+      <Section title="Links to add a card" aside={writes && <TextButton onClick={() => setAsking(true)}>Make links</TextButton>}>
         {links.error ? <Failed error={links.error} again={() => links.refetch()} /> : !links.data ? <Loading rows={3} /> : !links.data.length ? <p className="note quiet">For people whose card cannot be moved. Each gets a link of their own to the provider's page.</p> : (
           <List label="Links to add a card" rows={links.data} id={(l) => l.id} name={(l) => l.payer ?? "A company"} sub={(l) => kindWord(l.kind)} to={(l) => (l.person_id ? `/members/${l.person_id}` : at("new-cards"))} columns={[
             { name: "Made", cell: (l) => ago(l.created_at) }, { name: "Works until", cell: (l) => date(l.expires_at.slice(0, 10)) }, { name: "Status", right: true, phone: true, cell: (l) => linkWords[l.state] ?? l.state },
@@ -385,7 +397,7 @@ function FromFile({ club }: { club: Club }) {
   const provider = providers.data?.providers.find((p) => p.provider === "adyen")?.provider ?? providers.data?.providers[0]?.provider ?? "adyen";
   const read = useAct(async ({ from, save }: { from: File; save: boolean }) => {
     const text = await from.text();
-    return ask(api.POST("/v1/clubs/{id}/moving/stored-file", { params: { path: { id: club.id }, query: { provider, save } }, headers: { ...once(), "content-type": "text/csv" }, body: text, bodySerializer: (b) => b as string }));
+    return sure(() => api.POST("/v1/clubs/{id}/moving/stored-file", { params: { path: { id: club.id }, query: { provider, save } }, headers: { ...once(), "content-type": "text/csv" }, body: text, bodySerializer: (b) => b as string }));
   });
   const r = read.data;
   return (

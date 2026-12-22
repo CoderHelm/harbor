@@ -82,6 +82,9 @@ pub struct FileRead {
     responses((status = 200, body = FileRead), (status = 422, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Reading>, body: Bytes) -> Result<Json<FileRead>> {
     caller.need_at("billing.write", id)?;
+    if q.save {
+        caller.just_proved()?;
+    }
     let provider = q.provider.trim().to_lowercase();
     if provider.is_empty() {
         return Err(Error::invalid("provider", "Say which provider the file is from."));
@@ -116,7 +119,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
             message,
         };
         let Some(payer) = j.payer else {
-            out.open.push(row(j.by, j.row.message.clone()));
+            out.open.push(row(j.by, why(&j)));
             continue;
         };
         out.matched += 1;
@@ -142,6 +145,22 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         tx.rollback().await?;
     }
     Ok(Json(out))
+}
+
+/// Why a row of the file was not matched, in words that do not blame the card for a number that nobody knows.
+fn why(j: &Joined<Uuid>) -> String {
+    let number = if j.row.payer_ref.is_empty() { &j.row.echo } else { &j.row.payer_ref };
+    let said = j.row.message.as_str();
+    match j.by {
+        Match::Skipped if said.is_empty() => "The provider did not bring this one in.".into(),
+        Match::Skipped => format!("The provider did not bring this one in. It says: {said}"),
+        Match::Nobody if number.is_empty() => "The row has no number for the payer.".into(),
+        Match::Nobody => format!("Harbor does not know the number {number}. The card may be fine."),
+        Match::Several => format!("The number {number} fits more than one payer in Harbor."),
+        Match::Disagrees => "The two numbers in this row lead to two different payers in Harbor.".into(),
+        Match::NoToken => "The row has no reference for a stored card or bank account.".into(),
+        Match::Reference | Match::Echo => said.into(),
+    }
 }
 
 fn label(j: &Joined<Uuid>) -> String {

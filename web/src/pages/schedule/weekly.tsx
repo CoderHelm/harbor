@@ -24,9 +24,9 @@ export function Weekly() {
   return (
     <Page title="Weekly classes" about={q.data && rows.length > 0 && <>{many(rows.length, "class comes", "classes come")} back every week at {club?.name}.{gaps > 0 && ` ${many(gaps, "date needs", "dates need")} a look.`}</>} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a weekly class</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nothing comes back every week yet" action={<Button onClick={() => setAdding(true)}>Add a weekly class</Button>}>Say once when a class takes place, and Harbor adds it to the schedule each week.</Empty> : (
-        <List label="Weekly classes" first="Class" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => lists.groups.get(p.group_id)} open={(p) => setOpen(p.id)} current={open} columns={[
+        <List label="Weekly classes" first="Class" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => <>{lists.groups.get(p.group_id)}{(p.starts_on > today || p.ends_on) && <span className="on-phone">{p.starts_on > today ? `From ${date(p.starts_on)}` : `Until ${date(p.ends_on!)}`}</span>}<span className="on-phone">{p.space ?? "No room"}</span></>} open={(p) => setOpen(p.id)} current={open} columns={[
           { name: "When", phone: true, cell: (p) => <><span className="wraps">{weekdays(p.weekdays)}</span><small>{sayTime(p.at_time)} to {until(p.at_time, p.minutes)}</small></> },
-          { name: "Coach", cell: (p) => (p.staff.length ? p.staff.map((s) => s.name).join(", ") : <Problem>No coach</Problem>) },
+          { name: "Coach", cell: (p) => (p.staff.length ? p.staff.map((s) => s.name).join(", ") : p.needs_coach && <Problem>No coach</Problem>) },
           { name: "Room", cell: (p) => p.space ?? "No room" },
           { name: "Runs", cell: (p) => <>{p.starts_on > today ? `From ${date(p.starts_on)}` : p.ends_on ? `Until ${date(p.ends_on)}` : "No end"}{p.starts_on > today && p.ends_on && <small>Until {date(p.ends_on)}</small>}{p.gaps.length > 0 && <small><Problem>{many(p.gaps.length, "date", "dates")} to look at</Problem></small>}</> },
         ]} />
@@ -42,7 +42,7 @@ function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
   return (
     <SidePanel title={p.name} about={`${weekdays(p.weekdays)}, ${sayTime(p.at_time)} to ${until(p.at_time, p.minutes)}`} onClose={onClose} foot={p.makes && <><Button onClick={() => setEnding(true)}>End it</Button><LinkButton kind="main" to={`/schedule?day=${p.starts_on > new Date().toISOString().slice(0, 10) ? p.starts_on : new Date().toISOString().slice(0, 10)}&view=week`}>See the week</LinkButton></>}>
       <Facts rows={[
-        ["Coach", p.staff.length ? p.staff.map((s) => s.name).join(", ") : <Problem>No coach</Problem>], ["Room", p.space ?? "No room"], ["Places", p.capacity],
+        ["Coach", p.staff.length ? p.staff.map((s) => s.name).join(", ") : p.needs_coach && <Problem>No coach</Problem>], ["Room", p.space ?? "No room"], ["Places", p.capacity],
         ["Runs", `From ${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ", no end"}`],
         ["Made through", p.made_through && date(p.made_through)],
         ["New weeks", !p.makes ? "Come from the other system" : p.publishes ? "People see them at once" : "Wait until you publish them"],

@@ -45,6 +45,8 @@ pub struct Pattern {
     /// Harbor makes its sessions. False while it is still kept in another system.
     pub makes: bool,
     pub made_through: Option<NaiveDate>,
+    /// Someone has to teach it. A game or open time needs nobody.
+    pub needs_coach: bool,
     #[schema(value_type = Vec<sessions::Teaching>)]
     pub staff: sqlx::types::Json<Vec<sessions::Teaching>>,
     /// Dates from today on that could not be filled as asked.
@@ -61,6 +63,7 @@ pub struct Gap {
 
 const PATTERN: &str = "SELECT p.id, p.activity_id, a.group_id, coalesce(o.name, a.name) AS name, p.club_id, p.space_id, sp.name AS space, p.offering_id, p.part_id, p.weekdays,
      to_char(p.at_time, 'HH24:MI') AS at_time, p.minutes, p.capacity, p.starts_on, p.ends_on, p.weeks_ahead, p.publishes, p.makes, p.made_through, p.version,
+     (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
      coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason) ORDER BY s.role = 'assistant', i.name)
        FROM bookings.pattern_staff s JOIN bookings.instructor i ON i.id = s.instructor_id WHERE s.pattern_id = p.id AND s.live), '[]') AS staff,
      coalesce((SELECT jsonb_agg(jsonb_build_object('on_date', g.on_date, 'why', g.why) ORDER BY g.on_date) FROM bookings.pattern_gap g
@@ -372,7 +375,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| Error::not_found("pattern"))?;
-    caller.need_at("schedule.write", club)?;
+    caller.need_of("schedule.write", club, "pattern")?;
     lock_schedule(tx, club).await?;
     sessions::may_write(tx, &By::from(caller.actor()), club, activity, Some(id)).await?;
     let p = one(tx, id).await?;
@@ -385,7 +388,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
 #[utoipa::path(patch, path = "/v1/schedule/patterns/{id}", operation_id = "changePattern", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PatternChange,
     responses((status = 200, body = PatternResult), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternChange>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let expected = change::expected_version(&headers)?;
     if body.dry_run {
         headers.remove("idempotency-key");
@@ -489,7 +492,7 @@ pub struct PatternEnd {
 #[utoipa::path(post, path = "/v1/schedule/patterns/{id}/end", operation_id = "endPattern", tag = "Schedule", params(("id" = Uuid, Path)), request_body = PatternEnd,
     responses((status = 200, body = PatternResult), (status = 422, body = Problem)))]
 pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternEnd>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let reason = filled("reason", &body.reason)?;
     if body.dry_run {
         headers.remove("idempotency-key");

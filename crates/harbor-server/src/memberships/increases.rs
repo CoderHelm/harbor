@@ -163,9 +163,9 @@ fn work_out(r: &Record, built: &Built, ask: &NewIncrease, here: bool) -> Item {
 #[utoipa::path(post, path = "/v1/price-increases", operation_id = "draftPriceIncrease", tag = "Memberships", request_body = NewIncrease,
     responses((status = 201, body = Increase), (status = 422, body = Problem)))]
 pub async fn draft(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewIncrease>) -> Result<Answer> {
-    let clubs = caller.clubs("memberships.write")?;
-    if clubs.as_ref().is_some_and(|c| body.club_id.is_none_or(|b| !c.contains(&b))) {
-        return Err(Error::invalid("club_id", "Choose one of your own clubs."));
+    match body.club_id {
+        Some(club) => caller.need_at("memberships.write", club)?,
+        None => caller.need("memberships.write")?,
     }
     body.reason = reason(&body.reason)?;
     if !["to", "by", "percent"].contains(&body.how.as_str()) {
@@ -238,14 +238,15 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Inc
     Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(clubs).fetch_all(&app.pool).await?))
 }
 
+/// An increase for every club is there only for those who look after them all.
 async fn may_see(db: &mut PgConnection, caller: &Caller, id: Uuid, permission: &str) -> Result<()> {
     let clubs = caller.clubs(permission)?;
     let club: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT club_id FROM memberships.price_increase WHERE id = $1").bind(id).fetch_optional(db).await?;
     let (club,) = club.ok_or_else(|| Error::not_found("price increase"))?;
     match (clubs, club) {
         (None, _) => Ok(()),
-        (Some(_), Some(club)) => caller.need_at(permission, club),
-        (Some(_), None) => Err(Error::forbidden("This increase is for every club, and you do not look after them all.")),
+        (Some(_), Some(club)) => caller.need_of(permission, club, "price increase"),
+        (Some(_), None) => Err(Error::not_found("price increase")),
     }
 }
 
@@ -336,7 +337,7 @@ pub struct LeaveOut {
 #[utoipa::path(post, path = "/v1/price-increases/{id}/members", operation_id = "leaveOutOfPriceIncrease", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = LeaveOut,
     responses((status = 200, body = Increase), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn leave_out(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LeaveOut>) -> Result<Answer> {
-    caller.need("memberships.write")?;
+    caller.need_any(&["memberships.write"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/price-increases/{id}/members {expected}")).await? {
         Begin::New(change) => change,
@@ -381,7 +382,7 @@ pub async fn drop_draft(State(app): State<App>, caller: Caller, Path(id): Path<U
 }
 
 async fn settle_draft(app: &App, caller: &Caller, id: Uuid, headers: &HeaderMap, go: bool) -> Result<Answer> {
-    caller.need("memberships.write")?;
+    caller.need_any(&["memberships.write"])?;
     let expected = change::expected_version(headers)?;
     let mut change = match change::begin(app, caller, headers, &json!({}), &format!("POST /v1/price-increases/{id} {go} {expected}")).await? {
         Begin::New(change) => change,

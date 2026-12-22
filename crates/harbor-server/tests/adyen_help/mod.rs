@@ -37,6 +37,15 @@ pub struct Taken {
     pub amount: i64,
 }
 
+pub struct Page {
+    pub asked: Value,
+    /// `active`, `paymentPending`, `completed` or `expired`.
+    pub status: String,
+    /// Whether closing it does anything.
+    pub closes: bool,
+    pub patched: usize,
+}
+
 #[derive(Default)]
 pub struct Books {
     /// Stored methods by merchant account and payer.
@@ -49,11 +58,14 @@ pub struct Books {
     pub refunds: Vec<(String, i64)>,
     pub cancels: Vec<String>,
     pub sessions: Vec<Value>,
+    pub pages: Vec<Page>,
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
     pub terminal: HashMap<String, Value>,
     pub terminal_silent: bool,
+    /// The reader answers nothing at all, whatever it did.
+    pub terminal_away: bool,
 }
 
 #[derive(Clone)]
@@ -143,8 +155,61 @@ async fn cancel(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json
 
 async fn session(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
     may(&headers)?;
-    books.lock().unwrap().sessions.push(body.clone());
-    Ok((StatusCode::CREATED, Json(json!({ "id": "CS1", "url": "https://test.adyen.link/PL1", "mode": "hosted", "reference": body["reference"] }))))
+    let mut b = books.lock().unwrap();
+    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    if let Some(said) = b.answers.get(&key) {
+        return Ok((StatusCode::CREATED, Json(said.clone())));
+    }
+    b.sessions.push(body.clone());
+    let n = b.sessions.len();
+    let said = json!({ "id": format!("CS{n}"), "url": format!("https://test.adyen.link/PL{n}"), "mode": "hosted", "reference": body["reference"] });
+    b.answers.insert(key, said.clone());
+    Ok((StatusCode::CREATED, Json(said)))
+}
+
+/// A page to pay on. It says `active` until a test says something else.
+async fn pay_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
+    may(&headers)?;
+    let mut b = books.lock().unwrap();
+    if b.down {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
+    }
+    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    if let Some(said) = b.answers.get(&key) {
+        return Ok((StatusCode::CREATED, Json(said.clone())));
+    }
+    let id = format!("PLINK{}", b.pages.len() + 1);
+    let said = json!({ "id": id, "url": format!("https://test.adyen.link/{id}"), "status": "active", "reference": body["reference"] });
+    b.pages.push(Page { asked: body, status: "active".into(), closes: true, patched: 0 });
+    b.answers.insert(key, said.clone());
+    Ok((StatusCode::CREATED, Json(said)))
+}
+
+async fn link_state(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(id): Path<String>) -> Result<Said, Said> {
+    may(&headers)?;
+    let b = books.lock().unwrap();
+    if b.down {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
+    }
+    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
+    Ok((StatusCode::OK, Json(json!({ "id": id, "status": b.pages[n - 1].status }))))
+}
+
+async fn close_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
+    may(&headers)?;
+    assert_eq!(body, json!({ "status": "expired" }));
+    let mut b = books.lock().unwrap();
+    if b.down {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
+    }
+    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
+    let page = &mut b.pages[n - 1];
+    page.patched += 1;
+    if page.closes && page.status == "active" {
+        page.status = "expired".into();
+    }
+    // It always says that it closed the page, which is not to be relied on.
+    Ok((StatusCode::OK, Json(json!({ "id": id, "status": "expired" }))))
 }
 
 async fn device(
@@ -169,12 +234,15 @@ async fn device(
                 "SaleData": { "SaleTransactionID": { "TransactionID": sale } },
             });
             b.terminal.insert(head["ServiceID"].as_str().unwrap().into(), said.clone());
-            if b.terminal_silent {
+            if b.terminal_silent || b.terminal_away {
                 return Err((StatusCode::GATEWAY_TIMEOUT, Json(Value::Null)));
             }
             json!({ "MessageHeader": head, "PaymentResponse": said })
         }
         "TransactionStatus" => {
+            if b.terminal_away {
+                return Err((StatusCode::GATEWAY_TIMEOUT, Json(Value::Null)));
+            }
             let of = ask["TransactionStatusRequest"]["MessageReference"]["ServiceID"].as_str().unwrap();
             match b.terminal.get(of) {
                 Some(said) => {
@@ -202,6 +270,8 @@ impl Fake {
             .route("/checkout/v72/payments/{psp}/refunds", post(refund))
             .route("/checkout/v72/cancels", post(cancel))
             .route("/checkout/v72/sessions", post(session))
+            .route("/checkout/v72/paymentLinks", post(pay_link))
+            .route("/checkout/v72/paymentLinks/{id}", get(link_state).patch(close_link))
             .route("/v1/merchants/{account}/devices/{device}/sync", post(device))
             .route("/reports/download/MerchantAccount/{account}/{file}", get(report))
             .with_state(books.clone());
@@ -239,6 +309,12 @@ impl Fake {
         .execute(pool)
         .await
         .unwrap();
+        // The old system's payments are heard of, and the notices leave nothing out.
+        sqlx::query("INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome, lacks) VALUES ($1, 'before', 'AUTHORISATION', 'history', 'nothing')")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
         id
     }
 }
@@ -493,6 +569,20 @@ impl Mover {
         let items: Vec<Value> = items.iter().map(|i| json!({ "NotificationRequestItem": i })).collect();
         let body = json!({ "live": "false", "notificationItems": items }).to_string();
         let r = axum::http::Request::post(format!("/v1/payments/notices/{}", self.provider)).body(axum::body::Body::from(body)).unwrap();
+        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+    }
+
+    /// A notice about a stored method, signed over the whole body as Adyen signs those.
+    pub async fn token_notice(&self, body: Value) -> StatusCode {
+        use tower::ServiceExt;
+        let body = body.to_string();
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&hex::decode(NOTICE_KEY).unwrap()).unwrap();
+        mac.update(body.as_bytes());
+        let signature = base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes());
+        let r = axum::http::Request::post(format!("/v1/payments/notices/{}", self.provider))
+            .header("hmacsignature", signature)
+            .body(axum::body::Body::from(body))
+            .unwrap();
         harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
     }
 

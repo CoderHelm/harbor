@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Client, actor, app, day, with_key};
+use common::{A_NEW_KEY, Client, actor, app, day};
 use harbor::app::{App, Job};
 use harbor::imports::{Import, run_folder};
 use harbor_core::check::Folder;
@@ -29,6 +29,10 @@ const ALL: &[&str] = &[
     "schedule.write",
     "bookings.write",
 ];
+
+async fn with_key(app: &App, permissions: &[&str]) -> Client {
+    common::with_key(app, permissions).await.with("idempotency-key", A_NEW_KEY)
+}
 
 /// Two clubs. At North, Ada pays for herself and for Ben, who is a child, and lives with Cy. At South, Di is alone.
 fn clubs(change: &[(&str, &str, &str)]) -> Folder {
@@ -220,7 +224,9 @@ async fn a_club_that_is_followed_is_read_only_and_says_where_to_change_it(pool: 
     let runs = boss.get(&format!("/v1/run-by?club_id={club}")).await.body;
     assert_eq!(runs.as_array().unwrap().len(), 6);
     assert!(runs.as_array().unwrap().iter().all(|r| r["runner"] == "there" && r["data_from"].is_string()), "{runs}");
-    assert!(!may_charge(&pool, club, ada).await && may_charge(&pool, id(&pool, "clubs", "S").await, di).await);
+    assert!(!may_charge(&pool, club, ada).await);
+    let south = id(&pool, "clubs", "S").await;
+    assert!(!may_charge(&pool, south, di).await, "the memberships came from another system, and nobody said that Harbor charges them");
 
     // The same export again is quiet, and a newer one still comes in.
     let quiet = sums(&load(&app, &clubs(&[])).await);
@@ -660,12 +666,15 @@ async fn a_membership_given_back_keeps_what_its_files_cannot_say(pool: PgPool) {
         id(&pool, "memberships", "m4").await,
     );
     let ahead = |n: u64| day() + chrono::Days::new(n);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO memberships.brought_price (id, membership_id, starts_on, amount_minor) VALUES (gen_random_uuid(), $1, '2021-01-01', 8000), (gen_random_uuid(), $1, $2, 9500)")
         .bind(m4)
         .bind(ahead(45))
-        .execute(&pool)
+        .execute(&mut *tx)
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     pass(&boss, &north).await;
     let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
 
@@ -724,6 +733,7 @@ async fn keeping_theirs_takes_out_what_was_added_in_harbor(pool: PgPool) {
     back(&app, &boss, &north, &switched).await;
     let path = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
 
+    pass(&boss, &north).await;
     let again = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
     assert_eq!(again.status, 409);
     assert!(again.body["detail"].as_str().unwrap().contains("still open"), "{}", again.body);

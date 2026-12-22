@@ -33,6 +33,10 @@ fn told(status: StatusCode, kind: &str, detail: impl Into<String>, field: Option
 }
 
 impl Error {
+    /// A refusal the screens act on by its name.
+    pub fn because(status: u16, kind: &str, detail: impl Into<String>) -> Self {
+        Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None }))
+    }
     pub fn not_found(what: &str) -> Self {
         told(StatusCode::NOT_FOUND, "not_found", format!("There is no {what} with that id."), None)
     }
@@ -58,6 +62,14 @@ impl Error {
     pub fn needs_version() -> Self {
         told(StatusCode::PRECONDITION_REQUIRED, "version_needed", "Send the version you read in If-Match.", None)
     }
+    pub fn needs_key() -> Self {
+        told(
+            StatusCode::BAD_REQUEST,
+            "key_needed",
+            "Send an Idempotency-Key of up to 200 characters. Use a new one for each thing you want done, and the same one when you repeat a request.",
+            None,
+        )
+    }
     pub fn key_reused() -> Self {
         told(StatusCode::UNPROCESSABLE_ENTITY, "key_reused", "This Idempotency-Key was used for a different request.", None)
     }
@@ -74,6 +86,10 @@ impl std::fmt::Display for Error {
 
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
+        // The database's own guard, whichever change ran into it.
+        if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
+            return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
+        }
         match e.as_database_error().and_then(|d| d.constraint()) {
             Some("shared_one_way") => {
                 Error::conflict("On some of these days a company's agreement and a shared bill would both pay for this membership. End one of them first.")

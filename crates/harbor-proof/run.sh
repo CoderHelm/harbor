@@ -2,15 +2,15 @@
 # Builds the programs, starts a database with a clock that can be moved, and runs the stories.
 #   crates/harbor-proof/run.sh [name of a story]
 # CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor, and
-# PROOF_FEATURES=stories leaves out the stories with the old system. With `people` in it there are
-# also those of somebody who signs in, and with `links` those of a page to pay on.
+# PROOF_FEATURES chooses among them: stories, beside for a club with its old system, people for
+# somebody who signs in, and links for a page to pay on. All of them run without it.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-features=${PROOF_FEATURES:-stories,beside}
+features=${PROOF_FEATURES:-stories,beside,people,links}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")

@@ -121,7 +121,7 @@ stories = ["a_reader_that_says_no_leaves_the_debt"]
 says = "declined"
 [[break.change]]
 file = "crates/harbor-server/src/billing/provider/adyen.rs"
-line = 'Answer::Charge(Outcome::Declined { provider_ref, code: "terminal".into(), text: why, try_again: true })'
+line = 'Answer::Charge(Outcome::Declined { provider_ref, code: "terminal".into(), text: why })'
 instead = 'Answer::Charge(Outcome::Paid { provider_ref: provider_ref.unwrap_or(why), amount_minor: 12_900, currency: currency.into() })'
 
 [[break]]
@@ -141,8 +141,8 @@ stories = ["money_from_the_reader_is_given_back_once"]
 says = "rule"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
-line = '    let left = taken - before;'
-instead = '    let left = taken.max(before);'
+line = '    let left = (taken - before - kept).max(0);'
+instead = '    let left = taken.max(before + kept);'
 
 [[break]]
 name = "Harbor may charge everybody at any time"

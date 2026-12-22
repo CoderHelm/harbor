@@ -69,6 +69,8 @@ pub struct Session {
     pub away_team_id: Option<Uuid>,
     pub home_score: Option<i32>,
     pub away_score: Option<i32>,
+    /// Someone has to teach it. A game or open time needs nobody.
+    pub needs_coach: bool,
     #[schema(value_type = Vec<Teaching>)]
     pub staff: sqlx::types::Json<Vec<Teaching>>,
     pub version: i32,
@@ -78,6 +80,7 @@ pub const SESSION: &str = "SELECT s.id, s.activity_id, a.group_id, a.kind, coale
      s.offering_id, s.part_id, s.title, s.starts_at, s.ends_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, s.on_date,
      (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes, s.turnover_minutes, s.capacity, s.waitlist_size, s.taken, s.waiting, s.state,
      s.cancel_reason, s.note, s.home_team_id, s.away_team_id, s.home_score, s.away_score, s.version,
+     s.home_team_id IS NULL AND (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
      coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', st.role, 'reason', st.reason,
          'cover_id', (SELECT id FROM bookings.cover_request WHERE staff_id = st.id AND state = 'open')) ORDER BY st.role = 'assistant', st.created_at, st.id)
        FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id WHERE st.session_id = s.id AND st.removed_at IS NULL), '[]') AS staff
@@ -580,12 +583,12 @@ pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SessionChange,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SessionChange>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, body.staff.as_deref()).await?;
-    caller.need_at("schedule.write", site.id)?;
+    caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
     if before.version != expected {
         return Err(Error::stale());
@@ -625,12 +628,12 @@ pub async fn call_off(tx: &mut PgConnection, actor: &By, s: &Session, reason: &s
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/cancel", operation_id = "cancelSession", tag = "Schedule", params(("id" = Uuid, Path)), request_body = Cancelling,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Cancelling>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let reason = filled("reason", &body.reason)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, None).await?;
-    caller.need_at("schedule.write", site.id)?;
+    caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
     call_off(tx, &actor, &before, &reason).await?;
     let after = one(tx, id).await?;
@@ -769,10 +772,10 @@ pub struct SessionDetail {
 #[utoipa::path(get, path = "/v1/schedule/sessions/{id}", operation_id = "readScheduledSession", tag = "Schedule", params(("id" = Uuid, Path)),
     responses((status = 200, body = SessionDetail), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need("schedule.read")?;
+    caller.need_any(&["schedule.read", "schedule.own"])?;
     let mut db = app.pool.acquire().await?;
     let session = one(&mut db, id).await?;
-    caller.need_at("schedule.read", session.club_id)?;
+    super::need_session(&mut db, &caller, "schedule.read", session.club_id, id).await?;
     let terms = super::rules::terms(&mut db, session.activity_id, session.club_id).await?;
     let (picks_spot, club): (bool, String) =
         sqlx::query_as("SELECT a.picks_spot, c.name FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")

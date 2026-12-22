@@ -13,7 +13,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 | A merchant account for each way to pay | Often one for cards and one for bank debits. Harbor takes one for each kind, for each club |
 | An API credential | Its key goes in your keys. Give it the roles below |
 | A standard webhook with an HMAC key | Tells Harbor what became of payments, refunds and disputes |
-| A webhook for stored methods, with its own HMAC key | Tells Harbor when a stored card is no longer there |
+| A webhook for stored methods, with its own HMAC key | Tells Harbor when a stored card was replaced or is no longer there, and when a bank account has new details |
 | The settlement details report, made for every batch, as CSV | Matches what reached your bank with what was charged |
 | The prefix of your live address | Only for live accounts. Adyen shows it under **Developers**, **API URLs** |
 
@@ -28,7 +28,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 
 The credential has to have access to every merchant account you name. Leave out every role that is not in this table.
 
-**What the notices should hold.** In the settings of the standard webhook, switch on the additional data for the shopper reference, the shopper interaction, the recurring details, the card summary and the expiry date. Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged.
+**What the notices should hold.** In the settings of the standard webhook, under **Additional Settings**, tick **Include Shopper Details**, **Include Shopper Interaction**, **Include card info for recurring contract webhook events**, **Add Raw Acquirer Result** and **Include the originalReference for CHARGEBACK_REVERSED webhook events**. Adyen describes all of them as [optional](https://docs.adyen.com/development-resources/webhooks/webhook-types/additional-settings). Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged. With the bank's own refusal code, Harbor can tell a stolen card from an empty account.
 
 ## Setting it up
 
@@ -65,9 +65,13 @@ The credential has to have access to every merchant account you name. Leave out 
 | **Charge** | `POST /payments` with the stored method, the shopper reference, `ContAuth`, and `Subscription` for a scheduled charge or `UnscheduledCardOnFile` for any other |
 | **The same charge is never made twice** | Harbor's own id of the payment is the idempotency key. If no answer comes, the same request goes again with the same key, and Adyen gives the first answer |
 | **After 20 hours** | Nothing is sent again, because Adyen forgets a key after some days and would charge once more. The payment stays open until a notice or a person says what became of it |
+| **A link to pay** | `POST /paymentLinks` for one payment. Harbor asks for the link by its id, closes it after an hour, and charges nothing else until Adyen has said twice that it is `expired`. [What happens in between](../spec/10-billing.md#a-link-to-pay) |
 | **Refund** | Adyen first says only that it has the request. The refund counts once the `REFUND` notice arrives |
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |
+| **Payments that fail** | [What follows from each reason](when-a-payment-fails.md) is the same for every provider |
 | **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final |
+| **Replaced cards** | When a card network sends new details, Harbor reads the stored card at Adyen again and keeps it as the same card. When it says that the card was closed, Harbor charges it no more |
+| **New bank details** | Harbor asks for the account to be added again. The new number in the notice is not kept |
 | **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. Each batch is one payout |
 
 The function that talks to Adyen can call Adyen's and other payment providers' addresses, and refuses every other. It cannot reach the database.
@@ -89,6 +93,21 @@ Use your test account, a test club and people who do not exist. Adyen lists [its
 5. Charge a card that is refused, and see the debt open.
 6. Work out a run for the test club, start it with two people, stop it, and go on.
 7. When a batch has been settled, see the payout under **Billing**, **Matching**.
+
+### What to find out before a release
+
+Adyen's documentation does not answer these. Harbor assumes the worst in each case, and its tests run against a stand-in and not against Adyen. Try them on a test account and write down what you see.
+
+| Try this | What Harbor assumes |
+| --- | --- |
+| Close a payment link (`PATCH` with `expired`) while somebody types a card number, and while their bank asks them to confirm | They may still pay, so what the closing answers is not relied on |
+| Close a link that was just paid | The answer can be wrong. Only asking for the link afterwards counts |
+| Open one link in two tabs and pay in both | Both can be taken. The second is recorded and listed to be given back |
+| Ask for a link again and again after it said `expired` | It could still change within half an hour |
+| See how long after `expired` or `completed` a notice can come | Any time. A late one is always recorded |
+| Pay by bank debit on a link, and see when it goes from `paymentPending` to `completed` | It can take days, and nothing else is charged meanwhile |
+| Ask for a link that ends within minutes | The shortest time is not known, so Harbor asks for the usual 24 hours and closes the link itself |
+| Make a link with the key you use for charges | The key may need one more role |
 
 ## Going live
 

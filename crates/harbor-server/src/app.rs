@@ -2,10 +2,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, header};
 use axum::routing::get;
+use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
@@ -15,13 +15,15 @@ use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouterExt};
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::auth::{self, SignInOptions};
+use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::moves::{self, after, feeds, look, owner, proof, sheet, steps, turn};
+use crate::signin::{self, Install};
 use crate::{
-    billing, blocks, companies, events, export, family, imports, mapping, memberships, merge, moving_payments, overview, people, plans, schedule, updates, web,
+    billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, moving_payments, overview, people, plans,
+    providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -31,8 +33,10 @@ pub struct App {
     /// Where longer work runs.
     pub work: Work,
     pub secure_cookie: bool,
-    pub sign_in: Arc<SignInOptions>,
-    /// Other addresses the back office may call: the upload bucket and the sign-in page.
+    pub sign_in: Arc<Install>,
+    /// Speaks to the directories staff sign in with. None where a function outside the network does.
+    pub directory: Option<Arc<Directory>>,
+    /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
     /// Where people open this Harbor, when it was told. Links are built from it.
     pub address: Option<Arc<str>>,
@@ -58,7 +62,7 @@ pub enum Job {
     Export(Uuid),
     /// A switch, or the way back.
     Turn(Uuid),
-    /// New deliveries from the systems that are followed.
+    /// New deliveries from the systems that are followed, and pages payers have open.
     Follow,
     /// Changes to memberships whose day has come.
     Memberships,
@@ -84,6 +88,21 @@ impl App {
         if let Err(e) = events::publish(&self.pool, &self.files).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
+    }
+
+    /// Asks the directory something. The answer is found under this id.
+    pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
+        let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
+        if self.work == Work::Caller {
+            return Ok(directory.act(&self.files, id, question).await?);
+        }
+        let files = self.files.clone();
+        tokio::spawn(async move {
+            if let Err(e) = directory.act(&files, id, question).await {
+                tracing::error!(error = %format!("{e:#}"), "the directory's answer was lost");
+            }
+        });
+        Ok(())
     }
 
     /// The type is written out because a job may start another one, and the compiler cannot work it out in a circle.
@@ -124,7 +143,12 @@ impl App {
             }
             Job::Export(id) => Box::pin(export::run(self, id)).await?,
             Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
-            Job::Follow => Box::pin(feeds::look(self)).await?,
+            Job::Follow => {
+                if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
+                    tracing::error!(error = %e, "could not follow the pages payers have open");
+                }
+                Box::pin(feeds::look(self)).await?
+            }
             Job::Memberships => {
                 if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(job).await?;
@@ -197,6 +221,7 @@ async fn tidy(app: &App) -> Result<()> {
         "DELETE FROM platform.request_key WHERE expires_at < now()",
         "DELETE FROM platform.sign_in_link WHERE expires_at < now() - interval '7 days'",
         "DELETE FROM platform.staff_session WHERE expires_at < now() - interval '7 days'",
+        "DELETE FROM platform.sign_in_attempt WHERE expires_at < now() - interval '1 day'",
         "DELETE FROM platform.outbox_event WHERE published_at < now() - interval '30 days'",
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
@@ -207,7 +232,7 @@ async fn tidy(app: &App) -> Result<()> {
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Harbor",
-    description = "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice.",
+    description = "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice. What moves money or changes what is owed is refused without one.",
     license(name = "Apache-2.0", identifier = "Apache-2.0")
 ))]
 struct Api;
@@ -215,9 +240,28 @@ struct Api;
 fn api() -> OpenApiRouter<App> {
     OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
-        .routes(routes!(auth::options))
-        .routes(routes!(auth::current, auth::sign_in, auth::sign_out))
-        .routes(routes!(auth::sign_in_with_directory))
+        .routes(routes!(signin::options))
+        .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
+        .routes(routes!(signin::begin))
+        .routes(routes!(signin::come_back))
+        .routes(routes!(signin::lock))
+        .routes(routes!(signin::profile))
+        .routes(routes!(signin::end))
+        .routes(routes!(signin::settings, signin::save_settings))
+        .routes(routes!(providers::list, providers::add))
+        .routes(routes!(providers::update, providers::remove))
+        .routes(routes!(providers::on))
+        .routes(routes!(providers::off))
+        .routes(routes!(providers::add_group))
+        .routes(routes!(providers::remove_group))
+        .routes(routes!(staff::list, staff::invite))
+        .routes(routes!(staff::update))
+        .routes(routes!(staff::sign_out))
+        .routes(routes!(staff::second_step))
+        .routes(routes!(staff::roles, staff::add_role))
+        .routes(routes!(staff::change_role, staff::remove_role))
+        .routes(routes!(keys::list, keys::make))
+        .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
         .routes(routes!(plans::clubs))
         .routes(routes!(plans::plans))
@@ -324,6 +368,12 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::runs::items))
         .routes(routes!(billing::check::read))
         .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
+        .routes(routes!(billing::failures::list))
+        .routes(routes!(billing::failures::unplaced))
+        .routes(routes!(billing::failures::return_rates))
+        .routes(routes!(billing::agreements::read))
+        .routes(routes!(moving_payments::nobody::list))
+        .routes(routes!(billing::failures::decide))
         .routes(routes!(billing::debts::find))
         .routes(routes!(billing::debts::promise))
         .routes(routes!(billing::debts::charge))
@@ -344,12 +394,18 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::setup))
         .routes(routes!(billing::accounts::pretend))
         .routes(routes!(billing::accounts::method))
+        .routes(routes!(billing::pay_links::create))
+        .routes(routes!(billing::pay_links::pretend))
+        .routes(routes!(billing::pay_links::let_go))
         .routes(routes!(billing::accounts::credit))
+        .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
         .routes(routes!(billing::accounts::sell_gift_card))
         .routes(routes!(billing::accounts::companies))
         .routes(routes!(billing::accounts::company_billing))
         .routes(routes!(billing::accounts::split))
+        .routes(routes!(billing::fees::waive))
+        .routes(routes!(billing::fees::bill))
         .routes(routes!(billing::accounts::end_split))
         .routes(routes!(billing::matching::read))
         .routes(routes!(billing::matching::payout))
@@ -369,6 +425,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::ready::pays_with))
         .routes(routes!(moving_payments::ready::exceptions, moving_payments::ready::accept))
         .routes(routes!(moving_payments::ready::withdraw))
+        .routes(routes!(moving_payments::ready::unseen))
+        .routes(routes!(moving_payments::ready::settle))
         .routes(routes!(moving_payments::last_run::read))
         .routes(routes!(moving_payments::proving::read, moving_payments::proving::act))
         .routes(routes!(moving_payments::proving::list))
@@ -379,15 +437,35 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::history::list))
         .routes(routes!(moving_payments::history::invoices))
         .routes(routes!(moving_payments::history::take_on))
+        .routes(routes!(moving_payments::history::paid_there))
+        .routes(routes!(moving_payments::history::what_for))
         .routes(routes!(moving_payments::links::list, moving_payments::links::create))
         .routes(routes!(moving_payments::links::read))
         .routes(routes!(moving_payments::links::open))
+        .routes(routes!(moving_payments::links::back))
         .routes(routes!(moving_payments::stored_file::to_send))
         .routes(routes!(moving_payments::stored_file::read).layer(DefaultBodyLimit::max(moving_payments::stored_file::MAX_BYTES)))
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().split_for_parts().1
+    described().1
+}
+
+/// The routes and their description, which says where a key is needed.
+fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
+    let (routes, mut spec) = api().split_for_parts();
+    for (method, path) in change::NEEDS_KEY {
+        let Some(item) = spec.paths.paths.get_mut(*path) else { continue };
+        let of = match *method {
+            "PATCH" => &mut item.patch,
+            "PUT" => &mut item.put,
+            _ => &mut item.post,
+        };
+        if let Some(of) = of {
+            of.description = Some("Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.".into());
+        }
+    }
+    (routes, spec)
 }
 
 /// Whether Harbor and its database answer.
@@ -404,13 +482,14 @@ struct Health {
 
 pub fn router(app: App) -> Router {
     let calls = app.may_call.clone();
-    dress(routes(), &calls).with_state(app)
+    dress(routes(), &calls).layer(Extension(app.clone())).with_state(app)
 }
 
-/// Every route, before it is said which database they work on.
+/// Every route, before it is said which database they work on. Each request has to carry its [`App`] as an extension too.
 pub(crate) fn routes() -> Router<App> {
-    let (routes, spec) = api().split_for_parts();
+    let (routes, spec) = described();
     routes
+        .route_layer(axum::middleware::from_fn(change::needs_key))
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         // Called by payment providers, who sign what they send.

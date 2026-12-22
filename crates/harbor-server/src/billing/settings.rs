@@ -42,6 +42,10 @@ pub struct Settings {
     pub prices_include_tax: bool,
     pub default_ledger_code: String,
     pub default_tax: String,
+    /// The income account for fees for late cancels and no shows.
+    pub fee_ledger_code: String,
+    /// How those fees are taxed. The usual tax when empty.
+    pub fee_tax: Option<String>,
     pub refund_limit_minor: i64,
     /// Somebody else than the person who worked a run out has to approve it before it starts.
     pub approve_runs: bool,
@@ -161,7 +165,7 @@ pub struct ProviderAccount {
     pub name: Option<String>,
     pub kinds: Vec<String>,
     pub key_name: String,
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, String>)]
     pub settings: Value,
     pub state: String,
     pub version: i32,
@@ -282,6 +286,8 @@ pub struct SettingsChange {
     pub prices_include_tax: Option<bool>,
     pub default_ledger_code: Option<String>,
     pub default_tax: Option<String>,
+    pub fee_ledger_code: Option<String>,
+    pub fee_tax: Option<String>,
     pub refund_limit_minor: Option<i64>,
     pub approve_runs: Option<bool>,
     pub grace_days: Option<i32>,
@@ -319,18 +325,22 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if before.version != expected {
         return Err(Error::stale());
     }
-    if let Some(code) = &body.default_ledger_code {
+    for code in [&body.default_ledger_code, &body.fee_ledger_code].into_iter().flatten() {
         income_account(tx, code).await?;
     }
     if let Some(code) = &body.default_tax {
         tax_category(tx, id, code, "default_tax").await?;
+    }
+    if let Some(code) = body.fee_tax.as_ref().filter(|c| !c.trim().is_empty()) {
+        tax_category(tx, id, code, "fee_tax").await?;
     }
     let changed = sqlx::query(
         "UPDATE billing.club_settings SET legal_name = CASE WHEN $3::text IS NULL THEN legal_name ELSE nullif(trim($3), '') END,
            address = CASE WHEN $4::text IS NULL THEN address ELSE nullif(trim($4), '') END, tax_number = CASE WHEN $5::text IS NULL THEN tax_number ELSE nullif(trim($5), '') END,
            invoice_note = CASE WHEN $6::text IS NULL THEN invoice_note ELSE nullif(trim($6), '') END, invoice_prefix = coalesce($7, invoice_prefix), credit_prefix = coalesce($8, credit_prefix),
            terms_days = coalesce($9, terms_days), prices_include_tax = coalesce($10, prices_include_tax), default_ledger_code = coalesce($11, default_ledger_code),
-           default_tax = coalesce($12, default_tax), refund_limit_minor = coalesce($13, refund_limit_minor), grace_days = coalesce($14, grace_days), approve_runs = coalesce($15, approve_runs), version = version + 1, updated_at = now()
+           default_tax = coalesce($12, default_tax), refund_limit_minor = coalesce($13, refund_limit_minor), grace_days = coalesce($14, grace_days), approve_runs = coalesce($15, approve_runs),
+           fee_ledger_code = coalesce($16, fee_ledger_code), fee_tax = CASE WHEN $17::text IS NULL THEN fee_tax ELSE nullif(trim($17), '') END, version = version + 1, updated_at = now()
          WHERE club_id = $1 AND version = $2",
     )
     .bind(id)
@@ -348,6 +358,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(body.refund_limit_minor)
     .bind(body.grace_days)
     .bind(body.approve_runs)
+    .bind(&body.fee_ledger_code)
+    .bind(&body.fee_tax)
     .execute(&mut **tx)
     .await?
     .rows_affected();
@@ -421,7 +433,7 @@ pub enum SettingsPart {
         /// `card`, `bank` or both, which is what it is when left out.
         kinds: Option<Vec<String>>,
         key_name: String,
-        #[schema(value_type = Object)]
+        #[schema(value_type = HashMap<String, String>)]
         settings: Value,
         on: bool,
     },
@@ -455,6 +467,9 @@ fn code(field: &str, value: &str) -> Result<()> {
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
 pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
+    if matches!(body, SettingsPart::Provider { .. }) {
+        caller.just_proved()?;
+    }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/clubs/{id}/billing")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),

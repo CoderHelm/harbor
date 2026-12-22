@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import api, { ask, Failure, once } from "../api";
 import { useClub } from "../club";
 import { age, count, money, phone } from "../format";
+import { useMay } from "../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Problem, Search, stateWord, Views } from "../ui";
 import { howMany, useCount, useOverview } from "./people";
 
@@ -12,6 +13,7 @@ const statuses = [["", "Any status"], ["active", "Active"], ["frozen", "Frozen"]
 
 export function Members() {
   const [query, setQuery] = useSearchParams();
+  const writes = useMay("people.write"), sells = useMay("memberships.write");
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState(query.get("search") ?? "");
   const search = useDeferredValue(text.trim());
@@ -39,7 +41,7 @@ export function Members() {
   const about = at ? everyone && `${everyone} people belong to ${at.name}.` : totals && `${count(totals.people)} people in ${count(working.clubs.length)} clubs.`;
   const nobody = !rows.length && !search && !standing && !club;
   return (
-    <Page title="Members" about={!nobody && about} actions={<>{!nobody && <LinkButton to="/members/join">Sell a membership</LinkButton>}<Button kind="main" onClick={() => setAdding(true)}>Add a member</Button></>}>
+    <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>
       <Views label="Views" items={views.map(([value, name], n) => ({ to: address(value), name, count: counts[n], on: standing === value }))} />
       <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText}>
         {working.clubs.length > 1 && <select aria-label="Club" value={at?.id ?? ""} onChange={(e) => { if (query.has("club")) set("club", e.target.value); else working.choose(e.target.value); }}><option value="">Any club</option>{working.clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}

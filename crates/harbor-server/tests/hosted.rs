@@ -142,7 +142,8 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     mixed.extra = vec![("host".into(), format!("{name}.example.com")), ("x-harbor-place".into(), name.clone())];
     assert_eq!(mixed.get(&format!("/v1/session?place={name}")).await.status, 401);
 
-    // Keys.
+    // Keys. None can be made in a copy, so the test opens the lock first.
+    sqlx::query("ALTER TABLE platform.api_key DISABLE TRIGGER closed_in_the_demo").execute(&of_a.pool).await.unwrap();
     let key = harbor::auth::create_key(&of_a.pool, "test", &["people.read".into()]).await.unwrap();
     let mut keyed = Visitor::new(&demo, "192.0.2.4");
     keyed.extra = vec![("x-api-key".into(), key)];
@@ -309,7 +310,7 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     let r = Request::post("/v1/demo").body(Body::empty()).unwrap();
     assert_eq!(front::router(demo.clone()).oneshot(r).await.unwrap().status(), 403);
     a.enter().await;
-    for path in ["/v1/session", "/v1/session/directory", "/v1/updates"] {
+    for path in ["/v1/session", "/v1/session/begin", "/v1/session/return", "/v1/session/lock", "/v1/updates"] {
         assert_eq!(a.send("POST", path, json!({ "token": "x", "version": "v9.9.9" })).await.status, 403, "{path}");
     }
     main.files.put("updates/status.json", br#"{"running":"v0.1.0","can_update":true}"#.to_vec()).await.unwrap();
@@ -337,18 +338,24 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     assert_eq!(done.iter().filter(|s| **s < 300).count(), 10, "{done:?}");
 
     // Who somebody is can be changed to the invented staff and to nobody else.
-    assert_eq!(a.get("/v1/demo").await.body["staff"].as_array().unwrap().len(), 1);
+    let staff = a.get("/v1/demo").await.body["staff"].clone();
+    let names: Vec<&str> = staff.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Grace Lin", "Maya Lund", "Jo Ek", "Priya Santoro"]);
     let place = a.place(&main).await;
-    let theo: Uuid = sqlx::query_scalar("SELECT id FROM platform.staff_user WHERE name = 'Theo Marchetti'").fetch_one(&place.pool).await.unwrap();
-    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": theo })).await.status, 404);
-    sqlx::query("UPDATE platform.place SET staff = staff || $1 WHERE name = $2")
-        .bind(json!([{ "id": theo, "name": "Theo Marchetti", "job": "Front desk" }]))
-        .bind(&place.place.as_ref().unwrap().name)
-        .execute(&main.pool)
-        .await
-        .unwrap();
-    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": theo })).await.status, 200);
-    assert_eq!(a.get("/v1/session").await.body["name"], "Theo Marchetti");
+    let omar: Uuid = sqlx::query_scalar("SELECT id FROM platform.staff_user WHERE name = 'Omar Dahl'").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": omar })).await.status, 404);
+    assert_eq!(a.get("/v1/imports").await.status, 200);
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[2]["id"] })).await.status, 200);
+    let session = a.get("/v1/session").await.body;
+    assert_eq!(session["name"], "Jo Ek");
+    assert!(session["permissions"]["people.read"].is_array(), "{session}");
+    // Only what the front desk does, and only at its clubs.
+    assert_eq!(a.get("/v1/people").await.status, 200);
+    assert_eq!(a.get("/v1/imports").await.status, 403);
+    assert_eq!(a.get("/v1/staff").await.status, 403);
+    assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[3]["id"] })).await.status, 200);
+    assert_eq!(a.get("/v1/my-day").await.status, 200);
+    assert_eq!(a.get("/v1/people").await.status, 403);
 
     // Without a copy there is nothing to see but the page, and it says what it is.
     let mut nobody = Visitor::new(&demo, "192.0.2.9");

@@ -1,11 +1,11 @@
 //! Makes and throws away the copies of the demo. Runs as the database's owner, apart from
 //! the program that answers visitors, which can do neither.
 
-use axum::http::{HeaderMap, Method, header};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Connection, PgPool};
+use uuid::Uuid;
 
 use super::{Limits, Staff};
 use crate::app::{App, Work};
@@ -14,12 +14,34 @@ use crate::error::Result;
 use crate::files::{Files, KINDS};
 use crate::{db, demo};
 
-/// The invented staff. A visitor is offered each whose role can do something different.
-const STAFF: &[(&str, &str, &str)] = &[
-    ("Grace Lin", "grace@example.com", "General manager"),
-    ("Ines Dahl", "ines@example.com", "Membership office"),
-    ("Theo Marchetti", "theo@example.com", "Front desk"),
+/// Who a visitor is at first. The others come with the invented clubs.
+const FIRST: (&str, &str) = ("Grace Lin", "grace.lin@tidewater.example.com");
+/// The role of the first. Some of what it can do is only for looking at in a demo.
+const ROLE: (&str, &str) = ("General manager", "Runs all clubs. In the demo, users, roles, sign-in, keys and updates can be seen and not changed.");
+/// Whom a visitor can be, and what they do. Each is offered when their role can do something different.
+const STAFF: &[(&str, &str)] = &[
+    (FIRST.1, "General manager"),
+    ("maya.lund@tidewater.example.com", "Club manager"),
+    ("jo.ek@tidewater.example.com", "Front desk"),
+    ("priya.santoro@tidewater.example.com", "Coach"),
 ];
+
+/// Kept as they are in every copy. The program in front refuses to change them, and this holds if it is ever mistaken.
+const CLOSED: &str = "
+CREATE FUNCTION platform.closed_in_the_demo() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION '% cannot be changed in the demo', TG_TABLE_NAME;
+END $$;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['role', 'role_grant', 'group_rule', 'sign_in_provider', 'sign_in_setting', 'sign_in_link', 'sign_in_attempt', 'staff_identity', 'api_key'] LOOP
+    EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON platform.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
+  END LOOP;
+  -- Signing in writes down when somebody was last here.
+  CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR DELETE OR UPDATE OF name, email, disabled_at, invited_to ON platform.staff_user
+    FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo();
+END $$;";
 
 /// When there is something to do again.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -134,6 +156,9 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
     demo::fill(&app, limits.people, false).await?;
     demo::only_invented(pool).await?;
     let staff = staff(&app).await?;
+    // A visitor cannot open a locked screen again, so it does not lock while the copy lasts.
+    sqlx::query("UPDATE platform.sign_in_setting SET idle_minutes = 240, first_admin_at = now()").execute(pool).await?;
+    sqlx::raw_sql(CLOSED).execute(pool).await?;
     // Every copy starts with what the planner needs to know.
     sqlx::query("VACUUM (FREEZE, ANALYZE)").execute(pool).await?;
     Ok(staff)
@@ -141,22 +166,24 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
 
 /// The invented staff worth offering: the first, and each whose role lets them do something else.
 async fn staff(app: &App) -> Result<Vec<Staff>> {
+    let mut db = app.pool.acquire().await?;
+    let first = auth::ensure_staff(&mut db, FIRST.1, FIRST.0).await?;
+    sqlx::query("WITH r AS (INSERT INTO platform.role (name, about, permissions) VALUES ($2, $3, $4) RETURNING id) INSERT INTO platform.role_grant (staff_user_id, role_id) SELECT $1, id FROM r")
+        .bind(first)
+        .bind(ROLE.0)
+        .bind(ROLE.1)
+        .bind(PERMISSIONS)
+        .execute(&mut *db)
+        .await?;
     let mut out = Vec::new();
     let mut seen = Vec::new();
-    for (name, email, job) in STAFF {
-        let id = auth::ensure_staff(&app.pool, email, name).await?;
-        let reply = auth::start(app, id).await?;
-        let mut headers = HeaderMap::new();
-        if let Some(cookie) = reply.headers().get(header::SET_COOKIE) {
-            headers.insert(header::COOKIE, cookie.clone());
-        }
-        let caller = auth::identify(app, &Method::GET, &headers).await?;
-        let may: Vec<_> = PERMISSIONS.iter().map(|p| caller.clubs(p).ok()).collect();
+    for (email, job) in STAFF {
+        let (id, name): (Uuid, String) = sqlx::query_as("SELECT id, name FROM platform.staff_user WHERE email = $1").bind(email).fetch_one(&mut *db).await?;
+        let may = auth::access_of(&mut db, id, None).await?.list();
         if !seen.contains(&may) {
             seen.push(may);
-            out.push(Staff { id, name: (*name).into(), job: (*job).into() });
+            out.push(Staff { id, name, job: (*job).into() });
         }
     }
-    sqlx::query("DELETE FROM platform.staff_session").execute(&app.pool).await?;
     Ok(out)
 }

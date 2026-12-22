@@ -162,6 +162,9 @@ async fn a_key_does_with_money_only_what_it_was_given() -> Result<()> {
     let path = format!("/v1/clubs/{}/billing", w.club);
     let version = w.get(&path).await?["settings"]["version"].as_i64().context("the settings have no version")?;
     w.limit_refunds(version, 5_000).await?;
+    // Whoever could move the limit would have none.
+    let all = w.key(&ALL).await?;
+    w.refused_to_a_key(&all, &Press::changes(path.clone(), version + 1, json!({ "refund_limit_minor": 1_000_000 }))).await?;
     w.bill().await?;
     let payment = paid_by_first(&w).await?;
     let reads = w.key(&["billing.read"]).await?;

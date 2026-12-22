@@ -1,0 +1,161 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test as plain } from "@playwright/test";
+import { link } from "./sign-in";
+
+const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
+  session: [async ({ browser }, use) => {
+    const page = await browser.newPage();
+    await page.goto(link());
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await use(await page.context().storageState());
+    await page.close();
+  }, { scope: "worker" }],
+  storageState: ({ session }, use) => use(session),
+});
+
+type Run = { id: string; club_id: string; state: string };
+type Debt = { id: string; payer: string; person_id: string | null; due_minor: number; in_flight: boolean };
+const get = async <T>(page: Page, path: string) => (await (await page.request.get(path)).json()) as T;
+const runs = (page: Page) => get<Run[]>(page, "/v1/billing/runs");
+const debts = async (page: Page) => (await get<{ debts: Debt[] }>(page, "/v1/billing/debts?limit=100")).debts;
+const billed = async (page: Page) => (await runs(page)).find((r) => r.state === "done")!;
+
+async function sound(page: Page, name: string) {
+  await expect(page.locator(".loading")).toHaveCount(0);
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}.png`, fullPage: true });
+    // Soft, so every width is looked at. The test still fails.
+    expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+    if (width === 1024) continue;
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+  }
+}
+
+/** Billing is done one club at a time. */
+async function chooseClub(page: Page) {
+  const { club_id } = await billed(page);
+  await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club_id);
+}
+
+const places: Record<string, (page: Page) => Promise<string>> = {
+  "the billing runs": async () => "/billing",
+  "a finished run": async (page) => `/billing/${(await billed(page)).id}`,
+  "a run to look at": async (page) => `/billing/${(await runs(page)).find((r) => r.state !== "done")!.id}`,
+  "who owes": async () => "/owed",
+  invoices: async () => "/invoices",
+  "an invoice": async (page) => `/invoices/${(await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?limit=1")).invoices[0]!.id}`,
+  payments: async () => "/payments",
+  "the billing setup": async (page) => { await chooseClub(page); return "/billing-setup"; },
+  "the payment provider": async (page) => { await chooseClub(page); return "/billing-setup/provider"; },
+  "the steps when somebody owes": async (page) => { await chooseClub(page); return "/billing-setup/debts"; },
+  "accounts and tax": async (page) => { await chooseClub(page); return "/billing-setup/accounts"; },
+  "bills to companies": async (page) => { await chooseClub(page); return "/billing-setup/companies"; },
+  matching: async (page) => { await chooseClub(page); return "/matching"; },
+  "the payments of a member": async (page) => `/members/${(await debts(page)).find((d) => d.person_id)!.person_id}/payments`,
+};
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [name, place] of Object.entries(places)) {
+    test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.goto(await place(page));
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await sound(page, `billing ${name} ${colorScheme}`);
+    });
+  }
+}
+
+test("somebody who owes pays at the desk, and it can be given back", async ({ page }) => {
+  const debt = (await debts(page)).find((d) => d.person_id && !d.in_flight)!;
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await expect(page.getByText(/^Owes /).first()).toBeVisible();
+  await page.getByRole("button", { name: "Take payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("How").selectOption("cash");
+  await dialog.getByRole("button", { name: /^Record / }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Nothing due")).toBeVisible();
+
+  await page.getByRole("button", { name: "Payment by cash" }).first().click();
+  await page.getByRole("button", { name: "Refund", exact: true }).click();
+  await page.getByLabel("Reason").fill("Paid by mistake");
+  await page.getByLabel("Take it off the bill too").uncheck();
+  await page.getByRole("dialog").getByRole("button", { name: /^Refund / }).click();
+  await expect(page.getByText(/^Owes /).first()).toBeVisible();
+});
+
+test("a total opens to what it is made of", async ({ page }) => {
+  await page.goto(`/billing/${(await billed(page)).id}`);
+  await page.locator("table a, table button.opens").first().click();
+  await expect(page.locator(".paper, .facts, .sum").first()).toBeVisible();
+});
+
+test("a paid bill gives the money back or keeps it as credit, and never both", async ({ page }) => {
+  const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=paid&limit=1");
+  await page.goto(`/invoices/${invoices[0]!.id}`);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Take an amount off" }).click();
+  const dialog = page.getByRole("dialog");
+  const what = dialog.getByLabel(/was paid already$/);
+  await expect(what).toHaveValue("credit");
+  await expect(dialog.getByRole("button", { name: "Make a credit note" })).toBeVisible();
+  await page.screenshot({ path: "shots/billing-take-an-amount-off.png" });
+  await what.selectOption("refund");
+  await expect(dialog.getByRole("button", { name: "Make a credit note" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Go to the refund" }).click();
+  await expect(page).toHaveURL(/\/payments\?open=/);
+  await expect(page.getByRole("dialog").getByRole("button", { name: /^Refund / })).toBeVisible();
+  await page.screenshot({ path: "shots/billing-refund.png" });
+});
+
+test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
+  const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-1)!;
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "More", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: "Make a link to pay" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Make the link" }).click();
+  const secret = new URL((await dialog.locator("code").textContent())!).hash;
+  // Two tabs come to the same page.
+  const other = await page.context().newPage();
+  for (const tab of [page, other]) {
+    await tab.goto("about:blank");
+    await tab.goto(`/pay${secret}`);
+    await tab.getByRole("button", { name: /pay$/i }).click();
+    await expect(tab).toHaveURL(/pretend-pay/);
+  }
+  expect(page.url()).toBe(other.url());
+
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "Take payment" }).click();
+  await dialog.getByLabel("How").selectOption("cash");
+  await dialog.getByRole("button", { name: /^Record / }).click();
+  await expect(dialog.getByText(/Harbor is closing it/)).toBeVisible();
+
+  // The payer paid nothing there, and comes back to the link.
+  await other.goto(`/pay${secret}`);
+  await expect(other.getByRole("heading", { name: "The payment page is closed" })).toBeVisible();
+  await expect(other.getByRole("button")).toHaveCount(0);
+  await sound(other, "billing a closed page to pay on");
+});
+
+test("a payer who comes back while the bank is asked sees that it is on its way", async ({ page }) => {
+  let state = "on_its_way";
+  const asked: string[] = [];
+  await page.route("**/v1/method-links/*", (route) => {
+    asked.push(new URL(route.request().url()).pathname.split("/").at(-1)!);
+    return route.fulfill({ json: { club: "Tidewater North", what: "pay", kind: "card", state, url: null, amount_minor: 12900, currency: "USD" } });
+  });
+  await page.goto("/pay#a-secret");
+  await expect(page.getByRole("heading", { name: "Your payment is on its way" })).toBeVisible();
+  await page.goto("about:blank");
+  await page.goto("/pay?something=added");
+  await expect(page.getByRole("heading", { name: "Your payment is on its way" })).toBeVisible();
+  await expect(page.getByText("$129.00")).toBeVisible();
+  await expect(page.getByRole("button")).toHaveCount(0);
+  expect(asked).toContain("back");
+  await sound(page, "billing a payment on its way");
+  state = "done";
+  await expect(page.getByRole("heading", { name: "Thank you, this is paid" })).toBeVisible({ timeout: 15_000 });
+});

@@ -6,7 +6,7 @@
 | --- | --- |
 | Address | Every route starts with `/v1`. JSON in and out. The description is served at `/v1/openapi.json` and generated from the code |
 | Who is calling | A staff session cookie, or a key in `X-Api-Key`. Member tokens arrive with member sign-in |
-| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer |
+| Changes | `POST` and `PATCH` accept `Idempotency-Key`. The same key with the same body returns the first answer. The same key with a different body gets `422`. A repeat while the first still runs waits and gets the same answer. Whatever moves money or changes what somebody owes is refused with `400` and `key_needed` when it has no key. The answer is kept for a day without its secrets: a gift card's code or an address to store a card is in the first answer only, and a repeat has `null` there and `shown_once` |
 | Record versions | A read returns `ETag`. A change sends it back in `If-Match`. A stale version gets `412` |
 | Errors | `application/problem+json` as in RFC 9457, with a stable `type`, a plain `detail` and the field at fault |
 | Lists | `limit` and `after`. The answer carries `next` when there is more |
@@ -17,21 +17,28 @@ A read only GraphQL endpoint for screens that need many related records is plann
 
 ## Permissions
 
-A key names what it may do. Staff roles use the same names.
+A key names what it may do, and for which clubs. Staff roles use the same names. The whole list is in the answer of `GET /v1/roles`. A list shows only what belongs to the clubs a caller has, and a record of another club is `404`.
 
 | Permission | Allows |
 | --- | --- |
 | `people.read`, `people.write` | Reading and changing people, households and notes |
+| `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
-| `imports.run` | Checking and running imports |
-| `export.read` | Taking all data out |
-| `audit.read` | Reading the audit log |
+| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
-| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off |
-| `settings.manage` | Changing how a club bills |
+| `health.read` | Reading answers about health and opening private files. A key gets it only from someone who may do everything |
+| `imports.run` | Checking and running imports |
+| `export.read` | Taking all data out |
+| `audit.read` | Reading the audit log |
+| `staff.manage` | Inviting staff and giving roles, never more than one holds |
+| `settings.manage` | Sign-in providers, keys, session times, updates and how a club bills |
+
+The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
+
+Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
 
 ## Events
 
@@ -66,7 +73,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
 | `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
 | `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
-| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both |
+| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both. A place or an enrollment that both had is there once afterwards: the other is told as `booking.cancelled` or `enrolment.cancelled` with the `kept_id` of the one that stays, so nobody has to hear that a class was cancelled |
 | `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
 
 A reader that keeps its own copy of members needs `person.merged`.
@@ -90,6 +97,7 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
+| `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |
 | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
 | `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |

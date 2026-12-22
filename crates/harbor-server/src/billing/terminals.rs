@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::invoices::hold;
 use super::payments::{self, Pay, Payment, fresh, provider_account, question, send};
 use super::provider::{AtDesk, Charge, What};
+use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change};
@@ -104,13 +105,13 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 /// Take a card reader out of use.
 #[utoipa::path(delete, path = "/v1/terminals/{id}", operation_id = "removeTerminal", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
-    caller.need("settings.manage")?;
+    caller.need_any(&["settings.manage"])?;
     let mut tx = app.pool.begin().await?;
     let club: Option<Uuid> = sqlx::query_scalar("UPDATE billing.terminal SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING club_id")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-    caller.need_at("settings.manage", club.ok_or_else(|| Error::not_found("card reader"))?)?;
+    caller.need_of("settings.manage", club.ok_or_else(|| Error::not_found("card reader"))?, "card reader")?;
     audit(&mut tx, &caller.actor(), "terminal.removed", ("terminal", id), None, None, None).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -122,13 +123,16 @@ pub struct DeskPayment {
     pub amount_minor: i64,
     /// The bill it is for. The oldest ones when left out.
     pub invoice_id: Option<Uuid>,
+    /// Take more than they owe. The rest becomes account credit.
+    #[serde(default)]
+    pub more_than_owed: bool,
 }
 
 /// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.
 #[utoipa::path(post, path = "/v1/terminals/{id}/payments", operation_id = "payAtTerminal", tag = "Billing", params(("id" = Uuid, Path)), request_body = DeskPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DeskPayment>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if body.amount_minor <= 0 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
@@ -143,11 +147,15 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             .fetch_optional(&mut **tx)
             .await?;
     let (club, account, device) = row.ok_or_else(|| Error::not_found("card reader"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "card reader")?;
     let payer = hold(tx, body.account_id).await?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     if payer.club_id != club {
         return Err(Error::invalid("account_id", "This payer belongs to another club."));
     }
+    let actor = caller.actor();
+    let at = settings::club(tx, club).await?;
+    payments::not_too_much(tx, &at, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
     if let Some(invoice) = body.invoice_id {
         let open: Option<i64> = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1 AND account_id = $2")
             .bind(invoice)
@@ -159,7 +167,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         }
     }
     let account = provider_account(tx, account).await?;
-    let (payment, actor) = (Uuid::now_v7(), caller.actor());
+    let payment = Uuid::now_v7();
     let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
         "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, provider_account_id, terminal_id, how, amount_minor, currency, state, cause, provider, actor)
          VALUES ($1, $2, $3, $4, $5, $6, 'card', $7, $8, 'sent', 'desk', $9, $10) ON CONFLICT DO NOTHING RETURNING created_at",
@@ -200,10 +208,10 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 /// Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.
 #[utoipa::path(post, path = "/v1/payments/{id}/cancel", operation_id = "cancelPayment", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 409, body = Problem)))]
 pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
-    caller.need_at("billing.write", pay.club_id)?;
+    caller.need_of("billing.write", pay.club_id, "payment")?;
     let (true, Some(account)) = (matches!(pay.state.as_str(), "sent" | "unknown"), pay.provider_account_id) else {
         return Err(Error::conflict("Only a payment without an answer can be stopped. Refund this one instead."));
     };

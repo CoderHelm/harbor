@@ -87,6 +87,9 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
 | `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
+| `payment_failure` | Why a payment did not work or came back, and what follows | built |
+| `method_link` | A link with which a payer stores a way to pay, or pays what is due | built |
+| `agreement` | What a payer agreed to before a way to pay was stored, in the words they saw. It never changes | built |
 | `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
 | `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
 | `order`, `order_line`, `terminal`, `drawer_count`, `stock_item`, `stock_movement` | Sales at the front desk | |
@@ -159,6 +162,10 @@ These hold even if the program has a bug.
 - The same row from the same old system loaded as two records.
 - A change in Harbor to something the old system runs, and a change by an import to something Harbor runs.
 - A charge or a bill for a payer before somebody confirmed that the old system stopped billing them.
+- Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
+- An invoice that does not add up, or one settled for more than it comes to.
+- Giving back more than was taken, or spending more credit than there is.
+- Two charges on their way for the same payer.
 - Two things in one room at one time, counting the minutes kept free after a session.
 - An instructor in two places at one time, at any club, or teaching while away.
 - One place, one waitlist place or one spot more than there is.
@@ -170,6 +177,4 @@ These hold even if the program has a bug.
 - Giving back more than was taken, or spending more credit than there is.
 - Two charges on their way for the same payer.
 
-Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed. Everything else is a constraint.
-
-In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap.
+Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed, and in the bookings schema for two things: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. Everything else is a constraint.

@@ -4,27 +4,43 @@
 
 Harbor is one Rust program and one PostgreSQL database. In production it runs in your own AWS account with no servers to look after: one CloudFormation template makes everything, functions grow and shrink with use, and the database can sleep when nobody is there. The same program runs on a laptop as a single process, which is how it is developed and tested.
 
+How a request gets to the database:
+
 ```mermaid
-flowchart LR
+flowchart TD
   people[Staff, website, partner tools] --> edge[CloudFront and firewall]
-  edge --> gateway[API Gateway] --> api
-  directory[Cognito or your own directory] -. sign-in .-> gateway
+  edge --> gateway[API Gateway]
   subgraph private[Private network with no way out]
     api[API function]
     worker[Worker function]
     db[(Aurora PostgreSQL, serverless)]
   end
+  gateway --> api
   api --> db
   worker --> db
-  api --> files[(File bucket)]
-  files -- jobs --> q1[Queue] --> worker
-  worker --> files
-  files -- events --> q2[Queue] --> relay[Relay function] --> bus[EventBridge]
-  files -- charges --> q3[Queue] --> payments[Payments function] --> provider[Payment provider]
+```
+
+How longer work, sign-in questions and events travel:
+
+```mermaid
+flowchart TD
+  work[API and worker functions] --> files[(File bucket)]
+  files -- jobs --> q1[Queue]
+  q1 --> worker[Worker function]
+  files -- questions --> q3[Queue]
+  q3 --> signin[Directory function]
+  signin --> directory[Your directory or Cognito]
+  files -- events --> q2[Queue]
+  q2 --> relay[Relay function]
+  relay --> bus[EventBridge]
+  files -- charges --> q3[Queue]
+  q3 --> payments[Payments function]
+  payments --> provider[Payment provider]
   payments -- answers --> files
 ```
 
 - **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and neither can reach the database.
+- **Company directories are asked by a function of their own.** The API leaves a question as a file under `directory/requests/`, and the answer comes back as one. That function holds the client secrets and cannot reach the database. What the API must keep, such as the pass for the hourly check, is sealed so that only that function can open it.
 - **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
 - **Nothing is shared.** One install is one account's own stack. There is no service of this project in the path of a request.
 
@@ -41,6 +57,7 @@ flowchart LR
 | Cache | In the program, for records that never change once published | Nothing to clear and nothing extra to install |
 | Back office | React and TypeScript, built to static files and carried inside the program | The strongest accessible component ecosystem and the largest pool of contributors. The screen and its API always match |
 | API client | TypeScript types generated from the OpenAPI document | A renamed field breaks the build and never a screen |
+| Company directories | Asked by Harbor itself, not through Cognito | Cognito never asks a directory again about someone who came in through it, and keeps groups the directory has since taken away. Then a person who left could stay signed in |
 | Ids | UUID version 7, made by the program | They sort by time and can be made before the insert |
 | Money | Whole numbers in the currency's smallest unit, with the currency | No rounding surprises |
 | License | Apache 2.0 | Free to use, change and sell |

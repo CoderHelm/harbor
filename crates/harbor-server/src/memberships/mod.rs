@@ -43,10 +43,7 @@ pub struct Known {
 /// These memberships over time, with people and accounts under the ids they have now.
 pub async fn known(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Known>> {
     let records = store::load(db, ids, Utc::now()).await?;
-    records
-        .iter()
-        .map(|r| Ok(Known { membership_id: r.row.id, version: r.row.version, billed_through: r.row.billed_through, life: r.current(r.built()?.life) }))
-        .collect()
+    records.iter().map(|r| Ok(r.known_as(&r.built()?.life))).collect()
 }
 
 /// Exactly what each live membership owes for periods that begin from `from` to `to`, whatever was

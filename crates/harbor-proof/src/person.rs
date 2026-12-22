@@ -27,6 +27,10 @@ impl Press {
         Self { method: "POST", path, body, version: None, key: uuid::Uuid::new_v4().to_string() }
     }
 
+    pub fn changes(path: String, version: i64, body: Value) -> Self {
+        Self { method: "PATCH", version: Some(version), ..Self::new(path, body) }
+    }
+
     pub fn refund(payment: &str) -> Self {
         Self::new(format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Asked at the desk", "owes_less": false }))
     }

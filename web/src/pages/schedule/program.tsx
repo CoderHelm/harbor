@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
 import { age, date, many } from "../../format";
+import { useMay } from "../../session";
 import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { ClassForm } from "./class-form";
 import { ask, longDay, loose, match, useChange, useLists, weekdays, wrong } from "./data";
@@ -20,6 +21,7 @@ export function Program() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["schedule", "program", id], queryFn: () => ask(api.GET("/v1/programs/{id}", { params: { path: { id } } })) });
   const [doing, setDoing] = useState<Doing>();
+  const writes = useMay("schedule.write"), books = useMay("bookings.write");
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such program" action={<LinkButton to="/programs">Go to programs</LinkButton>} /></Page>;
   if (q.error) return <Page title="Program"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Program"><Loading rows={8} /></Page>;
@@ -29,8 +31,8 @@ export function Program() {
   const old = (e: Enrolment) => (e.birth_date ? `${age(e.birth_date)} years old` : undefined);
   return (
     <Page title={o.name} about={`${o.season.name}. ${live ? `${many(o.taken, "person", "people")} enrolled, ${many(Math.max(0, o.capacity - o.taken), "place")} left.` : "Cancelled."}`} actions={live && <>
-      <Menu label={`More for ${o.name}`} words="More" items={[{ name: "Edit program", do: () => setDoing({ what: "edit" }) }, { name: "Add a weekly time", do: () => setDoing({ what: "when" }) }, { name: "Add a part or a choice", do: () => setDoing({ what: "part" }) }, { name: "Cancel program", line: true, do: () => setDoing({ what: "cancel" }) }]} />
-      <Button kind="main" onClick={() => setDoing({ what: "enrol" })}>Enroll someone</Button>
+      {writes && <Menu label={`More for ${o.name}`} words="More" items={[{ name: "Edit program", do: () => setDoing({ what: "edit" }) }, { name: "Add a weekly time", do: () => setDoing({ what: "when" }) }, { name: "Add a part or a choice", do: () => setDoing({ what: "part" }) }, { name: "Cancel program", line: true, do: () => setDoing({ what: "cancel" }) }]} />}
+      {books && <Button kind="main" onClick={() => setDoing({ what: "enrol" })}>Enroll someone</Button>}
     </>}>
       <Columns aside={<>
         <Aside title="When">{o.meets.length ? <ul>{o.meets.map((m) => <li key={m.at_time + m.weekdays + m.part_id}>{weekdays(m.weekdays)}, {sayTime(m.at_time)} to {until(m.at_time, m.minutes)}<small>{[o.parts.find((p) => p.id === m.part_id)?.name, m.space, m.instructor].filter(Boolean).join(", ")}</small></li>)}</ul> : <p className="quiet">{league ? "By game" : "No dates yet"}</p>}</Aside>
@@ -44,17 +46,17 @@ export function Program() {
             ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
             ...(o.level_taught ? [{ name: "Level passed", cell: (e: Enrolment): ReactNode => e.level ?? <span className="quiet">None yet</span> }] : []),
             { name: "Came", cell: (e) => (e.came + e.missed ? `Came to ${e.came} of ${e.came + e.missed}` : "") },
-            { name: "Do", quiet: true, right: true, phone: true, cell: (e) => <Menu label={`More for ${e.first_name} ${e.last_name}`} words="More" look="button plain small" items={[...(o.level_taught ? [{ name: "Passed a level", do: () => setDoing({ what: "level" as const, who: e }) }] : []), { name: "End enrollment", do: () => setDoing({ what: "leave", who: e }) }]} /> },
+            { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <Menu label={`More for ${e.first_name} ${e.last_name}`} words="More" look="button plain small" items={[...(o.level_taught ? [{ name: "Passed a level", do: () => setDoing({ what: "level" as const, who: e }) }] : []), { name: "End enrollment", do: () => setDoing({ what: "leave", who: e }) }]} /> },
           ]} /> : <p className="quiet">Nobody yet.</p>}
         </Section>
-        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={old} columns={[
+        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => <>{old(e)}<span className="on-phone">Number {o.waitlist.indexOf(e) + 1}{parts(e) && `, ${parts(e)}`}</span></>} columns={[
           ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
           { name: "Number", cell: (e) => `Number ${o.waitlist.indexOf(e) + 1}` },
-          { name: "Do", quiet: true, right: true, phone: true, cell: (e) => <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button> },
+          { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button> },
         ]} /></Section>}
         {!league && <Section title="Next dates">{o.next_sessions.length ? <List label="Next dates" first="Date" rows={o.next_sessions} id={(s) => s.id} name={(s) => longDay(dayOf(s.starts_local))} sub={(s) => span(s)} to={(s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}`} columns={[
-          { name: "Coach", cell: (s) => (s.staff.length ? s.staff.map((x) => x.name).join(", ") : <Problem>No coach</Problem>) }, { name: "Room", phone: true, cell: (s) => s.space ?? "No room" },
-        ]} /> : <p className="quiet">None yet. <TextButton onClick={() => setDoing({ what: "when" })}>Add a weekly time</TextButton></p>}</Section>}
+          { name: "Coach", cell: (s) => (s.staff.length ? s.staff.map((x) => x.name).join(", ") : s.needs_coach && <Problem>No coach</Problem>) }, { name: "Room", phone: true, cell: (s) => s.space ?? "No room" },
+        ]} /> : <p className="quiet">None yet. {writes && <TextButton onClick={() => setDoing({ what: "when" })}>Add a weekly time</TextButton>}</p>}</Section>}
       </Columns>
       {doing?.what === "enrol" && <EnrolForm o={o} onClose={close} />}
       {doing?.what === "edit" && <ProgramForm season={o.season} o={o} onClose={close} />}
@@ -169,26 +171,27 @@ function CancelProgram({ o, onClose }: { o: Detail; onClose: () => void }) {
 function Teams({ o, act }: { o: Detail; act: (d: Doing) => void }) {
   const answer = useChange((a: { id: string; state: string }, key) => ask(api.POST("/v1/team-members/{id}/answer", { params: { path: { id: a.id } }, headers: key, body: { state: a.state } })), () => "Team saved.");
   const now = new Date();
+  const writes = useMay("schedule.write"), books = useMay("bookings.write");
   return (
     <>
-      <Section title="Table" aside={<TextButton onClick={() => act({ what: "team" })}>Add a team</TextButton>}>
+      <Section title="Table" aside={books && <TextButton onClick={() => act({ what: "team" })}>Add a team</TextButton>}>
         {answer.error && <Failed error={answer.error} />}
         {o.teams.length ? <div className="with-heads"><List label="Table" first="Team" rows={o.teams} id={(t) => t.id} name={(t) => t.name} sub={(t) => t.captain && `Captain ${t.captain}`} columns={[
           { name: "Played", right: true, cell: (t) => t.played }, { name: "Won", right: true, cell: (t) => t.won }, { name: "Drawn", right: true, cell: (t) => t.drawn }, { name: "Lost", right: true, cell: (t) => t.lost },
           { name: "Score", right: true, cell: (t) => `${t.scored} to ${t.conceded}` }, { name: "Points", right: true, phone: true, cell: (t) => <b>{t.points}</b> },
         ]} /></div> : <p className="quiet">No teams yet.</p>}
       </Section>
-      <Section title="Games" aside={o.teams.length > 1 && <TextButton onClick={() => act({ what: "game" })}>Add a game</TextButton>}>
+      <Section title="Games" aside={writes && o.teams.length > 1 && <TextButton onClick={() => act({ what: "game" })}>Add a game</TextButton>}>
         {o.games.length ? <List label="Games" first="Game" rows={o.games} id={(g) => g.id} name={(g) => g.name} sub={(g) => `${longDay(dayOf(g.starts_local))}, ${clockOf(g.starts_local)}${g.space ? `, ${g.space}` : ""}`} columns={[
-          { name: "Score", right: true, phone: true, cell: (g) => (g.state === "cancelled" ? "Cancelled" : g.home_score != null ? <><b>{g.home_score} to {g.away_score}</b> <TextButton onClick={() => act({ what: "score", game: g })}>Correct</TextButton></> : new Date(g.starts_at) <= now ? <Button small onClick={() => act({ what: "score", game: g })}>Add score</Button> : "To be played") },
+          { name: "Score", right: true, phone: true, cell: (g) => (g.state === "cancelled" ? "Cancelled" : g.home_score != null ? <><b>{g.home_score} to {g.away_score}</b> {books && <TextButton onClick={() => act({ what: "score", game: g })}>Correct</TextButton>}</> : books && new Date(g.starts_at) <= now ? <Button small onClick={() => act({ what: "score", game: g })}>Add score</Button> : "To be played") },
         ]} /> : <p className="quiet">No games yet.</p>}
       </Section>
       <div className="teams">
         {o.teams.map((t) => {
           const players = t.players.filter((p) => ["playing", "invited"].includes(p.state));
           return (
-            <Section key={t.id} title={t.name} aside={<TextButton onClick={() => act({ what: "invite", team: t })}>Invite a player</TextButton>}>
-              {players.length ? <ul className="roster">{players.map((p) => <li key={p.id}><div>{p.name}<small>{p.state === "invited" ? "Invited, no answer yet" : p.person_id === t.captain_id ? "Captain" : ""}</small></div>{p.state === "invited" ? <><Button small onClick={() => answer.mutate({ id: p.id, state: "playing" })}>Accept</Button><Button small onClick={() => answer.mutate({ id: p.id, state: "declined" })}>Decline</Button></> : <Button small aria-label={`Take off ${p.name}`} onClick={() => answer.mutate({ id: p.id, state: "left" })}>Take off</Button>}</li>)}</ul> : <p className="quiet">Nobody yet.</p>}
+            <Section key={t.id} title={t.name} aside={books && <TextButton onClick={() => act({ what: "invite", team: t })}>Invite a player</TextButton>}>
+              {players.length ? <ul className="roster">{players.map((p) => <li key={p.id}><div>{p.name}<small>{p.state === "invited" ? "Invited, no answer yet" : p.person_id === t.captain_id ? "Captain" : ""}</small></div>{!books ? null : p.state === "invited" ? <><Button small onClick={() => answer.mutate({ id: p.id, state: "playing" })}>Accept</Button><Button small onClick={() => answer.mutate({ id: p.id, state: "declined" })}>Decline</Button></> : <Button small aria-label={`Take off ${p.name}`} onClick={() => answer.mutate({ id: p.id, state: "left" })}>Take off</Button>}</li>)}</ul> : <p className="quiet">Nobody yet.</p>}
             </Section>
           );
         })}

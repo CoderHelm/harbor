@@ -18,12 +18,26 @@ type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
 const accessible = async (page: Page) => expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
 
+/** Adds something, or fails with what Harbor answered. */
+async function add<T>(page: Page, path: string, data: object) {
+  const reply = await page.request.post(path, { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data });
+  expect(reply.status(), `POST ${path}: ${await reply.text()}`).toBe(201);
+  return (await reply.json()) as T;
+}
+/** A club by its name, because other tests add clubs of their own. */
+async function clubCalled(page: Page, name: string) {
+  const clubs = await read<{ id: string; name: string }[]>(page, "/v1/clubs"), club = clubs.find((c) => c.name === name);
+  if (!club) throw new Error(`There is no ${name}, only ${clubs.map((c) => c.name).join(", ")}.`);
+  return club.id;
+}
 /** Somebody new without a past, so a test never meets what another one did. */
-async function someone(page: Page, last: string) {
-  const [club] = await read<Row[]>(page, "/v1/clubs");
-  const reply = await page.request.post("/v1/people", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { first_name: "Wren", last_name: `${last} ${Date.now()}`, home_club_id: club!.id } });
-  expect(reply.ok()).toBe(true);
-  return (await reply.json()) as Row;
+const someone = async (page: Page, last: string) => add<Row>(page, "/v1/people", { first_name: "Wren", last_name: `${last} ${Date.now()}`, home_club_id: await clubCalled(page, "Tidewater Harbour") });
+/** A published class of its own with room for everybody, so that no day of the year and no other test can fill it. */
+async function ownClass(page: Page) {
+  const { activities } = await read<{ activities: { id: string; name: string }[] }>(page, "/v1/schedule/setup"), boxing = activities.find((a) => a.name === "Boxing Basics");
+  if (!boxing) throw new Error(`There is no Boxing Basics, only ${activities.map((a) => a.name).join(", ")}.`);
+  const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  return add<{ id: string; name: string }>(page, "/v1/schedule/sessions", { activity_id: boxing.id, club_id: await clubCalled(page, "Tidewater Foundry"), starts_local: `${day}T12:00`, title: `Trial hour ${Date.now()}`, publish: true });
 }
 async function sell(page: Page, person: Row) {
   await page.goto(`/members/join?person=${person.id}`);
@@ -109,6 +123,31 @@ test("two records of one person become one and the old address still works", asy
   await expect(page.getByRole("heading", { level: 1, name: keep.last_name })).toBeVisible();
 });
 
+test("two places in one class are said before the records become one", async ({ page }) => {
+  const keep = await someone(page, "Wren"), gone = await someone(page, "Wren");
+  const session = await ownClass(page);
+  for (const person of [keep, gone]) await add(page, "/v1/bookings", { session_id: session.id, person_id: person.id, reason: "Trial class" });
+  await page.goto(`/members/${keep.id}/merge?with=${gone.id}`);
+  await expect(page.getByText(`Both are booked into ${session.name} on`)).toBeVisible();
+  await accessible(page);
+  await page.getByLabel("How do you know it is one person?").fill("Same card");
+  await page.getByRole("button", { name: "Make one record" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: keep.last_name })).toBeVisible();
+  await page.getByRole("link", { name: "Bookings", exact: true }).click();
+  await expect(page.getByRole("link", { name: session.name })).toHaveCount(1);
+});
+
+test("what is out of sight below the buttons is named there", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(await active(page));
+  await opened.freezing!(page);
+  const box = page.getByRole("dialog"), more = box.getByRole("button", { name: /^More below: next payment, billed too much/ });
+  await more.click();
+  await expect(box.getByText("It does not come off the next payment")).toBeInViewport({ ratio: 1 });
+  await expect(more).toBeHidden();
+  await expect(box.locator("footer .main")).toBeInViewport({ ratio: 1 });
+});
+
 test("somebody is blocked and the block is lifted", async ({ page }) => {
   const person = await someone(page, "Thorn");
   await page.goto(`/members/${person.id}`);
@@ -161,12 +200,19 @@ test("a company is added with an agreement and its people", async ({ page }) => 
 
 const places: Record<string, string | ((page: Page) => Promise<string>)> = {
   "coming changes": "/coming", companies: "/companies", "price increases": "/price-increases", "selling a membership": "/members/join",
-  "a household": async (page) => `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}/household`,
+  "a household": async (page) => `/members/${await first(page, async (p) => (await read<{ homes: unknown[] }>(page, `/v1/people/${p.id}/family`)).homes.length > 0)}/household`,
+  "a history with plans": async (page) => `/members/${await first(page, async (p) => (await read<{ ahead: unknown[] }>(page, `/v1/people/${p.id}/timeline`)).ahead.length > 0)}/history`,
   "a company": async (page) => `/companies/${(await read<Row[]>(page, "/v1/companies"))[0]!.id}`,
   "a price increase": async (page) => `/price-increases/${(await read<Row[]>(page, "/v1/price-increases"))[0]!.id}`,
   "making two records one": async (page) => { const [a, b] = (await read<{ people: Row[] }>(page, "/v1/people?standing=none&limit=2")).people; return `/members/${a!.id}/merge?with=${b!.id}`; },
   "freezing": active, "changing the plan": active, "ending a membership": active,
 };
+
+/** The first active member who has what the page is about. */
+async function first(page: Page, has: (person: Row) => Promise<boolean>) {
+  for (const person of (await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=200")).people) if (await has(person)) return person.id;
+  throw new Error("nobody has it");
+}
 
 async function active(page: Page) {
   return `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}`;
@@ -177,6 +223,7 @@ const opened: Record<string, (page: Page) => Promise<void>> = {
   "freezing": async (page) => {
     await page.getByRole("button", { name: "Freeze", exact: true }).first().click();
     await expect(page.getByRole("dialog").getByRole("heading", { name: "What changes" })).toBeVisible();
+    await expect(page.getByRole("dialog").getByText(/for days (billed already|that another system billed)/)).toBeVisible();
   },
   "changing the plan": async (page) => {
     await page.getByRole("button", { name: "Change plan" }).first().click();
@@ -200,6 +247,10 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.setViewportSize({ width, height: 900 });
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        // The button that saves is there without a scroll, and a stacked row is as wide as its table.
+        if (opened[name]) await expect.soft(page.getByRole("dialog").locator("footer .main")).toBeInViewport({ ratio: 1 });
+        const narrow = await page.locator("table.headed").evaluateAll((all) => (all as HTMLTableElement[]).filter((t) => t.tBodies[0]!.rows[0]!.offsetWidth < t.offsetWidth - 1).length);
+        expect.soft(narrow, `tables with narrow rows at ${width}`).toBe(0);
         if (width !== 1024) await accessible(page);
       }
     });

@@ -244,7 +244,7 @@ pub async fn update(
     .await?;
     audit(tx, &caller.actor(), "move.sheet_changed", ("move", id), None, Some(json!(before)), Some(json!(body))).await?;
     let answer = if body.remove {
-        Answer { status: StatusCode::NO_CONTENT, version: None, body: serde_json::Value::Null }
+        Answer::unversioned(StatusCode::NO_CONTENT, &())?
     } else {
         let now = line(tx, id, at_line).await?;
         Answer::new(StatusCode::OK, now.version, &now)?

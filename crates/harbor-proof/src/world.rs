@@ -782,7 +782,7 @@ impl World {
     /// Puts a card reader on the desk and gives Harbor's id of it.
     pub async fn add_reader(&self, device: &str) -> Result<String> {
         let body = json!({ "provider_account_id": self.provider_account, "device": device, "name": format!("Desk {device}") });
-        Ok(string(&self.post(&format!("/v1/clubs/{}/terminals", self.club), body).await?.done()?, "/id"))
+        Ok(string(&self.post_as(FINANCE, &format!("/v1/clubs/{}/terminals", self.club), body).await?.done()?, "/id"))
     }
 
     /// What happens at a reader when it is next asked.

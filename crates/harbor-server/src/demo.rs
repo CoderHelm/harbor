@@ -88,10 +88,13 @@ pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
     let done = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
     if done.state == "done" {
+        crate::demo_staff::load(&app.pool).await?;
         if !mistakes {
             crate::demo_memberships::more(app).await?;
         }
         crate::billing::demo::fill(app).await?;
+        crate::schedule::demo::seed(app).await?;
+        crate::demo_staff::coach(&app.pool).await?;
     }
     Ok(done)
 }

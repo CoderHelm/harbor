@@ -3,13 +3,14 @@
  *
  *   browser > CloudFront (and WAF) > API Gateway > api function > Aurora PostgreSQL
  *   api function > file in the bucket > queue > worker function > Aurora PostgreSQL
+ *   api function > file in the bucket > queue > directory function > Microsoft, Okta, Google, Cognito
  *   any change   > file in the bucket > queue > relay function  > event bus
  *   a charge     > file in the bucket > queue > payments function > payment provider,
  *                  and the answer comes back as a file that starts the worker
  *
  * The api, worker and migrate functions sit in a network whose only way out is the
- * bucket. The relay, payments, helper and updater functions sit outside it and cannot
- * reach the database.
+ * bucket. The directory, relay, payments, helper and updater functions sit outside it
+ * and cannot reach the database.
  */
 import { allow, arn, assumedBy, att, bucketName, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
@@ -59,20 +60,21 @@ export function template({ version, files, source, helper, updater }) {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
       expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("payments", "payments/", 15), expire("demo", "hosted/", 2),
+      expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
     ] },
     // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
     CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
     NotificationConfiguration: {
-      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["payments/asks/", "Payments"], ["hosted/", "Hosted"]].map(([prefix, queue]) => {
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["payments/asks/", "Payments"], ["hosted/", "Hosted"]].map(([prefix, queue]) => {
         const one = { Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } } };
         // S3 tries the queue at once, so its policy has to be there. A thing that is only there in a
         // demo cannot be in DependsOn, and naming it here does the same.
         return queue === "Hosted" ? when("IsDemo", { ...one, Queue: { "Fn::Select": [0, [att(queue), ref("HostedPolicy")]] } }) : one;
       }),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy", "PaymentsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "PaymentsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // ------------------------------------------------------------------- queues
@@ -100,6 +102,7 @@ export function template({ version, files, source, helper, updater }) {
   queue("UpdateRequests", "update-requests", 960, 2);
   queue("Payments", "payments", 360, 5);
   queue("Hosted", "hosted", 960, 3, demoOnly);
+  queue("DirectoryRequests", "directory-requests", 180, 3);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
 
@@ -183,6 +186,9 @@ export function template({ version, files, source, helper, updater }) {
   const canTellMissing = allow("s3:ListBucket", s3("files"));
   const inQueue = (id) => allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], att(id));
 
+  // Client secrets of company directories, and the key that seals what is kept elsewhere.
+  const secrets = arn("ssm", `parameter/${NAME}/directory`);
+
   fn("Helper", "helper", {
     ...python(helper, { NAME: sub(NAME), FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")) }), Timeout: 900, MemorySize: 512,
     statements: [
@@ -193,6 +199,7 @@ export function template({ version, files, source, helper, updater }) {
       allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
       allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
       allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn")),
+      allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`]),
     ],
   });
   const custom = (id, properties, rest = {}) => add(id, `Custom::Harbor${id}`, { ServiceToken: att("Helper"), ServiceTimeout: 890, ...properties }, rest);
@@ -201,25 +208,46 @@ export function template({ version, files, source, helper, updater }) {
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo") }, { DependsOn: "DatabaseWriter" });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
 
+  custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
+
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
   const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves"].map((p) => s3("files", `/${p}/*`)))];
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
   custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo") }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
 
+  const signInPage = "https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com";
   fn("Api", "api", {
     ...rust("api", {
       ...database("harbor_app"),
       HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
-      HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com https://\${SignInDomain}.auth.\${AWS::Region}.amazoncognito.com`),
+      HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com`),
       HARBOR_URL: withAddress("https://${Address}"),
-      HARBOR_SIGN_IN: sub(['{"authorize_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/authorize"',
-        '"token_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"',
-        '"sign_out_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/logout"', '"client_id":"${SignInClient}"}'].join(",")),
+      HARBOR_SIGN_IN: withAddress(`{"password":{"authorize_url":"${signInPage}/oauth2/authorize","client_id":"\${SignInClient}",`
+        + `"sign_out_url":"${signInPage}/logout?client_id=\${SignInClient}&logout_uri=https%3A%2F%2F\${Address}%2Fsign-in",`
+        + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`),
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*"))],
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`)))],
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*"), s3("files", "/directory/requests/*"), s3("files", "/payments/asks/*")]),
+      allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/answers/*"))],
+  });
+  // The only function that ever holds a client secret or a pass from a directory. It cannot reach the database.
+  fn("Directory", "directory", {
+    ...rust("directory", {
+      HARBOR_SECRETS: sub(`/${NAME}/directory`), HARBOR_POOL: ref("People"),
+      HARBOR_PASSWORD_PAGE: sub(`{"kind":"password","issuer":"https://cognito-idp.\${AWS::Region}.amazonaws.com/\${People}","client_id":"\${SignInClient}",`
+        + `"authorize_url":"${signInPage}/oauth2/authorize","token_url":"${signInPage}/oauth2/token","keys_url":"https://cognito-idp.\${AWS::Region}.amazonaws.com/\${People}/.well-known/jwks.json"}`),
+    }),
+    Timeout: 30, MemorySize: 512, DependsOn: "Release",
+    statements: [
+      inQueue("DirectoryRequests"), canTellMissing, allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/requests/*")),
+      allow("s3:PutObject", [s3("files", "/directory/answers/*"), s3("files", "/directory/public.json")]),
+      allow(["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], `${secrets}/*`),
+      // AWS's own key for parameters, and only through the parameter store.
+      allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
+      allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], att("People")),
+    ],
   });
   fn("Keeper", "keeper", {
     ...rust("keeper", database("harbor_owner")), ...demoOnly, Timeout: 900, MemorySize: 1024, networked: true, DependsOn: "Migration",
@@ -265,6 +293,8 @@ export function template({ version, files, source, helper, updater }) {
   feed("WorkerFeed", "Worker", "Jobs", 1, 5);
   feed("RelayFeed", "Relay", "Events", 10, 10);
   feed("TellerFeed", "Teller", "Payments", 1, 10);
+  // One at a time each, because someone is waiting for the answer.
+  feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
   feed("KeeperFeed", "Keeper", "Hosted", 10, 2, demoOnly);
   const clock = (id, name, target, schedule, { State = "ENABLED", job, rest = {} } = {}) => {
@@ -283,25 +313,30 @@ export function template({ version, files, source, helper, updater }) {
   // ------------------------------------------------------------------ sign in
   add("People", "AWS::Cognito::UserPool", {
     UserPoolName: sub(`${NAME}-staff`), UsernameAttributes: ["email"], AutoVerifiedAttributes: ["email"], MfaConfiguration: "ON", EnabledMfas: ["SOFTWARE_TOKEN_MFA"],
+    // Passkeys need this plan. It is free for the first 10,000 people a month.
+    UserPoolTier: "ESSENTIALS",
+    // A passkey checks the person and the device in one go, so it counts as both steps.
+    WebAuthnUserVerification: "required", WebAuthnFactorConfiguration: "MULTI_FACTOR_WITH_USER_VERIFICATION",
     AdminCreateUserConfig: {
       AllowAdminCreateUserOnly: true,
       InviteMessageTemplate: { EmailSubject: "Your Harbor sign in", EmailMessage: withAddress("<p>Harbor is ready at <a href=\"https://${Address}\">https://${Address}</a>.</p><p>Sign in as {username} with this first password: {####}</p><p>It works for seven days. You then choose your own password and set up an authenticator app.</p>") },
     },
-    Policies: { PasswordPolicy: { MinimumLength: 12, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false, TemporaryPasswordValidityDays: 7 } },
+    Policies: { SignInPolicy: { AllowedFirstAuthFactors: ["PASSWORD", "WEB_AUTHN"] }, PasswordPolicy: { MinimumLength: 12, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false, TemporaryPasswordValidityDays: 7 } },
     AccountRecoverySetting: { RecoveryMechanisms: [{ Name: "verified_email", Priority: 1 }] }, DeletionProtection: "INACTIVE",
     UserPoolTags: { "harbor:install": sub(NAME) },
   });
-  add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: sub(`${NAME}-\${AWS::AccountId}`) });
+  add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: sub(`${NAME}-\${AWS::AccountId}`), ManagedLoginVersion: 2 });
+  add("SignInLook", "AWS::Cognito::ManagedLoginBranding", { UserPoolId: ref("People"), ClientId: ref("SignInClient"), UseCognitoProvidedValues: true });
   add("SignInClient", "AWS::Cognito::UserPoolClient", {
     UserPoolId: ref("People"), ClientName: "back-office", GenerateSecret: false, SupportedIdentityProviders: ["COGNITO"], PreventUserExistenceErrors: "ENABLED",
-    AllowedOAuthFlowsUserPoolClient: true, AllowedOAuthFlows: ["code"], AllowedOAuthScopes: ["openid", "email", "profile"],
+    ExplicitAuthFlows: ["ALLOW_USER_AUTH", "ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"], AllowedOAuthFlowsUserPoolClient: true, AllowedOAuthFlows: ["code"], AllowedOAuthScopes: ["openid", "email", "profile"],
     CallbackURLs: [withAddress("https://${Address}/sign-in")], LogoutURLs: [withAddress("https://${Address}/sign-in")],
-    IdTokenValidity: 5, AccessTokenValidity: 5, RefreshTokenValidity: 1, TokenValidityUnits: { IdToken: "minutes", AccessToken: "minutes", RefreshToken: "hours" },
+    IdTokenValidity: 5, AccessTokenValidity: 5, RefreshTokenValidity: 13, TokenValidityUnits: { IdToken: "minutes", AccessToken: "minutes", RefreshToken: "hours" },
   });
   add("FirstAdmin", "AWS::Cognito::UserPoolUser", {
     UserPoolId: ref("People"), Username: ref("AdminEmail"), DesiredDeliveryMediums: ["EMAIL"],
     UserAttributes: [{ Name: "email", Value: ref("AdminEmail") }, { Name: "email_verified", Value: "true" }],
-  }, { DependsOn: ["SignInClient", "Route"], Condition: "IsForAClub" });
+  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub" });
 
   // --------------------------------------------------------------------- edge
   add("Gateway", "AWS::ApiGatewayV2::Api", { Name: sub(NAME), ProtocolType: "HTTP", Tags: { "harbor:install": sub(NAME) } });
@@ -312,12 +347,6 @@ export function template({ version, files, source, helper, updater }) {
   });
   add("Integration", "AWS::ApiGatewayV2::Integration", { ApiId: ref("Gateway"), IntegrationType: "AWS_PROXY", IntegrationUri: att("Api"), PayloadFormatVersion: "2.0", TimeoutInMillis: 29500 });
   add("Route", "AWS::ApiGatewayV2::Route", { ApiId: ref("Gateway"), RouteKey: "$default", Target: sub("integrations/${Integration}") });
-  // The one route that takes a token from the sign-in page. The gateway checks it before Harbor runs.
-  add("Directory", "AWS::ApiGatewayV2::Authorizer", {
-    ApiId: ref("Gateway"), Name: "staff", AuthorizerType: "JWT", IdentitySource: ["$request.header.Authorization"],
-    JwtConfiguration: { Audience: [ref("SignInClient")], Issuer: sub("https://cognito-idp.${AWS::Region}.amazonaws.com/${People}") },
-  });
-  add("DirectoryRoute", "AWS::ApiGatewayV2::Route", { ApiId: ref("Gateway"), RouteKey: "POST /v1/session/directory", Target: sub("integrations/${Integration}"), AuthorizationType: "JWT", AuthorizerId: ref("Directory") });
   add("GatewayAllowed", "AWS::Lambda::Permission", { FunctionName: ref("Api"), Action: "lambda:InvokeFunction", Principal: "apigateway.amazonaws.com", SourceArn: sub(arn("execute-api", "${Gateway}/*")) });
 
   const rule = (Name, Priority, group) => ({

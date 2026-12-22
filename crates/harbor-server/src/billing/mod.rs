@@ -1,15 +1,21 @@
 //! Billing: invoices, the monthly run, payments, debts and matching, all on one ledger.
 
 pub mod accounts;
+pub mod agreements;
+pub mod ahead;
 pub mod check;
 pub mod compare;
+pub mod corrections;
 pub mod debts;
 pub mod demo;
+pub mod failures;
+pub mod fees;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;
 pub mod overview;
 pub mod owed;
+pub mod pay_links;
 pub mod payments;
 pub mod provider;
 pub mod runs;
@@ -32,11 +38,15 @@ pub async fn daily(app: &App) {
         Ok(clubs) => clubs,
         Err(e) => return tracing::error!(error = %e, "the daily billing work could not start"),
     };
+    if let Err(e) = crate::moving_payments::nobody::daily(app).await {
+        tracing::error!(error = %e, "could not look for clubs that nobody charges");
+    }
     for club in clubs {
         for (what, done) in [
             ("asking again about payments", payments::loose_ends(app, club, None).await),
             ("installments", debts::installments(app, club).await),
             ("debts", debts::daily(app, club).await),
+            ("payments that hang", failures::daily(app, club).await),
             ("payouts", matching::ask_payouts(app, club).await),
         ] {
             if let Err(e) = done {

@@ -6,6 +6,7 @@ use anyhow::{Result, ensure};
 use harbor_proof::bank::{Event, Next};
 use harbor_proof::beside::Stop;
 use harbor_proof::page::{CLOSE, Habits, OnPage, PAGE};
+use harbor_proof::person::Press;
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::json;
 
@@ -249,5 +250,33 @@ async fn nobody_goes_back_with_a_page_open() -> Result<()> {
     ensure!(!w.on_page(&page, OnPage::Pays).await?, "the page still takes money after they went back");
     w.old_run().await?;
     w.follow().await?;
+    w.proven().await
+}
+
+/// A payment begun on a page never ends, as far as the provider says. Only a person who proved who
+/// they are may stop waiting for it, and when the money comes after all, somebody is shown it.
+#[tokio::test]
+async fn a_person_lets_go_of_a_page_and_a_key_does_not() -> Result<()> {
+    let (mut w, link) = somebody_owes("card", OPEN).await?;
+    let page = w.page_behind(&link).await?;
+    w.on_page(&page, OnPage::Begins).await?;
+    w.days(2).await?;
+    w.regular_work().await?;
+    staff_try(&mut w).await?;
+    let payments = w.payments(0).await?;
+    let waits = payments.iter().find(|p| p["cause"] == "link").and_then(|p| p["id"].as_str()).unwrap_or_default();
+    let let_go = Press::new(format!("/v1/payments/{waits}/let-go"), json!({ "looked_there": true, "reason": "It is not in the provider's records" }));
+    let key = w.key(&["billing.read", "billing.write", "billing.refund", "settings.manage"]).await?;
+    w.refused_to_a_key(&key, &let_go).await?;
+    let who = w.sign_in().await?;
+    w.minutes(11)?;
+    w.has_to_prove_again(&who, &let_go).await?;
+    staff_try(&mut w).await?;
+    let who = w.sign_in().await?;
+    w.press(&who, &let_go).await?.done()?;
+    ensure!(w.cash(0, PRICE).await?, "nobody can take the money after somebody let go of the page");
+    ensure!(w.on_page(&page, OnPage::Confirms).await?, "what was begun could not be confirmed");
+    w.paid_late(0, PRICE);
+    w.deliver().await?;
     w.proven().await
 }

@@ -1,0 +1,153 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import api, { ask, sure, type Schemas } from "../../api";
+import { date, dayOf, many, moment, money } from "../../format";
+import { Area, Button, Choose, DateField, Dialog, Facts, Failed, List, Loading, Problem, Section, Tick, toast } from "../../ui";
+import { PaymentPanel } from "./payment";
+import { useDo, wrong, Wrong } from "./shared";
+
+type PaymentFailure = Schemas["Failure"];
+type PaidThere = Schemas["PaidThere"];
+type Unseen = Schemas["Unseen"];
+
+export const causeWord: Record<string, string> = {
+  provider: "A problem at the provider", bank_away: "The bank could not be reached", no_money: "Not enough money", bank_said_no: "The bank said no", too_often: "Tried too often",
+  needs_payer: "The bank wants the payer there", unknown: "A reason Harbor does not know", suspected_fraud: "Suspected fraud", expired: "Expired", wrong_details: "The number is not right",
+  closed: "Closed, lost or stolen", disputed: "Disputed", no_permission: "The payer did not agree",
+};
+const kindWord: Record<string, string> = { declined: "Refused", returned: "The bank took it back", inquiry: "The bank asks about it", fraud_report: "Reported as fraud", incoming: "About to be taken back", dispute: "Disputed" };
+const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", waiting: "Harbor never heard of this payment" };
+
+/** Payments where Harbor does nothing more by itself, the soonest deadline first. */
+export function ToDecide({ club }: { club?: string }) {
+  const [open, setOpen] = useState<string>();
+  const q = useQuery({ queryKey: ["billing", "failures", club], queryFn: () => ask(api.GET("/v1/billing/failures", { params: { query: { club_id: club || undefined, held: true } } })) });
+  const strange = useQuery({ queryKey: ["billing", "notices", club], queryFn: () => ask(api.GET("/v1/billing/notices", { params: { query: { club_id: club || undefined } } })) });
+  const there = useQuery({ queryKey: ["billing", "paid-there", club], queryFn: () => ask(api.GET("/v1/billing/paid-there", { params: { query: { club_id: club || undefined } } })) });
+  const unseen = useQuery({ queryKey: ["billing", "unseen", club], queryFn: () => ask(api.GET("/v1/billing/unseen", { params: { query: { club_id: club || undefined } } })) });
+  const [about, setAbout] = useState<PaidThere>(), [settling, setSettling] = useState<Unseen>();
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data) return <Loading rows={8} />;
+  return (
+    <>
+      {!q.data.length ? <p className="quiet">No payment waits for a decision.</p> : (
+        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} open={(f) => setOpen(f.payment_id)} current={open} columns={[
+          { name: "What happened", cell: (f) => <>{kindWord[f.kind] ?? f.kind}<small>{causeWord[f.cause] ?? f.cause}</small></> },
+          { name: "Answer by", cell: (f) => f.answer_by && <Problem>{date(dayOf(f.answer_by))}</Problem> },
+          { name: "Since", right: true, cell: (f) => date(dayOf(f.happened_at)) },
+          { name: "Amount", right: true, phone: true, cell: (f) => money(f.amount_minor, f.currency) },
+        ]} />
+      )}
+      {unseen.error ? <Failed error={unseen.error} again={() => unseen.refetch()} /> : unseen.data && unseen.data.length > 0 && (
+        <Section title="Harbor may not see what the old system charges">
+          <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} sub={(u) => [u.covers === "people" ? u.group ?? "The next people who move first" : "The whole club", u.size != null && (u.covers === "people" ? many(u.size, "person", "people") : many(u.size, "payer"))].filter(Boolean).join(", ")} open={setSettling} current={settling?.id} columns={[
+            { name: "What to do", phone: true, cell: (u) => <Problem>{u.said}</Problem> },
+            { name: "Taken on by", cell: (u) => <>{u.accepted_by}<small>{moment(u.created_at)}</small></> },
+          ]} />
+        </Section>
+      )}
+      {there.error ? <Failed error={there.error} again={() => there.refetch()} /> : there.data && there.data.length > 0 && (
+        <Section title="Charged by the old system too">
+          <p className="quiet">The old system charged these people although Harbor charges them now. Harbor charges them nothing by itself until you say what it was for, or it is given back.</p>
+          <List label="Charged by the old system too" first="Payer" rows={there.data} id={(p) => p.id} name={(p) => p.payer ?? "A company"} sub={(p) => p.payment_ref} open={setAbout} current={about?.id} columns={[
+            { name: "Harbor", cell: (p) => p.harbor_payment_id ? <Problem>Charged {money(p.harbor_amount_minor ?? 0, p.currency)}</Problem> : "Waits" },
+            { name: "Taken", right: true, cell: (p) => date(dayOf(p.taken_at)) },
+            { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) },
+          ]} />
+        </Section>
+      )}
+      {strange.error ? <Failed error={strange.error} again={() => strange.refetch()} /> : strange.data && strange.data.length > 0 && (
+        <Section title="News from the provider that fits nobody">
+          <p className="quiet">Harbor changed nothing because of these. Look the reference up at your payment provider.</p>
+          <List label="News that fits nobody" first="Reference" rows={strange.data} id={(n) => `${n.provider_account_id}${n.notice_id}`} name={(n) => n.provider_ref ?? n.payer_ref ?? n.kind} sub={(n) => unplaced[n.why] ?? n.why} columns={[
+            { name: "What", cell: (n) => n.kind }, { name: "Came", right: true, phone: true, cell: (n) => date(dayOf(n.received_at)) },
+          ]} />
+        </Section>
+      )}
+      {settling && <Settled key={settling.id} unseen={settling} onClose={() => setSettling(undefined)} />}
+      {about && <WhatFor key={about.id} paid={about} onClose={() => setAbout(undefined)} />}
+      {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
+    </>
+  );
+}
+
+/** The old system is off for good, so nobody has to compare any more. */
+function Settled({ unseen: u, onClose }: { unseen: Unseen; onClose: () => void }) {
+  const [reason, setReason] = useState("");
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/switch-exceptions/{id}/settle", { params: { path: { id: u.id } }, headers: key, body: { reason } })), () => { toast("Settled."); onClose(); });
+  return (
+    <Dialog title={`Is this settled at ${u.club}?`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && reason.trim()) does.mutate(); }}>
+        <p>{u.said}</p>
+        <Facts rows={[["Taken on by", `${u.accepted_by ?? "Unknown"}, ${moment(u.created_at)}`], ["Reason then", u.note]]} />
+        <Area label="How you know that the old system charges nobody any more" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
+        <Wrong error={does.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim()}>Settled</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+/** What a payment was for that the old system took beside Harbor. */
+function WhatFor({ paid: p, onClose }: { paid: PaidThere; onClose: () => void }) {
+  const [dues, setDues] = useState(true), [chosen, setChosen] = useState<string>(), [from, setFrom] = useState(""), [to, setTo] = useState(""), [reason, setReason] = useState("");
+  const found = useQuery({ queryKey: ["billing", "pays-with", p.club_id, p.payer], queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/pays-with", { params: { path: { id: p.club_id }, query: { search: p.payer ?? undefined, limit: 200 } } })) });
+  const theirs = found.data?.filter((m) => m.account_id === p.account_id) ?? [];
+  const membership = chosen ?? theirs[0]?.membership_id ?? "";
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/old-payments/{id}/what-for", { params: { path: { id: p.id } }, headers: key, body: { days: dues ? [{ membership_id: membership, from, to }] : [], reason } })), () => { toast("Saved."); onClose(); });
+  const done = Boolean(reason.trim()) && (!dues || Boolean(membership && from && to));
+  return (
+    <Dialog title={`What was ${money(p.amount_minor, p.currency)} for?`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && done) does.mutate(); }}>
+        {p.harbor_payment_id && <p>Harbor charged {p.payer ?? "this payer"} as well. If both were for the same days, give one of the two back.</p>}
+        <Tick label="It was for their membership" checked={dues} onChange={(e) => setDues(e.target.checked)} />
+        {dues ? (
+          <>
+            {found.error ? <Failed error={found.error} again={() => found.refetch()} /> : found.data && !theirs.length ? <Problem>They have no membership that is still on.</Problem> : theirs.length > 1 && (
+              <Choose label="Membership" value={membership} onChange={(e) => setChosen(e.target.value)}>{theirs.map((m) => <option key={m.membership_id} value={m.membership_id}>{m.plan}</option>)}</Choose>
+            )}
+            <DateField label="First day it paid for" value={from} onChange={setFrom} known />
+            <DateField label="Last day it paid for" value={to} onChange={setTo} known hint="Harbor never bills these days." error={wrong(does.error, "to")} />
+          </>
+        ) : <p className="quiet">Harbor goes on charging them as usual.</p>}
+        <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
+        <Wrong error={does.error} fields={["reason", "to"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending} disabled={!done}>Save</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Why a payment did not work, and what a person can decide about it. */
+export function Decision({ payment }: { payment: string }) {
+  const [asking, setAsking] = useState<"allow" | "not_collected">();
+  const q = useQuery({ queryKey: ["billing", "failures", "of", payment], queryFn: () => ask(api.GET("/v1/billing/failures", { params: { query: { payment_id: payment } } })) });
+  const f = q.data?.[0];
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!f) return null;
+  return (
+    <div className="part">
+      <h3>{f.held ? "Waits for a decision" : "What went wrong"}</h3>
+      <Facts rows={[["What happened", kindWord[f.kind] ?? f.kind], ["Why", causeWord[f.cause] ?? f.cause], ["Answer by", f.answer_by && <Problem>{moment(f.answer_by)}</Problem>], ["Can still be collected until", f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
+      {f.held && <p className="actions">{f.collects_until && <Button small onClick={() => setAsking("not_collected")}>It was not collected</Button>}<Button small onClick={() => setAsking("allow")}>Allow charging again</Button></p>}
+      {asking && <Decide failure={f} action={asking} onClose={() => setAsking(undefined)} />}
+    </div>
+  );
+}
+
+function Decide({ failure: f, action, onClose }: { failure: PaymentFailure; action: "allow" | "not_collected"; onClose: () => void }) {
+  const [reason, setReason] = useState(""), [final, setFinal] = useState(false), allow = action === "allow";
+  const early = !allow && Boolean(f.collects_until) && new Date(f.collects_until!) > new Date();
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: f.payment_id } }, headers: key, body: { action, reason, provider_says_final: final } })), () => { toast("Saved."); onClose(); });
+  return (
+    <Dialog title={allow ? "Allow charging again?" : "Was it not collected?"} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(); }}>
+        <p>{allow ? (f.next === "stop" ? "The payer took back their permission or never gave it. Only go on after they agreed again, and write down how and when." : "Harbor charges this way to pay again from now on. Nothing is charged this moment.") : `${money(f.amount_minor, f.currency)} is owed again.`}</p>
+        <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
+        {early && <Tick label="The provider says that it will not try again" checked={final} onChange={(e) => setFinal(e.target.checked)} />}
+        <Wrong error={does.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending} disabled={!reason.trim() || (early && !final)}>{allow ? "Allow it" : "It was not collected"}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}

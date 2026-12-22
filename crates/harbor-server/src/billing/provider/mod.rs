@@ -49,6 +49,12 @@ pub enum What {
     RefundState(Refund),
     /// The provider's own page for storing a way to pay.
     StorePage(StorePage),
+    /// The provider's own page for paying one amount.
+    PayPage(PayPage),
+    /// What became of such a page.
+    PayPageState(PayPage),
+    /// Closes such a page, and then asks what became of it.
+    PayPageClose(PayPage),
     Payouts {
         since: NaiveDate,
         until: NaiveDate,
@@ -131,6 +137,39 @@ pub struct StorePage {
     pub return_url: String,
 }
 
+/// A page on which a payer pays one amount by themselves.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PayPage {
+    /// The payment, which every notice about it names.
+    pub reference: Uuid,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub country: String,
+    pub kind: String,
+    pub return_url: String,
+    pub opened_at: DateTime<Utc>,
+    /// How the provider knows the page, once it does.
+    pub page_ref: Option<String>,
+}
+
+impl PayPage {
+    /// When the provider ends the page by itself. Harbor closes it long before that.
+    pub fn ends_at(&self) -> DateTime<Utc> {
+        self.opened_at + chrono::TimeDelta::hours(24)
+    }
+}
+
+/// How a page to pay on stands at the provider.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageNow {
+    Open,
+    /// Somebody is paying, and it may still go either way.
+    Paying,
+    Done,
+    Closed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
@@ -147,6 +186,7 @@ pub enum Answer {
     Works {
         note: String,
     },
+    PageNow(PageNow),
     /// The question itself could not be asked, such as with a key that is wrong. Nothing was done.
     Refused {
         why: String,
@@ -174,7 +214,6 @@ pub enum Outcome {
         provider_ref: Option<String>,
         code: String,
         text: String,
-        try_again: bool,
     },
     /// The provider has never heard of it, so no money moved.
     Never,
@@ -218,8 +257,8 @@ pub struct Seen {
     pub payment_ref: Option<String>,
     pub amount_minor: Option<i64>,
     pub at: Option<DateTime<Utc>>,
-    /// Taken without the payer being there.
-    pub on_file: bool,
+    /// Taken without the payer being there. None when the notice does not say.
+    pub on_file: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -239,9 +278,22 @@ pub enum About {
         payment_ref: String,
         provider_ref: String,
         amount_minor: i64,
-        /// `open`, `won` or `lost`.
+        /// `open`, `won` or `lost`. `back` when the money came back and the bank can still object,
+        /// `lost_again` when it had come back before it was lost, or `ended` when only the time to
+        /// answer is over.
         state: String,
         reason: Option<String>,
+        #[serde(default)]
+        code: Option<String>,
+    },
+    /// The payer or the bank questions a payment, and no money has left yet.
+    Warned {
+        payment_ref: String,
+        /// `inquiry`, `fraud_report`, or `incoming` for a dispute or return that is on its way.
+        kind: String,
+        code: Option<String>,
+        /// Until when the provider takes an answer.
+        answer_by: Option<DateTime<Utc>>,
     },
     Stored {
         reference: Uuid,
@@ -250,11 +302,27 @@ pub enum About {
         kind: String,
         label: String,
         expires_on: Option<NaiveDate>,
+        /// The same for everybody who pays with this bank account.
+        #[serde(default)]
+        same_account: Option<String>,
     },
     /// A stored way to pay that the provider no longer has.
     Gone {
         token: String,
         payer: Option<String>,
+    },
+    /// The network or the bank replaced a stored card, which keeps its reference.
+    Renewed {
+        token: String,
+        label: Option<String>,
+        last_four: Option<String>,
+        expires_on: Option<NaiveDate>,
+    },
+    /// A bank says that the details of an account have changed, and still takes debits for a while.
+    NewDetails {
+        payment_ref: Option<String>,
+        payer: Option<String>,
+        code: String,
     },
     /// A payout is ready to be matched.
     PayoutReady,
@@ -309,6 +377,9 @@ pub(crate) trait Provider {
     async fn refund(&self, refund: &Refund) -> Answer;
     async fn refund_state(&self, refund: &Refund) -> Answer;
     async fn store_page(&self, page: &StorePage) -> Answer;
+    async fn pay_page(&self, page: &PayPage) -> Answer;
+    async fn pay_page_state(&self, page: &PayPage) -> Answer;
+    async fn pay_page_close(&self, page: &PayPage) -> Answer;
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer;
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
@@ -336,6 +407,9 @@ pub(crate) trait Provider {
             What::Refund(r) => self.refund(r).await,
             What::RefundState(r) => self.refund_state(r).await,
             What::StorePage(p) => self.store_page(p).await,
+            What::PayPage(p) => self.pay_page(p).await,
+            What::PayPageState(p) => self.pay_page_state(p).await,
+            What::PayPageClose(p) => self.pay_page_close(p).await,
             What::Payouts { since, until } => self.payouts(*since, *until).await,
             What::Cancel(c) => self.cancel(c).await,
             What::Look(l) => self.look(l).await,
@@ -363,6 +437,13 @@ pub const KEYS_LAST: chrono::TimeDelta = chrono::TimeDelta::hours(20);
 
 const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 
+impl What {
+    /// Whether this asks what became of money that may have moved already.
+    pub fn only_asks(&self) -> bool {
+        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_) | What::PayPageState(_) | What::PayPageClose(_))
+    }
+}
+
 /// What to ask in place of a question that waited too long on its way.
 fn in_time(what: &What) -> What {
     match what {
@@ -376,8 +457,17 @@ fn in_time(what: &What) -> What {
 
 /// Puts a question to its provider. An unclear answer to a charge or refund is followed up
 /// by asking what became of it. It is never guessed.
+///
+/// A question that is refused, such as for want of a key, leaves the money where it may be.
 pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let ask = &Ask { what: in_time(&ask.what), ..ask.clone() };
+    match asked(files, keys, ask).await {
+        Answer::Refused { why } if ask.what.only_asks() => Answer::Unknown { why },
+        other => other,
+    }
+}
+
+async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let first = once(files, keys, ask).await;
     let again = match (&first, &ask.what) {
         (Answer::Unknown { .. }, What::Charge(c)) => What::ChargeState(c.clone()),
@@ -391,9 +481,9 @@ pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> A
     let mut last = first;
     for wait in [2, 6] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
-        last = once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await;
-        if !matches!(last, Answer::Unknown { .. }) {
-            break;
+        match once(files, keys, &Ask { what: again.clone(), ..ask.clone() }).await {
+            Answer::Unknown { why } | Answer::Refused { why } => last = Answer::Unknown { why },
+            clear => return clear,
         }
     }
     last
@@ -521,6 +611,11 @@ async fn send(request: reqwest::RequestBuilder) -> Result<Reply, Answer> {
 /// Compares in the same time whatever is given, so a signature cannot be found letter by letter.
 fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// What a bank account is known by here, so that its number is kept nowhere.
+fn account_print(key: &str, parts: &[&str]) -> String {
+    hex::encode(hmac_sha256(key.as_bytes(), parts.join("\n").as_bytes()))
 }
 
 fn hmac_sha256(key: &[u8], text: &[u8]) -> Vec<u8> {

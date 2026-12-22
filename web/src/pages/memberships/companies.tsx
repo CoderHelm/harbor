@@ -3,6 +3,7 @@ import { useDeferredValue, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count, date, many, today } from "../../format";
+import { everywhere, useSession } from "../../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Empty, Failed, Field, List, Loading, Page, PersonField, Search, Section, type Someone, TextButton, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
 import { seen, usePlans } from "./data";
@@ -10,15 +11,17 @@ import { Ask, useSave, wrongIn } from "./saving";
 
 type Company = Schemas["Company"];
 type Agreement = Schemas["Agreement"];
+const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "Nothing" : "Not in Harbor yet"}</span>;
 
 export function Companies() {
   const [text, setText] = useState("");
   const search = useDeferredValue(text.trim());
   const [adding, setAdding] = useState(false);
   const go = useNavigate();
+  const writes = everywhere(useSession().data, "people.write");
   const q = useQuery({ queryKey: ["companies", "list", search], queryFn: () => ask(api.GET("/v1/companies", { params: { query: { search: search || undefined } } })), placeholderData: (before) => before });
   return (
-    <Page title="Companies" about="Companies that pay a part for their people." actions={<Button kind="main" onClick={() => setAdding(true)}>Add a company</Button>}>
+    <Page title="Companies" about="Companies that pay a part for their people." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Add a company</Button>}>
       {(search || Boolean(q.data?.length)) && <Search label="Search companies" hint="Name" value={text} onChange={setText} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? (search ? <Empty title="No company matches" /> : <Empty title="No companies yet" />) : (
         <List label="Companies" first="Company" rows={q.data} id={(c) => c.id} to={(c) => `/companies/${c.id}`} name={(c) => c.name} sub={(c) => c.contact_name ?? c.contact_email} columns={[
@@ -49,6 +52,7 @@ function Details({ company: c, onClose, onDone }: { company?: Company; onClose: 
 
 export function CompanyPage() {
   const { id = "" } = useParams();
+  const writes = everywhere(useSession().data, "people.write");
   const [doing, setDoing] = useState<"details" | "agreement" | "list" | "one" | Agreement>();
   const q = useQuery({ queryKey: ["companies", id], queryFn: () => ask(api.GET("/v1/companies/{id}", { params: { path: { id } } })) });
   const leave = useSave((key, e: Schemas["Employee"]) => ask(api.POST("/v1/company-people/{id}/leave", { params: seen(e.id, e.version), headers: key })));
@@ -56,9 +60,9 @@ export function CompanyPage() {
   if (!q.data) return <Page title="Company"><Loading rows={8} /></Page>;
   const c = q.data, close = () => setDoing(undefined);
   return (
-    <Page title={c.name} about={`Pays a part of ${many(c.shares, "membership")}.`} actions={<Button kind="main" onClick={() => setDoing("list")}>Add people</Button>}>
-      <Columns aside={<Aside title="Contact"><ul>{c.contact_name && <li>{c.contact_name}</li>}{c.contact_email && <li><a href={`mailto:${c.contact_email}`}>{c.contact_email}</a></li>}{!c.contact_name && !c.contact_email && <li className="quiet">Nobody yet</li>}</ul><TextButton onClick={() => setDoing("details")}>Change</TextButton></Aside>}>
-        <Section title="Agreements" aside={<TextButton onClick={() => setDoing("agreement")}>Add</TextButton>}>
+    <Page title={c.name} about={`Pays a part of ${many(c.shares, "membership")}.`} actions={writes && <Button kind="main" onClick={() => setDoing("list")}>Add people</Button>}>
+      <Columns aside={<Aside title="Contact"><ul>{c.contact_name && <li>{c.contact_name}</li>}{c.contact_email && <li><a href={`mailto:${c.contact_email}`}>{c.contact_email}</a></li>}{!c.contact_name && !c.contact_email && <li className="quiet">Nobody yet</li>}</ul>{writes && <TextButton onClick={() => setDoing("details")}>Change</TextButton>}</Aside>}>
+        <Section title="Agreements" aside={writes && <TextButton onClick={() => setDoing("agreement")}>Add</TextButton>}>
           {c.agreements_list.length ? (
             <table className="log headed">
               <thead><tr><th scope="col">Agreement</th><th scope="col">Pays</th><th scope="col">Dates</th><th scope="col"><span className="hidden">Change</span></th></tr></thead>
@@ -67,17 +71,17 @@ export function CompanyPage() {
                   <th scope="row">{a.name}<small>{a.who_qualifies}</small></th>
                   <td>{a.basis_points / 100}% of {a.plan ?? "any plan"}<small>{a.family_allowed ? `And ${many(a.family_allowed, "membership")} of family` : "Not for family"}</small></td>
                   <td>{a.ends_on && a.ends_on < today() ? `Ended ${date(a.ends_on)}` : `From ${date(a.starts_on)}`}{a.ends_on && a.ends_on >= today() && <small>Until {date(a.ends_on)}</small>}<small>{many(a.used_by, "membership")}</small></td>
-                  <td className="right"><TextButton aria-label={`Change ${a.name}`} onClick={() => setDoing(a)}>Change</TextButton></td>
+                  <td className="right">{writes && <TextButton aria-label={`Change ${a.name}`} onClick={() => setDoing(a)}>Change</TextButton>}</td>
                 </tr>
               ))}</tbody>
             </table>
           ) : <p className="quiet">None yet. Without one the company pays nothing.</p>}
         </Section>
-        <Section title="People" aside={<TextButton onClick={() => setDoing("one")}>Add a member</TextButton>}>
+        <Section title="People" aside={writes && <TextButton onClick={() => setDoing("one")}>Add a member</TextButton>}>
           {c.people.length ? (
             <List label="People on the list" rows={c.people} id={(e) => e.id} name={(e) => (e.person_id ? <Link className="link" to={`/members/${e.person_id}`}>{e.name}</Link> : e.name)} sub={(e) => e.email ?? (e.number ? `Number ${e.number}` : undefined)} columns={[
-              { name: "Company pays for", phone: true, cell: (e) => e.plan ?? <span className="quiet">{e.person_id ? "Nothing" : "Not in Harbor yet"}</span> },
-              { name: "Take off", right: true, quiet: true, cell: (e) => <TextButton disabled={leave.isPending} aria-label={`Take off ${e.name}`} onClick={() => leave.mutate(e, { onSuccess: () => toast(`${e.name} is off the list.${e.plan ? " The company's part ends tomorrow." : ""}`) })}>Take off</TextButton> },
+              { name: "Company pays for", cell: pays },
+              { name: "Take off", right: true, quiet: true, phone: true, cell: (e) => <>{writes && <TextButton disabled={leave.isPending} aria-label={`Take off ${e.name}`} onClick={() => leave.mutate(e, { onSuccess: () => toast(`${e.name} is off the list.${e.plan ? " The company's part ends tomorrow." : ""}`) })}>Take off</TextButton>}<small className="only-small">{pays(e)}</small></> },
             ]} />
           ) : <p className="quiet">Nobody yet.</p>}
           {leave.error && <Failed error={leave.error} />}
