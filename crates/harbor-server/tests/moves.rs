@@ -1073,3 +1073,18 @@ async fn a_folder_handed_over_by_a_program_is_taken_once(pool: PgPool) {
     let taken: Vec<(Uuid, bool)> = sqlx::query_as("SELECT id, whole FROM platform.import_batch").fetch_all(&pool).await.unwrap();
     assert!(matches!(taken.as_slice(), [(_, true)]), "{taken:?}");
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_frozen_without_a_last_day_is_named_and_holds_up_nothing(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let billing = async || boss.get(&format!("/v1/moves/{north}")).await.body["steps"][6].clone();
+    load(&app, &clubs(&[])).await;
+    let before = billing().await;
+    assert!(!before["evidence"].as_str().unwrap().contains("Frozen"), "{before}");
+    load(&app, &clubs(&[("memberships", "fay,active", "fay,frozen")])).await;
+    let after = billing().await;
+    assert!(after["evidence"].as_str().unwrap().ends_with("until somebody ends the freeze: Fay Lund."), "{after}");
+    assert_eq!(before["in_the_way"], after["in_the_way"]);
+}

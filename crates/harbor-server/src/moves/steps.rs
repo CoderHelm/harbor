@@ -219,6 +219,15 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         way(&mut prove, "billing", m);
     }
     let (billing_done, billing_evidence) = (prove.done, prove.evidence.clone());
+    let endless = match about.club_id {
+        Some(club) => joins::endless_freezes(db, club).await?,
+        None => Vec::new(),
+    };
+    if !endless.is_empty() {
+        let more = if endless.len() > 5 { format!(" and {} more", endless.len() - 5) } else { String::new() };
+        let names = endless.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+        prove.evidence += &format!(" Frozen with no last day, so nobody bills them until somebody ends the freeze: {names}{more}.");
+    }
     steps.push(prove);
 
     let (rehearsed, unsettled): (bool, i64) = sqlx::query_as(
