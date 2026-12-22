@@ -34,16 +34,16 @@ export function ScheduleSetup() {
       <Views label="Set up" items={[{ to: "/schedule-setup", name: "Classes", end: true }, { to: "/schedule-setup/rooms", name: "Rooms" }, { to: "/schedule-setup/rules", name: "Booking rules" }, { to: "/schedule-setup/levels", name: "Levels and qualifications" }]} />
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !s ? <Loading rows={8} /> : view === "" ? (
         !s.activities.length ? <Empty title="Nothing to teach yet" action={<Button onClick={() => setOpen({ what: "" })}>Add a class</Button>}>Say once what a class is, how long it takes and who may come. Then put it on the schedule as often as you like.</Empty>
-          : <>{groups.filter((x) => x.its.length).map(({ g, its }) => (
+          : <div className="even">{groups.filter((x) => x.its.length).map(({ g, its }) => (
             <Section key={g.id} title={g.name}>
               <List label={g.name} first="Class" rows={its} id={(a) => a.id} name={(a) => a.name} sub={(a) => a.description} open={(a) => setOpen({ what: "", id: a.id })} columns={[
                 { name: "Length", cell: (a) => `${here(a, id).minutes} min` },
-                { name: "Places", cell: (a) => <>{here(a, id).capacity}{a.waitlist_size > 0 && <small>{a.waitlist_size} can wait</small>}</> },
-                { name: "Needs", cell: (a) => s.qualifications.find((k) => k.id === a.qualification_id)?.name ?? <span className="quiet">Nothing</span> },
+                { name: "Places", cell: (a) => <>{many(here(a, id).capacity, "place")}{a.waitlist_size > 0 && <small>{a.waitlist_size} can wait</small>}</> },
+                { name: "Needs", cell: (a) => s.qualifications.find((k) => k.id === a.qualification_id)?.name ?? <span className="quiet">Any coach</span> },
                 { name: "Offered", phone: true, right: true, cell: (a) => (a.state === "retired" ? "Retired" : !here(a, id).offered ? "Not here" : a.club_id ? "Only here" : clubs.length > 1 ? "Every club" : "Yes") },
               ]} />
             </Section>
-          ))}</>
+          ))}</div>
       ) : view === "rooms" ? (
         <Rooms rows={s.spaces.filter((r) => r.club_id === id)} kinds={s.space_kinds} onOpen={(r) => setOpen({ what: "rooms", id: r.id })} />
       ) : view === "rules" ? (

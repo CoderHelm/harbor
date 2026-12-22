@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { date, moment } from "../../format";
+import { date } from "../../format";
 import { Button, Empty, Failed, List, Loading, Problem, Section, TextButton } from "../../ui";
 import { AppointmentForm } from "./appointment";
-import { longDay } from "./data";
+import { clubMoment, longDay, useOneClub } from "./data";
 import { dayOf, span } from "./plan";
 import { CancelBooking } from "./session";
 import "../schedule.css";
@@ -16,6 +16,7 @@ const states: Record<string, string> = { attended: "Came", no_show: "Did not com
 /** What a member has booked, what is left in their packs, and what they came to. */
 export function MemberBookings({ person }: { person: { id: string; first_name: string } }) {
   const q = useQuery({ queryKey: ["schedule", "person", person.id], queryFn: () => ask(api.GET("/v1/people/{id}/bookings", { params: { path: { id: person.id } } })) });
+  const { clubs } = useOneClub();
   const [cancelling, setCancelling] = useState<Booking>();
   const [timing, setTiming] = useState(false);
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
@@ -30,7 +31,7 @@ export function MemberBookings({ person }: { person: { id: string; first_name: s
       <Section title="Coming up" aside={<><TextButton onClick={() => setTiming(true)}>Book time with a coach</TextButton><Link to="/schedule">Timetable</Link></>}>
         {upcoming.length ? <List label="Coming up" first="Class" rows={upcoming} id={(b) => b.id} name={(b) => b.name} to={to} sub={(b) => [b.instructor, b.space, b.club].filter(Boolean).join(", ")} columns={[
           { name: "When", cell: when },
-          { name: "Place", cell: (b) => (b.state === "waiting" ? `Number ${b.waitlist_position} on the waitlist` : <>{b.spot ? `Spot ${b.spot}` : "Booked"}{!b.enrolment_id && <small>Free to cancel until {moment(b.free_until)}</small>}</>) },
+          { name: "Place", cell: (b) => (b.state === "waiting" ? `Number ${b.waitlist_position} on the waitlist` : <>{b.spot ? `Spot ${b.spot}` : "Booked"}{!b.enrolment_id && <small>Free to cancel until {clubMoment(b.free_until, clubs.find((c) => c.name === b.club)?.time_zone)}</small>}</>) },
           { name: "Do", quiet: true, right: true, phone: true, cell: (b) => !b.enrolment_id && <Button small onClick={() => setCancelling(b)}>Cancel</Button> },
         ]} /> : <p className="quiet">Nothing booked.</p>}
       </Section>

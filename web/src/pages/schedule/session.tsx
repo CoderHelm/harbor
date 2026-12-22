@@ -2,10 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../../api";
-import { count, many, moment } from "../../format";
+import { count, many } from "../../format";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { fresh, longDay, type Place, useChange, wrong } from "./data";
+import { clubMoment, fresh, longDay, type Place, useChange, useOneClub, wrong } from "./data";
 import { dayOf, span } from "./plan";
 
 type Detail = Schemas["SessionDetail"];
@@ -16,9 +16,11 @@ const said: Record<string, string> = { attended: "Here", no_show: "Did not come"
 export function SessionPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["schedule", "session", id], queryFn: () => ask(api.GET("/v1/schedule/sessions/{id}", { params: { path: { id } } })) });
   const [doing, setDoing] = useState<"change" | "cancel" | "cover">();
+  const { clubs } = useOneClub();
   const s = q.data;
   if (!s) return <SidePanel title="Class" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={5} />}</SidePanel>;
   const over = new Date(s.ends_at) <= new Date(), live = s.state !== "cancelled";
+  const zone = clubs.find((c) => c.id === s.club_id)?.time_zone;
   return (
     <SidePanel
       title={s.name} about={`${longDay(dayOf(s.starts_local))}, ${span(s)}`} onClose={onClose}
@@ -28,10 +30,10 @@ export function SessionPanel({ id, onClose }: { id: string; onClose: () => void 
         ["Coach", s.staff.length ? <>{s.staff.map((x) => <span className="line" key={x.instructor_id}><Link className="link" to={`/coaches/${x.instructor_id}`}>{x.name}</Link>{roles[x.role] && ` ${roles[x.role]}`}{x.cover_id && <small><Problem>Needs cover</Problem></small>}{x.reason && <small>No current qualification. {x.reason}</small>}</span>)}{live && !over && s.staff.some((x) => !x.cover_id) && <TextButton onClick={() => setDoing("cover")}>Ask for cover</TextButton>}</> : live ? <><Problem>No coach</Problem>{!over && <small><TextButton onClick={() => setDoing("change")}>Choose a coach</TextButton></small>}</> : null],
         ["Room", s.space ?? "No room"],
         ["Status", s.state === "cancelled" ? <>Cancelled<small>{s.cancel_reason}</small></> : s.state === "planned" ? <>Planned<small>Only staff can see it.</small></> : "Published"],
-        ["Free to cancel", live && s.state === "published" && !over && `Until ${moment(s.free_until)}`],
+        ["Free to cancel", live && s.state === "published" && !over && `Until ${clubMoment(s.free_until, zone)}`],
         ["Note", s.note],
       ]} />
-      {live && <People s={s} over={over} />}
+      {live && <People s={s} over={over} zone={zone} />}
       {doing === "change" && <ChangeForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "cancel" && <CancelForm s={s} onClose={() => setDoing(undefined)} />}
       {doing === "cover" && <CoverForm s={s} onClose={() => setDoing(undefined)} />}
@@ -51,7 +53,7 @@ function PublishOne({ s }: { s: Detail }) {
   return <>{send.error && <Failed error={send.error} />}<Button kind="main" busy={send.isPending} onClick={() => send.mutate()}>Publish</Button></>;
 }
 
-function People({ s, over }: { s: Detail; over: boolean }) {
+function People({ s, over, zone }: { s: Detail; over: boolean; zone?: string }) {
   const [adding, setAdding] = useState(false);
   const client = useQueryClient();
   const [failed, setFailed] = useState<unknown>();
@@ -93,7 +95,7 @@ function People({ s, over }: { s: Detail; over: boolean }) {
       {s.waitlist.length > 0 && (
         <Section title={`${count(s.waitlist.length)} waiting`}>
           <ol className="roster">{s.waitlist.map((p, n) => <li key={p.id}><div><Link to={`/members/${p.person_id}`}>{p.first_name} {p.last_name}</Link><small>Number {n + 1}{p.booked_by && `, booked by ${p.booked_by}`}</small></div>{!over && s.taken < s.capacity && <GiveBack p={p} />}<BookingMenu s={s} p={p} over={over} /></li>)}</ol>
-          {!over && <p className="hint">Places that come free go to the first in line until {moment(s.waitlist_until)}.</p>}
+          {!over && <p className="hint">Places that come free go to the first in line until {clubMoment(s.waitlist_until, zone)}.</p>}
         </Section>
       )}
       {adding && <BookForm s={s} onClose={() => setAdding(false)} />}

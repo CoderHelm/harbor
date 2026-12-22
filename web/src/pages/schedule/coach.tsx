@@ -50,7 +50,7 @@ export function Coach() {
           ]} /> : <p className="quiet">None planned.</p>}
         </Section>
         <Section title="May teach" aside={<TextButton onClick={() => setDoing("holds")}>Add a qualification</TextButton>}>
-          {i.qualifications.length ? <List label="May teach" first="Qualification" rows={i.qualifications} id={(h) => h.id} name={(h) => h.name} sub={(h) => [h.level > 1 && `Level ${h.level}`, h.club_id ? `Only at ${nameOf(h.club_id)}` : clubs.length > 1 && "At every club"].filter(Boolean).join(", ")} columns={[
+          {i.qualifications.length ? <List label="May teach" first="Qualification" rows={i.qualifications} id={(h) => h.id} name={(h) => h.name} sub={(h) => [h.level > 1 && `Level ${h.level}`, h.club_id ? `only at ${nameOf(h.club_id)}` : clubs.length > 1 && "every club"].filter(Boolean).join(", ")} columns={[
             { name: "Valid", phone: true, cell: (h) => (!h.expires_on ? "Does not run out" : h.expires_on < today ? <Problem>Ran out on {date(h.expires_on)}</Problem> : h.expires_on <= shift(today, 30) ? <Problem>Until {date(h.expires_on)}</Problem> : `Until ${date(h.expires_on)}`) },
             { name: "Do", quiet: true, right: true, cell: (h) => <Button small aria-label={`Remove ${h.name}`} onClick={() => drop.mutate(h.id)}>Remove</Button> },
           ]} /> : <p className="quiet">Nothing recorded, so they can only teach classes that need no qualification.</p>}

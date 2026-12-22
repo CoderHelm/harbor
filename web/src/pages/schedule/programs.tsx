@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { date, many, moment, today as todayHere } from "../../format";
+import { date, many, today as todayHere } from "../../format";
 import { Button, Choose, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, Page, Problem, Section } from "../../ui";
 import { Gaps } from "./class-form";
-import { loose, match, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
+import { clubMoment, loose, match, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
 import { shift } from "./plan";
 import { until } from "./weekly";
 import "../schedule.css";
@@ -26,16 +26,16 @@ export function Programs() {
     <Page title="Programs" about={q.data && now.length > 0 && `${many(people, "person", "people")} enrolled in ${many(now.flatMap((s) => s.offerings).length, "program")} at ${club?.name}.`} actions={<Button kind="main" onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>
       {open.error && <Failed error={open.error} />}
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !q.data.length ? <Empty title="No programs yet" action={<Button onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>Lessons, camps and leagues run in a season, with one sign up for all of its dates.</Empty> : (
-        [...now, ...over].map((s) => (
+        <div className="even">{[...now, ...over].map((s) => (
           <Section key={s.id} title={s.name} aside={<Menu label={`Change ${s.name}`} words="Change" look="link" items={[{ name: "Add a program", do: () => setDoing({ what: "program", season: s }) }, { name: "Edit season", do: () => setDoing({ what: "season", season: s }) }, { name: "Copy to a new season", do: () => setDoing({ what: "roll", season: s }) }]} />}>
-            <p className="season-line">{s.kind_name}, {date(s.starts_on)} to {date(s.ends_on)}. {opening(s)}{s.state === "planned" && <> <Button small busy={open.isPending} onClick={() => open.mutate(s)}>Open it to people</Button></>}</p>
+            <p className="season-line">{s.kind_name}, {date(s.starts_on)} to {date(s.ends_on)}. {opening(s, club?.time_zone)}{s.state === "planned" && <> <Button small busy={open.isPending} onClick={() => open.mutate(s)}>Open it to people</Button></>}</p>
             {s.offerings.length ? <List label={s.name} first="Program" rows={s.offerings} id={(o) => o.id} to={(o) => `/programs/${o.id}`} name={(o) => o.name} sub={(o) => ages(o)} columns={[
               { name: "When", cell: (o) => (o.meets.length ? o.meets.slice(0, 2).map((m) => <span className="line" key={m.at_time + m.weekdays}>{weekdays(m.weekdays)}, {m.at_time} to {until(m.at_time, m.minutes)}</span>) : o.team_size ? "By game" : <Problem>No dates yet</Problem>) },
               { name: "Coach", cell: (o) => [...new Set(o.meets.map((m) => m.instructor).filter(Boolean))].join(", ") },
               { name: "Enrolled", phone: true, cell: (o) => <>{o.state === "cancelled" ? "Cancelled" : `${o.taken} of ${o.capacity}`}{o.waiting > 0 && <small>{o.waiting} waiting</small>}</> },
             ]} /> : <p className="quiet">Nothing runs in it yet.</p>}
           </Section>
-        ))
+        ))}</div>
       )}
       {doing?.what === "season" && <SeasonForm club={id} s={doing.season} onClose={() => setDoing(undefined)} />}
       {doing?.what === "roll" && <RollForm s={doing.season!} onClose={() => setDoing(undefined)} />}
@@ -48,13 +48,13 @@ const season = (s: Schemas["Season"]): Schemas["SeasonForm"] => ({ club_id: s.cl
 export const ages = (o: Offering) => [o.min_age != null && o.max_age != null ? `Ages ${o.min_age} to ${o.max_age}` : o.min_age != null ? `From ${o.min_age}` : o.max_age != null && `Up to ${o.max_age}`, o.level_taught, o.level_needed && `after ${o.level_needed}`].filter(Boolean).join(", ");
 
 /** Who can sign up now, and who is next. */
-function opening(s: Season) {
+function opening(s: Season, zone?: string) {
   if (s.state === "planned") return "Only staff can see it.";
   if (s.state === "closed") return "Sign up is closed.";
   const steps = [[s.returning_opens_at, `people from ${s.follows ?? "the season before"}`], [s.members_open_at, "members"], [s.everyone_opens_at, "everyone"]] as const;
   const next = steps.find(([at]) => at && new Date(at) > new Date());
   const now = steps.filter(([at]) => at && new Date(at) <= new Date()).at(-1);
-  return `${now ? `Sign up is open for ${now[1]}` : next ? "Sign up is not open yet" : "Sign up is open for everyone"}${next ? `, for ${next[1]} from ${moment(next[0]!)}` : ""}.`;
+  return `${now ? `Sign up is open for ${now[1]}` : next ? "Sign up is not open yet" : "Sign up is open for everyone"}${next ? `, for ${next[1]} from ${clubMoment(next[0]!, zone)}` : ""}.`;
 }
 
 /** A date and time field pair as one moment. Openings are thought of in days, so nine in the morning is filled in. */

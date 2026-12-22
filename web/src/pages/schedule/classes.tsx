@@ -2,9 +2,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { many } from "../../format";
-import { Button, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, Problem, toast, useKeys } from "../../ui";
+import { Button, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, Problem, Section, toast, useKeys } from "../../ui";
 import { ClassForm, type Start } from "./class-form";
-import { changeSession, dayName, daySpan, fresh, longDay, putAhead, spanKey, useLists, useOneClub, useSpan } from "./data";
+import { changeSession, dayName, daySpan, fresh, longDay, putAhead, spanKey, useLists, useNarrow, useOneClub, useSpan } from "./data";
 import { Grid, trouble } from "./grid";
 import { HoldForm } from "./hold-form";
 import { Hours } from "./hours";
@@ -23,7 +23,7 @@ export function Classes() {
   const coach = query.get("coach") ?? "", room = query.get("room") ?? "", open = query.get("class") ?? undefined;
   const days = week(day), from = days[0]!, to = days[6]!;
   const span = useSpan(id, from, to);
-  const lists = useLists(id);
+  const lists = useLists(id), phone = useNarrow();
   const [adding, setAdding] = useState<Start>();
   const [publishing, setPublishing] = useState(false);
   const step = view === "week" ? 7 : 1;
@@ -40,7 +40,7 @@ export function Classes() {
   const inView = (shown?.sessions ?? []).filter((s) => s.state !== "cancelled" && (view === "week" || dayOf(s.starts_local) === day));
   const booked = inView.reduce((n, s) => n + s.taken, 0);
   const planned = span.data?.planned ?? 0;
-  const about = shown && <>{inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked` : "No classes"}{chosen || clubs.length < 2 ? "." : ` at ${club.name}.`}{planned > 0 && ` ${many(planned, "planned class is", "planned classes are")} not public yet.`}</>;
+  const about = shown && <>{inView.length ? `${many(inView.length, "class", "classes")}, ${many(booked, "person", "people")} booked` : "No classes"}{chosen || clubs.length < 2 ? "." : ` at ${club.name}.`}{planned > 0 && ` ${many(planned, "planned class", "planned classes")} ahead ${planned === 1 ? "is" : "are"} not public yet.`}</>;
   return (
     <Page title={view === "week" ? daySpan(from, to) : longDay(day)} about={about} actions={<>
       {!chosen && clubs.length > 1 && <select aria-label="Club" value={id} onChange={(e) => choose(e.target.value)}>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
@@ -66,6 +66,7 @@ export function Classes() {
       </p>
       {span.error || lists.error ? <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} />
         : !shown || !lists.ready ? <Loading rows={8} />
+          : view === "week" && phone && shown.sessions.length ? days.map((d) => shown.sessions.some((s) => dayOf(s.starts_local) === d) && <Section key={d} title={longDay(d)}><Day table={shown} day={d} groups={lists.groups} open={open} onOpen={(s) => set("class", s.id)} filtered onAdd={() => setAdding({ local: `${d}T09:00` })} /></Section>)
           : view === "day" ? <Day table={shown} day={day} groups={lists.groups} open={open} onOpen={(s) => set("class", s.id)} filtered={Boolean(coach || room)} onAdd={() => setAdding({ local: `${day}T09:00` })} />
             : <Week table={span.data!} shown={shown} queryKey={spanKey(id, from, to)} days={days} rooms={lists.rooms} coach={coach} room={room} open={open} onOpen={(s) => set("class", s.id)} onAdd={setAdding} />}
       {open && <SessionPanel key={open} id={open} onClose={() => set("class")} />}
@@ -134,7 +135,7 @@ function Week({ table, shown, queryKey, days, rooms, coach, room, open, onOpen, 
       {coach || room
         ? <Grid {...shared} columns={columns} timetable={table} onHold={setHold} onEmpty={(at) => onAdd({ local: at.local, space: room || undefined, coach: coach || undefined })} />
         : <Hours {...shared} days={days} timetable={table} onEmpty={(local) => onAdd({ local })} />}
-      <p className="hint week-hint">Drag a class to move it, or press M on one and use the arrow keys. Choose a room or a coach above to see the week to scale.</p>
+      <p className="hint week-hint">Drag a class to move it, or press M on one and use the arrow keys.{!coach && !room && " Choose a room or a coach above to see the week to scale."}</p>
       {asking && <Moving {...asking} onClose={() => setAsking(undefined)} onMove={() => { const m = asking; setAsking(undefined); void move(m); }} />}
       {hold && <HoldForm hold={hold} onClose={() => setHold(undefined)} />}
     </>

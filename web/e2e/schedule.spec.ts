@@ -52,7 +52,7 @@ test("the day leads to a class, and the panel to its people", async ({ page }) =
 
 test("a class moves with the pointer, a clash is named, and undo puts it back", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1400 });
-  const from = mondayIn(5);
+  const from = mondayIn(2);
   const room = (await rooms(page)).find((r) => r.name === "Studio 2")!;
   await page.goto(`/schedule?view=week&day=${from}&room=${room.id}`);
   const its = (await weekOf(page, from)).sessions.filter((s) => s.space_id === room.id && s.starts_local.startsWith(from)).sort((a, b) => a.starts_local.localeCompare(b.starts_local));
@@ -66,7 +66,7 @@ test("a class moves with the pointer, a clash is named, and undo puts it back", 
   expect((await weekOf(page, from)).sessions.find((s) => s.id === first.id)!.starts_local).toBe(first.starts_local);
 
   const at = (await block.boundingBox())!;
-  await drag(page, block, at.x + 20, at.y + 10 + 72);
+  await drag(page, block, at.x + 20, at.y + 10 + 96);
   await expect(page.locator(".tt-says")).not.toHaveClass(/no/);
   await page.mouse.up();
   const ask = page.getByRole("button", { name: "Move class" });
@@ -78,7 +78,7 @@ test("a class moves with the pointer, a clash is named, and undo puts it back", 
 });
 
 test("the keys do what the pointer does, and say it", async ({ page }) => {
-  const from = mondayIn(5);
+  const from = mondayIn(2);
   const room = (await rooms(page)).find((r) => r.name === "Studio 2")!;
   await page.goto(`/schedule?view=week&day=${from}&room=${room.id}`);
   const s = (await weekOf(page, from)).sessions.find((x) => x.space_id === room.id && x.starts_local.startsWith(from))!;
@@ -115,7 +115,7 @@ test("a class is added, stays planned, is published, takes a booking, and is can
   const panel = page.locator(".drawer");
   await panel.getByRole("button", { name: "Book someone" }).click();
   await page.getByRole("combobox", { name: "Person" }).fill("a");
-  await page.getByRole("option").first().click();
+  await page.getByRole("listbox", { name: "People" }).getByRole("option").first().click();
   const why = page.getByLabel("Let them in anyway because");
   await expect(page.locator(".standing")).toBeVisible();
   if (await why.count()) await why.fill("Trying the class once");

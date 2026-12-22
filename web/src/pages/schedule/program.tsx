@@ -43,7 +43,7 @@ export function Program() {
           {o.enrolments.length ? <List label="Enrolled" rows={o.enrolments} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => [old(e), e.booked_by && `enrolled by ${e.booked_by}`].filter(Boolean).join(", ")} columns={[
             ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
             ...(o.level_taught ? [{ name: "Level passed", cell: (e: Enrolment): ReactNode => e.level ?? <span className="quiet">None yet</span> }] : []),
-            { name: "Came", cell: (e) => (e.came + e.missed ? `${e.came} of ${e.came + e.missed}` : "") },
+            { name: "Came", cell: (e) => (e.came + e.missed ? `Came to ${e.came} of ${e.came + e.missed}` : "") },
             { name: "Do", quiet: true, right: true, phone: true, cell: (e) => <Menu label={`More for ${e.first_name} ${e.last_name}`} words="More" look="button plain small" items={[...(o.level_taught ? [{ name: "Passed a level", do: () => setDoing({ what: "level" as const, who: e }) }] : []), { name: "End enrollment", do: () => setDoing({ what: "leave", who: e }) }]} /> },
           ]} /> : <p className="quiet">Nobody yet.</p>}
         </Section>
@@ -173,24 +173,26 @@ function Teams({ o, act }: { o: Detail; act: (d: Doing) => void }) {
     <>
       <Section title="Table" aside={<TextButton onClick={() => act({ what: "team" })}>Add a team</TextButton>}>
         {answer.error && <Failed error={answer.error} />}
-        {o.teams.length ? <List label="Table" first="Team" rows={o.teams} id={(t) => t.id} name={(t) => t.name} sub={(t) => t.captain && `Captain ${t.captain}`} columns={[
+        {o.teams.length ? <div className="with-heads"><List label="Table" first="Team" rows={o.teams} id={(t) => t.id} name={(t) => t.name} sub={(t) => t.captain && `Captain ${t.captain}`} columns={[
           { name: "Played", right: true, cell: (t) => t.played }, { name: "Won", right: true, cell: (t) => t.won }, { name: "Drawn", right: true, cell: (t) => t.drawn }, { name: "Lost", right: true, cell: (t) => t.lost },
           { name: "Score", right: true, cell: (t) => `${t.scored} to ${t.conceded}` }, { name: "Points", right: true, phone: true, cell: (t) => <b>{t.points}</b> },
-        ]} /> : <p className="quiet">No teams yet.</p>}
+        ]} /></div> : <p className="quiet">No teams yet.</p>}
       </Section>
-      {o.teams.map((t) => {
-        const players = t.players.filter((p) => ["playing", "invited"].includes(p.state));
-        return (
-          <Section key={t.id} title={t.name} aside={<TextButton onClick={() => act({ what: "invite", team: t })}>Invite a player</TextButton>}>
-            {players.length ? <ul className="roster">{players.map((p) => <li key={p.id}><div>{p.name}<small>{p.state === "invited" ? "Invited, no answer yet" : p.person_id === t.captain_id ? "Captain" : ""}</small></div>{p.state === "invited" ? <><Button small onClick={() => answer.mutate({ id: p.id, state: "playing" })}>Accept</Button><Button small onClick={() => answer.mutate({ id: p.id, state: "declined" })}>Decline</Button></> : <Button small aria-label={`Take ${p.name} off ${t.name}`} onClick={() => answer.mutate({ id: p.id, state: "left" })}>Take off</Button>}</li>)}</ul> : <p className="quiet">Nobody yet.</p>}
-          </Section>
-        );
-      })}
       <Section title="Games" aside={o.teams.length > 1 && <TextButton onClick={() => act({ what: "game" })}>Add a game</TextButton>}>
         {o.games.length ? <List label="Games" first="Game" rows={o.games} id={(g) => g.id} name={(g) => g.name} sub={(g) => `${longDay(dayOf(g.starts_local))}, ${clockOf(g.starts_local)}${g.space ? `, ${g.space}` : ""}`} columns={[
           { name: "Score", right: true, phone: true, cell: (g) => (g.state === "cancelled" ? "Cancelled" : g.home_score != null ? <><b>{g.home_score} to {g.away_score}</b> <TextButton onClick={() => act({ what: "score", game: g })}>Correct</TextButton></> : new Date(g.starts_at) <= now ? <Button small onClick={() => act({ what: "score", game: g })}>Add score</Button> : "To be played") },
         ]} /> : <p className="quiet">No games yet.</p>}
       </Section>
+      <div className="teams">
+        {o.teams.map((t) => {
+          const players = t.players.filter((p) => ["playing", "invited"].includes(p.state));
+          return (
+            <Section key={t.id} title={t.name} aside={<TextButton onClick={() => act({ what: "invite", team: t })}>Invite a player</TextButton>}>
+              {players.length ? <ul className="roster">{players.map((p) => <li key={p.id}><div>{p.name}<small>{p.state === "invited" ? "Invited, no answer yet" : p.person_id === t.captain_id ? "Captain" : ""}</small></div>{p.state === "invited" ? <><Button small onClick={() => answer.mutate({ id: p.id, state: "playing" })}>Accept</Button><Button small onClick={() => answer.mutate({ id: p.id, state: "declined" })}>Decline</Button></> : <Button small aria-label={`Take off ${p.name}`} onClick={() => answer.mutate({ id: p.id, state: "left" })}>Take off</Button>}</li>)}</ul> : <p className="quiet">Nobody yet.</p>}
+            </Section>
+          );
+        })}
+      </div>
     </>
   );
 }

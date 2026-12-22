@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { date, many } from "../../format";
+import { date, many, today as todayHere } from "../../format";
 import { Button, DateField, Dialog, Effect, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, SidePanel } from "../../ui";
 import { ClassForm, Gaps } from "./class-form";
 import { loose, useChange, useLists, useOneClub, weekdays, wrong } from "./data";
@@ -18,17 +18,17 @@ export function Weekly() {
   const q = useQuery({ queryKey: ["schedule", "patterns", id], enabled: id !== "", queryFn: () => ask(api.GET("/v1/schedule/patterns", { params: { query: { club_id: id } } })) });
   const [open, setOpen] = useState<string>();
   const [adding, setAdding] = useState(false);
-  const rows = q.data ?? [];
+  const rows = q.data ?? [], today = todayHere();
   const shown = rows.find((p) => p.id === open);
   const gaps = rows.reduce((n, p) => n + p.gaps.length, 0);
   return (
     <Page title="Weekly classes" about={q.data && rows.length > 0 && <>{many(rows.length, "class comes", "classes come")} back every week at {club?.name}.{gaps > 0 && ` ${many(gaps, "date needs", "dates need")} a look.`}</>} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a weekly class</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nothing comes back every week yet" action={<Button onClick={() => setAdding(true)}>Add a weekly class</Button>}>Say once when a class takes place, and Harbor adds it to the schedule each week.</Empty> : (
         <List label="Weekly classes" first="Class" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => lists.groups.get(p.group_id)} open={(p) => setOpen(p.id)} current={open} columns={[
-          { name: "When", phone: true, cell: (p) => <>{weekdays(p.weekdays)}<small>{p.at_time} to {until(p.at_time, p.minutes)}</small></> },
+          { name: "When", phone: true, cell: (p) => <><span className="wraps">{weekdays(p.weekdays)}</span><small>{p.at_time} to {until(p.at_time, p.minutes)}</small></> },
           { name: "Coach", cell: (p) => (p.staff.length ? p.staff.map((s) => s.name).join(", ") : <Problem>No coach</Problem>) },
           { name: "Room", cell: (p) => p.space ?? "No room" },
-          { name: "Runs", cell: (p) => <>{p.ends_on ? `Until ${date(p.ends_on)}` : "No end"}{p.gaps.length > 0 && <small><Problem>{many(p.gaps.length, "date", "dates")} to look at</Problem></small>}</> },
+          { name: "Runs", cell: (p) => <>{p.starts_on > today ? `From ${date(p.starts_on)}` : p.ends_on ? `Until ${date(p.ends_on)}` : "No end"}{p.starts_on > today && p.ends_on && <small>Until {date(p.ends_on)}</small>}{p.gaps.length > 0 && <small><Problem>{many(p.gaps.length, "date", "dates")} to look at</Problem></small>}</> },
         ]} />
       )}
       {shown && <PatternPanel key={shown.id} p={shown} onClose={() => setOpen(undefined)} />}
