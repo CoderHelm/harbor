@@ -116,7 +116,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
             by.entry(s.membership_id).or_default().push(s);
         }
         let all = known(db, some).await?;
-        let done = billed_once(db, all.iter().flat_map(|k| k.life.charges.iter().map(|c| c.change_id))).await?;
+        let done = billed_once(db, &all).await?;
         let endless: HashSet<Uuid> = sqlx::query_scalar("SELECT membership_id FROM memberships.endless_freeze WHERE membership_id = ANY($1)")
             .bind(some)
             .fetch_all(&mut *db)

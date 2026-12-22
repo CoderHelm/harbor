@@ -106,12 +106,11 @@ struct Ways {
 }
 
 impl Ways {
-    async fn read(db: &mut PgConnection, club: Uuid, owed: &[&Owed]) -> Result<Self> {
-        let ids: Vec<Uuid> = owed.iter().map(|o| o.membership_id).collect::<HashSet<_>>().into_iter().collect();
+    async fn read(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Self> {
         let named: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
             "SELECT m.id, m.account_id, w.method_id FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w WHERE m.id = ANY($1)",
         )
-        .bind(&ids)
+        .bind(memberships)
         .fetch_all(&mut *db)
         .await?;
         let usual: Vec<(Uuid, Uuid)> = sqlx::query_as(
@@ -169,13 +168,11 @@ async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Pay
         splits.entry(membership).or_default().push(Split { account_id, share_ppm, amount_minor, starts_on, ends_on });
     }
     let mut companies = HashMap::new();
-    for l in owed.iter().flat_map(|o| &o.lines).filter(|l| l.company_minor != 0) {
-        let Some(company) = l.company_id else { continue };
-        let key = (company, l.currency.clone());
-        if !companies.contains_key(&key) {
-            let account = account_for(db, (club.id, &l.currency), None, Some(company)).await?;
-            companies.insert(key, account);
-        }
+    let paying: HashSet<(Uuid, String)> =
+        owed.iter().flat_map(|o| &o.lines).filter(|l| l.company_minor != 0).filter_map(|l| Some((l.company_id?, l.currency.clone()))).collect();
+    for (company, currency) in paying {
+        let account = account_for(db, (club.id, &currency), None, Some(company)).await?;
+        companies.insert((company, currency), account);
     }
     Ok(Payers { splits, companies })
 }
@@ -423,7 +420,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let before = owed::owed(db, club.id, last_month, Since::Never, None).await?;
     let books = books(db, club.id).await?;
     let rates = settings::rates(db, club.id, month).await?;
-    let ways = Ways::read(db, club.id, &now.iter().chain(&before).collect::<Vec<_>>()).await?;
+    let memberships: HashSet<Uuid> = now.iter().chain(&before).map(|o| o.membership_id).collect();
+    let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>()).await?;
     let due = dues(&now, &payers(db, club, &now).await?, &books, &ways, club);
     let was = dues(&before, &payers(db, club, &before).await?, &books, &ways, club);
 
@@ -832,7 +830,7 @@ impl Run<'_> {
         sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
         let club = self.club;
         let owed = owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships)).await?;
-        let ways = Ways::read(&mut tx, club.id, &owed.iter().collect::<Vec<_>>()).await?;
+        let ways = Ways::read(&mut tx, club.id, &memberships).await?;
         let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, &ways, club);
         let rates = settings::rates(&mut tx, club.id, self.month).await?;
         // Only what somebody looked at is billed. Anything else waits for the next preview.
@@ -862,8 +860,10 @@ impl Run<'_> {
             tx.commit().await?;
             return Ok(Some(Vec::new()));
         }
-        for o in owed.iter().filter(|o| !left_out.contains_key(&o.membership_id)) {
-            owed::billed(&mut tx, o).await?;
+        for o in &owed {
+            if !left_out.contains_key(&o.membership_id) {
+                owed::billed(&mut tx, o).await?;
+            }
         }
         stops::here().await;
         let mut out = Vec::new();

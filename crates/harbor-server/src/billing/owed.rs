@@ -104,9 +104,9 @@ pub(super) fn once_key(change: Uuid) -> String {
     format!("once:{change}")
 }
 
-/// Which of these changes had what they led to billed already.
-pub(super) async fn billed_once(db: &mut PgConnection, changes: impl Iterator<Item = Uuid>) -> Result<HashSet<String>> {
-    let keys: Vec<String> = changes.map(once_key).collect();
+/// The keys of what these memberships owe once and was billed already.
+pub(super) async fn billed_once(db: &mut PgConnection, all: &[Known]) -> Result<HashSet<String>> {
+    let keys: Vec<String> = all.iter().flat_map(|k| &k.life.charges).map(|c| once_key(c.change_id)).collect();
     let found: Vec<String> = sqlx::query_scalar("SELECT once_key FROM billing.invoice_line WHERE once_key = ANY($1)").bind(keys).fetch_all(db).await?;
     Ok(found.into_iter().collect())
 }
@@ -168,7 +168,7 @@ async fn behind(db: &mut PgConnection, all: &[Known]) -> Result<(HashMap<Uuid, V
             days.entry(k.membership_id).or_default().push(Billed { addon_id: None, from: NaiveDate::MIN, to });
         }
     }
-    let once = billed_once(db, all.iter().flat_map(|k| k.life.charges.iter().map(|c| c.change_id))).await?;
+    let once = billed_once(db, all).await?;
     Ok((days, once))
 }
 
