@@ -25,6 +25,11 @@ fn freeze(until: u64, fee_minor: i64) -> What {
     What::Freeze { until: Some(on(until)), code: "ordinary".into(), fee_minor, extends: false, note: None }
 }
 
+async fn undo(w: &World, change: Uuid) {
+    let sql = "UPDATE memberships.membership_change SET state = 'undone', undone_at = now(), undone_by = made_by WHERE id = $1";
+    assert_eq!(sqlx::query(sql).bind(change).execute(&w.pool).await.unwrap().rows_affected(), 1);
+}
+
 async fn price(w: &World, n: usize, amount_minor: i64) -> What {
     let plan_id = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
     What::Price { plan_id, amount_minor, reason: "list_price".into(), note: None, approved_by: None, until: None }
@@ -102,7 +107,7 @@ async fn a_second_change_settles_only_what_is_new(pool: PgPool) {
     assert_eq!(corrections(&w).await, [("credit".to_string(), -share(PRICE, 11, 20), 0), ("bill".to_string(), more, 0)]);
     assert_eq!(paid_for(&w, 0).await, PRICE - share(PRICE, 11, 20) + more);
     // The freeze was a mistake, so the days are owed again.
-    sqlx::query("UPDATE memberships.membership_change SET state = 'undone' WHERE id = $1").bind(first).execute(&w.pool).await.unwrap();
+    undo(&w, first).await;
     w.billed().await;
     assert_eq!(paid_for(&w, 0).await, PRICE + more);
     w.sound().await;
@@ -311,7 +316,7 @@ async fn whatever_changes_every_day_is_paid_once(pool: PgPool) {
         for _ in 0..3 {
             let (n, slot) = (pick(6) as usize, pick(7) as usize);
             if let Some((_, id)) = done[n][slot].take() {
-                sqlx::query("UPDATE memberships.membership_change SET state = 'undone' WHERE id = $1").bind(id).execute(&w.pool).await.unwrap();
+                undo(&w, id).await;
                 continue;
             }
             let (from, to) = (slot as u64 * 4 + 1, slot as u64 * 4 + 4);
