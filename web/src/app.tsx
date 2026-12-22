@@ -5,13 +5,14 @@ import api, { ask, Failure } from "./api";
 import { areas, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { Palette } from "./palette";
+import { Asleep, DEMO, DemoBar, Welcome } from "./pages/demo";
 import { SignIn, signOut } from "./pages/sign-in";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts } from "./ui";
 
 export function App() {
   const { pathname } = useLocation();
-  if (pathname === "/sign-in") return <SignIn />;
+  if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
   return <SignedIn />;
 }
 
@@ -23,7 +24,9 @@ function SignedIn() {
     return <Navigate to="/sign-in" replace />;
   }
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
-  return <Shell name={session.data?.name ?? ""} />;
+  const shell = <Shell name={session.data?.name ?? ""} />;
+  if (!DEMO) return shell;
+  return session.data ? <><DemoBar name={session.data.name} />{shell}</> : <Asleep>{shell}</Asleep>;
 }
 
 /** One person after another is a new page, and not the same one with old answers in it. */

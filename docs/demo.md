@@ -12,6 +12,8 @@ harbor serve --demo
 
 It needs a database user that may make databases. With `./dev` running, the one in `compose.yaml` can.
 
+The browser tests of the demo look for it on another port, beside the Harbor the other tests use: `harbor serve --demo --listen 127.0.0.1:4617`, then `npm --prefix web test -- demo`.
+
 ## In your AWS account
 
 The host name has to be in a public Route 53 zone of the same account. You need Node.js 20 or newer, the AWS CLI and a sign-in that may administer the account.

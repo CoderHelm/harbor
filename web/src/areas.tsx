@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { Activity } from "./pages/activity";
+import { DEMO } from "./pages/demo";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Import, MoveData } from "./pages/move";
@@ -27,7 +28,7 @@ export const places: Place[] = [
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, also: "prices memberships" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, inner: { ":id": Import }, also: "import export files copy download" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, also: "history log audit" },
-  { area: "Settings", name: "Updates", to: "/updates", page: Updates, also: "version release" },
+  ...(DEMO ? [] : [{ area: "Settings", name: "Updates", to: "/updates", page: Updates, also: "version release" } as const]),
 ];
 
 export const areas = order.map((name) => ({ name, pages: places.filter((p) => p.area === name) })).filter((a) => a.pages.length > 0);

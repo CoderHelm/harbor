@@ -1,0 +1,8 @@
+.demo-bar { border-bottom: 1px solid var(--line); font-size: .875rem; line-height: 1.25rem; } .demo-bar > div { display: flex; align-items: center; gap: 4px 28px; min-height: 40px; } .demo-bar p { flex: 1; min-width: 0; }
+.demo-door main { max-width: 704px; padding-top: 88px; padding-bottom: 96px; } .demo-door main > p { margin-top: 12px; font-size: 1.0625rem; line-height: 1.625rem; } .demo-door .actions { gap: 12px 24px; margin-top: 28px; } .demo-door .failed { margin-top: 20px; } .demo-door .facts { margin-top: 44px; border-top: 1px solid var(--ink); }
+.so-far { display: flex; align-items: center; gap: 16px; margin-top: 28px; } .so-far span { flex: none; min-width: 3ch; text-align: right; }
+.drop > .quiet { max-width: 44ch; } .drop .demo-files { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin-top: 14px; }
+@media (max-width: 820px) {
+  .demo-bar > div { flex-wrap: wrap; padding-block: 8px; } .demo-bar p { flex: 1 0 100%; } .demo-bar .link, .drop .demo-files > * { display: inline-flex; align-items: center; min-height: 40px; } .demo-bar span + .link { margin-left: auto; }
+  .demo-door main { padding-top: 48px; } .demo-door .actions .button { width: 100%; }
+}

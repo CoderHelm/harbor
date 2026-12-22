@@ -1,0 +1,138 @@
+import AxeBuilder from "@axe-core/playwright";
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+
+/** `harbor serve --demo`, beside the install the other tests use. */
+const baseURL = process.env.HARBOR_DEMO_URL ?? "http://127.0.0.1:4617";
+let context: BrowserContext;
+let page: Page;
+const trouble: string[] = [];
+
+// One visitor for all of it, because one address can hold only a few copies.
+test.beforeAll(async ({ browser }) => {
+  context = await browser.newContext({ baseURL });
+  page = await context.newPage();
+  page.on("pageerror", (e) => trouble.push(e.message));
+  page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
+});
+test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
+test.describe.configure({ mode: "serial" });
+
+const start = (of = page) => of.getByRole("button", { name: "Start the demo" });
+const bar = (of = page) => of.getByRole("region", { name: "About this demo" });
+
+async function works() {
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      expect(violations.map((v) => `${width} ${colorScheme}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+/** The server's answer to somebody who wants to come in. */
+const answers = (status: number, state: string, next_at: string | null = null) =>
+  page.route("**/v1/demo", (r) => (r.request().method() === "POST" ? r.fulfill({ status, json: { state, next_at } }) : r.continue()));
+
+test("two visitors work apart, and each sees what this is", async ({ browser }) => {
+  test.setTimeout(90_000);
+  await page.goto("/members");
+  await expect(start()).toBeVisible();
+  await works();
+  await start().click();
+  // The page that was asked for.
+  await expect(page.getByRole("heading", { name: "Members", level: 1 })).toBeVisible();
+  await expect(bar()).toContainText(/Your copy is deleted at \d/);
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await works();
+  const made = await page.evaluate(async () => {
+    const reply = await fetch("/v1/people", { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ first_name: "Quillon", last_name: "Zebedee" }) });
+    return (await reply.json()) as { id: string };
+  });
+  await page.goto(`/members/${made.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Zebedee");
+
+  const other = await browser.newContext({ baseURL });
+  const second = await other.newPage();
+  await second.goto("/");
+  await start(second).click();
+  await expect(bar(second)).toBeVisible();
+  await second.goto(`/members/${made.id}`);
+  await expect(second.getByRole("alert")).toBeVisible();
+  await other.close();
+});
+
+test("what an install needs and a demo must not have is not offered", async () => {
+  await page.goto("/move");
+  await expect(page.getByRole("link", { name: "Activity" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Updates" })).toHaveCount(0);
+});
+
+test("the invented export is moved in, from its own headings to its members", async () => {
+  test.setTimeout(90_000);
+  await page.goto("/move");
+  await expect(page.getByText("Do not upload real members.")).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await works();
+  await page.getByRole("button", { name: "Import Saltmarsh" }).click();
+  await page.getByLabel("What do you call the old system?").fill("Saltmarsh");
+  for (const [question, answer] of [["Your time zone", "America/New_York"], ["Currency", "USD"], ["Country", "US"], ["Memberships are billed", "monthly"]] as const) {
+    const field = page.getByLabel(question, { exact: true });
+    if (await field.count()) await field.selectOption(answer);
+  }
+  await page.getByRole("button", { name: "Check every row" }).click();
+  // The person with an impossible birth date is named by number, and everybody else can be loaded.
+  await expect(page.getByText("birth_date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("20233").first()).toBeVisible();
+  await page.getByRole("button", { name: /^Load [\d,]+ rows$/ }).click();
+  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
+});
+
+test("a visitor can become another of the invented staff", async () => {
+  const [grace, theo] = [{ id: "00000000-0000-4000-8000-000000000001", name: "Grace Lin", job: "General manager" }, { id: "00000000-0000-4000-8000-000000000002", name: "Theo Marchetti", job: "Front desk" }];
+  await page.route("**/v1/demo", (r) => r.fulfill({ json: { ends_at: new Date(Date.now() + 3_600_000).toISOString(), staff: [grace, theo] } }));
+  let chosen: unknown;
+  await page.route("**/v1/demo/staff", (r) => { chosen = r.request().postDataJSON(); return r.fulfill({ json: {} }); });
+  await page.goto("/members");
+  await page.getByRole("button", { name: "Signed in as Grace Lin. Change" }).click();
+  await page.getByRole("menuitemradio", { name: "Theo Marchetti, front desk" }).click();
+  await expect(page).toHaveURL("/");
+  expect(chosen).toEqual({ id: theo.id });
+  await works();
+  await page.unrouteAll();
+});
+
+test("a stopped database is said to be starting, and the visitor is let in when it has", async () => {
+  await answers(202, "waking");
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: /^Start/ }).click();
+  await expect(page.getByRole("heading", { name: "Starting the demo" })).toBeVisible();
+  await expect(page.getByText(/^\d+ s$/)).toBeVisible();
+  await works();
+  await page.unrouteAll();
+  await expect(bar()).toBeVisible({ timeout: 20_000 });
+});
+
+test("a full demo says when there is room, and too many copies are told apart from it", async () => {
+  await answers(503, "full", new Date(Date.now() + 3_600_000).toISOString());
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: /^Start/ }).click();
+  await expect(page.getByRole("heading", { name: "The demo is full" })).toBeVisible();
+  await expect(page.getByText(/free at \d/)).toBeVisible();
+  await works();
+  await page.unrouteAll();
+  await answers(429, "enough");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Too many copies are open" })).toBeVisible();
+  await page.unrouteAll();
+});
+
+test("a copy that has ended offers a new one", async () => {
+  await page.evaluate(() => sessionStorage.setItem("harbor-demo-ends", new Date(Date.now() - 60_000).toISOString()));
+  await page.goto("/sign-in");
+  await expect(page.getByRole("heading", { name: "Your copy has ended" })).toBeVisible();
+  await page.getByRole("button", { name: "Start a new copy" }).click();
+  await expect(bar()).toBeVisible();
+});
