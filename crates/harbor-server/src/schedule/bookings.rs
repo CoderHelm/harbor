@@ -15,10 +15,10 @@ use uuid::Uuid;
 
 use super::rules::{self, Cover};
 use super::sessions::{self, Assign, Make, Session};
-use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
+use super::{By, Said, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit};
+use crate::change::{Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -352,7 +352,7 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
     responses((status = 201, body = Place), (status = 403, body = Problem), (status = 409, description = "Full, or already booked", body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewBooking>) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/bookings");
+    let mut change = begin!(app, caller, headers, body, "POST /v1/bookings");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let s = sessions::held(tx, &actor, body.session_id).await?;
     caller.need_at("bookings.write", s.club_id)?;
@@ -403,7 +403,7 @@ async fn move_up(tx: &mut PgConnection, actor: &By, s: &Session, w: &Place, cove
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
 pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/bookings/{id}/promote");
+    let mut change = begin!(app, caller, headers, id, "POST /v1/bookings/{id}/promote");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
     let s = sessions::held(tx, &actor, session).await?;
@@ -450,7 +450,7 @@ pub struct CancelBooking {
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
 pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CancelBooking>) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/cancel"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
     let s = sessions::held(tx, &actor, session).await?;
@@ -555,7 +555,7 @@ pub struct SpotChoice {
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
 pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SpotChoice>) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/spot"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/spot"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
     let s = sessions::held(tx, &actor, session).await?;
@@ -596,7 +596,7 @@ pub struct Marks {
     responses((status = 200, body = [Place]), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Marks>) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/attendance"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/schedule/sessions/{id}/attendance"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let s = sessions::held(tx, &actor, id).await?;
     caller.need_at("bookings.write", s.club_id)?;
@@ -846,7 +846,7 @@ pub struct NewAppointment {
     responses((status = 201, body = Place), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewAppointment>) -> Result<Answer> {
     caller.need_at("bookings.write", body.club_id)?;
-    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/appointments");
+    let mut change = begin!(app, caller, headers, body, "POST /v1/appointments");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_schedule(tx, body.club_id).await?;
     lock_instructors(tx, &[body.instructor_id]).await?;

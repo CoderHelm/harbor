@@ -10,10 +10,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::sessions::{SESSION, Session};
-use super::{By, begin, event, lock_schedule};
+use super::{By, event, lock_schedule};
 use crate::app::App;
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit};
+use crate::change::{Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -60,7 +60,7 @@ pub async fn publish(State(app): State<App>, caller: Caller, mut headers: Header
     if body.dry_run {
         headers.remove("idempotency-key");
     }
-    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/publish");
+    let mut change = begin!(app, caller, headers, body, "POST /v1/schedule/publish");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_schedule(tx, body.club_id).await?;
     let sql = format!(

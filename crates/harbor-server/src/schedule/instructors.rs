@@ -13,10 +13,10 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{SESSION, Session};
-use super::{By, Said, begin, day, event, filled, lock_instructors, optional, site, time, within};
+use super::{By, Said, day, event, filled, lock_instructors, optional, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, audit};
+use crate::change::{self, Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -235,7 +235,7 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
         caller.need_at("schedule.write", *club)?;
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("instructors {id:?} {expected:?}"));
+    let mut change = begin!(app, caller, headers, body, &format!("instructors {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = match id {
         Some(id) => {
@@ -384,7 +384,7 @@ pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id):
     if body.issued_on.zip(body.expires_on).is_some_and(|(a, b)| b < a) {
         return Err(Error::invalid("expires_on", "This is before it was issued."));
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/qualifications"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/instructors/{id}/qualifications"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
     let kind: Option<(String,)> =
@@ -416,7 +416,7 @@ pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id):
     responses((status = 200, body = Instructor), (status = 404, body = Problem)))]
 pub async fn end_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("schedule.write")?;
-    let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/instructor-qualifications/{id}/end");
+    let mut change = begin!(app, caller, headers, id, "POST /v1/instructor-qualifications/{id}/end");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let row: Option<(Uuid, String, String)> = sqlx::query_as(
         "UPDATE bookings.instructor_qualification q SET ended_at = now() FROM bookings.qualification_kind k, bookings.instructor i
@@ -440,7 +440,7 @@ pub struct AllHours {
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
 pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AllHours>) -> Result<Answer> {
     caller.need("schedule.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/instructors/{id}/hours"));
+    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/instructors/{id}/hours"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
     sqlx::query("UPDATE bookings.instructor_hours SET ended_at = now() WHERE instructor_id = $1 AND ended_at IS NULL").bind(id).execute(&mut **tx).await?;
@@ -483,7 +483,7 @@ pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if body.last_day < body.first_day {
         return Err(Error::invalid("last_day", "This is before the first day."));
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/away"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/instructors/{id}/away"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_instructors(tx, &[id]).await?;
     let who = one(tx, id).await?;
@@ -517,7 +517,7 @@ pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     responses((status = 200, body = Instructor), (status = 404, body = Problem)))]
 pub async fn end_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("schedule.write")?;
-    let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/instructor-away/{id}/end");
+    let mut change = begin!(app, caller, headers, id, "POST /v1/instructor-away/{id}/end");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let row: Option<(Uuid,)> =
         sqlx::query_as("UPDATE bookings.instructor_away SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING instructor_id")
@@ -555,7 +555,7 @@ pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if body.currency.len() != 3 || !body.currency.chars().all(|c| c.is_ascii_uppercase()) {
         return Err(Error::invalid("currency", "This is not a currency code like USD."));
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/rates"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/instructors/{id}/rates"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
     sqlx::query(

@@ -33,17 +33,6 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::error::{Error, Problem, Result};
 
-/// Begins a change, or answers a repeat of one with its first answer.
-macro_rules! begin {
-    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
-        match crate::change::begin($app, $caller, $headers, $body, $route).await? {
-            crate::change::Begin::New(change) => change,
-            crate::change::Begin::Repeat(answer) => return Ok(answer),
-        }
-    };
-}
-pub(crate) use begin;
-
 pub fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(setup::read))

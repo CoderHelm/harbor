@@ -14,10 +14,10 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, begin, hold, joins, one, reasons};
+use super::{MoveRow, hold, joins, one, reasons};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin, event};
 use crate::error::{Error, Problem, Result};
 
 const MOST: usize = 200_000;

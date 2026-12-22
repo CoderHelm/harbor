@@ -13,6 +13,17 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::error::{Error, Result};
 
+/// Begins a change, or gives back the answer a repeat already got.
+macro_rules! begin {
+    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
+        match $crate::change::begin(&$app, &$caller, &$headers, &$body, $route).await? {
+            $crate::change::Begin::New(change) => change,
+            $crate::change::Begin::Repeat(answer) => return Ok(answer),
+        }
+    };
+}
+pub(crate) use begin;
+
 /// The answer to a change, kept so a repeat gets the same one.
 pub struct Answer {
     pub status: StatusCode,

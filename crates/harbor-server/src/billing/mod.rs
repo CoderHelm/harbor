@@ -1,15 +1,5 @@
 //! Billing: invoices, the monthly run, payments, debts and matching, all on one ledger.
 
-/// Begins a change, or gives back the answer a repeat already got.
-macro_rules! begin {
-    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
-        match crate::change::begin(&$app, &$caller, &$headers, &$body, $route).await? {
-            crate::change::Begin::New(change) => change,
-            crate::change::Begin::Repeat(answer) => return Ok(answer),
-        }
-    };
-}
-
 pub mod accounts;
 pub mod check;
 pub mod compare;

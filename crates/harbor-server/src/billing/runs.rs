@@ -31,7 +31,7 @@ use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event, expected_version};
+use crate::change::{Answer, audit, begin, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 

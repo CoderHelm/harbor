@@ -13,10 +13,10 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{self, Assign, Make, SessionChange};
-use super::{By, Said, Site, begin, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
+use super::{By, Said, Site, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, audit};
+use crate::change::{self, Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -332,7 +332,7 @@ pub async fn create(State(app): State<App>, caller: Caller, mut headers: HeaderM
     if body.dry_run {
         headers.remove("idempotency-key");
     }
-    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/patterns");
+    let mut change = begin!(app, caller, headers, body, "POST /v1/schedule/patterns");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_schedule(tx, body.club_id).await?;
     lock_instructors(tx, &body.staff.iter().map(|a| a.instructor_id).collect::<Vec<_>>()).await?;
@@ -390,7 +390,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if body.dry_run {
         headers.remove("idempotency-key");
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/patterns/{id} {expected}"));
+    let mut change = begin!(app, caller, headers, body, &format!("PATCH /v1/schedule/patterns/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (site, before) = held(tx, &caller, id, body.staff.as_deref()).await?;
     if before.version != expected {
@@ -494,7 +494,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
     if body.dry_run {
         headers.remove("idempotency-key");
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/patterns/{id}/end"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/schedule/patterns/{id}/end"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (site, before) = held(tx, &caller, id, None).await?;
     if body.last_day < before.starts_on {

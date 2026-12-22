@@ -16,10 +16,10 @@ use uuid::Uuid;
 use super::bookings::Refusal;
 use super::patterns::{self, Gap, NewPattern, Pattern};
 use super::sessions::{self, Assign, Make, SESSION, Session};
-use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
+use super::{By, Said, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, audit};
+use crate::change::{self, Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -205,7 +205,7 @@ async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: Header
     }
     openings(body.returning_opens_at, body.members_open_at, body.everyone_opens_at)?;
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("seasons {id:?} {expected:?}"));
+    let mut change = begin!(app, caller, headers, body, &format!("seasons {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let before = match id {
         Some(id) => {
@@ -343,7 +343,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
         return Err(Error::invalid("timing", "A program is fixed or rolling."));
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("programs {id:?} {expected:?}"));
+    let mut change = begin!(app, caller, headers, body, &format!("programs {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let within_season = season(tx, body.season_id).await?;
     caller.need_at("schedule.write", within_season.club_id)?;
@@ -505,7 +505,7 @@ pub async fn add_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if let Some(n) = body.capacity {
         within("capacity", n, 1, 10_000)?;
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/parts"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/programs/{id}/parts"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = held(tx, id).await?;
     caller.need_at("schedule.write", o.club_id)?;
@@ -840,7 +840,7 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
     responses((status = 201, body = Enrolment), (status = 403, body = Problem), (status = 409, description = "Full, or already enrolled", body = Problem), (status = 422, body = Problem)))]
 pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewEnrolment>) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/enrolments"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/programs/{id}/enrolments"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = held(tx, id).await?;
     caller.need_at("bookings.write", o.club_id)?;
@@ -910,7 +910,7 @@ pub async fn cancel_enrolment(
     Json(body): Json<CancelEnrolment>,
 ) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/enrolments/{id}/cancel"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/enrolments/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let program = enrolment(tx, id).await?.offering_id;
     let o = held(tx, program).await?;
@@ -951,7 +951,7 @@ pub struct Passed {
     responses((status = 201, body = Enrolment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Passed>) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/levels"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/programs/{id}/levels"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = offering(tx, id).await?;
     caller.need_at("bookings.write", o.club_id)?;
@@ -1064,7 +1064,7 @@ pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if body.dry_run {
         headers.remove("idempotency-key");
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/seasons/{id}/roll"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/seasons/{id}/roll"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let old = season(tx, id).await?;
     caller.need_at("schedule.write", old.club_id)?;

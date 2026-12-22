@@ -278,7 +278,8 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
         if let (Some(terminal), Some(account)) = (pay.terminal_id, pay.provider_account_id) {
             // Nobody waits at the reader any more, so it is only ever asked what became of it.
             let account = provider_account(&mut tx, account).await?;
-            let ask = question(&mut tx, &account, "desk_state", id, What::DeskState(terminals::at(&mut tx, terminal, &pay).await?)).await?;
+            let desk = terminals::at(&mut tx, terminal, &pay).await?;
+            let ask = question(&mut tx, &account, "desk_state", id, What::DeskState(desk)).await?;
             tx.commit().await?;
             return send(app, ask).await;
         }

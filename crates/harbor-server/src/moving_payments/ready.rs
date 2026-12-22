@@ -17,7 +17,7 @@ use super::last_run;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::PAYER;
-use crate::change::{Answer, audit};
+use crate::change::{Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 

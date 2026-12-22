@@ -28,21 +28,10 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event, expected_version};
+use crate::change::{Answer, audit, begin, event, expected_version};
 use crate::db::{fixed, lock_key};
 use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
-
-/// Begins a change, or answers with what the same request got before.
-macro_rules! begin {
-    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
-        match $crate::change::begin(&$app, &$caller, &$headers, &$body, $route).await? {
-            $crate::change::Begin::New(change) => change,
-            $crate::change::Begin::Repeat(answer) => return Ok(answer),
-        }
-    };
-}
-pub(crate) use begin;
 
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
 pub struct MoveRow {

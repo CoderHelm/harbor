@@ -11,10 +11,10 @@ use uuid::Uuid;
 
 use super::programs::{self, NewEnrolment, Offering};
 use super::sessions::{self, Make, Session};
-use super::{By, Said, begin, event, filled, lock_schedule, site, time, within};
+use super::{By, Said, event, filled, lock_schedule, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit};
+use crate::change::{Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -124,7 +124,7 @@ pub struct NewTeam {
 pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewTeam>) -> Result<Answer> {
     caller.need("bookings.write")?;
     let name = filled("name", &body.name)?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/teams"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/programs/{id}/teams"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (o, size) = league(tx, id).await?;
     caller.need_at("bookings.write", o.club_id)?;
@@ -163,7 +163,7 @@ pub struct Invite {
     responses((status = 201, body = [Team]), (status = 409, body = Problem)))]
 pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Invite>) -> Result<Answer> {
     caller.need("bookings.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/teams/{id}/invites"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/teams/{id}/invites"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (o, _, name) = team_of(tx, id).await?;
     caller.need_at("bookings.write", o.club_id)?;
@@ -200,7 +200,7 @@ pub async fn answer_invite(State(app): State<App>, caller: Caller, Path(id): Pat
     if !["playing", "declined", "left"].contains(&body.state.as_str()) {
         return Err(Error::invalid("state", "Answer with playing, declined or left."));
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/team-members/{id}/answer"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/team-members/{id}/answer"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let row: Option<(Uuid, Uuid)> =
         sqlx::query_as("SELECT team_id, person_id FROM bookings.team_member WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
@@ -247,7 +247,7 @@ pub async fn add_game(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if body.home_team_id == body.away_team_id {
         return Err(Error::invalid("away_team_id", "A team cannot play itself."));
     }
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/games"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/programs/{id}/games"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = programs::offering(tx, id).await?.club_id;
     caller.need_at("schedule.write", club)?;
@@ -288,7 +288,7 @@ pub async fn set_score(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     caller.need("bookings.write")?;
     within("home", body.home, 0, 10_000)?;
     within("away", body.away, 0, 10_000)?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/games/{id}/score"));
+    let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/games/{id}/score"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let s = sessions::held(tx, &actor, id).await?;
     caller.need_at("bookings.write", s.club_id)?;

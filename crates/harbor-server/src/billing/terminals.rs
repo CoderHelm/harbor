@@ -16,7 +16,7 @@ use super::payments::{self, Pay, Payment, fresh, provider_account, question, sen
 use super::provider::{AtDesk, Charge, What};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit};
+use crate::change::{Answer, audit, begin};
 use crate::error::{Error, Problem, Result};
 
 /// The question about a payment at a reader.

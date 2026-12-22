@@ -11,10 +11,10 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{self, Assign, SessionChange};
-use super::{By, begin, event, instructors, lock_instructors, lock_schedule, optional, site};
+use super::{By, event, instructors, lock_instructors, lock_schedule, optional, site};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit};
+use crate::change::{Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -107,7 +107,7 @@ pub struct AskCover {
     responses((status = 201, body = Cover), (status = 409, body = Problem)))]
 pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskCover>) -> Result<Answer> {
     caller.need("schedule.write")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cover"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/schedule/sessions/{id}/cover"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let s = sessions::held(tx, &actor, id).await?;
     caller.need_at("schedule.write", s.club_id)?;
@@ -172,7 +172,7 @@ async fn held(tx: &mut PgConnection, id: Uuid) -> Result<Cover> {
     responses((status = 200, body = Cover), (status = 409, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeCover>) -> Result<Answer> {
     caller.need("schedule.read")?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/cover/{id}/take"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/cover/{id}/take"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     // Someone may take it for themselves. Giving it to somebody else is a change to the schedule.
     let own: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM bookings.instructor WHERE id = $1 AND staff_user_id = $2")
@@ -220,7 +220,7 @@ pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     responses((status = 200, body = Cover), (status = 409, body = Problem)))]
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("schedule.write")?;
-    let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/cover/{id}/withdraw");
+    let mut change = begin!(app, caller, headers, id, "POST /v1/cover/{id}/withdraw");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let c = held(tx, id).await?;
     caller.need_at("schedule.write", c.club_id)?;

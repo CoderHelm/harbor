@@ -12,12 +12,12 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::{
-    By, Said, Site, begin, bookings, changed, changed_id, differences, event, filled, instructors, lock_instructors, lock_schedule, optional, programs, site,
-    time, within,
+    By, Said, Site, bookings, changed, changed_id, differences, event, filled, instructors, lock_instructors, lock_schedule, optional, programs, site, time,
+    within,
 };
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, audit};
+use crate::change::{self, Answer, audit, begin};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::moves::owner;
@@ -386,7 +386,7 @@ pub struct NewSession {
     responses((status = 201, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewSession>) -> Result<Answer> {
     caller.need_at("schedule.write", body.club_id)?;
-    let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/schedule/sessions");
+    let mut change = begin!(app, caller, headers, body, "POST /v1/schedule/sessions");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_schedule(tx, body.club_id).await?;
     let site = site(tx, body.club_id).await?;
@@ -582,7 +582,7 @@ pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SessionChange>) -> Result<Answer> {
     caller.need("schedule.write")?;
     let expected = change::expected_version(&headers)?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
+    let mut change = begin!(app, caller, headers, body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, body.staff.as_deref()).await?;
     caller.need_at("schedule.write", site.id)?;
@@ -627,7 +627,7 @@ pub async fn call_off(tx: &mut PgConnection, actor: &By, s: &Session, reason: &s
 pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Cancelling>) -> Result<Answer> {
     caller.need("schedule.write")?;
     let reason = filled("reason", &body.reason)?;
-    let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
+    let mut change = begin!(app, caller, headers, body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, None).await?;
     caller.need_at("schedule.write", site.id)?;

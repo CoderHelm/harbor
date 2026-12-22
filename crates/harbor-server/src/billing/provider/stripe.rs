@@ -396,6 +396,7 @@ mod tests {
             currency: "USD".into(),
             kind: "card".into(),
             asked_at: Utc::now(),
+            scheduled: true,
         }
     }
 

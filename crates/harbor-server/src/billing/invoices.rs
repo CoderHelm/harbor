@@ -18,7 +18,7 @@ use super::settings::{self, Club, Rates};
 use super::{debts, stops};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, event};
+use crate::change::{Answer, audit, begin, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 

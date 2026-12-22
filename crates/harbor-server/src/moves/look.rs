@@ -10,10 +10,10 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{begin, hold, one};
+use super::{hold, one};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, expected_version};
+use crate::change::{Answer, audit, begin, expected_version};
 use crate::error::{Error, Problem, Result};
 
 /// Two of each. These are the cases that go wrong first.
