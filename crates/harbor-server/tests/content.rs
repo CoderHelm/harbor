@@ -285,7 +285,7 @@ async fn a_later_date_counts_from_that_date_and_can_be_called_off(pool: PgPool) 
     let events = "SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'";
     let before = c.number(events).await;
     assert_eq!((content::arrive(&c.app).await.unwrap(), c.number(events).await), (0, before));
-    let coming = ok(c.ada.get(&format!("/v1/content/calendar?from={today}&to={}", then + Days::new(1))).await);
+    let coming = ok(c.ada.get(&format!("/v1/content/calendar?from={then}&to={}", then + Days::new(1))).await);
     assert_eq!(
         (coming[0]["what"].as_str(), coming[0]["on"].as_str(), coming[0]["title"].as_str()),
         (Some("starts"), Some(then.to_string().as_str()), Some("One Club"))
@@ -430,8 +430,11 @@ async fn a_preview_shows_the_price_for_somebody_before_it_counts(pool: PgPool) {
     let typed = ok(c.ada.send("POST", &path, Some(ask(Some(ada), json!({ "percent": 50 })))).await);
     assert_eq!(typed["sold"]["then"]["amount_minor"], 5_000);
     assert_eq!(c.version(&offer).await, 1);
-    let stranger = ok(c.ada.send("POST", &path, Some(ask(None, json!({})))).await);
-    assert_eq!(stranger["sold"]["then"]["amount_minor"], 10_000);
+    // With nobody chosen it is seen by somebody who gets it, and somebody too young does not.
+    let anyone = ok(c.ada.send("POST", &path, Some(ask(None, json!({})))).await);
+    assert_eq!(anyone["sold"]["then"]["amount_minor"], 9_000);
+    let young = ok(c.ada.send("POST", &path, Some(ask(Some(ada), json!({ "min_age": 100 })))).await);
+    assert_eq!(young["sold"]["then"]["amount_minor"], 10_000);
     assert_eq!(c.costs(day()).await, Some(10_000));
     // Whom it is for is not for everybody to look up.
     let writer = with_key(&c.app, &["content.write"]).await;

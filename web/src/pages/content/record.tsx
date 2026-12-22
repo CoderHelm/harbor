@@ -5,7 +5,7 @@ import api, { ask, Failure, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { ago, date, local, many } from "../../format";
 import { type Action, Button, Empty, Failed, LinkButton, List, Loading, Menu, Now, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
-import { type Change, clubNames, type Item, type Kind, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
+import { type Change, clubNames, type Item, type Kind, listed, type Money, pageOf, price, useAddress, useKinds, useTop, type Version, words } from "./data";
 import { IntoRelease, New, Note, Publish, Sure } from "./dialogs";
 import { Form } from "./fields";
 import { Preview } from "./preview";
@@ -109,12 +109,12 @@ function Opened({ item, kind, d, view }: { item: Item; kind: Kind; d: ReturnType
     <Page title={item.title || `New ${kind.name.toLowerCase()}`} about={stands(item, kind)} actions={(main || more.length > 0) && <>{more.length > 0 && <Menu words="More" items={more} />}{main}</>}>
       {waiting && (
         <Now title={`${draft.asked?.by.name ?? "Somebody"} asks for a review`} action={item.may.not_approve ? undefined : <><Button onClick={() => setOpen("back")}>Send back</Button><Button kind="main" busy={approve.isPending} onClick={() => approve.mutate()}>Approve</Button></>}>
-          {draft.asked?.note && <p className="said">{draft.asked.note}</p>}
+          {draft.asked?.note && <p className="their-words">{draft.asked.note}</p>}
           {item.may.not_approve && <p>{item.may.not_approve}</p>}
           {approve.error && <p className="wrong" role="alert">{approve.error.message}</p>}
         </Now>
       )}
-      {draft?.status === "sent_back" && draft.answer && <Now title={`${draft.answer.by.name} sent it back`}><p className="said">{draft.answer.note}</p></Now>}
+      {draft?.status === "sent_back" && draft.answer && <Now title={`${draft.answer.by.name} sent it back`}><p className="their-words">{draft.answer.note}</p></Now>}
       {draft?.outdated && <Now title="An import changed this after the draft was begun" action={<Button busy={seen.isPending} onClick={() => seen.mutate()}>Keep the draft as it is</Button>}><p>What changed shows how the draft differs from what is live now.</p></Now>}
       {draft?.retires && <Now title="This draft takes it away" action={item.may.write && <Button onClick={() => void d.save({ retires: false })}>Keep offering it</Button>}><p>Once published, nobody can buy or see it. People who have it keep it.</p></Now>}
       <Views label={item.title} items={tabs} />
@@ -163,7 +163,7 @@ function Around({ item, address, add }: { item: Item; address: ReturnType<typeof
   return (
     <>
       <Section title="Price" aside={item.may.write && <TextButton onClick={() => add("price")}>Add a price</TextButton>}>
-        {prices.length > 0 && <ul className="around">{prices.map((r) => row(r, r.summary.map(local).join(", ")))}</ul>}
+        {prices.length > 0 && <ul className="around">{prices.map((r) => row(r, listed(r.summary.map(local))))}</ul>}
         {missing.map((m) => {
           const everywhere = m.at.length === clubs.length;
           return <p key={m.kind} className="lacks"><Problem>{m.kind === "price" ? "No price" : "No revenue account"} at {everywhere ? "any club" : clubNames(m.at.map((x) => x.club_id), clubs)}.</Problem>{item.may.write && <TextButton onClick={() => add(m.kind, everywhere ? undefined : m.at.map((x) => x.club_id))}>{m.kind === "price" ? "Add it" : "Say which"}</TextButton>}</p>;
@@ -185,7 +185,7 @@ const told = (v: unknown): string | undefined => (v == null || v === "" ? "nothi
 function Both({ clash, who, onChoose }: { clash: Clash; who?: string; onChoose: (mine: boolean) => void }) {
   const theirs = told(clash.theirs);
   return (
-    <div className="both" role="alert">
+    <div className="two-hands" role="alert">
       <p><b>{who ?? "Somebody else"} changed this too.</b> {theirs ? <>Theirs: {local(theirs)}</> : "What you see is yours."}</p>
       <div className="actions"><Button small onClick={() => onChoose(true)}>Keep mine</Button><Button small onClick={() => onChoose(false)}>Take theirs</Button></div>
     </div>
@@ -195,7 +195,7 @@ function Both({ clash, who, onChoose }: { clash: Clash; who?: string; onChoose: 
 /** What differs, field by field, the old beside the new. */
 export function Changes({ changes, back }: { changes: Change[]; back?: (change: Change) => void }) {
   if (!changes.length) return <Empty title="Nothing differs">The draft says the same as what is published.</Empty>;
-  return <ul className="changes">{changes.map((c) => <li key={c.field}><h3>{c.label}</h3><Differs change={c} />{back && <p><TextButton aria-label={`Put ${c.label} back`} onClick={() => back(c)}>Put back</TextButton></p>}</li>)}</ul>;
+  return <ul className="changes">{changes.map((c) => <li key={c.field}><h3>{c.label}</h3><Differs change={c} />{back && <p><TextButton aria-label={`Put back ${c.label}`} onClick={() => back(c)}>Put back</TextButton></p>}</li>)}</ul>;
 }
 
 function Differs({ change: c }: { change: Change }): ReactNode {
@@ -216,7 +216,7 @@ function History({ item, kind, onBack, onChange }: { item: Item; kind: Kind; onB
     <>
       <List label="Versions" first="Version" rows={q.data} id={(v) => v.version_id} name={(v) => `Version ${v.number}`} sub={(v) => [v.starts_on ? `${v.when === "before" || v.when === "in_effect" ? "From" : "For"} ${date(v.starts_on)}` : "Since before Harbor", v.release && `with ${v.release}`].filter(Boolean).join(", ")} columns={[
         { name: "What changed", cell: (v) => v.retires ? "Not offered any more" : v.restored_from ? `Brought back version ${v.restored_from}` : v.changes.length ? <details><summary>{v.changes.length > 2 ? `${v.changes[0]!.label} and ${many(v.changes.length - 1, "more change")}` : v.changes.map((c) => c.label).join(" and ")}</summary><Changes changes={v.changes} /></details> : v.origin === "import" ? "Came with your data" : v.number === 1 ? "The first version" : "Nothing" },
-        { name: "By", cell: (v) => <>{v.published_by.name || "Harbor"}<small>{v.approved_by ? `Approved by ${v.approved_by.name}` : ago(v.published_at)}</small></> },
+        { name: "By", cell: (v) => <>{[...new Set(v.written_by.map((w) => w.name))].join(", ") || v.published_by.name || "Harbor"}<small>{v.approved_by ? `Approved by ${v.approved_by.name}` : ago(v.published_at)}</small></> },
         { name: "Status", phone: true, cell: (v) => whens[v.when] },
         { name: "Actions", quiet: true, right: true, cell: (v) => v.when === "later" ? item.may.publish && <TextButton onClick={() => setAsked({ off: v })}>Call off</TextButton> : v.when !== "in_effect" && !v.retires && item.may.write && <TextButton aria-label={`Bring back version ${v.number}`} onClick={() => setAsked({ back: v })}>Bring back</TextButton> },
       ]} />

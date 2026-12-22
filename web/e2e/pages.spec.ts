@@ -34,6 +34,11 @@ const places: Record<string, string | ((get: Get) => Promise<string>)> = {
 
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
+  "a new price rule": ["/prices/offer", (page) => page.getByRole("button", { name: "New price rule or offer" }).click()],
+  "about an image": ["/images", async (page) => {
+    await page.getByRole("button", { name: "Two people standing in the sea at sunset" }).click();
+    await expect(page.getByRole("complementary", { name: "Image" })).toBeVisible();
+  }],
   "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
   "choosing a club": ["/members", async (page) => {
     await page.getByRole("button", { name: /^Club: / }).click();

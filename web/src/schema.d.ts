@@ -2296,7 +2296,7 @@ export interface components {
             on?: string | null;
             /**
              * Format: uuid
-             * @description Somebody to look through the eyes of. Missing is somebody nothing is known about.
+             * @description Somebody to look through the eyes of. Missing is somebody nothing is known about, or for an offer somebody who gets it.
              */
             person_id?: string | null;
             /** @description What is typed and not saved yet, by field name. Null clears one. */

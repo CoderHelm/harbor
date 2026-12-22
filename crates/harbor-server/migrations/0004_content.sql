@@ -400,8 +400,8 @@ INSERT INTO catalog.kind (code, sort, needs_review, definition) VALUES
     { "name": "body", "label": "Text", "type": "rich", "required": true, "section": "What it says", "fill": [{ "value": "first_name", "label": "First name" }, { "value": "club_name", "label": "Club" }, { "value": "plan_name", "label": "Plan" }, { "value": "amount", "label": "Amount" }, { "value": "date", "label": "Date" }] },
     { "name": "clubs", "label": "For", "type": "clubs" }
   ] }$j$),
-('club_details', 310, false, $j${
-  "name": "Club details", "plural": "Clubs and hours", "section": "say", "public": true, "sold": false, "title_from": "name", "summary_from": ["phone", "clubs"],
+('club_details', 340, false, $j${
+  "name": "Club details", "plural": "Clubs and hours", "section": "say", "public": true, "sold": false, "title_from": "name", "summary_from": ["phone"],
   "about": "Where a club is, when it is open and how to reach it.",
   "fields": [
     { "name": "name", "label": "Name on the website", "type": "text", "required": true, "section": "The club" },

@@ -103,7 +103,7 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
     let on = today(&mut db, &[]).await?;
     let kinds = by_code(&mut db).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT i.id, i.kind, coalesce(d.body, l.body, n.body, g.body) AS body, l.id IS NOT NULL AND NOT l.retires AS live, n.starts_on AS next_on,
+        "SELECT i.id, i.kind, CASE WHEN NOT l.retires THEN l.body ELSE coalesce(d.body, n.body, g.body) END AS body, l.id IS NOT NULL AND NOT l.retires AS live, n.starts_on AS next_on,
            greatest(d.updated_at, g.published_at) AS updated_at, CASE WHEN d.item_id IS NOT NULL THEN d.writers -> -1 ->> 'name' ELSE g.published_by ->> 'name' END AS updated_by
          FROM catalog.item i LEFT JOIN catalog.draft d ON d.item_id = i.id
          LEFT JOIN LATERAL (SELECT * FROM catalog.standing_version v WHERE v.item_id = i.id AND (v.starts_on IS NULL OR v.starts_on <= $1) ORDER BY v.starts_on DESC NULLS LAST, v.number DESC LIMIT 1) l ON true
@@ -165,7 +165,7 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
             kind: r.kind,
         });
     }
-    items.sort_by(|a, b| (a.title.to_lowercase(), a.id).cmp(&(b.title.to_lowercase(), b.id)));
+    items.sort_by_key(|i| (i.title.to_lowercase(), i.id));
     if let Some(after) = q.after {
         let at = items.iter().position(|i| i.id == after).ok_or_else(|| Error::invalid("after", "Start from the first page again."))?;
         items.drain(..=at);

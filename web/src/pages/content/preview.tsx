@@ -40,20 +40,21 @@ export function Preview({ item, kind, values, typed }: { item: Item; kind: Kind;
   return (
     <div className="preview">
       <p className="through">
-        {name ? <>At {name}, {on ? date(on) : "today"}, for {person?.name ?? "somebody new"}. </> : null}
+        {name ? <>At {name}, {on ? date(on) : "today"}, for {person?.name ?? (kind.code === "offer" ? "somebody who gets it" : "somebody new")}. </> : null}
         <TextButton aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>{choosing ? "Done" : "Change"}</TextButton>
       </p>
       {choosing && (
         <div className="through-form">
           <Choose label="Club" value={at} onChange={(e) => setClub(e.target.value)}>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
           <DateField label="Day" value={on} optional onChange={setOn} hint="Empty is today." />
-          <PersonField label="Seen by" optional value={person} onChange={setPerson} hint="Empty is somebody new." />
+          <PersonField label="Seen by" optional value={person} onChange={setPerson} hint={kind.code === "offer" ? "Empty is somebody who gets it." : "Empty is somebody new."} />
         </div>
       )}
       {q.error && !seen ? <Failed error={q.error} again={() => q.refetch()} /> : !seen ? <Loading rows={3} /> : (
         <>
           {q.error && <p className="wrong" role="status">{q.error.message}</p>}
           {!seen.here && <p className="not-here">{item.draft?.retires ? "Once published, this is no longer offered." : `This is not for ${name}.`}</p>}
+          {seen.here && person && kind.code === "offer" && seen.sold?.then && !seen.sold.then.lines.some((l) => l.item_id === item.id) && <p className="not-here">{person.name} does not get this.</p>}
           <Shown seen={seen} values={{ ...seen.values, ...values }} kind={kind} />
         </>
       )}
@@ -87,9 +88,9 @@ function Shown(look: Look) {
         {text("image") && <img className="top-image" src={image(text("image")!, 1600)} alt="" />}
         <div className="article">
           <h2>{text(kind.title_from) || <span className="quiet">Title</span>}</h2>
-          {kind.public && text("summary") && <p className="lead">{text("summary")}</p>}
+          {kind.public && text("summary") && <p className="opening">{text("summary")}</p>}
           {blocks?.length ? <Rich blocks={blocks} fill={fill} /> : <p className="quiet">Nothing written yet.</p>}
-          {kind.code === "document" && <p className="sign"><span>{seen.fill.signer_name ?? "Signature"}</span><span>{date(seen.on)}</span></p>}
+          {kind.code === "document" && <p className="signature"><span>{seen.fill.signer_name ?? "Signature"}</span><span>{date(seen.on)}</span></p>}
         </div>
       </div>
     );
@@ -120,7 +121,7 @@ function Card({ title, text, image: picture, price, children }: { title: ReactNo
       {picture && <img className="top-image" src={image(picture, 1600)} alt="" />}
       <div className="article">
         <h2>{title}</h2>
-        {text && <p className="lead">{text}</p>}
+        {text && <p className="opening">{text}</p>}
         {price && <p className="cost">{price}</p>}
         {children}
       </div>
@@ -168,7 +169,7 @@ function Included({ sold }: { sold?: Sold | null }) {
   if (!sold) return null;
   return (
     <>
-      {sold.allows.length > 0 && <section><h3>What it allows</h3><ul className="plain">{sold.allows.map((a) => <li key={a.id}>{a.title}</li>)}</ul></section>}
+      {sold.allows.length > 0 && <section><h3>What it allows</h3><ul className="allowed">{sold.allows.map((a) => <li key={a.id}>{a.title}</li>)}</ul></section>}
       {sold.rules.map((r) => <section key={r.id}><h3>{r.title}</h3><Told facts={r.facts} /></section>)}
     </>
   );
@@ -191,12 +192,12 @@ function Form({ look: { values } }: { look: Look }) {
     <div className="site paper">
       <div className="article">
         <h2>{String(values.name ?? "")}</h2>
-        {values.intro ? <p className="lead">{String(values.intro)}</p> : null}
+        {values.intro ? <p className="opening">{String(values.intro)}</p> : null}
         <ol className="questions">
           {questions.map((q, n) => (
             <li key={n}>
               <b>{String(q.question ?? "Question")}</b>{q.must !== true && <span className="quiet"> optional</span>}
-              {q.answer === "yes_no" || q.answer === "one_of" ? <span className="answers">{(q.answer === "yes_no" ? ["Yes", "No"] : (q.choices as string[] | undefined) ?? []).map((c) => <span key={c}><i aria-hidden="true" />{c}</span>)}</span> : <span className={q.answer === "long" ? "blank long" : "blank"} aria-hidden="true" />}
+              {q.answer === "yes_no" || q.answer === "one_of" ? <span className="answers">{(q.answer === "yes_no" ? ["Yes", "No"] : (q.choices as string[] | undefined) ?? []).map((c) => <span key={c}><i aria-hidden="true" />{c}</span>)}</span> : <span className={q.answer === "long" ? "blank tall" : "blank"} aria-hidden="true" />}
             </li>
           ))}
         </ol>

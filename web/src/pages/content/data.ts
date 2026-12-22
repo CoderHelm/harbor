@@ -80,6 +80,9 @@ export function standing(row: Pick<Row, "live" | "next_on" | "draft">): [word: s
   return [next ?? "Not offered any more"];
 }
 
+/** What there is to say about a record, in one line. */
+export const listed = (parts: string[]) => parts.filter(Boolean).map((p, n) => (n && p === "Every club" ? "every club" : p)).join(", ");
+
 export const price = (m: Money) => money(m.amount_minor, m.currency);
 export const plain = (spans: Span[]) => spans.map((s) => s.text).join("");
 

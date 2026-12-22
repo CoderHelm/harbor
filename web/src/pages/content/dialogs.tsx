@@ -70,7 +70,7 @@ export function Note({ title, label, hint, button, needed, run, onClose }: { tit
 export function Found({ found, here, onClose }: { found: Schemas["ContentFound"][]; here?: string; onClose?: () => void }) {
   const address = useAddress();
   return (
-    <ul className="found">
+    <ul className="findings">
       {found.map((f, n) => (
         <li key={n}>
           {f.id !== here && <Link className="link" to={`${address(f.kind, f.id)}${f.field ? `#${f.field}` : ""}`} onClick={onClose}>{f.title}</Link>}

@@ -322,16 +322,18 @@ impl Shelf {
     }
 }
 
+/// What an offer can ask of a person.
+pub(crate) const ASKS: [&str; 6] = ["min_age", "max_age", "household_min", "company", "member_months_min", "member_months_max"];
+
 fn applies(offer: &Version, who: Option<&Who>, code: Option<&str>) -> bool {
     if let Some(needed) = offer.text("code")
         && !code.is_some_and(|c| c.trim().to_lowercase() == needed.to_lowercase())
     {
         return false;
     }
-    let asks = ["min_age", "max_age", "household_min", "company", "member_months_min", "member_months_max"];
     let Some(who) = who else {
         // Nobody in particular gets only what everybody gets.
-        return !asks.iter().any(|a| offer.values.contains_key(*a));
+        return !ASKS.iter().any(|a| offer.values.contains_key(*a));
     };
     let from = |field: &str, value: Option<i64>| offer.number(field).is_none_or(|n| value.is_some_and(|v| v >= n));
     let to = |field: &str, value: Option<i64>| offer.number(field).is_none_or(|n| value.is_some_and(|v| v <= n));

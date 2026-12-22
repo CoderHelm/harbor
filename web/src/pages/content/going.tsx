@@ -6,7 +6,7 @@ import { useClub } from "../../club";
 import { ago, date, local, many, month, moment, today, weekdayDate } from "../../format";
 import { Button, DateField, Dialog, Effect, Empty, Failed, Field, Finish, IconButton, LinkButton, List, Loading, type Option, Options, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
 import { addDays, addMonths, weekdayOf } from "../../ui/dates";
-import { clubNames, draftWord, useAddress, useKinds, useTop } from "./data";
+import { clubNames, draftWord, listed, useAddress, useKinds, useTop } from "./data";
 import { Found, keeps, Sure } from "./dialogs";
 import { Changes } from "./record";
 import "../content.css";
@@ -114,10 +114,10 @@ export function OneRelease() {
               <li key={i.id}>
                 <div>
                   <h3><Link to={address(i.kind, i.id)}>{i.title || "Unnamed"}</Link></h3>
-                  <small>{[kindName(i.kind), ...i.summary.map(local)].filter(Boolean).join(", ")}</small>
+                  <small>{listed([kindName(i.kind), ...i.summary.map(local)])}</small>
                   {i.retires ? <p>Not offered any more.</p> : i.changes.length > 0 && <Changes changes={i.changes} />}
                 </div>
-                {!out && <p>{i.to_fix ? <Problem>{many(i.to_fix, "thing")} to put right</Problem> : <span>{draftWord(i.status ?? "")}</span>}<TextButton aria-label={`Take ${i.title} out`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton></p>}
+                {!out && <p>{i.to_fix ? <Problem>{many(i.to_fix, "thing")} to put right</Problem> : <span>{draftWord(i.status ?? "")}</span>}<TextButton aria-label={`Take out ${i.title}`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton></p>}
               </li>
             ))}
           </ul>
@@ -136,7 +136,7 @@ export function OneRelease() {
   );
 }
 
-const whats: { [what: string]: string } = { starts: "Starts", goes: "Is taken away", ends: "Last day", planned: "Release, not published yet" };
+const whats: { [what: string]: string } = { starts: "starts", goes: "is taken away", ends: "last day", planned: "Release, not published yet" };
 
 export function Calendar() {
   const [params, setParams] = useSearchParams();
@@ -162,7 +162,7 @@ export function Calendar() {
             <thead><tr>{names.map((n) => <th key={n} scope="col">{n}</th>)}</tr></thead>
             <tbody>{weeks.map((w) => <tr key={w[0]}>{w.map((d) => <td key={d} className={d < first || d > end ? "outside" : undefined} aria-current={d === now ? "date" : undefined}><span className="day">{Number(d.slice(8))}</span>{all.filter((c) => c.on === d).map((c) => <div key={`${c.id}${c.what}`}>{one(c)}</div>)}</td>)}</tr>)}</tbody>
           </table>
-          <div className="agenda">
+          <div className="by-day">
             {dated.map((d) => <Section key={d} title={weekdayDate(d)}><ul>{all.filter((c) => c.on === d).map((c) => <li key={`${c.id}${c.what}`}>{one(c)}</li>)}</ul></Section>)}
           </div>
           {!all.length && <Empty title={`Nothing changes in ${month(first, true)}`} />}

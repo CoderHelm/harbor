@@ -80,7 +80,7 @@ export function ImagePicker({ onClose, onPick }: { onClose: () => void; onPick: 
         <div className="search"><input type="search" aria-label="Search images" placeholder="What does it show?" value={search} onChange={(e) => setSearch(e.target.value)} /><Button onClick={sending.choose}>Add an image</Button></div>
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : (
-          <ul className={sending.over ? "pictures small over" : "pictures small"} {...sending.drop}>
+          <ul className={sending.over ? "pictures small aimed" : "pictures small"} {...sending.drop}>
             {all.map((i) => <li key={i.id}><button type="button" onClick={() => onPick(i.id)}><img src={image(i.id, 800)} alt={i.alt} loading="lazy" /></button></li>)}
           </ul>
         )}
@@ -102,7 +102,7 @@ export function Images() {
   const none = q.data && !all.length && !search;
   return (
     <Page title="Images" about="JPEG, PNG, WebP or GIF, up to 15 MB. Drop one anywhere on this page." actions={!none && add}>
-      <div {...sending.drop} className={sending.over ? "drop over" : "drop"}>
+      <div {...sending.drop} className={sending.over ? "library aimed" : "library"}>
         {!none && <Search label="Search images" hint="What does it show?" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !all.length ? <Empty title={search ? `No image shows "${search}"` : "No images yet"} action={search ? <Button onClick={() => setSearch("")}>Show all images</Button> : add} /> : (

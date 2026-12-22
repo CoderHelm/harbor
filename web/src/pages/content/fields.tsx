@@ -76,19 +76,19 @@ function OneField(one: One) {
     case "date":
       return <DateField {...around} value={text || null} onChange={(d) => set(d ?? undefined)} />;
     case "time":
-      return <Input {...around} className="short" type="time" value={text} onChange={(e) => set(e.target.value)} />;
+      return <Input {...around} className="few" type="time" value={text} onChange={(e) => set(e.target.value)} />;
     case "slug":
       return <Labelled {...around}>{(its) => <span className="with-unit before"><span aria-hidden="true">/</span><input {...its} value={text} autoCapitalize="none" spellCheck={false} onChange={(e) => set(slug(e.target.value))} /></span>}</Labelled>;
     case "choice":
       return f.options!.length <= 4
-        ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="ticks">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={value === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
+        ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="tick-list">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={value === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
         : <Choose {...around} value={text} onChange={(e) => set(e.target.value)}><option value="">Choose one</option>{f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Choose>;
     case "choices": {
       const chosen = (value as string[] | undefined) ?? [];
       const all = f.options!.map((o) => o.value);
       const flip = (v: string) => { const next = chosen.includes(v) ? chosen.filter((c) => c !== v) : [...chosen, v]; set(next.length ? all.filter((o) => next.includes(o)) : undefined); };
       const week = all.length === 7;
-      return <Group {...around}>{() => <div className={week ? "ticks across" : "ticks"}>{f.options!.map((o) => <Tick key={o.value} label={week ? o.label.slice(0, 3) : o.label} aria-label={o.label} checked={chosen.includes(o.value)} onChange={() => flip(o.value)} />)}</div>}</Group>;
+      return <Group {...around}>{() => <div className={week ? "tick-list across" : "tick-list"}>{f.options!.map((o) => <Tick key={o.value} label={week ? o.label.slice(0, 3) : o.label} aria-label={o.label} checked={chosen.includes(o.value)} onChange={() => flip(o.value)} />)}</div>}</Group>;
     }
     case "words":
       return <Words {...one} />;
@@ -149,7 +149,7 @@ function Picture({ field: f, value, set, error }: One) {
 
 /** What was chosen, one to a line, each with a way to take it out. */
 const Chosen = ({ items }: { items: { key: string; name: ReactNode; said: string; out: () => void }[] }) =>
-  items.length > 0 && <ul className="chosen">{items.map((i) => <li key={i.key}>{i.name}<button type="button" className="link" aria-label={`Take out ${i.said}`} onClick={i.out}>Take out</button></li>)}</ul>;
+  items.length > 0 && <ul className="picked">{items.map((i) => <li key={i.key}>{i.name}<button type="button" className="link" aria-label={`Take out ${i.said}`} onClick={i.out}>Take out</button></li>)}</ul>;
 
 function Words({ field: f, value, set, error }: One) {
   const words = (value as string[] | undefined) ?? [];
@@ -175,14 +175,14 @@ function Clubs({ value, set, field, name }: One & { name: string }) {
   useEffect(() => { if (chosen.length) setSome(true); }, [chosen.length]);
   const flip = (club: string) => { const next = chosen.includes(club) ? chosen.filter((c) => c !== club) : [...chosen, club]; set(next.length ? next : undefined); };
   return (
-    <div className="ticks">
+    <div className="tick-list">
       {!field.required && (
         <>
           <label className="tick"><input type="radio" name={name} checked={!some} onChange={() => { setSome(false); set(undefined); }} />Every club</label>
           <label className="tick"><input type="radio" name={name} checked={some} onChange={() => { setSome(true); if (clubs.length === 1) set([clubs[0]!.id]); }} />Only some</label>
         </>
       )}
-      {(some || field.required) && <div className={field.required ? "ticks" : "ticks deeper"}>{clubs.map((c) => <Tick key={c.id} label={c.name} checked={chosen.includes(c.id)} onChange={() => flip(c.id)} />)}</div>}
+      {(some || field.required) && <div className={field.required ? "tick-list" : "tick-list deeper"}>{clubs.map((c) => <Tick key={c.id} label={c.name} checked={chosen.includes(c.id)} onChange={() => flip(c.id)} />)}</div>}
     </div>
   );
 }
@@ -220,7 +220,7 @@ function Links({ field: f, value, set, error }: One) {
       {() => (
         <>
           <Chosen items={chosen.map((c) => { const kind = items?.find((i) => i.id === c)?.kind; return { key: c, name: kind ? <Link to={address(kind, c)}>{name(c)}</Link> : name(c), said: name(c), out: () => set(chosen.length > 1 ? chosen.filter((x) => x !== c) : undefined) }; })} />
-          {options.length > 0 && <span ref={button}><Button small aria-haspopup="listbox" aria-expanded={open} aria-label={`Add to ${f.label}`} onClick={() => setOpen(!open)}>{chosen.length ? "Add another" : "Add"}</Button></span>}
+          {options.length > 0 && <span ref={button}><Button small aria-haspopup="listbox" aria-expanded={open} aria-label={`${chosen.length ? "Add another" : "Add"}, ${f.label}`} onClick={() => setOpen(!open)}>{chosen.length ? "Add another" : "Add"}</Button></span>}
           {open && <Options at={button} label={f.label} options={options} onChoose={(id) => set([...chosen, id])} onClose={() => { setOpen(false); button.current?.querySelector("button")?.focus(); }} />}
         </>
       )}
@@ -243,22 +243,22 @@ function Lines({ field, value, set, currency, path, wrong, epoch, error }: One) 
       {() => (
         <>
           {rows.length > 0 && (
-            <ol className="lines" ref={box}>
+            <ol className="rows" ref={box}>
               {rows.map((row, n) => (
                 <li key={`${turn}-${n}`}>
-                  <div className="line">
+                  <div className="row-fields">
                     <Fields fields={inner} values={row} currency={currency} epoch={epoch} at={`${path}.${n}.`} wrong={wrong} set={(name, v) => {
                       const next = { ...row };
                       if (v === undefined || v === null || v === "") delete next[name]; else next[name] = v;
                       put(rows.map((r, m) => (m === n ? next : r)));
                     }} />
                   </div>
-                  <p>{n > 0 && <button type="button" className="link" aria-label={`Move line ${n + 1} up`} onClick={() => up(n)}>Move up</button>}<button type="button" className="link" aria-label={`Take out line ${n + 1}`} onClick={() => { put(rows.filter((_, m) => m !== n)); setTurn(turn + 1); setLast(-1); }}>Take out</button></p>
+                  <p>{n > 0 && <button type="button" className="link" aria-label={`Move up line ${n + 1}`} onClick={() => up(n)}>Move up</button>}<button type="button" className="link" aria-label={`Take out line ${n + 1}`} onClick={() => { put(rows.filter((_, m) => m !== n)); setTurn(turn + 1); setLast(-1); }}>Take out</button></p>
                 </li>
               ))}
             </ol>
           )}
-          <span><Button small aria-label={`Add to ${field.label}`} onClick={() => { setLast(rows.length); put([...rows, {}]); }}>{rows.length ? "Add another" : "Add"}</Button></span>
+          <span><Button small aria-label={`${rows.length ? "Add another" : "Add"}, ${field.label}`} onClick={() => { setLast(rows.length); put([...rows, {}]); }}>{rows.length ? "Add another" : "Add"}</Button></span>
         </>
       )}
     </Group>

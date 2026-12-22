@@ -23,7 +23,7 @@ use crate::error::{Error, Problem, Result};
 #[schema(as = ContentAskPreview)]
 pub struct AskPreview {
     pub club_id: Uuid,
-    /// Somebody to look through the eyes of. Missing is somebody nothing is known about.
+    /// Somebody to look through the eyes of. Missing is somebody nothing is known about, or for an offer somebody who gets it.
     pub person_id: Option<Uuid>,
     /// The day to look at. Missing is today at the club.
     pub on: Option<NaiveDate>,
@@ -128,7 +128,12 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     if !super::overlaps(&allowed, &this.clubs) {
         return Err(Error::forbidden("This belongs to a club your role does not cover."));
     }
-    after.put(this.clone(), retires);
+    let mut shown = this.clone();
+    if this.kind == "offer" && ask.person_id.is_none() {
+        // With nobody chosen it is shown to somebody who gets it, or there would be nothing to see.
+        shown.values.retain(|field, _| !catalog::ASKS.contains(&field.as_str()));
+    }
+    after.put(shown, retires);
     let kind = kind_of(&kinds, &this.kind)?;
     let who = match ask.person_id {
         Some(p) => Some(Who::of(&mut db, p, on).await?),

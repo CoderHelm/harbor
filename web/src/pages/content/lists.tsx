@@ -5,7 +5,7 @@ import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, every, local } from "../../format";
 import { Button, type Column, Empty, Failed, List, Loading, Page, Search, Views } from "../../ui";
-import { image, type Kind, pageOf, range, type Row, standing, useAddress, useKinds } from "./data";
+import { image, type Kind, listed, pageOf, range, type Row, standing, useAddress, useKinds } from "./data";
 import { New } from "./dialogs";
 import "../content.css";
 
@@ -43,9 +43,9 @@ function Kinds({ page, title, here, kind }: { page: string; title: string; here:
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),
-    ...(kind.code === "plan" ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
     { name: "Status", phone: !kind.sold, cell: (r) => { const [word, coming] = standing(r); return <>{word}{coming && <small>{coming}</small>}</>; } },
     { name: "Last change", cell: (r) => <>{ago(r.updated_at)}{r.updated_by && <small>{r.updated_by}</small>}</> },
+    ...(kind.code === "plan" ? [{ name: "Members", right: true, cell: (r: Row) => { const n = held.data?.find((p) => p.id === r.id)?.live; return n ? count(n) : ""; } }] : []),
   ];
   const narrowed = search || state || club;
   return (
@@ -64,7 +64,7 @@ function Kinds({ page, title, here, kind }: { page: string; title: string; here:
           <List
             label={kind.plural} rows={rows} old={q.isPlaceholderData} id={(r) => r.id} to={(r) => address(kind.code, r.id)}
             name={(r) => <>{pictures && (r.image ? <img src={image(r.image, 320)} alt="" loading="lazy" /> : <i className="no-picture" aria-hidden="true" />)}{r.title || `Unnamed ${kind.name.toLowerCase()}`}</>}
-            sub={(r) => r.summary.map(local).join(", ")} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
+            sub={(r) => listed(r.summary.map(local))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
           />
         </div>
       )}
