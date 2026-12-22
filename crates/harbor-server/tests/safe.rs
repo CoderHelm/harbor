@@ -32,6 +32,11 @@ async fn ask(p: &Place, who: Uuid) -> Reply {
 async fn staff(p: &Place, name: &str) -> Client {
     let (token, _) = harbor::auth::sign_in_link(&p.app.pool, &format!("{name}@example.com").to_lowercase(), name).await.unwrap();
     let r = Client::new(&p.app).send("POST", "/v1/session", Some(json!({ "token": token }))).await;
+    sqlx::query("INSERT INTO platform.role_grant (staff_user_id, role_id) SELECT u.id, r.id FROM platform.staff_user u, platform.role r WHERE u.name = $1 AND r.everything ON CONFLICT DO NOTHING")
+        .bind(name)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
     let cookie = r.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
     Client::new(&p.app).with("cookie", &cookie).with("x-harbor-request", "1")
 }

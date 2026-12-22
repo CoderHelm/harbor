@@ -17,6 +17,7 @@ use super::kinds;
 use super::prepare::{self, Live, Look};
 use super::setup::language;
 use super::text::{self, LINKS, Mail, MessageText, Values, Wrong};
+use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begun, event};
@@ -84,10 +85,12 @@ fn shown(k: Live, counts: &HashMap<String, (i64, i64)>, changed: &HashSet<String
     }
 }
 
-async fn all(db: &mut PgConnection) -> Result<Vec<MessageKind>> {
+/// With how many went from these clubs. None is every club.
+async fn all(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<MessageKind>> {
     let counts: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT kind, count(*) FILTER (WHERE state = 'sent'), count(*) FILTER (WHERE state IN ('failed', 'unsure', 'came_back')) FROM messages.message WHERE created_at > now() - interval '30 days' AND NOT test GROUP BY kind",
+        "SELECT kind, count(*) FILTER (WHERE state = 'sent'), count(*) FILTER (WHERE state IN ('failed', 'unsure', 'came_back')) FROM messages.message WHERE created_at > now() - interval '30 days' AND NOT test AND ($1::uuid[] IS NULL OR club_id = ANY($1)) GROUP BY kind",
     )
+    .bind(clubs)
     .fetch_all(&mut *db)
     .await?;
     let counts = counts.into_iter().map(|(k, s, f)| (k, (s, f))).collect();
@@ -105,12 +108,12 @@ async fn all(db: &mut PgConnection) -> Result<Vec<MessageKind>> {
 /// Every kind of message, on or off, and what is missing for it.
 #[utoipa::path(get, path = "/v1/message-kinds", operation_id = "listMessageKinds", tag = "Messages", responses((status = 200, body = Vec<MessageKind>)))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<MessageKind>>> {
-    caller.need("messages.send")?;
-    Ok(Json(all(&mut *app.pool.acquire().await?).await?))
+    let clubs = caller.clubs("messages.send")?;
+    Ok(Json(all(&mut *app.pool.acquire().await?, clubs).await?))
 }
 
 async fn row(db: &mut PgConnection, key: &str) -> Result<MessageKind> {
-    all(db).await?.into_iter().find(|k| k.kind == key).ok_or_else(|| Error::not_found("message"))
+    all(db, None).await?.into_iter().find(|k| k.kind == key).ok_or_else(|| Error::not_found("message"))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -348,7 +351,10 @@ async fn draft_of(db: &mut PgConnection, k: &Live, club: Option<Uuid>, language:
 #[utoipa::path(get, path = "/v1/message-kinds/{kind}/text", operation_id = "readMessageText", tag = "Messages", params(("kind" = String, Path), TextOf),
     responses((status = 200, body = MessageKindText), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(key): Path<String>, Query(q): Query<TextOf>) -> Result<Json<MessageKindText>> {
-    caller.need("messages.send")?;
+    caller.need_any(&["messages.send"])?;
+    if let Some(club) = q.club_id {
+        caller.need_at("messages.send", club)?;
+    }
     let mut db = app.pool.acquire().await?;
     let k = prepare::one(&mut db, &key).await?;
     let setup = prepare::setup(&mut db).await?;
@@ -423,7 +429,7 @@ pub async fn save_draft(
     headers: HeaderMap,
     Json(body): Json<SaveMessageDraft>,
 ) -> Result<Answer> {
-    caller.need("messages.send")?;
+    need_for(&caller, "messages.send", body.club_id)?;
     language("language", &body.language)?;
     if !text::fits(&body.text) {
         return Err(Error::invalid("blocks", "This is too long for one message."));
@@ -483,7 +489,7 @@ pub async fn publish(
     headers: HeaderMap,
     Json(body): Json<PublishMessageText>,
 ) -> Result<Answer> {
-    caller.need("messages.send")?;
+    need_for(&caller, "messages.send", body.club_id)?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-kinds/{key}/publish"));
     let tx = &mut change.tx;
     let k = prepare::one(tx, &key).await?;
@@ -547,7 +553,7 @@ pub struct MessageTextBack {
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/back", operation_id = "bringBackMessageText", tag = "Messages", params(("kind" = String, Path)), request_body = MessageTextBack,
     responses((status = 200, body = MessageTextVersion), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<MessageTextBack>) -> Result<Answer> {
-    caller.need("messages.send")?;
+    need_for(&caller, "messages.send", body.club_id)?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-kinds/{key}/back"));
     let tx = &mut change.tx;
     let k = prepare::one(tx, &key).await?;
@@ -642,7 +648,10 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/preview", operation_id = "previewMessage", tag = "Messages", params(("kind" = String, Path)), request_body = PreviewAsk,
     responses((status = 200, body = MessagePreview), (status = 404, body = Problem)))]
 pub async fn preview(State(app): State<App>, caller: Caller, Path(key): Path<String>, Json(body): Json<PreviewAsk>) -> Result<Json<MessagePreview>> {
-    caller.need("messages.send")?;
+    caller.need_any(&["messages.send"])?;
+    if let Some(club) = body.club_id {
+        caller.need_at("messages.send", club)?;
+    }
     Ok(Json(preview_of(&mut *app.pool.acquire().await?, &key, &body).await?))
 }
 
@@ -656,7 +665,10 @@ pub struct TestSent {
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/test", operation_id = "sendTestMessage", tag = "Messages", params(("kind" = String, Path)), request_body = PreviewAsk,
     responses((status = 201, body = TestSent), (status = 403, body = Problem), (status = 409, body = Problem)))]
 pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<PreviewAsk>) -> Result<Answer> {
-    caller.need("messages.send")?;
+    caller.need_any(&["messages.send"])?;
+    if let Some(club) = body.club_id {
+        caller.need_at("messages.send", club)?;
+    }
     let Caller::Staff { email, .. } = &caller else {
         return Err(Error::forbidden("Only a person who signed in can do this. It goes to their own address."));
     };

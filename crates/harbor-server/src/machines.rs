@@ -128,7 +128,7 @@ async fn new_code(tx: &mut PgConnection, id: Uuid) -> Result<PairCode> {
 #[utoipa::path(post, path = "/v1/access/machines", operation_id = "addMachine", tag = "Access", request_body = NewMachine,
     responses((status = 201, body = PairCode), (status = 422, body = Problem)))]
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewMachine>) -> Result<Answer> {
-    caller.need("access.manage")?;
+    caller.need_any(&["access.manage"])?;
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name staff will know."));
     }
@@ -136,8 +136,9 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let tx = &mut change.tx;
     let point: Option<(Uuid,)> =
         sqlx::query_as("SELECT club_id FROM access.point WHERE id = $1 AND closed_at IS NULL FOR UPDATE").bind(body.point_id).fetch_optional(&mut **tx).await?;
-    let (club,) = point.ok_or_else(|| Error::invalid("point_id", "Choose the desk or door it stands at."))?;
-    caller.need_at("access.manage", club)?;
+    let no_point = || Error::invalid("point_id", "Choose the desk or door it stands at.");
+    let (club,) = point.ok_or_else(no_point)?;
+    caller.need_at("access.manage", club).map_err(|_| no_point())?;
     let kind: Option<(String,)> = sqlx::query_as("SELECT code FROM access.machine_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
     kind.ok_or_else(|| Error::invalid("kind", "That is not a kind of machine."))?;
     let id = Uuid::now_v7();
@@ -160,11 +161,11 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
 #[utoipa::path(post, path = "/v1/access/machines/{id}/code", operation_id = "makePairCode", tag = "Access", params(("id" = Uuid, Path)),
     responses((status = 201, body = PairCode), (status = 409, body = Problem)))]
 pub async fn code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("access.manage")?;
+    caller.need_any(&["access.manage"])?;
     let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/access/machines/{id}/code"));
     let tx = &mut change.tx;
     let had = machine(tx, id).await?;
-    caller.need_at("access.manage", had.club_id)?;
+    caller.need_of("access.manage", had.club_id, "machine")?;
     if had.switched_off_at.is_some() {
         return Err(Error::conflict("This machine is switched off. Add a new one."));
     }
@@ -185,7 +186,7 @@ pub struct SwitchOff {
 #[utoipa::path(post, path = "/v1/access/machines/{id}/switch-off", operation_id = "switchOffMachine", tag = "Access", params(("id" = Uuid, Path)), request_body = SwitchOff,
     responses((status = 200, body = Machine), (status = 409, body = Problem)))]
 pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SwitchOff>) -> Result<Answer> {
-    caller.need("access.manage")?;
+    caller.need_any(&["access.manage"])?;
     let why = body.reason.trim();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say why, such as lost."));
@@ -193,7 +194,7 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/access/machines/{id}/switch-off"));
     let tx = &mut change.tx;
     let had = machine(tx, id).await?;
-    caller.need_at("access.manage", had.club_id)?;
+    caller.need_of("access.manage", had.club_id, "machine")?;
     let done = sqlx::query(
         "UPDATE access.machine SET switched_off_at = now(), switched_off_why = $2, key_hash = NULL, pair_hash = NULL, pair_expires_at = NULL, version = version + 1
          WHERE id = $1 AND switched_off_at IS NULL",
@@ -212,6 +213,25 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
 }
 
+/// A machine has no sign in, so it is told in its own words that it has to be paired again.
+fn switched_off() -> Error {
+    Error::Told(Box::new(Problem {
+        kind: "switched_off".into(),
+        status: 401,
+        detail: "Harbor does not know this machine, or it was switched off. Pair it again.".into(),
+        field: None,
+    }))
+}
+
+fn code_used() -> Error {
+    Error::Told(Box::new(Problem {
+        kind: "code_used".into(),
+        status: 401,
+        detail: "This code was used already or has run out. Make a new one in Harbor.".into(),
+        field: None,
+    }))
+}
+
 /// A paired machine that is calling with its own key.
 pub struct AtMachine {
     id: Uuid,
@@ -223,14 +243,14 @@ pub struct AtMachine {
 impl FromRequestParts<App> for AtMachine {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(Error::signed_out)?;
+        let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(switched_off)?;
         let row: Option<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(
             "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id",
         )
         .bind(auth::hash(key))
         .fetch_optional(&app.pool)
         .await?;
-        let (id, name, club, point) = row.ok_or_else(Error::signed_out)?;
+        let (id, name, club, point) = row.ok_or_else(switched_off)?;
         let club = Club::read(&mut *app.pool.acquire().await?, club).await?;
         Ok(Self { id, name, club, point })
     }
@@ -242,10 +262,10 @@ pub struct Code(String);
 impl FromRequestParts<App> for Code {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
-        let code = parts.headers.get("x-harbor-pair").and_then(|v| v.to_str().ok()).ok_or_else(Error::signed_out)?;
+        let code = parts.headers.get("x-harbor-pair").and_then(|v| v.to_str().ok()).ok_or_else(code_used)?;
         let plain: String = code.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase();
         if plain.len() != 12 {
-            return Err(Error::signed_out());
+            return Err(code_used());
         }
         Ok(Self(auth::hash(&format!("{}-{}-{}", &plain[..4], &plain[4..8], &plain[8..]))))
     }
@@ -265,14 +285,7 @@ pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
     .bind(auth::hash(&key))
     .fetch_optional(&mut *tx)
     .await?;
-    let (id, name, club, sequence) = row.ok_or_else(|| {
-        Error::Told(Box::new(Problem {
-            kind: "code_used".into(),
-            status: 401,
-            detail: "This code was used already or has run out. Make a new one in Harbor.".into(),
-            field: None,
-        }))
-    })?;
+    let (id, name, club, sequence) = row.ok_or_else(code_used)?;
     let club = Club::read(&mut tx, club).await?;
     let public_key = hex::encode(signing(&mut tx).await?.pair.public_key().as_ref());
     let actor = json!({ "kind": "machine", "id": id, "name": name });

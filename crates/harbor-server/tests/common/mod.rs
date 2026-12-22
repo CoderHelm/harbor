@@ -2,13 +2,16 @@
 
 pub mod club;
 pub mod desk;
+pub mod provider;
 
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use harbor::app::{App, Work, router};
+use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
+use harbor::signin::Install;
 use harbor_core::check::Folder;
 use harbor_core::format::{MANIFEST, manifest};
 use http_body_util::BodyExt;
@@ -18,7 +21,16 @@ use tower::ServiceExt;
 
 pub fn app(pool: PgPool) -> App {
     let dir = tempfile::tempdir().unwrap().keep();
-    App { pool, files: Files::Folder(dir), work: Work::Caller, secure_cookie: false, sign_in: Arc::default(), may_call: Arc::default() }
+    let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
+    App {
+        pool,
+        files: Files::Folder(dir),
+        work: Work::Caller,
+        secure_cookie: false,
+        sign_in: Arc::new(Install { links: true, ..Install::default() }),
+        directory: Some(Arc::new(directory)),
+        may_call: Arc::default(),
+    }
 }
 
 pub fn actor() -> Value {
@@ -86,4 +98,63 @@ pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
     let permissions: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
     let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
     Client::new(app).with("x-api-key", &key)
+}
+
+/// Someone in a browser: keeps cookies, and sends the header Harbor's own page sends.
+pub struct Browser {
+    pub client: Client,
+    pub cookies: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl Browser {
+    pub fn new(app: &App) -> Self {
+        Self { client: Client::new(app), cookies: Default::default() }
+    }
+
+    /// Signed in with a one time link, with these roles at these clubs.
+    pub async fn staff(app: &App, email: &str, roles: &[(&str, Option<Vec<uuid::Uuid>>)]) -> Self {
+        let it = Self::new(app);
+        it.link(email).await;
+        for (role, clubs) in roles {
+            sqlx::query("INSERT INTO platform.role_grant (staff_user_id, role_id, clubs) SELECT u.id, r.id, $3 FROM platform.staff_user u, platform.role r WHERE u.email = $1 AND r.name = $2 ON CONFLICT DO NOTHING")
+                .bind(email).bind(role).bind(clubs).execute(&app.pool).await.unwrap();
+        }
+        it
+    }
+
+    pub async fn link(&self, email: &str) {
+        let (token, _) = harbor::auth::sign_in_link(&self.client.app.pool, email, email.split('@').next().unwrap()).await.unwrap();
+        assert_eq!(self.post("/v1/session", json!({ "token": token })).await.status, 204);
+    }
+
+    pub async fn send(&self, method: &str, path: &str, version: Option<i64>, body: Option<Value>) -> Reply {
+        let cookies = self.cookies.lock().unwrap().iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
+        let mut c = Client::new(&self.client.app).with("x-harbor-request", "1").with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605");
+        if !cookies.is_empty() {
+            c = c.with("cookie", &cookies);
+        }
+        if let Some(v) = version {
+            c = c.with("if-match", &format!("\"{v}\""));
+        }
+        let reply = c.send(method, path, body).await;
+        for set in reply.headers.get_all("set-cookie") {
+            let (name, value) = set.to_str().unwrap().split(';').next().unwrap().split_once('=').unwrap();
+            let mut all = self.cookies.lock().unwrap();
+            if value.is_empty() {
+                all.remove(name)
+            } else {
+                all.insert(name.into(), value.into())
+            };
+        }
+        reply
+    }
+    pub async fn get(&self, path: &str) -> Reply {
+        self.send("GET", path, None, None).await
+    }
+    pub async fn post(&self, path: &str, body: Value) -> Reply {
+        self.send("POST", path, None, Some(body)).await
+    }
+    pub fn token(&self) -> String {
+        self.cookies.lock().unwrap().get("harbor").cloned().unwrap_or_default()
+    }
 }

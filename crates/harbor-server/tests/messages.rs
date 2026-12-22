@@ -5,7 +5,7 @@ mod common;
 mod town;
 
 use common::desk::{Place, account, agrees, email, id, member, person, place};
-use common::{Client, with_key};
+use common::{Browser, Client, with_key};
 use harbor::app::Job;
 use harbor::outside::sign;
 use serde_json::{Value, json};
@@ -443,7 +443,9 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
     let p = place(pool).await;
-    sql(&p, "INSERT INTO platform.staff_user (id, email, name) VALUES (gen_random_uuid(), 'marta@example.com', 'Marta Quill')").await;
+    Browser::staff(&p.app, "marta@example.com", &[]).await;
+    // Whoever does not work at the desk of this club is not told.
+    Browser::staff(&p.app, "kai@example.com", &[("Front desk", Some(vec![p.other_club]))]).await;
     sql(&p, "INSERT INTO messages.message (id, person_id, kind, channel, address, subject, body, state, due_at) SELECT gen_random_uuid(), id, 'welcome', 'email', 'ada@example.com', 'Hi', 'Hi', 'failed', now() FROM people.person WHERE first_name = 'Ada'").await;
     // At noon wherever this runs.
     let hour: i32 = p.one("SELECT extract(hour FROM now() AT TIME ZONE 'UTC')::int").await;

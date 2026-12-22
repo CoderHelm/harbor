@@ -48,7 +48,7 @@ fn read<T: DeserializeOwned>(answer: Result<ureq::http::Response<ureq::Body>, ur
     let text = answer.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string().map_err(|e| Trouble::Down(e.to_string()))?;
     match status {
         // Only Harbor's own words count. The page a hotel puts in front of its network is no answer.
-        401 if text.contains("\"signed_out\"") => Err(Trouble::SwitchedOff),
+        401 if text.contains("\"switched_off\"") => Err(Trouble::SwitchedOff),
         400..=499 => {
             let told: Option<String> = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["detail"].as_str().map(Into::into));
             told.map_or_else(|| Err(Trouble::Down(format!("it answered {status}"))), |t| Err(Trouble::Refused(t)))

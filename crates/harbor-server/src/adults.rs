@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AdultAsk {
@@ -35,7 +36,7 @@ pub struct AdultSaid {
 #[utoipa::path(put, path = "/v1/people/{id}/adult", operation_id = "sayAdult", tag = "People", params(("id" = Uuid, Path)), request_body = AdultAsk,
     responses((status = 200, body = AdultSaid), (status = 404, body = Problem), (status = 409, description = "There is a birth date", body = Problem), (status = 422, body = Problem)))]
 pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AdultAsk>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let mine = caller.clubs("people.write")?;
     let how = body.how.trim();
     if how.is_empty() {
         return Err(Error::invalid("how", "Write how you know."));
@@ -51,6 +52,7 @@ pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    let id = people::known_at(tx, id, &mine).await?;
     let was: Option<(Option<NaiveDate>, Option<bool>)> =
         sqlx::query_as("SELECT birth_date, adult_said FROM people.person WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
     let (birth_date, before) = was.ok_or_else(|| Error::not_found("person"))?;

@@ -16,6 +16,7 @@ use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event, expected_version};
 use crate::error::{Error, Problem, Result};
 use crate::outside::check_url;
+use crate::people;
 
 pub mod editor;
 pub mod facts;
@@ -49,7 +50,7 @@ const ADAPTER: &str = "SELECT id, name, kind, channel, settings->>'from' AS \"fr
 /// The ways messages can go out.
 #[utoipa::path(get, path = "/v1/message-adapters", operation_id = "listMessageAdapters", tag = "Messages", responses((status = 200, body = Vec<Adapter>)))]
 pub async fn adapters(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Adapter>>> {
-    caller.need("messages.send")?;
+    caller.need_any(&["messages.send"])?;
     Ok(Json(sqlx::query_as(crate::db::fixed(format!("{ADAPTER} ORDER BY id"))).fetch_all(&app.pool).await?))
 }
 
@@ -153,7 +154,10 @@ async fn tell_owners(tx: &mut PgConnection, ways: Vec<Uuid>, caller: &Caller, di
     let actor = caller.actor();
     let who = actor["name"].as_str().unwrap_or("Somebody");
     let text = format!("{who} {did}.\n\nIf nobody agreed to this, switch it off under Messages and end their access.");
-    let owners: Vec<(String,)> = sqlx::query_as("SELECT email FROM platform.staff_user WHERE disabled_at IS NULL ORDER BY id").fetch_all(&mut *tx).await?;
+    let owners: Vec<(String,)> =
+        sqlx::query_as("SELECT email FROM platform.staff_user WHERE id IN (SELECT platform.staff_who_may('settings.manage', NULL)) ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await?;
     for (way, (address,)) in ways.iter().flat_map(|w| owners.iter().map(move |o| (w, o))) {
         sqlx::query("INSERT INTO messages.message (id, kind, adapter_id, channel, address, subject, body, notice, state, due_at) VALUES ($1, 'way_changed', $2, 'email', $3, 'How messages leave Harbor was changed', $4, true, 'waiting', now())")
             .bind(Uuid::now_v7())
@@ -315,7 +319,9 @@ pub struct Consent {
 /// What a person agreed to be sent. Asked for each way and purpose, with what counts when nobody asked them.
 #[utoipa::path(get, path = "/v1/people/{id}/consents", operation_id = "listConsents", tag = "Messages", params(("id" = Uuid, Path)), responses((status = 200, body = Vec<Consent>)))]
 pub async fn consents(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Consent>>> {
-    caller.need("people.read")?;
+    let clubs = caller.clubs("people.read")?;
+    let mut db = app.pool.acquire().await?;
+    let id = people::known_at(&mut db, id, &clubs).await?;
     Ok(Json(
         sqlx::query_as(
             "SELECT k.channel, k.purpose, coalesce(c.agreed, k.purpose = 'service' AND k.channel = 'email') AS agreed, c.how, c.actor->>'name' AS noted_by, c.created_at AS noted_at
@@ -323,7 +329,7 @@ pub async fn consents(State(app): State<App>, caller: Caller, Path(id): Path<Uui
              LEFT JOIN LATERAL (SELECT * FROM messages.consent WHERE person_id = $1 AND channel = k.channel AND purpose = k.purpose ORDER BY id DESC LIMIT 1) c ON true",
         )
         .bind(id)
-        .fetch_all(&app.pool)
+        .fetch_all(&mut *db)
         .await?,
     ))
 }
@@ -341,7 +347,7 @@ pub struct NewConsent {
 #[utoipa::path(post, path = "/v1/people/{id}/consents", operation_id = "addConsent", tag = "Messages", params(("id" = Uuid, Path)), request_body = NewConsent,
     responses((status = 201, body = NewConsent), (status = 422, body = Problem)))]
 pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewConsent>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     if !["email", "sms"].contains(&body.channel.as_str()) || !["service", "news"].contains(&body.purpose.as_str()) {
         return Err(Error::invalid("channel", "Use email or sms, and service or news."));
     }
@@ -350,8 +356,8 @@ pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<
     }
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/consents"));
     let tx = &mut change.tx;
-    let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    known.ok_or_else(|| Error::not_found("person"))?;
+    let id = people::known_at(tx, id, &clubs).await?;
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
     let (consent, actor) = (Uuid::now_v7(), caller.actor());
     sqlx::query("INSERT INTO messages.consent (id, person_id, channel, purpose, agreed, how, actor) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(consent)
@@ -455,16 +461,17 @@ pub struct MessagePage {
 /// What was sent, and what was not and why. Newest first.
 #[utoipa::path(get, path = "/v1/messages", operation_id = "listMessages", tag = "Messages", params(MessageFilter), responses((status = 200, body = MessagePage)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MessageFilter>) -> Result<Json<MessagePage>> {
-    caller.need("messages.send")?;
+    let clubs = caller.clubs("messages.send")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let mut messages: Vec<MessageRow> = sqlx::query_as(crate::db::fixed(format!(
-        "{MESSAGE} WHERE ($1::uuid IS NULL OR m.person_id = $1 OR m.about_id = $1) AND ($2::text IS NULL OR m.state = $2) AND ($3::uuid IS NULL OR m.id < $3) AND ($5::text IS NULL OR m.kind = $5) ORDER BY m.id DESC LIMIT $4"
+        "{MESSAGE} WHERE ($1::uuid IS NULL OR m.person_id = $1 OR m.about_id = $1) AND ($2::text IS NULL OR m.state = $2) AND ($3::uuid IS NULL OR m.id < $3) AND ($5::text IS NULL OR m.kind = $5) AND ($6::uuid[] IS NULL OR m.club_id = ANY($6)) ORDER BY m.id DESC LIMIT $4"
     )))
     .bind(q.person_id)
     .bind(q.state)
     .bind(q.after)
     .bind(limit + 1)
     .bind(q.kind)
+    .bind(clubs)
     .fetch_all(&app.pool)
     .await?;
     let next = (messages.len() as i64 > limit).then(|| messages[limit as usize - 1].id);

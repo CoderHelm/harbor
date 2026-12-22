@@ -24,7 +24,7 @@ use crate::imports::zip_up;
 fn query(file: &str) -> &'static str {
     match file {
         "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
-        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
+        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, adult_said::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
         "old_ids" => "SELECT id::text, person_id::text, system, value FROM people.person_external_ref ORDER BY person_external_ref.id",
         "contacts" => "SELECT id::text, person_id::text, kind, value, label, line1, line2, city, region, postal_code, country::text, is_primary::text FROM people.person_contact WHERE ended_at IS NULL ORDER BY person_contact.id",
         "households" => "SELECT id::text, name, primary_person_id::text FROM people.household ORDER BY household.id",
@@ -119,6 +119,7 @@ pub struct Export {
 #[utoipa::path(post, path = "/v1/exports", operation_id = "startExport", tag = "Moving data", responses((status = 202, body = Export)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) -> Result<Answer> {
     caller.need("export.read")?;
+    caller.just_proved()?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), "POST /v1/exports").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),

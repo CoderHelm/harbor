@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf } from "../../format";
+import { useEverywhere } from "../../session";
 import { Area, Button, Choose, Dialog, Failed, Field, Finish, IconButton, Loading, Menu, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { eventWords, Sure, useChange } from "./common";
 import { Mail } from "./mail";
@@ -13,6 +14,12 @@ type Text = Schemas["MessageText"];
 type Block = Schemas["MessageBlock"];
 type Loaded = Schemas["MessageKindText"];
 type Scope = { club_id?: string; language: string };
+
+/** A club writes its own text. The one for every club takes somebody who may at all of them. */
+function useWrites(scope: Scope) {
+  const everywhere = useEverywhere("messages.send");
+  return Boolean(scope.club_id) || everywhere;
+}
 
 /** One message: whom it is for, its words beside how they look, and every version there was. */
 export function MessageEditor({ kind }: { kind: string }) {
@@ -48,12 +55,13 @@ export function Language({ value, onChange, name, empty, label = "Language" }: {
 /** On or off, and by which way. */
 function How({ kind: k }: { kind: Schemas["MessageKind"] }) {
   const [open, setOpen] = useState(false);
+  const everywhere = useEverywhere("messages.send");
   const save = useChange((form: FormData, key) => ask(api.PUT("/v1/message-kinds/{kind}", { params: { path: { kind: k.kind } }, headers: key, body: { switched_on: form.has("on"), email: form.has("email"), sms: form.has("sms"), any_hour: form.has("any_hour"), ahead: k.ahead == null ? undefined : Number(form.get("ahead")) || undefined, version: k.version } })), { fresh: ["message-kinds", "message-text"], done: () => { setOpen(false); toast("Saved."); } });
   if (k.missing) return <p className="lead"><Problem>It cannot be sent yet.</Problem> {k.missing} You can write its text now.</p>;
   if (k.kind === "footer" || k.kind === "gathered") return null;
   const says = [k.switched_on ? `Goes as ${howOf(k).toLowerCase()}` : "Switched off", k.switched_on && k.ahead != null && `${k.ahead} ${k.ahead_unit} ahead`, k.switched_on && (k.any_hour ? "at any hour" : "outside quiet hours"), k.news && "only to those who said yes to news"].filter(Boolean).join(", ");
   return (
-    <p className="lead">{says}. <TextButton onClick={() => setOpen(true)}>Change</TextButton>
+    <p className="lead">{says}. {everywhere && <TextButton onClick={() => setOpen(true)}>Change</TextButton>}
       {open && (
         <Dialog title="How it goes" onClose={() => setOpen(false)}>
           <form onSubmit={(e) => { e.preventDefault(); save.go(new FormData(e.currentTarget)); }} noValidate>
@@ -74,12 +82,13 @@ function How({ kind: k }: { kind: Schemas["MessageKind"] }) {
 function Actions({ kind: k, scope }: { kind: Schemas["MessageKind"]; scope: Scope }) {
   const go = useNavigate();
   const [ending, setEnding] = useState(false);
+  const everywhere = useEverywhere("messages.send");
   const end = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/end", { params: { path: { kind: k.kind } }, headers: key })), { fresh: ["message-kinds"], done: () => { toast(`${k.name} is gone.`); go("/messages/texts"); } });
   const test = useChange((_: null, key) => ask(api.POST("/v1/message-kinds/{kind}/test", { params: { path: { kind: k.kind } }, headers: key, body: { ...scope, dark: false } })), { fresh: ["messages"], done: (t) => toast(`On its way to ${t.address}.`) });
   return (
     <>
       {test.error && <Problem>{test.error.message}</Problem>}
-      {k.own && <Button onClick={() => setEnding(true)}>End it</Button>}
+      {k.own && everywhere && <Button onClick={() => setEnding(true)}>End it</Button>}
       <Button busy={test.busy} onClick={() => test.go(null)}>Send it to me</Button>
       {ending && <Sure title={`End ${k.name}?`} does="End it" busy={end.busy} onDo={() => end.go(null)} onClose={() => setEnding(false)}><p>It is not sent any more. What was sent stays in the list.</p>{end.error && <Failed error={end.error} />}</Sure>}
     </>
@@ -93,6 +102,7 @@ const fresh: { [K in Block["type"]]: () => Extract<Block, { type: K }> } = {
 
 function Write({ data: d, scope }: { data: Loaded; scope: Scope }) {
   const kind = d.kind.kind;
+  const writes = useWrites(scope);
   const start = d.draft?.text ?? d.text;
   const [text, setText] = useState<Text>(start);
   const [publishing, setPublishing] = useState(false);
@@ -169,7 +179,8 @@ function Write({ data: d, scope }: { data: Loaded; scope: Scope }) {
       {other.map((w) => <p key={w.says}><Problem>{w.says}</Problem></p>)}
       <Versions data={d} scope={scope} />
       {save.error && !["subject", "preview", "sms"].some(save.wrong) && <Failed error={save.error} />}
-      {(changed || d.draft) && (
+      {changed && !writes && <Finish actions={<Button onClick={() => setText(start)}>Undo changes</Button>}>This text is for every club. Choose your club above to write its own.</Finish>}
+      {writes && (changed || d.draft) && (
         <Finish actions={<>{changed && <Button onClick={() => setText(start)}>Undo changes</Button>}{changed ? <Button kind="main" busy={save.busy} onClick={() => save.go(null)}>Save draft</Button> : <Button kind="main" disabled={wrongs.length > 0} onClick={() => setPublishing(true)}>Publish</Button>}</>}>
           {changed ? "You have changes that are not saved." : wrongs.length ? "It can be published once what is marked is put right." : "This draft is not sent yet."}
         </Finish>
@@ -193,12 +204,13 @@ function Publish({ kind: k, scope, version, onClose }: { kind: Schemas["MessageK
 
 function Versions({ data: d, scope }: { data: Loaded; scope: Scope }) {
   const [asking, setAsking] = useState<number | null>();
+  const writes = useWrites(scope);
   const back = useChange((number: number | null, key) => ask(api.POST("/v1/message-kinds/{kind}/back", { params: { path: { kind: d.kind.kind } }, headers: key, body: { ...scope, number: number ?? undefined } })), { fresh: ["message-text", "message-kinds", "message-preview"], done: () => { setAsking(undefined); toast("It is sent from now on."); } });
   const own = d.versions.length > 0 && !d.versions[0]!.back, behind = scope.club_id ? "the text for every club" : "the text that comes with Harbor";
   if (!d.versions.length) return null;
   return (
-    <Section title="Versions" aside={own && !(d.kind.own && !scope.club_id) && <TextButton onClick={() => setAsking(null)}>Go back to {behind}</TextButton>}>
-      <ul className="lines">{d.versions.map((v, n) => <li key={v.number}><span><strong>{v.back ? `Back to ${behind}` : `Version ${v.number}`}</strong><small>{date(dayOf(v.published_at))}{v.published_by && ` by ${v.published_by}`}</small></span>{n === 0 ? <span>In use</span> : !v.back && <Button small onClick={() => setAsking(v.number)}>Use it again</Button>}</li>)}</ul>
+    <Section title="Versions" aside={writes && own && !(d.kind.own && !scope.club_id) && <TextButton onClick={() => setAsking(null)}>Go back to {behind}</TextButton>}>
+      <ul className="lines">{d.versions.map((v, n) => <li key={v.number}><span><strong>{v.back ? `Back to ${behind}` : `Version ${v.number}`}</strong><small>{date(dayOf(v.published_at))}{v.published_by && ` by ${v.published_by}`}</small></span>{n === 0 ? <span>In use</span> : writes && !v.back && <Button small onClick={() => setAsking(v.number)}>Use it again</Button>}</li>)}</ul>
       {asking !== undefined && <Sure title={asking === null ? `Go back to ${behind}?` : `Use version ${asking} again?`} does="Use it" busy={back.busy} onDo={() => back.go(asking)} onClose={() => setAsking(undefined)}><p>It is sent from now on. The versions stay in this list{d.draft ? ", and so does your draft" : ""}.</p>{back.error && <Failed error={back.error} />}</Sure>}
     </Section>
   );

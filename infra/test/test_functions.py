@@ -57,6 +57,17 @@ class Helper(unittest.TestCase):
         self.good = b"the program"
         self.props = {"Kind": "release", "Version": "v1.0.0", "Source": "https://example.com/v1.0.0", "Files": [{"name": "harbor.zip", "sha256": hashlib.sha256(self.good).hexdigest()}]}
 
+    def test_secrets_go_with_the_install_and_not_before(self):
+        pages = [{"Parameters": [{"Name": "/harbor-test/directory/key"}, {"Name": "/harbor-test/directory/1"}]}, {"Parameters": []}]
+        ssm = mock.MagicMock()
+        ssm.get_paginator.return_value.paginate.return_value = pages
+        self.it.boto3.client = lambda service, **_: ssm
+        event = {"RequestType": "Update", "ResourceProperties": {"Kind": "secrets", "Path": "/harbor-test/directory"}}
+        self.it.act(event)
+        ssm.delete_parameters.assert_not_called()
+        self.it.act({**event, "RequestType": "Delete"})
+        ssm.delete_parameters.assert_called_once_with(Names=["/harbor-test/directory/key", "/harbor-test/directory/1"])
+
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
             with self.assertRaisesRegex(ValueError, "not the file"):

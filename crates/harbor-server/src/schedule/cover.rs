@@ -106,11 +106,11 @@ pub struct AskCover {
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/cover", operation_id = "askCover", tag = "Instructors", params(("id" = Uuid, Path)), request_body = AskCover,
     responses((status = 201, body = Cover), (status = 409, body = Problem)))]
 pub async fn ask(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskCover>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cover"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    caller.need_of("schedule.write", sessions::one(tx, id).await?.club_id, "session")?;
     let s = sessions::held(tx, &actor, id).await?;
-    caller.need_at("schedule.write", s.club_id)?;
     if s.state == "cancelled" || s.starts_at <= Utc::now() {
         return Err(Error::conflict("This session is over or was cancelled."));
     }
@@ -171,17 +171,23 @@ async fn held(tx: &mut PgConnection, id: Uuid) -> Result<Cover> {
 #[utoipa::path(post, path = "/v1/cover/{id}/take", operation_id = "takeCover", tag = "Instructors", params(("id" = Uuid, Path)), request_body = TakeCover,
     responses((status = 200, body = Cover), (status = 409, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeCover>) -> Result<Answer> {
-    caller.need("schedule.read")?;
+    caller.need_any(&["schedule.own", "schedule.read", "schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/cover/{id}/take"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     // Someone may take it for themselves. Giving it to somebody else is a change to the schedule.
-    let own: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM bookings.instructor WHERE id = $1 AND staff_user_id = $2")
-        .bind(body.instructor_id)
-        .bind(caller.id())
-        .fetch_optional(&mut **tx)
-        .await?;
     let club = one(tx, id).await?.club_id;
-    caller.need_at(if own.is_some() { "schedule.read" } else { "schedule.write" }, club)?;
+    let (own,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM bookings.instructor i JOIN bookings.instructor_club c ON c.instructor_id = i.id AND c.live
+         WHERE i.id = $1 AND i.staff_user_id = $2 AND i.state = 'active' AND c.club_id = $3)",
+    )
+    .bind(body.instructor_id)
+    .bind(caller.id())
+    .bind(club)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !own || caller.need_any(&["schedule.own"]).or_else(|_| caller.need_at("schedule.read", club)).is_err() {
+        caller.need_of("schedule.write", club, "request")?;
+    }
     lock_schedule(tx, club).await?;
     lock_instructors(tx, &[body.instructor_id]).await?;
     let c = held(tx, id).await?;
@@ -219,11 +225,11 @@ pub async fn take(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 #[utoipa::path(post, path = "/v1/cover/{id}/withdraw", operation_id = "withdrawCover", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, body = Cover), (status = 409, body = Problem)))]
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/cover/{id}/withdraw");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    caller.need_of("schedule.write", one(tx, id).await?.club_id, "request")?;
     let c = held(tx, id).await?;
-    caller.need_at("schedule.write", c.club_id)?;
     sqlx::query("UPDATE bookings.cover_request SET state = 'withdrawn' WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let after = one(tx, id).await?;
     audit(tx, &actor, "cover.withdrawn", ("session", c.session_id), None, None, Some(json!({ "name": c.name, "starts_local": c.starts_local }))).await?;

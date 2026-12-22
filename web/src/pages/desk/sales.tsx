@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count, many, moment, money } from "../../format";
+import { useMay } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Page, Problem, Search, Section, SidePanel, Sum, TextButton, Tick, toast, Views } from "../../ui";
 import { useChange, useOneClub, usePoints } from "./common";
 import { DrawerDialog, useDrawers } from "./drawer";
@@ -39,14 +40,14 @@ export function Sales() {
 }
 
 function Ways({ club }: { club: Schemas["Club"] }) {
-  const ways = useMethods(club.id);
+  const ways = useMethods(club.id), sets = useMay("access.manage");
   const turn = useChange((m: Schemas["PayMethod"], key) => ask(api.PUT("/v1/desk/pay-methods", { headers: key, body: { club_id: club.id, methods: (ways.data ?? []).filter((w) => (w.code === m.code ? !m.switched_on : w.switched_on)).map((w) => w.code) } })), { fresh: ["pay-methods"] });
   if (ways.error) return <Failed error={ways.error} again={() => ways.refetch()} />;
   if (!ways.data) return <Loading />;
   return (
     <Section title={`At the desks of ${club.name}`}>
       {turn.error && <Failed error={turn.error} />}
-      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{!m.ready ? "Not set up yet" : m.switched_on ? "Switched on" : "Switched off"}</small></span>{m.ready && <Button small busy={turn.busy} aria-label={`Switch ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
+      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{!m.ready ? "Not set up yet" : m.switched_on ? "Switched on" : "Switched off"}</small></span>{sets && m.ready && <Button small busy={turn.busy} aria-label={`Switch ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
     </Section>
   );
 }

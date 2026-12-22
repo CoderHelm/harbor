@@ -18,24 +18,31 @@ A read only GraphQL endpoint for screens that need many related records is plann
 
 ## Permissions
 
-A key names what it may do. Staff roles use the same names.
+A key names what it may do, and for which clubs. Staff roles use the same names. The whole list is in the answer of `GET /v1/roles`. A list shows only what belongs to the clubs a caller has, and a record of another club is `404`.
 
 | Permission | Allows |
 | --- | --- |
 | `people.read`, `people.write` | Reading and changing people, households and notes |
+| `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
-| `imports.run` | Checking and running imports |
-| `export.read` | Taking all data out |
-| `audit.read` | Reading the audit log |
 | `desk.use` | Checking people in, selling, counting the drawer and the stock |
 | `access.manage` | Entry rules, cards, desks, doors and machines |
 | `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
-| `health.read` | Reading answers about health on a signed form |
 | `messages.send` | Sending messages, and choosing what is sent and when |
 | `webhooks.manage` | Webhook addresses, their secrets and their deliveries |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
+| `health.read` | Reading answers about health and opening private files. A key gets it only from someone who may do everything |
+| `imports.run` | Checking and running imports |
+| `export.read` | Taking all data out |
+| `audit.read` | Reading the audit log |
+| `staff.manage` | Inviting staff and giving roles, never more than one holds |
+| `settings.manage` | Sign-in providers, keys, websites and apps, session times and updates |
+
+The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
+
+Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
 
 A machine beside a desk or a door has its own key. It can open only `/v1/machine`, for its own club, until it is switched off.
 

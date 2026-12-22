@@ -964,6 +964,26 @@ BEGIN
   END LOOP;
 END $$;
 
+-- Whom a desk knows: the people of its own clubs, whoever was there in the last day, and those whose plan opens every club.
+CREATE FUNCTION access.at_desk(who uuid, known uuid[], desks uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT people.at_clubs(who, known)
+    OR EXISTS (SELECT 1 FROM access.entry WHERE person_id = who AND (desks IS NULL OR club_id = ANY(desks)) AND happened_at > now() - interval '1 day')
+    OR (cardinality(desks) IS DISTINCT FROM 0 AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+         JOIN access.plan_access a ON a.plan_id = m.plan_id AND a.every_club WHERE mp.person_id = who AND m.state = 'active' AND (mp.ends_on IS NULL OR mp.ends_on >= current_date)))
+$$;
+
+-- Which staff may do something at a club, by a role of their own or through a group. Without a club it is those who may at every one.
+CREATE FUNCTION platform.staff_who_may(needed text, club uuid) RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+  SELECT u.id FROM platform.staff_user u WHERE u.disabled_at IS NULL AND EXISTS (
+    SELECT 1 FROM (
+      SELECT g.role_id, g.clubs FROM platform.role_grant g WHERE g.staff_user_id = u.id
+      UNION ALL
+      SELECT g.role_id, g.clubs FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
+        JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) WHERE i.staff_user_id = u.id
+    ) held JOIN platform.role r ON r.id = held.role_id
+    WHERE (r.everything OR needed = ANY(r.permissions)) AND (held.clubs IS NULL OR club = ANY(held.clubs)))
+$$;
+
 -- Two records of one person can become one. What is only added to then follows, and nothing else in it changes.
 CREATE FUNCTION platform.only_the_person_moves() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

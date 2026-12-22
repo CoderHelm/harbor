@@ -22,6 +22,7 @@ use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event, expected_version};
 use crate::error::{Error, Problem, Result};
 use crate::outside::{check_url, signed_by};
+use crate::people;
 
 /// Pages a club names itself. The others are Harbor's own.
 const PAGES: [&str; 5] = ["account", "book", "pay", "card", "website"];
@@ -49,7 +50,7 @@ const SETUP: &str = "SELECT address, links, language, version FROM messages.setu
 /// Where the buttons in messages lead, for every club.
 #[utoipa::path(get, path = "/v1/message-setup", operation_id = "readMessageSetup", tag = "Messages", responses((status = 200, body = MessageSetup)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<MessageSetup>> {
-    caller.need("messages.send")?;
+    caller.need_any(&["messages.send"])?;
     Ok(Json(sqlx::query_as(SETUP).fetch_one(&app.pool).await?))
 }
 
@@ -179,9 +180,11 @@ pub struct PersonLanguage {
 /// The language somebody is written to in.
 #[utoipa::path(get, path = "/v1/people/{id}/language", operation_id = "readLanguage", tag = "Messages", params(("id" = Uuid, Path)), responses((status = 200, body = PersonLanguage)))]
 pub async fn person_language(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<PersonLanguage>> {
-    caller.need("people.read")?;
+    let clubs = caller.clubs("people.read")?;
+    let mut db = app.pool.acquire().await?;
+    let id = people::known_at(&mut db, id, &clubs).await?;
     let own: Option<PersonLanguage> =
-        sqlx::query_as("SELECT language FROM messages.person_language WHERE person_id = $1").bind(id).fetch_optional(&app.pool).await?;
+        sqlx::query_as("SELECT language FROM messages.person_language WHERE person_id = $1").bind(id).fetch_optional(&mut *db).await?;
     Ok(Json(own.unwrap_or(PersonLanguage { language: None })))
 }
 
@@ -195,14 +198,14 @@ pub async fn save_person_language(
     headers: HeaderMap,
     Json(body): Json<PersonLanguage>,
 ) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     if let Some(l) = &body.language {
         language("language", l)?;
     }
     let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/people/{id}/language"));
     let tx = &mut change.tx;
-    let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    known.ok_or_else(|| Error::not_found("person"))?;
+    let id = people::known_at(tx, id, &clubs).await?;
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
     sqlx::query("INSERT INTO messages.person_language (person_id, language) VALUES ($1, $2) ON CONFLICT (person_id) DO UPDATE SET language = excluded.language, updated_at = now()")
         .bind(id)
         .bind(&body.language)
@@ -249,13 +252,14 @@ pub(super) async fn stopped(db: &mut PgConnection, channel: &str, address: &str)
 /// Addresses nothing is sent to any more, newest first.
 #[utoipa::path(get, path = "/v1/message-stops", operation_id = "listAddressStops", tag = "Messages", responses((status = 200, body = Vec<AddressStop>)))]
 pub async fn stops(State(app): State<App>, caller: Caller) -> Result<Json<Vec<AddressStop>>> {
-    caller.need("messages.send")?;
+    let clubs = caller.clubs("messages.send")?;
     Ok(Json(
         sqlx::query_as(
             "SELECT s.id, s.channel, s.address, s.why, s.said, p.id AS person_id, p.first_name || ' ' || p.last_name AS person, s.created_at FROM messages.address_stop s
-             LEFT JOIN LATERAL (SELECT p.* FROM people.person_contact c JOIN people.person p ON p.id = c.person_id WHERE lower(c.value) = lower(s.address) AND c.ended_at IS NULL AND p.status = 'active' ORDER BY c.id LIMIT 1) p ON true
-             WHERE s.lifted_at IS NULL ORDER BY s.id DESC LIMIT 200",
+             LEFT JOIN LATERAL (SELECT p.* FROM people.person_contact c JOIN people.person p ON p.id = c.person_id WHERE lower(c.value) = lower(s.address) AND c.ended_at IS NULL AND p.status = 'active' AND people.at_clubs(p.id, $1) ORDER BY c.id LIMIT 1) p ON true
+             WHERE s.lifted_at IS NULL AND ($1::uuid[] IS NULL OR p.id IS NOT NULL) ORDER BY s.id DESC LIMIT 200",
         )
+        .bind(clubs)
         .fetch_all(&app.pool)
         .await?,
     ))
@@ -271,14 +275,14 @@ pub struct LiftStop {
 #[utoipa::path(post, path = "/v1/message-stops/{id}/lift", operation_id = "liftAddressStop", tag = "Messages", params(("id" = Uuid, Path)), request_body = LiftStop,
     responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LiftStop>) -> Result<Answer> {
-    caller.need("messages.send")?;
+    let clubs = caller.clubs("messages.send")?;
     if body.how.trim().is_empty() {
         return Err(Error::invalid("how", "Say how you know."));
     }
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/message-stops/{id}/lift"));
     let tx = &mut change.tx;
     let had: Option<(String,)> =
-        sqlx::query_as("SELECT why FROM messages.address_stop WHERE id = $1 AND lifted_at IS NULL FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
+        sqlx::query_as("SELECT why FROM messages.address_stop s WHERE id = $1 AND lifted_at IS NULL AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.person_contact c WHERE lower(c.value) = lower(s.address) AND c.ended_at IS NULL AND people.at_clubs(c.person_id, $2))) FOR UPDATE").bind(id).bind(clubs).fetch_optional(&mut **tx).await?;
     if had.ok_or_else(|| Error::not_found("address"))?.0 == "asked" {
         return Err(Error::conflict("They texted STOP. Only a text with START from the same phone takes that back."));
     }
@@ -469,7 +473,7 @@ pub struct SenderCheck {
 #[utoipa::path(get, path = "/v1/message-adapters/{id}/check", operation_id = "readSenderCheck", tag = "Messages", params(("id" = Uuid, Path)),
     responses((status = 200, body = SenderCheck), (status = 404, body = Problem)))]
 pub async fn read_check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<SenderCheck>> {
-    caller.need("messages.send")?;
+    caller.need_any(&["messages.send"])?;
     let row: Option<SenderCheck> =
         sqlx::query_as("SELECT asked_at, read_at, found FROM messages.sender_check WHERE adapter_id = $1").bind(id).fetch_optional(&app.pool).await?;
     Ok(Json(row.ok_or_else(|| Error::not_found("check"))?))

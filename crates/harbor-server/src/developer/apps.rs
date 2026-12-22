@@ -163,6 +163,8 @@ async fn checked(db: &mut PgConnection, body: AppFields) -> Result<AppFields> {
     responses((status = 201, body = RegisteredApp), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<AppFields>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.person()?;
+    caller.just_proved()?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/apps").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -193,6 +195,8 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     responses((status = 200, body = RegisteredApp), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AppFields>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.person()?;
+    caller.just_proved()?;
     let expected = expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PUT /v1/apps/{id} {expected}")).await? {
         Begin::New(change) => change,
@@ -233,6 +237,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.person()?;
     let mut change = match change::begin(&app, &caller, &headers, &id, "DELETE /v1/apps").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),

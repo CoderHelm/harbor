@@ -357,8 +357,13 @@ async fn staff(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let club = e.subject("club", "club_id");
     let mut f = Facts::new(club, To::Staff, None);
     if e.subject_type == "staff_user" {
-        let role: Option<(String,)> = sqlx::query_as("SELECT role FROM platform.staff_user WHERE id = $1").bind(e.subject_id).fetch_optional(&mut *db).await?;
-        f.say("role", role.map(|r| r.0));
+        let roles: Option<String> = sqlx::query_scalar(
+            "SELECT string_agg(r.name, ', ' ORDER BY r.name) FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1",
+        )
+        .bind(e.subject_id)
+        .fetch_one(&mut *db)
+        .await?;
+        f.say("role", roles);
         f.about = Some(e.subject_id);
     }
     f.say("to_do", e.data["to_do"].as_array().map(|all| all.iter().filter_map(Value::as_str).map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n")));

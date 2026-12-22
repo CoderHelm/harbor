@@ -59,9 +59,9 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 harbor api-key "Reports" people.read audit.read
 ```
 
-The permissions are `people.read`, `people.write`, `imports.run`, `export.read` and `audit.read`. [API and events](spec/04-api-and-events.md) says what each allows.
+[API and events](spec/04-api-and-events.md) lists the permissions and what each allows.
 
-This needs to reach the database, so on AWS there is no way to make a key yet. Making them on screen is next on the [roadmap](spec/08-roadmap.md).
+This needs to reach the database, so on AWS make the key on screen instead, under **Settings, API keys**. There you can also give it clubs and a last day.
 
 ## The installer
 

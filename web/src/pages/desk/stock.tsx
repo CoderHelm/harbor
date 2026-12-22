@@ -3,6 +3,7 @@ import { type FormEvent, useDeferredValue, useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { moment, money } from "../../format";
+import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Effect, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Search, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
 import { Sure, useChange, useOneClub } from "./common";
 
@@ -46,6 +47,7 @@ export function Stock() {
 
 function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; clubs: Club[]; onClose: () => void }) {
   const [open, setOpen] = useState<"edit" | "count" | "retire">();
+  const everywhere = useEverywhere("desk.use");
   const moves = useQuery({ queryKey: ["stock", "movements", i.id, club.id, i.on_hand], queryFn: () => ask(api.GET("/v1/stock/{id}/movements", { params: { path: { id: i.id }, query: { club_id: club.id } } })) });
   const retire = useChange((_: null, key) => ask(api.POST("/v1/stock/{id}/retire", { params: { path: { id: i.id } }, headers: key })), { fresh: ["stock"], done: () => { toast(`${i.name} is no longer sold.`); onClose(); } });
   return (
@@ -58,7 +60,7 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
           )}
         </Section>
       )}
-      <p className="full"><TextButton onClick={() => setOpen("retire")}>Stop selling it</TextButton></p>
+      {everywhere && <p className="full"><TextButton onClick={() => setOpen("retire")}>Stop selling it</TextButton></p>}
       {open === "edit" && <ItemDialog item={i} club={club} onClose={() => setOpen(undefined)} />}
       {open === "count" && <CountDialog item={i} club={club} clubs={clubs} onClose={() => setOpen(undefined)} />}
       {open === "retire" && <Sure title={`Stop selling ${i.name}?`} does="Stop selling" busy={retire.busy} onDo={() => retire.go(null)} onClose={() => setOpen(undefined)}><p>It goes from every club's desk. Old receipts keep it, and its barcode is free for something else.</p>{retire.error && <Failed error={retire.error} />}</Sure>}

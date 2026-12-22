@@ -44,7 +44,7 @@ pub struct Updates {
 
 fn staff_only(caller: &Caller) -> Result<()> {
     match caller {
-        Caller::Staff { .. } => Ok(()),
+        Caller::Staff { .. } => caller.need("settings.manage"),
         Caller::Key { .. } => Err(Error::forbidden("Updates are for staff, and a key cannot see or start them.")),
     }
 }

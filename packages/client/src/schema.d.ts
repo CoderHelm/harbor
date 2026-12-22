@@ -4,145 +4,6 @@
  */
 
 export interface paths {
-    "/v1/access/machines": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Every desk computer, door and gate. Those switched off come last. */
-        get: operations["listMachines"];
-        put?: never;
-        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. */
-        post: operations["addMachine"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/access/machines/{id}/code": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. */
-        post: operations["makePairCode"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/access/machines/{id}/switch-off": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Switch a machine off for good. Its key stops working at once. */
-        post: operations["switchOffMachine"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/access/plans": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Where and when each plan opens the door. */
-        get: operations["listPlanAccess"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/access/plans/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Say where and when a plan opens the door. Replaces what was there. */
-        put: operations["changePlanAccess"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/access/points": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The desks and doors people come in by. */
-        get: operations["listPoints"];
-        put?: never;
-        /** Add a desk or a door. */
-        post: operations["addPoint"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/access/points/{id}/close": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Take a desk or a door out of use. Its machines must be off first. */
-        post: operations["closePoint"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/access/rules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What a club chose about coming in. */
-        get: operations["readEntryRules"];
-        /** Change what a club chose. Send back the version you read, or 0 when it never chose. */
-        put: operations["changeEntryRules"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/activities": {
         parameters: {
             query?: never;
@@ -293,40 +154,6 @@ export interface paths {
         post?: never;
         /** Switch an app off for good. Its key stops working and every member signed in through it is signed out. */
         delete: operations["endApp"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/attachments/{id}/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** An attached file. */
-        get: operations["readAttachment"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/attachments/{id}/remove": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Take an attached file off a person. The audit log keeps who did it. */
-        post: operations["removeAttachment"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -509,6 +336,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** list companies. */
         get: operations["listCompanies"];
         put?: never;
         /** Add a company. */
@@ -526,6 +354,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** read company. */
         get: operations["readCompany"];
         put?: never;
         post?: never;
@@ -662,457 +491,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/desk/drawers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The drawers of a club: those open now, then the last ones counted. */
-        get: operations["listDrawers"];
-        put?: never;
-        /** Open the cash drawer at a desk. */
-        post: operations["openDrawer"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/drawers/{id}/count": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Count the drawer and close it. A difference is posted to the ledger with its note. */
-        post: operations["countDrawer"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/entries": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Who came in, newest first. */
-        get: operations["listEntries"];
-        put?: never;
-        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. */
-        post: operations["recordEntry"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/entries/{id}/undo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. */
-        post: operations["undoEntry"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/find": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** People, today's guests and items that match what is being typed. */
-        get: operations["findAtDesk"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/guests": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The guests expected at a club today, and those who came. */
-        get: operations["listGuests"];
-        put?: never;
-        /** Make a guest pass. */
-        post: operations["addGuest"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/guests/{id}/cancel": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Cancel a guest pass that was not used. */
-        post: operations["cancelGuest"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/notes/{id}/done": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Say a note at the desk was dealt with. It stays on the person, and stops coming up. */
-        post: operations["finishDeskNote"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/pay-methods": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The ways to pay, and which of them a club takes. */
-        get: operations["listPayMethods"];
-        /** Choose the ways to pay a club takes at its desks. */
-        put: operations["choosePayMethods"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/payments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Take money toward what someone owes. Never more than they owe. */
-        post: operations["takeDeskPayment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/people/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One person as the desk sees them. Nothing is written in the entry log. */
-        get: operations["readDeskCard"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/sales": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Desk sales, returns and payments, newest first. */
-        get: operations["listSales"];
-        put?: never;
-        /** Sell what is in the cart. */
-        post: operations["sell"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/sales/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One sale with its lines and payments. */
-        get: operations["readSale"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/sales/{id}/returns": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Take items back and give the money back. Never more than was sold. */
-        post: operations["returnSale"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/desk/scan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. */
-        post: operations["scan"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-requirements": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What must be signed, and by whom. */
-        get: operations["listRequirements"];
-        put?: never;
-        /** Ask for a paper to be signed. */
-        post: operations["addRequirement"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-requirements/{id}/end": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Stop asking for a paper. */
-        post: operations["endRequirement"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-rules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How a club hands over links to sign. */
-        get: operations["readSigningRule"];
-        /** Change how a club hands over links to sign. Send back the version you read, or 0 when it never chose. */
-        put: operations["changeSigningRule"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Every template in use. */
-        get: operations["listDocumentTemplates"];
-        put?: never;
-        /** Start a template. It is a draft until it is published. */
-        post: operations["addDocumentTemplate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-templates/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A template with every version it had. */
-        get: operations["readDocumentTemplate"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-templates/{id}/draft": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Save the draft of a template. Send `If-Match` with the draft's version, or 0 when there is no draft yet. */
-        put: operations["saveDraft"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-templates/{id}/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What publishing the draft would ask of people. */
-        get: operations["previewPublish"];
-        put?: never;
-        /** Publish the draft. From then on it is fixed, and everybody new signs this text. */
-        post: operations["publishTemplate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/document-templates/{id}/retire": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Stop using a template. What was signed stays, and nothing may still ask for it. */
-        post: operations["retireTemplate"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/documents/unsigned": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Members of a club with something left to sign. The first 200, those it stops at the door first. */
-        get: operations["listUnsigned"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/documents/{id}/file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The PDF of a signed or filed document. */
-        get: operations["readDocumentFile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/documents/{id}/health-answers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What someone said about their health on a form. Needs `health.read`, and is written in the audit log. */
-        get: operations["readHealthAnswers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/endless-freezes": {
         parameters: {
             query?: never;
@@ -1141,23 +519,6 @@ export interface paths {
         put?: never;
         /** End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting. */
         post: operations["cancelEnrollment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/event-types": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Everything that can set off a message, a letter or a webhook: what Harbor knows, and what has happened here. */
-        get: operations["listEventTypes"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1679,25 +1040,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/letter-rules": {
+    "/v1/keys": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Which event files which letter. */
-        get: operations["listLetterRules"];
+        /** list keys. */
+        get: operations["listKeys"];
         put?: never;
-        /** File a letter on the person whenever something happens. */
-        post: operations["addLetterRule"];
+        /** Make a key. It is in this answer and nowhere else. */
+        post: operations["makeKey"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/letter-rules/{id}/end": {
+    "/v1/keys/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1706,9 +1067,9 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop filing a letter. */
-        post: operations["endLetterRule"];
-        delete?: never;
+        post?: never;
+        /** Stop a key from working, at once and for good. */
+        delete: operations["revokeKey"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1725,91 +1086,6 @@ export interface paths {
         put?: never;
         /** Add the next level of a group, above the ones it has. */
         post: operations["addLevel"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/machine/allow-list": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Everyone this club's doors may open for without asking, signed. It holds no names and no card numbers. */
-        get: operations["readAllowList"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/machine/check": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ask whether to open for what was scanned. Nothing is written down: the machine sends the entry after. */
-        post: operations["machineCheck"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/machine/entries": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Send what happened at a machine, in the order it happened. What was taken before is not taken twice. */
-        post: operations["sendMachineEntries"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/machine/pair": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Pair a machine with the code from the back office. The code works once. */
-        post: operations["pairMachine"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/machine/report": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Say how a machine and its scanners and doors are doing. */
-        post: operations["sendMachineReport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2132,6 +1408,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** read membership choices. */
         get: operations["readMembershipChoices"];
         put?: never;
         post?: never;
@@ -2220,165 +1497,6 @@ export interface paths {
         put?: never;
         /** See exactly what a change would do. Nothing is saved. */
         post: operations["previewMembershipChange"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/message-adapters": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The ways messages can go out. */
-        get: operations["listMessageAdapters"];
-        put?: never;
-        /** Add a way out for messages. */
-        post: operations["addMessageAdapter"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/message-adapters/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Switch a way out on or off. What waits for one that is off goes out when it is on again. */
-        put: operations["changeMessageAdapter"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/message-adapters/{id}/links": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Let a way out carry links that sign for whoever holds them, or take that back. Only a person who signed in
-         *     can, and never for a program of your own: it would read every link.
-         */
-        put: operations["approveMessageLinks"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/message-rules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** When a club's messages rest. */
-        get: operations["readQuietHours"];
-        /** Change when a club's messages rest. Send back the version you read, or 0 when it never chose. */
-        put: operations["changeQuietHours"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/message-triggers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Which event sends which text, and how. */
-        get: operations["listMessageTriggers"];
-        put?: never;
-        /** Send a text whenever something happens. */
-        post: operations["addMessageTrigger"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/message-triggers/{id}/end": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Stop sending a text. What is waiting for it is not sent. */
-        post: operations["endMessageTrigger"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/messages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What was sent, and what was not and why. Newest first. */
-        get: operations["listMessages"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/messages/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** See a message as one person would get it. Nothing is sent. */
-        post: operations["previewMessage"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/messages/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Send a message to yourself, to see how it looks. It is marked as a test in the log. */
-        post: operations["sendTestMessage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2557,23 +1675,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/people/{id}/attachments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Keep a file on a person: a PDF, JPEG or PNG of up to 4 MB. The body is the file itself. */
-        post: operations["addAttachment"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/people/{id}/blocks": {
         parameters: {
             query?: never;
@@ -2600,76 +1701,6 @@ export interface paths {
         };
         /** What a person has booked, and what they came to. */
         get: operations["listPersonBookings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/people/{id}/cards": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The cards a person carries, newest first. */
-        get: operations["listCards"];
-        put?: never;
-        /** Give a person a card. */
-        post: operations["addCard"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/people/{id}/cards/end": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Switch a card off, so it opens nothing. */
-        post: operations["endCard"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/people/{id}/consents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What a person agreed to be sent. Asked for each way and purpose, with what counts when nobody asked them. */
-        get: operations["listConsents"];
-        put?: never;
-        /** Write down a yes or a no. The ones before stay in the record. */
-        post: operations["addConsent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/people/{id}/entry-code": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The code a member shows at the door. It changes every short while, so ask again before it ends. */
-        get: operations["readEntryCode"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2763,41 +1794,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/people/{id}/papers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Everything signed, filed and attached for a person, and what is still to sign. */
-        get: operations["listPapers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/people/{id}/photo": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A person's photo. */
-        get: operations["readPhoto"];
-        /** Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. */
-        put: operations["setPhoto"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/people/{id}/sign-ins": {
         parameters: {
             query?: never;
@@ -2811,23 +1807,6 @@ export interface paths {
         post?: never;
         /** Sign a member out everywhere. Every website and app asks them to sign in again. */
         delete: operations["endMemberSignIns"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/people/{id}/sign-links": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Make a link for everything a person, or whoever signs for them, still has to sign. */
-        post: operations["makeSignLink"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2874,6 +1853,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** list price increases. */
         get: operations["listPriceIncreases"];
         put?: never;
         /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. */
@@ -2891,6 +1871,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** read price increase. */
         get: operations["readPriceIncrease"];
         put?: never;
         post?: never;
@@ -3226,6 +2207,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** list roles. */
+        get: operations["listRoles"];
+        put?: never;
+        /** add role. */
+        post: operations["addRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a role. Everyone who has it can do the new things, and no longer the old, from their next click. */
+        put: operations["changeRole"];
+        post?: never;
+        /** Remove a role nobody has. */
+        delete: operations["removeRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/schedule": {
         parameters: {
             query?: never;
@@ -3508,7 +2525,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read session. */
+        /** Who is signed in, and what they may do. */
         get: operations["readSession"];
         put?: never;
         /** Sign in with a link that works once. */
@@ -3520,7 +2537,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/session/directory": {
+    "/v1/session/begin": {
         parameters: {
             query?: never;
             header?: never;
@@ -3529,9 +2546,43 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign in with a token from the staff directory. */
-        post: operations["signInWithDirectory"];
+        /** Go to a sign-in page. The browser is remembered, and only it can come back. */
+        post: operations["beginSignIn"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock this screen. Opening it again takes a new sign in. */
+        post: operations["lockSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/open/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign out somewhere else. */
+        delete: operations["endSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3554,34 +2605,155 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/sign": {
+    "/v1/session/profile": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** What a signing link asks for. The code from the link goes in `X-Harbor-Link`. */
-        get: operations["openSignLink"];
+        /** Your own account: what you may do, how you sign in, and where you are signed in. */
+        get: operations["readProfile"];
         put?: never;
-        /** Sign one paper of a link. The same paper is signed once, however often this is sent. */
-        post: operations["signPaper"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/sign/copies/{id}": {
+    "/v1/session/return": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The signer's own copy of what they signed with this link. */
-        get: operations["readSignedCopy"];
+        get?: never;
         put?: never;
+        /** Come back from a sign-in page. */
+        post: operations["finishSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The company directories that are set up here. */
+        get: operations["listProviders"];
+        put?: never;
+        /** Set a provider up. It is checked at once, and nobody else sees it yet. */
+        post: operations["addProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a provider and throw its secret away. */
+        delete: operations["removeProvider"];
+        options?: never;
+        head?: never;
+        /** Change how a provider is set up. What decides who gets in has to be tried again before it is on. */
+        patch: operations["changeProvider"];
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give everyone in a directory group a role. */
+        post: operations["addGroupRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/groups/{rule}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop a group from giving a role. It takes effect at once. */
+        delete: operations["removeGroupRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take it off the sign-in page, and sign everyone out who came in with it. */
+        post: operations["switchProviderOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put it on the sign-in page. It has to have signed an administrator in first. */
+        post: operations["switchProviderOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** read sign in settings. */
+        get: operations["readSignInSettings"];
+        /** save sign in settings. */
+        put: operations["saveSignInSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3617,6 +2789,1577 @@ export interface paths {
         /** Change a space. Needs `If-Match`. */
         put: operations["changeSpace"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone who can sign in, or could. */
+        get: operations["listStaff"];
+        put?: never;
+        /** Invite someone. */
+        post: operations["inviteStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change someone's roles, or take their access away. */
+        patch: operations["changeStaff"];
+        trace?: never;
+    };
+    "/v1/staff/{id}/second-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** For someone who lost their phone: the next sign in with their password sets up a new second step. */
+        post: operations["resetSecondStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign someone out everywhere. */
+        delete: operations["endStaffSessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/team-members/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept or decline an invitation, or leave a team. */
+        post: operations["answerTeamInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams/{id}/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Invite someone to a team. */
+        post: operations["inviteToTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The release running and the newest one. */
+        get: operations["readUpdates"];
+        put?: never;
+        /** Update this install. */
+        post: operations["startUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every desk computer, door and gate. Those switched off come last. */
+        get: operations["listMachines"];
+        put?: never;
+        /** Add a machine. The answer has a code that pairs it once, within 15 minutes. */
+        post: operations["addMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/machines/{id}/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired. */
+        post: operations["makePairCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/machines/{id}/switch-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch a machine off for good. Its key stops working at once. */
+        post: operations["switchOffMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where and when each plan opens the door. */
+        get: operations["listPlanAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/plans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say where and when a plan opens the door. Replaces what was there. */
+        put: operations["changePlanAccess"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The desks and doors people come in by. */
+        get: operations["listPoints"];
+        put?: never;
+        /** Add a desk or a door. */
+        post: operations["addPoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/points/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a desk or a door out of use. Its machines must be off first. */
+        post: operations["closePoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a club chose about coming in. */
+        get: operations["readEntryRules"];
+        /** Change what a club chose. Send back the version you read, or 0 when it never chose. */
+        put: operations["changeEntryRules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/attachments/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/attachments/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["removeAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit/seals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readAuditSeals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/drawers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The drawers of a club: those open now, then the last ones counted. */
+        get: operations["listDrawers"];
+        put?: never;
+        /** Open the cash drawer at a desk. */
+        post: operations["openDrawer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/drawers/{id}/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Count the drawer and close it. A difference is posted to the ledger with its note. */
+        post: operations["countDrawer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who came in, newest first. */
+        get: operations["listEntries"];
+        put?: never;
+        /** Let someone in without a card, let someone in though Harbor says no, or turn someone away. */
+        post: operations["recordEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/entries/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. */
+        post: operations["undoEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** People, today's guests and items that match what is being typed. */
+        get: operations["findAtDesk"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/guests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The guests expected at a club today, and those who came. */
+        get: operations["listGuests"];
+        put?: never;
+        /** Make a guest pass. */
+        post: operations["addGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/guests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a guest pass that was not used. */
+        post: operations["cancelGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/notes/{id}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say a note at the desk was dealt with. It stays on the person, and stops coming up. */
+        post: operations["finishDeskNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/pay-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The ways to pay, and which of them a club takes. */
+        get: operations["listPayMethods"];
+        /** Choose the ways to pay a club takes at its desks. */
+        put: operations["choosePayMethods"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take money toward what someone owes. Never more than they owe. */
+        post: operations["takeDeskPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/people/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One person as the desk sees them. Nothing is written in the entry log. */
+        get: operations["readDeskCard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Desk sales, returns and payments, newest first. */
+        get: operations["listSales"];
+        put?: never;
+        /** Sell what is in the cart. */
+        post: operations["sell"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/sales/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One sale with its lines and payments. */
+        get: operations["readSale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/sales/{id}/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take items back and give the money back. Never more than was sold. */
+        post: operations["returnSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. */
+        post: operations["scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-keeping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listKeepRules"];
+        put: operations["changeKeepRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listRequirements"];
+        put?: never;
+        post: operations["addRequirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-requirements/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["endRequirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readSigningRule"];
+        put: operations["changeSigningRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDocumentTemplates"];
+        put?: never;
+        post: operations["addDocumentTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readDocumentTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-templates/{id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["saveDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-templates/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["previewPublish"];
+        put?: never;
+        post: operations["publishTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/document-templates/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retireTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/documents/signed-before": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recordSignedBefore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/documents/unsigned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listUnsigned"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/documents/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readDocumentFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/documents/{id}/health-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readHealthAnswers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/documents/{id}/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["takeBackDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/event-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listEventTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/letter-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listLetterRules"];
+        put?: never;
+        post: operations["addLetterRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/letter-rules/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["endLetterRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine/allow-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone this club's doors may open for without asking, signed. It holds no names and no card numbers. */
+        get: operations["readAllowList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask whether to open for what was scanned. Nothing is written down: the machine sends the entry after. */
+        post: operations["machineCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send what happened at a machine, in the order it happened. What was taken before is not taken twice. */
+        post: operations["sendMachineEntries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pair a machine with the code from the back office. The code works once. */
+        post: operations["pairMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/machine/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say how a machine and its scanners and doors are doing. */
+        post: operations["sendMachineReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-adapters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMessageAdapters"];
+        put?: never;
+        post: operations["addMessageAdapter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-adapters/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["changeMessageAdapter"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-adapters/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readSenderCheck"];
+        put?: never;
+        post: operations["checkSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-adapters/{id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["approveMessageLinks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-adapters/{id}/word": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tellAboutMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMessageKinds"];
+        put?: never;
+        post: operations["addMessageKind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["changeMessageKind"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bringBackMessageText"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["saveMessageDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["endMessageKind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["previewMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["publishMessageText"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sendTestMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-kinds/{kind}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readMessageText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readMessageRule"];
+        put: operations["changeMessageRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readMessageSetup"];
+        put: operations["changeMessageSetup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-stops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listAddressStops"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/message-stops/{id}/lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["liftAddressStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["addAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The cards a person carries, newest first. */
+        get: operations["listCards"];
+        put?: never;
+        /** Give a person a card. */
+        post: operations["addCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/cards/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch a card off, so it opens nothing. */
+        post: operations["endCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listConsents"];
+        put?: never;
+        post: operations["addConsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/entry-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The code a member shows at the door. It changes every short while, so ask again before it ends. */
+        get: operations["readEntryCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["exportPerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["placeHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/hold/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["endHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readLanguage"];
+        put: operations["changeLanguage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/papers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPapers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/papers/forget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["askToForgetPapers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/papers/forget/agree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["agreeToForgetPapers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/papers/forget/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stopForgettingPapers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A person's photo. */
+        get: operations["readPhoto"];
+        /** Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. */
+        put: operations["setPhoto"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/sign-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["makeSignLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/relationships/{id}/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["noteRightProof"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["openSignLink"];
+        put?: never;
+        post: operations["signPaper"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sendSignCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign/code/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["checkSignCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign/copies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readSignedCopy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign/electronic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["agreeToSignElectronically"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3693,52 +4436,16 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/team-members/{id}/answer": {
+    "/v1/unsubscribe/{code}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["readNewsStop"];
         put?: never;
-        /** Accept or decline an invitation, or leave a team. */
-        post: operations["answerTeamInvite"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/teams/{id}/invites": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Invite someone to a team. */
-        post: operations["inviteToTeam"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/updates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The release running and the newest one. */
-        get: operations["readUpdates"];
-        put?: never;
-        /** Update this install. */
-        post: operations["startUpdate"];
+        post: operations["stopNews"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3972,28 +4679,6 @@ export interface components {
             code: string;
             name: string;
         };
-        /** @description A way out of Harbor for messages. */
-        Adapter: {
-            /** @description `email` or `sms`. */
-            channel: string;
-            /** @description The sender for email. */
-            from?: string | null;
-            /** Format: uuid */
-            id: string;
-            /** @description `outbox` keeps messages as files on this machine, `ses` is Amazon SES, `webhook` hands them to a program of yours. */
-            kind: string;
-            /** @description The owner who lets it carry links that sign for whoever holds them. Empty when nobody did. */
-            links_by?: string | null;
-            name: string;
-            switched_on: boolean;
-            /** @description The address of a webhook. */
-            url?: string | null;
-            /** Format: int32 */
-            version: number;
-        };
-        AdapterChange: {
-            switched_on: boolean;
-        };
         AdultAsk: {
             /** @description Null takes back what was said before. */
             adult?: boolean | null;
@@ -4052,10 +4737,24 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
-        AnswerRow: {
-            label: string;
-            type: string;
-            value: Record<string, never>;
+        ApiKey: {
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description How the key begins, to tell it from others. */
+            key_prefix: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            made_by?: Record<string, never> | null;
+            name: string;
+            permissions: string[];
+            /** Format: date-time */
+            revoked_at?: string | null;
         };
         AppFields: {
             /** @description Leave out for every club. */
@@ -4091,6 +4790,17 @@ export interface components {
             id: string;
             name: string;
         };
+        Arrived: {
+            /** @description False while the directory has not answered. Send the same request again. */
+            done: boolean;
+            /**
+             * Format: uuid
+             * @description The provider that was tried.
+             */
+            provider?: string | null;
+            /** @description What the trip was for. */
+            purpose: string;
+        };
         AskCover: {
             /**
              * Format: uuid
@@ -4106,29 +4816,6 @@ export interface components {
             reason?: string | null;
             /** @description `lead`, `assistant` or `cover`. Lead when it is left out. */
             role?: string | null;
-        };
-        AtHome: {
-            /** Format: int32 */
-            age?: number | null;
-            allowed: boolean;
-            /** @description Came in today. */
-            inside: boolean;
-            name: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: int32 */
-            photo?: number | null;
-        };
-        Attachment: {
-            added_by?: string | null;
-            content_type: string;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: int64 */
-            size_bytes: number;
         };
         Attention: {
             code: string;
@@ -4149,6 +4836,8 @@ export interface components {
             person_name?: string | null;
             /** Format: uuid */
             subject_id: string;
+            /** @description The name of the member of staff, role, key or provider it is about. */
+            subject_name?: string | null;
             subject_type: string;
         };
         AuditPage: {
@@ -4189,6 +4878,13 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        Begin: {
+            /** @description The address Harbor is open at, such as https://harbor.example.com */
+            address: string;
+            purpose: components["schemas"]["Purpose"];
+            /** @description `password` or the id of a provider. Left out when proving who you are again. */
+            way?: string | null;
+        };
         Block: {
             by: string;
             /** @description None is every club. */
@@ -4251,37 +4947,6 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-        };
-        Card: {
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            ended_at?: string | null;
-            ended_why?: string | null;
-            /**
-             * Format: uuid
-             * @description Empty for a card that came from an old system.
-             */
-            id?: string | null;
-            kind: string;
-            value: string;
-        };
-        CartLine: {
-            /** Format: uuid */
-            item_id: string;
-            /**
-             * Format: int64
-             * @description Taken off the whole line.
-             */
-            off_minor?: number;
-            off_reason?: string | null;
-            /** Format: int32 */
-            quantity: number;
-            /**
-             * Format: int64
-             * @description The price the clerk saw. The sale is refused if it has changed since.
-             */
-            unit_minor: number;
         };
         /** @description What to change. */
         ChangeAsk: {
@@ -4515,18 +5180,6 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
-        Consent: {
-            agreed: boolean;
-            /** @description `email` or `sms`. */
-            channel: string;
-            /** @description How they said so, such as "Said at the desk". Empty when they were never asked. */
-            how?: string | null;
-            /** Format: date-time */
-            noted_at?: string | null;
-            noted_by?: string | null;
-            /** @description `service` or `news`. */
-            purpose: string;
-        };
         Contact: {
             city?: string | null;
             country?: string | null;
@@ -4540,15 +5193,6 @@ export interface components {
             postal_code?: string | null;
             region?: string | null;
             value?: string | null;
-        };
-        CountDrawer: {
-            /**
-             * Format: int64
-             * @description All the cash in it now.
-             */
-            counted_minor: number;
-            /** @description Needed when it is not what it should be. */
-            note?: string | null;
         };
         Counts: {
             /** Format: int64 */
@@ -4642,116 +5286,9 @@ export interface components {
             /** @default  */
             time_zone: string;
         };
-        DeliveryDetail: {
-            attempts: components["schemas"]["Try"][];
-            /** @description Exactly what was sent. */
-            body: string;
-            delivery: components["schemas"]["WebhookDelivery"];
-        };
-        DeliveryPage: {
-            deliveries: components["schemas"]["WebhookDelivery"][];
-            /** Format: uuid */
-            next?: string | null;
-        };
-        /** @description Everything the desk needs about one person. */
-        DeskCard: {
-            /** Format: int32 */
-            age?: number | null;
-            decision: components["schemas"]["EntryDecision"];
-            first_name: string;
-            goes_by?: string | null;
-            /**
-             * Format: int64
-             * @description Guests they may still bring this month.
-             */
-            guests_left: number;
-            home_club?: string | null;
-            household: components["schemas"]["AtHome"][];
-            /** Format: date */
-            joined_on?: string | null;
-            /**
-             * Format: date-time
-             * @description The last time they came in before now.
-             */
-            last_in?: string | null;
-            last_name: string;
-            payers: components["schemas"]["Payer"][];
-            /** Format: uuid */
-            person_id: string;
-            /**
-             * Format: int32
-             * @description Changes when the photo does. Empty when there is none.
-             */
-            photo?: number | null;
-            todos: components["schemas"]["Todo"][];
-            /** Format: int64 */
-            visits_this_month: number;
-        };
-        DeskFound: {
-            guests: components["schemas"]["Guest"][];
-            items: components["schemas"]["Shelf"][];
-            people: components["schemas"]["FoundPerson"][];
-        };
         Detail: {
             label: string;
             value: string;
-        };
-        Device: {
-            detail?: string | null;
-            /** @description `scanner` or `door`. */
-            kind: string;
-            name: string;
-            working: boolean;
-        };
-        DocumentRow: {
-            club?: string | null;
-            /** Format: date-time */
-            created_at: string;
-            /** @description Checks that the file is the one that was signed. */
-            file_sha256: string;
-            /** Format: date */
-            good_until?: string | null;
-            has_health_answers: boolean;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            /** @description Who made the link. */
-            link_by?: string | null;
-            /** @description Where Harbor sent it. */
-            sent_to?: string | null;
-            /** @description `self`, `guardian` or `payer`. */
-            signed_as?: string | null;
-            signed_name?: string | null;
-            /** @description `email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk. */
-            signed_through?: string | null;
-            title: string;
-            witnessed_by?: string | null;
-        };
-        Drawer: {
-            /** Format: date-time */
-            closed_at?: string | null;
-            closed_by?: string | null;
-            /** Format: int64 */
-            counted_minor?: number | null;
-            currency: string;
-            /** Format: int64 */
-            expected_minor?: number | null;
-            /** Format: int64 */
-            float_minor: number;
-            /** Format: uuid */
-            id: string;
-            note?: string | null;
-            /** Format: date-time */
-            opened_at: string;
-            opened_by?: string | null;
-            point: string;
-            /** Format: uuid */
-            point_id: string;
-            /**
-             * Format: int64
-             * @description Cash taken less cash given back since it was opened.
-             */
-            taken_minor: number;
         };
         /** @description Exactly what a change would do. */
         Effect: {
@@ -4815,11 +5352,6 @@ export interface components {
             company_id: string;
             number?: string | null;
         };
-        EndCard: {
-            /** @description Such as "Lost". */
-            reason: string;
-            value: string;
-        };
         /** @description A membership that is frozen now, with nothing that says until when. */
         EndlessFreeze: {
             club: string;
@@ -4863,42 +5395,6 @@ export interface components {
              */
             next?: string | null;
         };
-        Endpoint: {
-            /** Format: date-time */
-            created_at: string;
-            /** Format: int64 */
-            delivered_7_days: number;
-            /** @description The events it is sent. Empty is every event. */
-            events: string[];
-            /** Format: int64 */
-            failed_7_days: number;
-            /** Format: uuid */
-            id: string;
-            /** Format: date-time */
-            last_delivered_at?: string | null;
-            name: string;
-            /**
-             * Format: date-time
-             * @description Until when the secret before this one signs too.
-             */
-            old_secret_until?: string | null;
-            /** Format: date-time */
-            switched_off_at?: string | null;
-            url: string;
-            /** Format: int32 */
-            version: number;
-            /** Format: int64 */
-            waiting: number;
-        };
-        EndpointFields: {
-            /** @description The events to send, such as `membership.started`. Empty is every event. */
-            events?: string[];
-            name: string;
-            /** @description Switched on. */
-            on?: boolean;
-            /** @description An https address outside your own network. */
-            url: string;
-        };
         Enrolment: {
             /** Format: date */
             birth_date?: string | null;
@@ -4925,95 +5421,6 @@ export interface components {
             starts_on?: string | null;
             /** @description `enrolled`, `waiting` or `cancelled`. */
             state: string;
-            /** Format: int32 */
-            version: number;
-        };
-        EntriesTaken: {
-            /**
-             * Format: int64
-             * @description Every entry up to this number is safe in Harbor.
-             */
-            sequence: number;
-        };
-        EntryCode: {
-            code: string;
-            /** Format: date-time */
-            good_until: string;
-            /** @description The same as a square to scan, as an SVG picture. */
-            picture: string;
-        };
-        EntryDecision: {
-            allowed: boolean;
-            /** @description The plan that opened the door. */
-            plan?: string | null;
-            /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
-            reason: string;
-            /**
-             * Format: date
-             * @description The last day of that plan, when it has one.
-             */
-            until?: string | null;
-            /** @description The same in a sentence for the person at the desk. */
-            words: string;
-        };
-        EntryPage: {
-            entries: components["schemas"]["EntryRow"][];
-            /**
-             * Format: int64
-             * @description Different people let in today, when a club was asked for.
-             */
-            in_today?: number | null;
-            /** Format: uuid */
-            next?: string | null;
-        };
-        EntryRow: {
-            /** Format: date-time */
-            happened_at: string;
-            /** @description `code`, `card`, `no_card` or `guest`. */
-            how: string;
-            /** Format: uuid */
-            id: string;
-            let_in: boolean;
-            /** @description The person or the guest. Empty when nobody knows who it was. */
-            name?: string | null;
-            note?: string | null;
-            /** @description Decided by a door that had lost its link. */
-            offline: boolean;
-            /** @description Let in though Harbor said no. */
-            overruled: boolean;
-            /** Format: uuid */
-            person_id?: string | null;
-            /** Format: int32 */
-            photo?: number | null;
-            point?: string | null;
-            reason: string;
-            /** @description Written by mistake, and no longer counted. */
-            undone: boolean;
-            words: string;
-        };
-        EntryRule: {
-            /**
-             * Format: int32
-             * @description How long doors work without a link.
-             */
-            allow_list_hours: number;
-            /** Format: uuid */
-            club_id: string;
-            /**
-             * Format: int32
-             * @description How long a code on a phone lasts.
-             */
-            code_seconds: number;
-            /**
-             * Format: int32
-             * @description Guests each member may bring in a month.
-             */
-            guest_passes_month: number;
-            /**
-             * Format: int64
-             * @description Owing more than this stops someone. Empty never does.
-             */
-            owes_limit_minor?: number | null;
             /** Format: int32 */
             version: number;
         };
@@ -5113,18 +5520,6 @@ export interface components {
             level: string;
             text: string;
         };
-        FoundPerson: {
-            /** Format: date */
-            birth_date?: string | null;
-            home_club?: string | null;
-            name: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: int32 */
-            photo?: number | null;
-            plan?: string | null;
-            state?: string | null;
-        };
         Freeze: {
             /** Format: date */
             ends_on?: string | null;
@@ -5154,6 +5549,12 @@ export interface components {
             on_date: string;
             why: string;
         };
+        Grant: {
+            /** @description Null for every club. */
+            clubs?: string[] | null;
+            /** Format: uuid */
+            role_id: string;
+        };
         Group: {
             /** Format: uuid */
             id: string;
@@ -5164,22 +5565,18 @@ export interface components {
         GroupForm: {
             name: string;
         };
-        Guest: {
-            /** Format: date-time */
-            cancelled_at?: string | null;
-            /** Format: uuid */
-            club_id: string;
-            contact?: string | null;
-            host?: string | null;
-            /** Format: uuid */
-            host_id?: string | null;
+        GroupRule: {
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** @description The group as the directory sends it. */
+            group_value: string;
             /** Format: uuid */
             id: string;
-            name: string;
-            /** Format: date-time */
-            used_at?: string | null;
-            /** Format: date */
-            valid_on: string;
+            /** @description What people call it. */
+            label: string;
+            role: string;
+            /** Format: uuid */
+            role_id: string;
         };
         Health: {
             version: string;
@@ -5556,28 +5953,6 @@ export interface components {
             concerns: string[];
             session: components["schemas"]["ClassSession"];
         };
-        ItemTerms: {
-            barcodes: string[];
-            category?: string | null;
-            /** Format: uuid */
-            club_id: string;
-            counted: boolean;
-            /** Format: int32 */
-            low_at?: number | null;
-            name: string;
-            /**
-             * Format: int32
-             * @description How many are on the shelf now. Only for a new item.
-             */
-            on_hand?: number | null;
-            /** Format: int64 */
-            price_minor: number;
-            /**
-             * Format: int32
-             * @description Hundredths of a percent, added to the price.
-             */
-            tax_rate: number;
-        };
         JoinAsk: {
             /** @description The children it also covers. Each one a child the member may pay for. */
             children?: string[];
@@ -5658,14 +6033,6 @@ export interface components {
             count: number;
             why: string;
         };
-        LetterRule: {
-            event_type: string;
-            /** Format: uuid */
-            id: string;
-            template: string;
-            /** Format: uuid */
-            template_id: string;
-        };
         Level: {
             /** Format: uuid */
             group_id: string;
@@ -5687,9 +6054,6 @@ export interface components {
             passed_on: string;
             recorded_by: string;
         };
-        LinkApproval: {
-            approved: boolean;
-        };
         LinkSignIn: {
             /** @description The code from the link. */
             token: string;
@@ -5705,69 +6069,6 @@ export interface components {
         LoadChoice: {
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
-        };
-        Machine: {
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            devices: components["schemas"]["Device"][];
-            /** Format: uuid */
-            id: string;
-            /** @description `desk`, `door` or `gate`. */
-            kind: string;
-            kind_name: string;
-            /** Format: date-time */
-            last_seen_at?: string | null;
-            name: string;
-            /**
-             * Format: date-time
-             * @description A pairing code is out and still works.
-             */
-            pair_until?: string | null;
-            /** Format: date-time */
-            paired_at?: string | null;
-            platform?: string | null;
-            point: string;
-            /** Format: uuid */
-            point_id: string;
-            program_version?: string | null;
-            /** @description `waiting` to be paired, `connected`, `quiet` or `off`. */
-            state: string;
-            /** Format: date-time */
-            switched_off_at?: string | null;
-            switched_off_why?: string | null;
-        };
-        MachineAnswer: {
-            decision: components["schemas"]["EntryDecision"];
-            /** Format: uuid */
-            person_id?: string | null;
-        };
-        MachineCheck: {
-            /** @description What the scanner read. */
-            text: string;
-        };
-        /** @description Someone who came to a machine. The machine numbers them, and Harbor takes each number once. */
-        MachineEntry: {
-            /** Format: date-time */
-            happened_at: string;
-            /** @description `code` or `card`. */
-            how: string;
-            /** Format: uuid */
-            id: string;
-            let_in: boolean;
-            offline: boolean;
-            /** Format: uuid */
-            person_id?: string | null;
-            reason: string;
-            /** Format: int64 */
-            sequence: number;
-            words: string;
-        };
-        /** @description How a machine is doing. */
-        MachineReport: {
-            devices: components["schemas"]["Device"][];
-            platform: string;
-            program_version: string;
         };
         Made: {
             /**
@@ -5789,12 +6090,9 @@ export interface components {
              */
             version: number;
         };
-        MadeAdapter: {
-            adapter: components["schemas"]["Adapter"];
-            /** @description Signs what a webhook is sent. Shown once. */
-            secret?: string | null;
-            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
+        MadeKey: components["schemas"]["ApiKey"] & {
+            /** @description The key itself, only in the first answer. Harbor does not keep it. */
+            key?: string | null;
         };
         Mapping: {
             /** @description What a table can be, and what its columns can be. */
@@ -6006,36 +6304,6 @@ export interface components {
             name: string;
             reason: string;
         };
-        MessagePage: {
-            messages: components["schemas"]["MessageRow"][];
-            /** Format: uuid */
-            next?: string | null;
-        };
-        MessageRow: {
-            /** @description Who it is about, when that is someone else. */
-            about?: string | null;
-            adapter: string;
-            address?: string | null;
-            body: string;
-            channel: string;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            due_at: string;
-            event_type?: string | null;
-            /** Format: uuid */
-            id: string;
-            person?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            /** Format: date-time */
-            sent_at?: string | null;
-            /** @description `waiting`, `sending`, `sent`, `failed`, `not_sent`, or `unsure` when nobody can say whether it left. */
-            state: string;
-            subject: string;
-            test: boolean;
-            why?: string | null;
-        };
         /** @description A day on which something about the membership changes, and how it stands from then on. */
         Moment: {
             cadence: string;
@@ -6077,21 +6345,6 @@ export interface components {
             month: string;
             /** Format: int64 */
             started: number;
-        };
-        Movement: {
-            by?: string | null;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            /** @description The other club of a transfer. */
-            other_club?: string | null;
-            /** Format: int32 */
-            quantity: number;
-            reason?: string | null;
-            /** Format: uuid */
-            sale_id?: string | null;
         };
         MyDay: {
             /** @description Days in the week around it with something on. */
@@ -6152,33 +6405,6 @@ export interface components {
             must: boolean;
             /** @description The table it is about. Empty for the whole move. */
             table: string;
-        };
-        /** @description A paper someone still has to sign. */
-        Needed: {
-            kind: string;
-            /** Format: date */
-            last_signed_on?: string | null;
-            /** Format: int32 */
-            renew_months?: number | null;
-            /** Format: uuid */
-            requirement_id: string;
-            signer: string;
-            stops_entry: boolean;
-            /** Format: uuid */
-            template_version_id: string;
-            title: string;
-            /** @description `never`, `ran_out` or `new_text`. */
-            why: string;
-        };
-        NewAdapter: {
-            channel?: string;
-            /** @description For SES: the sender, such as "Tidewater <hello@example.com>". */
-            from?: string | null;
-            /** @description `ses` or `webhook`. */
-            kind: string;
-            name: string;
-            /** @description For a webhook: where to send each message. */
-            url?: string | null;
         };
         NewAgreement: {
             /** Format: int32 */
@@ -6267,11 +6493,6 @@ export interface components {
              */
             person_id?: string | null;
         };
-        NewCard: {
-            /** @description `card`, `band` or `barcode`. */
-            kind?: string;
-            value: string;
-        };
         NewChange: components["schemas"]["Wanted"] & {
             /**
              * Format: date
@@ -6287,43 +6508,6 @@ export interface components {
             contact_email?: string | null;
             contact_name?: string | null;
             name: string;
-        };
-        NewConsent: {
-            agreed: boolean;
-            channel: string;
-            /** @description How they said so, such as "Said at the desk". */
-            how: string;
-            purpose: string;
-        };
-        NewDeskEntry: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            guest_pass_id?: string | null;
-            /** @description True lets them in. False turns them away. */
-            let_in: boolean;
-            /** @description Why. Needed to turn someone away, and to let in someone Harbor refuses. */
-            note?: string | null;
-            /**
-             * Format: uuid
-             * @description The person, or the guest pass.
-             */
-            person_id?: string | null;
-            /** Format: uuid */
-            point_id?: string | null;
-        };
-        NewDeskPayment: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description How it is paid. On account makes no sense here and is refused. */
-            payments: components["schemas"]["PayWith"][];
-            /**
-             * Format: uuid
-             * @description Whose balance it goes toward.
-             */
-            person_id: string;
-            /** Format: uuid */
-            point_id?: string | null;
         };
         NewEmployee: {
             email?: string | null;
@@ -6360,21 +6544,14 @@ export interface components {
             space_id?: string | null;
             starts_local: string;
         };
-        NewGuest: {
+        NewGroupRule: {
+            /** @description Left out for every club. */
+            clubs?: string[] | null;
+            /** @description The group exactly as the directory sends it: a name, or an id for Microsoft. */
+            group_value: string;
+            label?: string;
             /** Format: uuid */
-            club_id: string;
-            /** @description An email or a phone, when they give one. */
-            contact?: string | null;
-            /** @description Needed when the member has no passes left, or there is no member. */
-            extra_reason?: string | null;
-            /** Format: uuid */
-            host_person_id?: string | null;
-            name: string;
-            /**
-             * Format: date
-             * @description Today when empty.
-             */
-            valid_on?: string | null;
+            role_id: string;
         };
         NewHold: {
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
@@ -6453,17 +6630,17 @@ export interface components {
              */
             return_url: string;
         };
-        NewLetterRule: {
-            event_type: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        NewMachine: {
-            /** @description `desk`, `door` or `gate`. */
-            kind: string;
+        NewKey: {
+            /** @description Left out for every club. */
+            clubs?: string[] | null;
+            /**
+             * Format: date-time
+             * @description Left out for a key that does not expire.
+             */
+            expires_at?: string | null;
+            /** @description What it is for. */
             name: string;
-            /** Format: uuid */
-            point_id: string;
+            permissions: string[];
         };
         NewMembership: (components["schemas"]["SetPrice"] | null) & {
             /** Format: uuid */
@@ -6491,23 +6668,6 @@ export interface components {
              * @description Leave out for today.
              */
             starts_on?: string | null;
-        };
-        NewMovement: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description `delivery`, `recount`, `adjustment`, `write_off` or `transfer`. */
-            kind: string;
-            /**
-             * Format: int32
-             * @description How many came, were lost or were sent. For a recount, how many there are. For an adjustment, more or fewer.
-             */
-            quantity: number;
-            reason?: string | null;
-            /**
-             * Format: uuid
-             * @description Where a transfer goes.
-             */
-            to_club_id?: string | null;
         };
         NewNote: {
             /** @description Bring it up at the front desk the next time they come in. */
@@ -6565,12 +6725,17 @@ export interface components {
             phone?: string | null;
             preferred_name?: string | null;
         };
-        NewPoint: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description `desk` or `door`. */
+        NewProvider: {
+            /** @description The address people open Harbor at. */
+            address: string;
+            client_id: string;
+            /** @description The email domains people may have. */
+            domains: string[];
+            groups_claim?: string | null;
+            issuer: string;
             kind: string;
             name: string;
+            proof?: components["schemas"]["ProviderProof"] | null;
         };
         NewRate: {
             /**
@@ -6597,50 +6762,6 @@ export interface components {
             /** Format: uuid */
             space_id: string;
             starts_local: string;
-        };
-        NewRequirement: {
-            /** @description Asked for when someone books this activity. */
-            activity?: string | null;
-            /** Format: int32 */
-            age_from?: number | null;
-            /** Format: int32 */
-            age_to?: number | null;
-            /**
-             * Format: uuid
-             * @description Every one that is set must match. With none set, everyone signs.
-             */
-            club_id?: string | null;
-            each_version?: boolean;
-            /** Format: uuid */
-            plan_id?: string | null;
-            /** Format: int32 */
-            renew_months?: number | null;
-            signer?: string;
-            stops_entry?: boolean;
-            /** Format: uuid */
-            template_id: string;
-        };
-        NewReturn: {
-            lines: components["schemas"]["ReturnLine"][];
-            /** @description How the money goes back. Together exactly what these lines cost. */
-            payments: components["schemas"]["PayWith"][];
-            /** Format: uuid */
-            point_id?: string | null;
-            reason: string;
-        };
-        NewSale: {
-            /** Format: uuid */
-            club_id: string;
-            lines: components["schemas"]["CartLine"][];
-            /** @description Together exactly the total. */
-            payments: components["schemas"]["PayWith"][];
-            /**
-             * Format: uuid
-             * @description Empty for a walk-in.
-             */
-            person_id?: string | null;
-            /** Format: uuid */
-            point_id?: string | null;
         };
         NewSession: {
             /** Format: uuid */
@@ -6672,29 +6793,16 @@ export interface components {
             /** Format: int32 */
             waitlist_size?: number | null;
         };
-        NewSignLink: {
-            /** @description Harbor's own address as they will open it, such as https://harbor.example.com */
-            address: string;
-            /** @description Signed here and now on a screen at the desk, with you there. */
-            at_desk?: boolean;
-            /** Format: uuid */
-            club_id?: string | null;
-            /** @description Write to the signer with the link. Harbor then shows it to nobody else. */
-            send?: boolean;
-            /**
-             * Format: uuid
-             * @description Who signs. For a child, the first guardian who may sign for them when empty.
-             */
-            signer_person_id?: string | null;
+        NewStaff: {
+            email: string;
+            name: string;
+            roles?: components["schemas"]["Grant"][];
+            /** @description The one way they may come in the first time: `password`, the id of a provider, or `link` where links are used. */
+            way: string;
         };
         NewTeam: {
             /** Format: uuid */
             captain_id?: string | null;
-            name: string;
-        };
-        NewTemplate: components["schemas"]["Text"] & {
-            /** @description `waiver`, `contract`, `form`, `letter` or `message`. */
-            kind: string;
             name: string;
         };
         NewTie: {
@@ -6713,15 +6821,6 @@ export interface components {
              * @description Who they are about.
              */
             to_person_id: string;
-        };
-        NewTrigger: {
-            /** Format: uuid */
-            adapter_id: string;
-            any_hour?: boolean;
-            event_type: string;
-            purpose?: string;
-            /** Format: uuid */
-            template_id: string;
         };
         Note: {
             /** @description Comes up at the front desk until someone has dealt with it. */
@@ -6837,14 +6936,20 @@ export interface components {
             system: string;
             value: string;
         };
-        OpenDrawer: {
-            /**
-             * Format: int64
-             * @description The cash in it to begin with.
-             */
-            float_minor: number;
+        OpenSession: {
+            /** @description The browser and the kind of machine. */
+            device: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Whether it is the one asking. */
+            here: boolean;
             /** Format: uuid */
-            point_id: string;
+            id: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            locked: boolean;
+            /** Format: date-time */
+            started_at: string;
         };
         Opening: {
             instructor: string;
@@ -6871,6 +6976,25 @@ export interface components {
             months: components["schemas"]["Month"][];
             totals: components["schemas"]["Totals"];
         };
+        OwnRole: {
+            about: string;
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** @description The directory group it came from. */
+            group?: string | null;
+            name: string;
+        };
+        OwnWay: {
+            email: string;
+            /** Format: date-time */
+            last_sign_in_at: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null for the password account.
+             */
+            provider_id?: string | null;
+        };
         PackLeft: {
             /** Format: date */
             expires_on?: string | null;
@@ -6895,35 +7019,6 @@ export interface components {
             /** @description What has to be put right first. Empty when they can be made one. */
             stops: string[];
         };
-        /** @description The code to type into a machine, once. */
-        PairCode: {
-            /** @description Shown once. */
-            code?: string | null;
-            /** Format: date-time */
-            expires_at: string;
-            /** Format: uuid */
-            machine_id: string;
-            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
-        };
-        /** @description What a machine is given once, when it is paired. */
-        Paired: {
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            /** @description Its own key. It is shown to nobody and works for this club's doors and nothing else. */
-            key: string;
-            /** Format: uuid */
-            machine_id: string;
-            name: string;
-            /** @description Checks codes and allow lists. */
-            public_key: string;
-            /**
-             * Format: int64
-             * @description The last number taken from it. A machine that is paired again counts on from here.
-             */
-            sequence: number;
-        };
         /** @description A document that still has to be signed. */
         Paper: {
             /** Format: uuid */
@@ -6935,36 +7030,6 @@ export interface components {
             person_id: string;
             /** @example Liability waiver */
             title: string;
-        };
-        PaperToSign: {
-            /** Format: int32 */
-            age?: number | null;
-            /** @description The whole text, with every name filled in. */
-            body: string;
-            /**
-             * Format: uuid
-             * @description The signed copy, once it is signed.
-             */
-            document_id?: string | null;
-            /** @description Who it is for. */
-            person: string;
-            /** Format: uuid */
-            person_id: string;
-            questions: components["schemas"]["Question"][];
-            /** @description `self`, `guardian` or `payer`. */
-            signed_as: string;
-            /** Format: uuid */
-            template_version_id: string;
-            /** @description Send it back with the signature, to prove this is the text that was read. */
-            text_sha256: string;
-            title: string;
-        };
-        Papers: {
-            attachments: components["schemas"]["Attachment"][];
-            documents: components["schemas"]["DocumentRow"][];
-            /** @description Whether staff may copy a link and pass it on, or Harbor always sends it. */
-            links_by_hand: boolean;
-            needed: components["schemas"]["Needed"][];
         };
         PartForm: {
             /** Format: int32 */
@@ -7072,50 +7137,18 @@ export interface components {
             made: string[];
             pattern?: components["schemas"]["Pattern"] | null;
         };
-        PayMethod: {
-            /** @description What the clerk must write down, when there is something. */
-            asks?: string | null;
-            code: string;
-            name: string;
-            /** @description Whether Harbor can take it yet. */
-            ready: boolean;
-            switched_on: boolean;
-        };
-        PayMethodChoice: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description Every way this club takes. */
-            methods: string[];
-        };
-        PayWith: {
-            /** Format: int64 */
-            amount_minor: number;
-            method: string;
-            /**
-             * Format: uuid
-             * @description Whose account is charged, for on account.
-             */
-            payer_id?: string | null;
-            reference?: string | null;
-        };
-        /** @description An account this person may charge to: their own, or that of someone who pays for them. */
-        Payer: {
-            name: string;
-            /** Format: int64 */
-            owes_minor: number;
-            /** Format: uuid */
-            person_id: string;
-        };
         PaymentAsk: {
             /** Format: uuid */
             club_id: string;
-            purpose: components["schemas"]["Purpose"];
+            purpose: components["schemas"]["PaymentPurpose"];
             /**
              * @description Where to come back to: a page of one of the app's allowed origins, or one of its redirect addresses.
              * @example https://www.example.com/account
              */
             return_url: string;
         };
+        /** @enum {string} */
+        PaymentPurpose: "pay" | "store_method";
         Person: components["schemas"]["Profile"] & {
             accounts: components["schemas"]["Account"][];
             contacts: components["schemas"]["Contact"][];
@@ -7292,16 +7325,6 @@ export interface components {
              */
             usual_minor?: number | null;
         };
-        PlanAccess: {
-            plan: string;
-            /** Format: uuid */
-            plan_id: string;
-            /** @description Empty means its own club at any time. */
-            stretches: components["schemas"]["Stretch"][];
-        };
-        PlanAccessChange: {
-            stretches: components["schemas"]["Stretch"][];
-        };
         Player: {
             /** Format: uuid */
             id: string;
@@ -7310,42 +7333,6 @@ export interface components {
             person_id: string;
             /** @description `invited`, `playing`, `declined` or `left`. */
             state: string;
-        };
-        Point: {
-            /** Format: uuid */
-            club_id: string;
-            /** Format: uuid */
-            id: string;
-            /** @description `desk` or `door`. */
-            kind: string;
-            name: string;
-            /** Format: int32 */
-            version: number;
-        };
-        Preview: {
-            address?: string | null;
-            /**
-             * Format: date-time
-             * @description When it would go, by the quiet hours.
-             */
-            at: string;
-            body: string;
-            /** @description Who would read it. */
-            reader: string;
-            subject: string;
-            why_not?: string | null;
-            would_send: boolean;
-        };
-        PreviewAsk: {
-            channel?: string;
-            /**
-             * Format: uuid
-             * @description Whose name and plan to fill in.
-             */
-            person_id: string;
-            purpose?: string;
-            /** Format: uuid */
-            template_id: string;
         };
         PriceReason: {
             code: string;
@@ -7408,6 +7395,58 @@ export interface components {
             /** Format: int32 */
             taken: number;
         };
+        Provider: components["schemas"]["ProviderRow"] & {
+            groups: components["schemas"]["GroupRule"][];
+            /** @description The address to give the provider, exactly. */
+            return_address: string;
+        };
+        ProviderChange: {
+            address?: string | null;
+            client_id?: string | null;
+            domains?: string[] | null;
+            /** @description Empty for no groups. */
+            groups_claim?: string | null;
+            /** @description Only until it has been checked once. */
+            issuer?: string | null;
+            name?: string | null;
+            proof?: components["schemas"]["ProviderProof"] | null;
+        };
+        ProviderProof: {
+            /** @description `amr` or `acr`, whichever the provider sends. */
+            claim: string;
+            /** @description Any one of these is enough. */
+            values: string[];
+        };
+        ProviderRow: {
+            address: string;
+            client_id: string;
+            domains: string[];
+            groups_claim?: string | null;
+            /** Format: uuid */
+            id: string;
+            issuer: string;
+            /** @description `microsoft`, `okta`, `google` or `openid`. */
+            kind: string;
+            name: string;
+            /** Format: date-time */
+            on_at?: string | null;
+            /**
+             * Format: int64
+             * @description People who sign in this way.
+             */
+            people: number;
+            problem?: string | null;
+            proof_claim?: string | null;
+            proof_values: string[];
+            /** @description `checking`, `problem`, `checked` when it can be tried, `tried` when it can be switched on, or `on`. */
+            state: string;
+            /** @description What came back the last time it was tried. */
+            trial?: Record<string, never> | null;
+            /** Format: date-time */
+            tried_at?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
         PublicClub: {
             /** @example US */
             country: string;
@@ -7458,13 +7497,6 @@ export interface components {
             /** Format: date */
             to: string;
         };
-        PublishEffect: {
-            /**
-             * Format: int64
-             * @description People who signed an older text and would be asked again.
-             */
-            sign_again: number;
-        };
         PublishReview: {
             items: components["schemas"]["Item"][];
             published: boolean;
@@ -7492,7 +7524,7 @@ export interface components {
             to: string;
         };
         /** @enum {string} */
-        Purpose: "pay" | "store_method";
+        Purpose: "sign_in" | "again" | "try" | "link" | "pay" | "store_method";
         Qualification: {
             /** Format: uuid */
             id: string;
@@ -7512,27 +7544,6 @@ export interface components {
         };
         QualificationForm: {
             name: string;
-        };
-        /** @description Something a form asks. */
-        Question: {
-            choices?: string[];
-            /** @description About someone's health: read only with a permission of its own, and never printed on the paper. */
-            health?: boolean;
-            /** @description Stays the same between versions, such as `can_swim`. */
-            key: string;
-            label: string;
-            needed?: boolean;
-            /** @description `yes_no`, `text`, `choice`, `date` or `number`. */
-            type: string;
-        };
-        QuietHours: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description By the club's clock, such as 21:00:00. The same time twice means no quiet hours. */
-            quiet_from: string;
-            quiet_until: string;
-            /** Format: int32 */
-            version: number;
         };
         /** @description What selling it would mean. */
         Quote: {
@@ -7724,37 +7735,11 @@ export interface components {
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
         };
-        Requirement: {
-            activity?: string | null;
-            /** Format: int32 */
-            age_from?: number | null;
-            /** Format: int32 */
-            age_to?: number | null;
-            club?: string | null;
-            /** Format: uuid */
-            club_id?: string | null;
-            each_version: boolean;
-            /** Format: uuid */
-            id: string;
-            plan?: string | null;
-            /** Format: uuid */
-            plan_id?: string | null;
-            /** Format: int32 */
-            renew_months?: number | null;
-            /** @description `self`, with a guardian for a child, or `payer`. */
-            signer: string;
-            stops_entry: boolean;
-            template: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        ReturnLine: {
-            /** Format: uuid */
-            line_id: string;
-            /** Format: int32 */
-            quantity: number;
-            /** @description Put back on the shelf. False when it is broken. */
-            to_shelf: boolean;
+        Return: {
+            code?: string | null;
+            error?: string | null;
+            /** @description What the sign-in page sent back in the address. */
+            state: string;
         };
         Review: {
             examples: components["schemas"]["Example"][];
@@ -7767,8 +7752,39 @@ export interface components {
             /** @description The refresh token or the access token. */
             token?: string | null;
         };
+        Role: {
+            about: string;
+            /** @description Can do everything, and cannot be changed or removed. */
+            everything: boolean;
+            /**
+             * Format: int64
+             * @description Directory groups that give it.
+             */
+            groups: number;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Staff who hold it by name.
+             */
+            people: number;
+            permissions: string[];
+            /** Format: int32 */
+            version: number;
+        };
         RoleChange: {
             role: string;
+        };
+        RoleTerms: {
+            about?: string;
+            name: string;
+            permissions: string[];
+        };
+        Roles: {
+            /** @description Every permission a role can have. */
+            permissions: string[];
+            roles: components["schemas"]["Role"][];
         };
         RollSeason: {
             /** @description Only say what would be made. */
@@ -7834,107 +7850,11 @@ export interface components {
             waitlist_cutoff_minutes: number;
             who: string;
         };
-        Sale: components["schemas"]["SaleHead"] & {
-            lines: components["schemas"]["SaleLine"][];
-            payments: components["schemas"]["SalePayment"][];
-        };
-        SaleHead: {
-            by?: string | null;
-            club: string;
-            /** Format: uuid */
-            club_id: string;
-            /** Format: date-time */
-            created_at: string;
-            currency: string;
-            /** Format: uuid */
-            id: string;
-            /** @description `sale`, `return` or `payment`. */
-            kind: string;
-            /** Format: int64 */
-            net_minor: number;
-            /**
-             * Format: int64
-             * @description The number on the receipt.
-             */
-            number: number;
-            person?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            reason?: string | null;
-            /** Format: uuid */
-            returns_id?: string | null;
-            /** Format: int64 */
-            tax_minor: number;
-            /** Format: int64 */
-            total_minor: number;
-        };
-        SaleLine: {
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            item_id: string;
-            name: string;
-            /** Format: int64 */
-            off_minor: number;
-            off_reason?: string | null;
-            /** Format: int32 */
-            quantity: number;
-            /**
-             * Format: int64
-             * @description How many of them came back since.
-             */
-            returned: number;
-            /** Format: int64 */
-            tax_minor: number;
-            /** Format: int64 */
-            unit_minor: number;
-        };
-        SalePayment: {
-            /** Format: int64 */
-            amount_minor: number;
-            /**
-             * Format: int64
-             * @description How much of it can still go back the same way.
-             */
-            left_minor: number;
-            method: string;
-            name: string;
-            payer?: string | null;
-            /**
-             * Format: uuid
-             * @description Whose account was charged.
-             */
-            payer_id?: string | null;
-            reference?: string | null;
-        };
         /** @description One thing the terms say about it. */
         Says: {
             /** @description False when the change goes against it, and saving needs `waive`. */
             ok: boolean;
             text: string;
-        };
-        Scan: {
-            /** Format: uuid */
-            club_id: string;
-            /**
-             * Format: uuid
-             * @description The desk it was scanned at.
-             */
-            point_id?: string | null;
-            /** @description What the scanner typed. */
-            text: string;
-        };
-        ScanAnswer: {
-            /** @description They were already scanned a moment ago, so nothing new was written. */
-            again: boolean;
-            card?: components["schemas"]["DeskCard"] | null;
-            entry?: components["schemas"]["EntryRow"] | null;
-            guest?: components["schemas"]["Guest"] | null;
-            item?: components["schemas"]["Shelf"] | null;
-            /** @description `person`, `guest`, `item` or `unknown`. */
-            kind: string;
-            /** @description For `unknown`: what to say. */
-            words?: string | null;
         };
         /** @description A kind the club can choose from. */
         ScheduleKind: {
@@ -8020,7 +7940,28 @@ export interface components {
         };
         Session: {
             email: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description Minutes without use before the screen locks. Null for a key.
+             */
+            idle_minutes?: number | null;
+            /** @description `staff` or `key`. */
+            kind: string;
             name: string;
+            /** @description Each permission held, with the clubs it is held at. Null is every club. */
+            permissions: {
+                [key: string]: string[] | null;
+            };
+            /**
+             * Format: date-time
+             * @description Until when the most serious actions need no new sign in.
+             */
+            proved_until?: string | null;
+            way?: components["schemas"]["Way"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
         SessionChange: {
@@ -8075,32 +8016,6 @@ export interface components {
             /** @description A code from the list of price reasons, such as `staff_override`. */
             price_reason: string;
         };
-        /** @description An item as it stands at one club. */
-        Shelf: {
-            barcodes: string[];
-            category?: string | null;
-            /** Format: uuid */
-            club_id: string;
-            /** @description A service is sold and never counted. */
-            counted: boolean;
-            currency: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            low_at?: number | null;
-            name: string;
-            /** Format: int32 */
-            on_hand: number;
-            /** Format: int64 */
-            price_minor: number;
-            /**
-             * Format: int32
-             * @description Hundredths of a percent, added to the price.
-             */
-            tax_rate: number;
-            /** Format: int32 */
-            version: number;
-        };
         Side: {
             address?: string | null;
             /** Format: date */
@@ -8139,37 +8054,23 @@ export interface components {
              */
             person_id?: string | null;
         };
-        /** @description How this install signs staff in. */
         SignInOptions: {
-            /** @description The sign-in page of the staff directory. Empty when links are used. */
-            authorize_url?: string | null;
-            client_id?: string | null;
-            sign_out_url?: string | null;
-            token_url?: string | null;
+            /** @description Whether one time links are used here. */
+            links: boolean;
+            /** @description The ways that are on, in the order to show them. */
+            ways: components["schemas"]["Way"][];
         };
-        SignPage: {
-            /** @description Signed at the desk, so the page belongs to the club's screen. */
-            at_desk: boolean;
-            club: string;
-            finished: boolean;
-            papers: components["schemas"]["PaperToSign"][];
-            signer: string;
-        };
-        Signature: {
-            /** @description They said that they read it and agree. */
-            agreed: boolean;
-            /** @description Answers by the key of their question. */
-            answers?: Record<string, never>;
-            /** @description The signature as it was drawn: lines of points from 0 to 1. Empty when they typed it. */
-            drawn?: number[][][] | null;
-            /** @description The signer's name, as they write it. */
-            name: string;
-            /** Format: uuid */
-            person_id: string;
-            /** Format: uuid */
-            template_version_id: string;
-            /** @description From the paper that was read. */
-            text_sha256: string;
+        SignInSettings: {
+            /**
+             * Format: int32
+             * @description Minutes without use before a screen locks, from 5 to 240.
+             */
+            idle_minutes: number;
+            /**
+             * Format: int32
+             * @description Hours before everyone signs in again, 12 at most.
+             */
+            session_hours: number;
         };
         /** @description When a sign-in was last used and where, for the member to look at. */
         SignedIn: {
@@ -8186,34 +8087,9 @@ export interface components {
             /** @description The one this request was made with. */
             this_one: boolean;
         };
-        /** @description The list as it travels: the exact text that was signed, and the signature over it. */
-        SignedList: {
-            list: string;
-            signature: string;
-        };
-        SigningLink: {
-            /** Format: date-time */
-            expires_at: string;
-            /** @description What it covers, such as "Waiver for Leo Reyes". */
-            papers: string[];
-            /** @description Whether a message with it is on its way. */
-            sent: boolean;
-            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
-            shown_before: boolean;
-            signer: string;
-            /** Format: uuid */
-            signer_person_id: string;
-            /** @description Shown once, and never when Harbor sends it. It opens the papers for whoever holds it. */
-            url?: string | null;
-        };
-        /** @description What a club chose about links to sign. */
-        SigningRule: {
-            /** Format: uuid */
-            club_id: string;
-            /** @description Staff may copy a link and pass it on. Otherwise Harbor sends it, or it is signed at the desk. */
-            links_by_hand: boolean;
-            /** Format: int32 */
-            version: number;
+        SignedOut: {
+            /** @description Where to send the browser so that the sign-in page forgets it too. */
+            go_to?: string | null;
         };
         /** @description What is kept of a table to show it on screen and to try a recipe on. */
         Sketch: {
@@ -8283,6 +8159,62 @@ export interface components {
             /** Format: int32 */
             row_no: number;
         };
+        StaffChange: {
+            name?: string | null;
+            /** @description True takes their access away at once, false gives it back. */
+            off?: boolean | null;
+            /** @description All the roles they should have from now on. */
+            roles?: components["schemas"]["Grant"][] | null;
+        };
+        StaffMember: {
+            /** Format: date-time */
+            added_at: string;
+            email: string;
+            /** @description Roles that come from directory groups. */
+            group_roles: components["schemas"]["Grant"][];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When they last used Harbor.
+             */
+            last_seen_at?: string | null;
+            /** Format: date-time */
+            last_sign_in_at?: string | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description Where they are signed in now.
+             */
+            open_sessions: number;
+            /** @description What went wrong with their password account. */
+            problem?: string | null;
+            /** @description Roles given by name. */
+            roles: components["schemas"]["Grant"][];
+            /** @description `active`, `invited` until the first sign in, `waiting` for a role, or `off`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+            ways: components["schemas"]["StaffWay"][];
+        };
+        StaffProfile: {
+            /** @description Where to add a passkey to a password account, for someone who has one. */
+            add_passkey_url?: string | null;
+            email: string;
+            name: string;
+            roles: components["schemas"]["OwnRole"][];
+            sessions: components["schemas"]["OpenSession"][];
+            ways: components["schemas"]["OwnWay"][];
+        };
+        StaffWay: {
+            email: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null for a password account.
+             */
+            provider_id?: string | null;
+        };
         /** @description Whether a person can have a place, before asking for one. */
         Standing: {
             /** @description The place they already have. */
@@ -8295,29 +8227,11 @@ export interface components {
             /** Format: int32 */
             waitlist_left: number;
         };
-        /** @description One stretch of the week a plan opens the door. */
-        Stretch: {
-            /** Format: int32 */
-            closes: number;
-            /** @description 1 is Monday and 7 is Sunday. */
-            days: number[];
-            /** @description Any club, and not only the one the membership belongs to. */
-            every_club: boolean;
-            /**
-             * Format: int32
-             * @description Minutes after midnight at the club. 1440 is the end of the day.
-             */
-            opens: number;
-        };
         /**
          * @description What the rows of a table are.
          * @enum {string}
          */
         Subject: "people" | "memberships" | "plans" | "clubs" | "balances" | "notes" | "ignore";
-        SwitchOff: {
-            /** @description Such as "Stolen" or "Replaced". */
-            reason: string;
-        };
         TableKind: {
             about: string;
             fields: components["schemas"]["FieldChoice"][];
@@ -8399,44 +8313,6 @@ export interface components {
             /** Format: int64 */
             won: number;
         };
-        Template: {
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            name: string;
-            /** @description Newest first. */
-            versions: components["schemas"]["Version"][];
-        };
-        TemplateRow: {
-            /** @description Whether there are changes that are not published. */
-            draft: boolean;
-            /** Format: uuid */
-            id: string;
-            kind: string;
-            /**
-             * Format: int32
-             * @description The number of the published version. Empty when it never was.
-             */
-            live?: number | null;
-            /** Format: date-time */
-            live_since?: string | null;
-            name: string;
-            /** Format: int64 */
-            signed_count: number;
-        };
-        TestSend: components["schemas"]["PreviewAsk"] & {
-            /** Format: uuid */
-            adapter_id: string;
-            /** @description Where to send it: your own address. */
-            address: string;
-        };
-        Text: {
-            /** @description Paragraphs with an empty line between. `# ` starts a heading and `- ` a list line. `{{first_name}}` and the like are filled in. */
-            body: string;
-            questions?: components["schemas"]["Question"][];
-            /** @description The heading of a paper, or the subject of a message. */
-            title: string;
-        };
         TieChange: {
             /**
              * Format: date
@@ -8489,20 +8365,6 @@ export interface components {
             planned: number;
             sessions: components["schemas"]["ClassSession"][];
             time_zone: string;
-        };
-        /** @description Something to do about the person at the desk. */
-        Todo: {
-            /**
-             * Format: uuid
-             * @description The note or the account it is about.
-             */
-            about_id?: string | null;
-            /** Format: int64 */
-            amount_minor?: number | null;
-            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
-            code: string;
-            currency?: string | null;
-            text: string;
         };
         /** @description Sent as `application/x-www-form-urlencoded`, as OAuth says. */
         TokenAsk: {
@@ -8567,61 +8429,15 @@ export interface components {
             /** Format: int64 */
             people: number;
         };
-        Trigger: {
-            adapter: string;
-            /** Format: uuid */
-            adapter_id: string;
-            /** @description Sent at night too. */
-            any_hour: boolean;
-            event_type: string;
-            /** Format: int64 */
-            failed_30_days: number;
-            /** Format: uuid */
-            id: string;
-            /** @description `service` is about what they hold, and goes to everyone who did not say no. `news` goes only to those who said yes. */
-            purpose: string;
-            /** Format: int64 */
-            sent_30_days: number;
-            template: string;
-            /** Format: uuid */
-            template_id: string;
-        };
-        Try: {
-            /** Format: int32 */
-            number: number;
-            problem?: string | null;
-            /**
-             * Format: int32
-             * @description What the other side answered. Empty when it did not.
-             */
-            status?: number | null;
-            /** Format: int32 */
-            took_ms: number;
-            /** Format: date-time */
-            tried_at: string;
+        Trip: {
+            /** @description The sign-in page to send the browser to. */
+            url: string;
         };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
             field: string;
             rows: number;
             value: string;
-        };
-        Unsigned: {
-            /** Format: date */
-            birth_date?: string | null;
-            email?: string | null;
-            name: string;
-            papers: components["schemas"]["Needed"][];
-            /** Format: uuid */
-            person_id: string;
-        };
-        UnsignedPage: {
-            /**
-             * Format: int64
-             * @description How many members of the club still have something to sign.
-             */
-            count: number;
-            people: components["schemas"]["Unsigned"][];
         };
         Upcoming: components["schemas"]["MembershipEntry"] & {
             club: string;
@@ -8651,23 +8467,6 @@ export interface components {
             /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
-        };
-        Version: {
-            body: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            number: number;
-            /**
-             * Format: date-time
-             * @description Empty for a draft. A published version never changes.
-             */
-            published_at?: string | null;
-            published_by?: string | null;
-            questions: components["schemas"]["Question"][];
-            title: string;
-            /** Format: int32 */
-            version: number;
         };
         /** @description What to change. Days are days at the club. */
         Wanted: {
@@ -8791,6 +8590,1494 @@ export interface components {
             /** @enum {string} */
             kind: "end_share";
         };
+        Way: {
+            /** @description `password`, or the id of a provider. */
+            id: string;
+            /** @description `password`, `microsoft`, `okta`, `google` or `openid`. */
+            kind: string;
+            name: string;
+        };
+        WordChoice: {
+            label: string;
+            value: string;
+        };
+        Adapter: {
+            channel: string;
+            from?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            links_by?: string | null;
+            name: string;
+            switched_on: boolean;
+            url?: string | null;
+            version: number;
+        };
+        AdapterChange: {
+            switched_on: boolean;
+        };
+        AddressStop: {
+            address: string;
+            channel: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            said?: string | null;
+            why: string;
+        };
+        AnswerRow: {
+            label: string;
+            type: string;
+            value: Record<string, never>;
+        };
+        AskToForget: {
+            why: string;
+        };
+        AtHome: {
+            /** Format: int32 */
+            age?: number | null;
+            allowed: boolean;
+            /** @description Came in today. */
+            inside: boolean;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: int32 */
+            photo?: number | null;
+        };
+        Attachment: {
+            added_by?: string | null;
+            content_type: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            private: boolean;
+            size_bytes: number;
+        };
+        AuditSeal: {
+            number: number;
+            rows_total: number;
+            seal: string;
+            /** Format: date-time */
+            since: string;
+            /** Format: date-time */
+            until: string;
+        };
+        AuditSeals: {
+            broken: components["schemas"]["AuditSeal"][];
+            /** Format: date-time */
+            checked_at?: string | null;
+            /** Format: date-time */
+            sealed_until?: string | null;
+            seals: number;
+        };
+        Card: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            ended_at?: string | null;
+            ended_why?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty for a card that came from an old system.
+             */
+            id?: string | null;
+            kind: string;
+            value: string;
+        };
+        CartLine: {
+            /** Format: uuid */
+            item_id: string;
+            /**
+             * Format: int64
+             * @description Taken off the whole line.
+             */
+            off_minor?: number;
+            off_reason?: string | null;
+            /** Format: int32 */
+            quantity: number;
+            /**
+             * Format: int64
+             * @description The price the clerk saw. The sale is refused if it has changed since.
+             */
+            unit_minor: number;
+        };
+        Consent: {
+            agreed: boolean;
+            channel: string;
+            how?: string | null;
+            /** Format: date-time */
+            noted_at?: string | null;
+            noted_by?: string | null;
+            purpose: string;
+        };
+        CountDrawer: {
+            /**
+             * Format: int64
+             * @description All the cash in it now.
+             */
+            counted_minor: number;
+            /** @description Needed when it is not what it should be. */
+            note?: string | null;
+        };
+        DeliveryDetail: {
+            attempts: components["schemas"]["Try"][];
+            /** @description Exactly what was sent. */
+            body: string;
+            delivery: components["schemas"]["WebhookDelivery"];
+        };
+        DeliveryPage: {
+            deliveries: components["schemas"]["WebhookDelivery"][];
+            /** Format: uuid */
+            next?: string | null;
+        };
+        /** @description Everything the desk needs about one person. */
+        DeskCard: {
+            /** Format: int32 */
+            age?: number | null;
+            decision: components["schemas"]["EntryDecision"];
+            first_name: string;
+            goes_by?: string | null;
+            /**
+             * Format: int64
+             * @description Guests they may still bring this month.
+             */
+            guests_left: number;
+            home_club?: string | null;
+            household: components["schemas"]["AtHome"][];
+            /** Format: date */
+            joined_on?: string | null;
+            /**
+             * Format: date-time
+             * @description The last time they came in before now.
+             */
+            last_in?: string | null;
+            last_name: string;
+            payers: components["schemas"]["Payer"][];
+            /** Format: uuid */
+            person_id: string;
+            /**
+             * Format: int32
+             * @description Changes when the photo does. Empty when there is none.
+             */
+            photo?: number | null;
+            todos: components["schemas"]["Todo"][];
+            /** Format: int64 */
+            visits_this_month: number;
+        };
+        DeskFound: {
+            guests: components["schemas"]["Guest"][];
+            items: components["schemas"]["Shelf"][];
+            people: components["schemas"]["FoundPerson"][];
+        };
+        Device: {
+            detail?: string | null;
+            /** @description `scanner` or `door`. */
+            kind: string;
+            name: string;
+            working: boolean;
+        };
+        DocumentRow: {
+            club?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            file_sha256?: string | null;
+            /** Format: date */
+            good_until?: string | null;
+            has_health_answers: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            link_by?: string | null;
+            proven_by?: string | null;
+            recorded_by?: string | null;
+            sent_to?: string | null;
+            signed_as?: string | null;
+            signed_in?: string | null;
+            signed_name?: string | null;
+            signed_through?: string | null;
+            /** Format: date-time */
+            taken_back_at?: string | null;
+            taken_back_why?: string | null;
+            title: string;
+            witnessed_by?: string | null;
+        };
+        Drawer: {
+            /** Format: date-time */
+            closed_at?: string | null;
+            closed_by?: string | null;
+            /** Format: int64 */
+            counted_minor?: number | null;
+            currency: string;
+            /** Format: int64 */
+            expected_minor?: number | null;
+            /** Format: int64 */
+            float_minor: number;
+            /** Format: uuid */
+            id: string;
+            note?: string | null;
+            /** Format: date-time */
+            opened_at: string;
+            opened_by?: string | null;
+            point: string;
+            /** Format: uuid */
+            point_id: string;
+            /**
+             * Format: int64
+             * @description Cash taken less cash given back since it was opened.
+             */
+            taken_minor: number;
+        };
+        ElectronicYes: {
+            agreed: boolean;
+            text: string;
+        };
+        EndCard: {
+            /** @description Such as "Lost". */
+            reason: string;
+            value: string;
+        };
+        Endpoint: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: int64 */
+            delivered_7_days: number;
+            /** @description The events it is sent. Empty is every event. */
+            events: string[];
+            /** Format: int64 */
+            failed_7_days: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_delivered_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description Until when the secret before this one signs too.
+             */
+            old_secret_until?: string | null;
+            /** Format: date-time */
+            switched_off_at?: string | null;
+            url: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            waiting: number;
+        };
+        EndpointFields: {
+            /** @description The events to send, such as `membership.started`. Empty is every event. */
+            events?: string[];
+            name: string;
+            /** @description Switched on. */
+            on?: boolean;
+            /** @description An https address outside your own network. */
+            url: string;
+        };
+        EntriesTaken: {
+            /**
+             * Format: int64
+             * @description Every entry up to this number is safe in Harbor.
+             */
+            sequence: number;
+        };
+        EntryCode: {
+            code: string;
+            /** Format: date-time */
+            good_until: string;
+            /** @description The same as a square to scan, as an SVG picture. */
+            picture: string;
+        };
+        EntryDecision: {
+            allowed: boolean;
+            /** @description The plan that opened the door. */
+            plan?: string | null;
+            /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
+            reason: string;
+            /**
+             * Format: date
+             * @description The last day of that plan, when it has one.
+             */
+            until?: string | null;
+            /** @description The same in a sentence for the person at the desk. */
+            words: string;
+        };
+        EntryPage: {
+            entries: components["schemas"]["EntryRow"][];
+            /**
+             * Format: int64
+             * @description Different people let in today, when a club was asked for.
+             */
+            in_today?: number | null;
+            /** Format: uuid */
+            next?: string | null;
+        };
+        EntryRow: {
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `code`, `card`, `no_card` or `guest`. */
+            how: string;
+            /** Format: uuid */
+            id: string;
+            let_in: boolean;
+            /** @description The person or the guest. Empty when nobody knows who it was. */
+            name?: string | null;
+            note?: string | null;
+            /** @description Decided by a door that had lost its link. */
+            offline: boolean;
+            /** @description Let in though Harbor said no. */
+            overruled: boolean;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: int32 */
+            photo?: number | null;
+            point?: string | null;
+            reason: string;
+            /** @description Written by mistake, and no longer counted. */
+            undone: boolean;
+            words: string;
+        };
+        EntryRule: {
+            /**
+             * Format: int32
+             * @description How long doors work without a link.
+             */
+            allow_list_hours: number;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int32
+             * @description How long a code on a phone lasts.
+             */
+            code_seconds: number;
+            /**
+             * Format: int32
+             * @description Guests each member may bring in a month.
+             */
+            guest_passes_month: number;
+            /**
+             * Format: int64
+             * @description Owing more than this stops someone. Empty never does.
+             */
+            owes_limit_minor?: number | null;
+            /** Format: int32 */
+            version: number;
+        };
+        FinishedMail: {
+            html: string;
+            preview: string;
+            subject: string;
+            text: string;
+        };
+        ForgetRequest: {
+            /** Format: date-time */
+            approved_at?: string | null;
+            approved_by?: string | null;
+            /** Format: date-time */
+            asked_at: string;
+            asked_by?: string | null;
+            why: string;
+        };
+        Forgetting: {
+            goes: number;
+            request: components["schemas"]["ForgetRequest"];
+            stays: components["schemas"]["StillKept"][];
+        };
+        FoundPerson: {
+            /** Format: date */
+            birth_date?: string | null;
+            home_club?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: int32 */
+            photo?: number | null;
+            plan?: string | null;
+            state?: string | null;
+        };
+        Guest: {
+            /** Format: date-time */
+            cancelled_at?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            contact?: string | null;
+            host?: string | null;
+            /** Format: uuid */
+            host_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            used_at?: string | null;
+            /** Format: date */
+            valid_on: string;
+        };
+        ItemTerms: {
+            barcodes: string[];
+            category?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            counted: boolean;
+            /** Format: int32 */
+            low_at?: number | null;
+            name: string;
+            /**
+             * Format: int32
+             * @description How many are on the shelf now. Only for a new item.
+             */
+            on_hand?: number | null;
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: int32
+             * @description Hundredths of a percent, added to the price.
+             */
+            tax_rate: number;
+        };
+        KeepRule: {
+            by_itself: boolean;
+            kind: string;
+            version: number;
+            years: number;
+        };
+        KindChoice: {
+            ahead?: number | null;
+            any_hour: boolean;
+            email: boolean;
+            sms: boolean;
+            switched_on: boolean;
+            version: number;
+        };
+        LetterRule: {
+            event_type: string;
+            /** Format: uuid */
+            id: string;
+            template: string;
+            /** Format: uuid */
+            template_id: string;
+        };
+        LiftStop: {
+            how: string;
+        };
+        LinkApproval: {
+            approved: boolean;
+        };
+        Machine: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            devices: components["schemas"]["Device"][];
+            /** Format: uuid */
+            id: string;
+            /** @description `desk`, `door` or `gate`. */
+            kind: string;
+            kind_name: string;
+            /** Format: date-time */
+            last_seen_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description A pairing code is out and still works.
+             */
+            pair_until?: string | null;
+            /** Format: date-time */
+            paired_at?: string | null;
+            platform?: string | null;
+            point: string;
+            /** Format: uuid */
+            point_id: string;
+            program_version?: string | null;
+            /** @description `waiting` to be paired, `connected`, `quiet` or `off`. */
+            state: string;
+            /** Format: date-time */
+            switched_off_at?: string | null;
+            switched_off_why?: string | null;
+        };
+        MachineAnswer: {
+            decision: components["schemas"]["EntryDecision"];
+            /** Format: uuid */
+            person_id?: string | null;
+        };
+        MachineCheck: {
+            /** @description What the scanner read. */
+            text: string;
+        };
+        /** @description Someone who came to a machine. The machine numbers them, and Harbor takes each number once. */
+        MachineEntry: {
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `code` or `card`. */
+            how: string;
+            /** Format: uuid */
+            id: string;
+            let_in: boolean;
+            offline: boolean;
+            /** Format: uuid */
+            person_id?: string | null;
+            reason: string;
+            /** Format: int64 */
+            sequence: number;
+            words: string;
+        };
+        /** @description How a machine is doing. */
+        MachineReport: {
+            devices: components["schemas"]["Device"][];
+            platform: string;
+            program_version: string;
+        };
+        MadeAdapter: {
+            adapter: components["schemas"]["Adapter"];
+            secret?: string | null;
+            shown_before: boolean;
+        };
+        MessageBlock: {
+            text: string;
+            /** @enum {string} */
+            type: "text";
+        } | {
+            link: string;
+            text: string;
+            /** @enum {string} */
+            type: "button";
+        } | {
+            rows: components["schemas"]["MessageDetail"][];
+            /** @enum {string} */
+            type: "details";
+        } | {
+            /** @enum {string} */
+            type: "address";
+        };
+        MessageDetail: {
+            label: string;
+            value: string;
+        };
+        MessageDraft: {
+            text: components["schemas"]["MessageText"];
+            version: number;
+            wrongs: components["schemas"]["MessageTextProblem"][];
+        };
+        MessageKind: {
+            ahead?: number | null;
+            ahead_unit?: string | null;
+            any_hour: boolean;
+            changed: boolean;
+            draft: boolean;
+            email: boolean;
+            event?: string | null;
+            failed_30_days: number;
+            group: string;
+            kind: string;
+            missing?: string | null;
+            name: string;
+            news: boolean;
+            own: boolean;
+            sent_30_days: number;
+            sms: boolean;
+            switched_on: boolean;
+            to_staff: boolean;
+            version: number;
+            when: string;
+        };
+        MessageKindText: {
+            draft?: null | components["schemas"]["MessageDraft"];
+            from: string;
+            kind: components["schemas"]["MessageKind"];
+            links: components["schemas"]["MessageLinkHint"][];
+            text: components["schemas"]["MessageText"];
+            versions: components["schemas"]["MessageTextVersion"][];
+            words: components["schemas"]["MessageWordHint"][];
+        };
+        MessageLinkHint: {
+            known: boolean;
+            label: string;
+            name: string;
+            needed: boolean;
+        };
+        MessagePage: {
+            messages: components["schemas"]["MessageRow"][];
+            /** Format: uuid */
+            next?: string | null;
+        };
+        MessagePreview: {
+            mail: components["schemas"]["FinishedMail"];
+            sms: string;
+            sms_parts: number;
+            wrongs: components["schemas"]["MessageTextProblem"][];
+        };
+        MessageRow: {
+            about?: string | null;
+            adapter?: string | null;
+            address?: string | null;
+            body: string;
+            channel: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            due_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: date-time */
+            sent_at?: string | null;
+            state: string;
+            subject: string;
+            test: boolean;
+            why?: string | null;
+        };
+        MessageRule: {
+            /** Format: uuid */
+            club_id: string;
+            language?: string | null;
+            most_a_day: number;
+            phone?: string | null;
+            postal?: string | null;
+            price_days: number;
+            quiet_from: string;
+            quiet_until: string;
+            /** Format: date-time */
+            sends_from?: string | null;
+            version: number;
+        };
+        MessageSetup: {
+            address?: string | null;
+            language: string;
+            links: {
+                [key: string]: string;
+            };
+            version: number;
+        };
+        MessageText: {
+            blocks: components["schemas"]["MessageBlock"][];
+            preview?: string;
+            sms?: string;
+            subject: string;
+        };
+        MessageTextBack: {
+            /** Format: uuid */
+            club_id?: string | null;
+            language: string;
+            number?: number | null;
+        };
+        MessageTextProblem: {
+            field: string;
+            says: string;
+        };
+        MessageTextVersion: {
+            back: boolean;
+            number: number;
+            /** Format: date-time */
+            published_at: string;
+            published_by?: string | null;
+        };
+        MessageWord: {
+            address: string;
+            /** Format: uuid */
+            message_id?: string | null;
+            reference?: string | null;
+            said?: string | null;
+            type: string;
+        };
+        MessageWordAnswer: {
+            reply?: string | null;
+        };
+        MessageWordHint: {
+            example: string;
+            label: string;
+            name: string;
+            needed: boolean;
+        };
+        Movement: {
+            by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** @description The other club of a transfer. */
+            other_club?: string | null;
+            /** Format: int32 */
+            quantity: number;
+            reason?: string | null;
+            /** Format: uuid */
+            sale_id?: string | null;
+        };
+        Needed: {
+            kind: string;
+            /** Format: date */
+            last_signed_on?: string | null;
+            renew_months?: number | null;
+            /** Format: uuid */
+            requirement_id: string;
+            signer: string;
+            stops_entry: boolean;
+            /** Format: uuid */
+            template_version_id: string;
+            title: string;
+            why: string;
+        };
+        NewAdapter: {
+            channel?: string;
+            from?: string | null;
+            kind: string;
+            name: string;
+            url?: string | null;
+        };
+        NewCard: {
+            /** @description `card`, `band` or `barcode`. */
+            kind?: string;
+            value: string;
+        };
+        NewConsent: {
+            agreed: boolean;
+            channel: string;
+            how: string;
+            purpose: string;
+        };
+        NewDeskEntry: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            guest_pass_id?: string | null;
+            /** @description True lets them in. False turns them away. */
+            let_in: boolean;
+            /** @description Why. Needed to turn someone away, and to let in someone Harbor refuses. */
+            note?: string | null;
+            /**
+             * Format: uuid
+             * @description The person, or the guest pass.
+             */
+            person_id?: string | null;
+            /** Format: uuid */
+            point_id?: string | null;
+        };
+        NewDeskPayment: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description How it is paid. On account makes no sense here and is refused. */
+            payments: components["schemas"]["PayWith"][];
+            /**
+             * Format: uuid
+             * @description Whose balance it goes toward.
+             */
+            person_id: string;
+            /** Format: uuid */
+            point_id?: string | null;
+        };
+        NewGuest: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description An email or a phone, when they give one. */
+            contact?: string | null;
+            /** @description Needed when the member has no passes left, or there is no member. */
+            extra_reason?: string | null;
+            /** Format: uuid */
+            host_person_id?: string | null;
+            name: string;
+            /**
+             * Format: date
+             * @description Today when empty.
+             */
+            valid_on?: string | null;
+        };
+        NewLetterRule: {
+            event_type: string;
+            /** Format: uuid */
+            template_id: string;
+        };
+        NewMachine: {
+            /** @description `desk`, `door` or `gate`. */
+            kind: string;
+            name: string;
+            /** Format: uuid */
+            point_id: string;
+        };
+        NewMessageKind: {
+            event_type: string;
+            name: string;
+            news?: boolean;
+        };
+        NewMovement: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description `delivery`, `recount`, `adjustment`, `write_off` or `transfer`. */
+            kind: string;
+            /**
+             * Format: int32
+             * @description How many came, were lost or were sent. For a recount, how many there are. For an adjustment, more or fewer.
+             */
+            quantity: number;
+            reason?: string | null;
+            /**
+             * Format: uuid
+             * @description Where a transfer goes.
+             */
+            to_club_id?: string | null;
+        };
+        NewPaperHold: {
+            why: string;
+        };
+        NewPoint: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description `desk` or `door`. */
+            kind: string;
+            name: string;
+        };
+        NewRequirement: {
+            activity?: string | null;
+            age_from?: number | null;
+            age_to?: number | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            each_version?: boolean;
+            /** Format: uuid */
+            plan_id?: string | null;
+            renew_months?: number | null;
+            signer?: string;
+            stops_entry?: boolean;
+            /** Format: uuid */
+            template_id: string;
+        };
+        NewReturn: {
+            lines: components["schemas"]["ReturnLine"][];
+            /** @description How the money goes back. Together exactly what these lines cost. */
+            payments: components["schemas"]["PayWith"][];
+            /** Format: uuid */
+            point_id?: string | null;
+            reason: string;
+        };
+        NewSale: {
+            /** Format: uuid */
+            club_id: string;
+            lines: components["schemas"]["CartLine"][];
+            /** @description Together exactly the total. */
+            payments: components["schemas"]["PayWith"][];
+            /**
+             * Format: uuid
+             * @description Empty for a walk-in.
+             */
+            person_id?: string | null;
+            /** Format: uuid */
+            point_id?: string | null;
+        };
+        NewSignLink: {
+            address: string;
+            at_desk?: boolean;
+            /** Format: uuid */
+            club_id?: string | null;
+            send?: boolean;
+            /** Format: uuid */
+            signer_person_id?: string | null;
+        };
+        NewTemplate: components["schemas"]["Text"] & {
+            /** @description `waiver`, `contract`, `form` or `letter`. */
+            kind: string;
+            name: string;
+        };
+        NewTrigger: {
+            /** Format: uuid */
+            adapter_id: string;
+            any_hour?: boolean;
+            event_type: string;
+            purpose?: string;
+            /** Format: uuid */
+            template_id: string;
+        };
+        NewsStop: {
+            channel: string;
+            club?: string | null;
+            stopped: boolean;
+        };
+        OpenDrawer: {
+            /**
+             * Format: int64
+             * @description The cash in it to begin with.
+             */
+            float_minor: number;
+            /** Format: uuid */
+            point_id: string;
+        };
+        /** @description The code to type into a machine, once. */
+        PairCode: {
+            /** @description Shown once. */
+            code?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: uuid */
+            machine_id: string;
+            /** @description This is the answer to a repeat. What is shown once is no longer in it. */
+            shown_before: boolean;
+        };
+        /** @description What a machine is given once, when it is paired. */
+        Paired: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Its own key. It is shown to nobody and works for this club's doors and nothing else. */
+            key: string;
+            /** Format: uuid */
+            machine_id: string;
+            name: string;
+            /** @description Checks codes and allow lists. */
+            public_key: string;
+            /**
+             * Format: int64
+             * @description The last number taken from it. A machine that is paired again counts on from here.
+             */
+            sequence: number;
+        };
+        PaperBefore: {
+            by_guardian?: boolean;
+            /** Format: date */
+            good_until?: string | null;
+            old_id?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            signed_name: string;
+            /** Format: date */
+            signed_on: string;
+            system?: string | null;
+            /** Format: uuid */
+            template_id: string;
+        };
+        PaperBeforeProblem: {
+            detail: string;
+            row: number;
+        };
+        PaperHold: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            placed_at: string;
+            placed_by?: string | null;
+            why: string;
+        };
+        PaperToSign: {
+            age?: number | null;
+            body: string;
+            /** Format: uuid */
+            document_id?: string | null;
+            person: string;
+            /** Format: uuid */
+            person_id: string;
+            questions: components["schemas"]["Question"][];
+            signed_as: string;
+            /** Format: uuid */
+            template_version_id: string;
+            text_sha256: string;
+            title: string;
+        };
+        Papers: {
+            attachments: components["schemas"]["Attachment"][];
+            documents: components["schemas"]["DocumentRow"][];
+            forget?: null | components["schemas"]["ForgetRequest"];
+            hold?: null | components["schemas"]["PaperHold"];
+            links_by_hand: boolean;
+            needed: components["schemas"]["Needed"][];
+            signers: components["schemas"]["Signer"][];
+        };
+        PapersBefore: {
+            /** Format: uuid */
+            club_id?: string | null;
+            papers: components["schemas"]["PaperBefore"][];
+            signed_in: string;
+        };
+        PapersBeforeResult: {
+            known: number;
+            problems: components["schemas"]["PaperBeforeProblem"][];
+            written: number;
+        };
+        PayMethod: {
+            /** @description What the clerk must write down, when there is something. */
+            asks?: string | null;
+            code: string;
+            name: string;
+            /** @description Whether Harbor can take it yet. */
+            ready: boolean;
+            switched_on: boolean;
+        };
+        PayMethodChoice: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description Every way this club takes. */
+            methods: string[];
+        };
+        PayWith: {
+            /** Format: int64 */
+            amount_minor: number;
+            method: string;
+            /**
+             * Format: uuid
+             * @description Whose account is charged, for on account.
+             */
+            payer_id?: string | null;
+            reference?: string | null;
+        };
+        /** @description An account this person may charge to: their own, or that of someone who pays for them. */
+        Payer: {
+            name: string;
+            /** Format: int64 */
+            owes_minor: number;
+            /** Format: uuid */
+            person_id: string;
+        };
+        PersonLanguage: {
+            language?: string | null;
+        };
+        PlanAccess: {
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** @description Empty means its own club at any time. */
+            stretches: components["schemas"]["Stretch"][];
+        };
+        PlanAccessChange: {
+            stretches: components["schemas"]["Stretch"][];
+        };
+        Point: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `desk` or `door`. */
+            kind: string;
+            name: string;
+            /** Format: int32 */
+            version: number;
+        };
+        Preview: {
+            address?: string | null;
+            /**
+             * Format: date-time
+             * @description When it would go, by the quiet hours.
+             */
+            at: string;
+            body: string;
+            /** @description Who would read it. */
+            reader: string;
+            subject: string;
+            why_not?: string | null;
+            would_send: boolean;
+        };
+        PreviewAsk: {
+            /** Format: uuid */
+            club_id?: string | null;
+            dark?: boolean;
+            language: string;
+            text?: null | components["schemas"]["MessageText"];
+        };
+        PublishEffect: {
+            sign_again: number;
+        };
+        PublishMessageText: {
+            /** Format: uuid */
+            club_id?: string | null;
+            language: string;
+            version: number;
+        };
+        Question: {
+            choices?: string[];
+            health?: boolean;
+            key: string;
+            label: string;
+            needed?: boolean;
+            type: string;
+        };
+        QuietHours: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description By the club's clock, such as 21:00:00. The same time twice means no quiet hours. */
+            quiet_from: string;
+            quiet_until: string;
+            /** Format: int32 */
+            version: number;
+        };
+        Requirement: {
+            activity?: string | null;
+            age_from?: number | null;
+            age_to?: number | null;
+            club?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            each_version: boolean;
+            /** Format: uuid */
+            id: string;
+            plan?: string | null;
+            /** Format: uuid */
+            plan_id?: string | null;
+            renew_months?: number | null;
+            signer: string;
+            stops_entry: boolean;
+            template: string;
+            /** Format: uuid */
+            template_id: string;
+        };
+        ReturnLine: {
+            /** Format: uuid */
+            line_id: string;
+            /** Format: int32 */
+            quantity: number;
+            /** @description Put back on the shelf. False when it is broken. */
+            to_shelf: boolean;
+        };
+        RightProof: {
+            how: string;
+        };
+        Sale: components["schemas"]["SaleHead"] & {
+            lines: components["schemas"]["SaleLine"][];
+            payments: components["schemas"]["SalePayment"][];
+        };
+        SaleHead: {
+            by?: string | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date-time */
+            created_at: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `sale`, `return` or `payment`. */
+            kind: string;
+            /** Format: int64 */
+            net_minor: number;
+            /**
+             * Format: int64
+             * @description The number on the receipt.
+             */
+            number: number;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            reason?: string | null;
+            /** Format: uuid */
+            returns_id?: string | null;
+            /** Format: int64 */
+            tax_minor: number;
+            /** Format: int64 */
+            total_minor: number;
+        };
+        SaleLine: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            item_id: string;
+            name: string;
+            /** Format: int64 */
+            off_minor: number;
+            off_reason?: string | null;
+            /** Format: int32 */
+            quantity: number;
+            /**
+             * Format: int64
+             * @description How many of them came back since.
+             */
+            returned: number;
+            /** Format: int64 */
+            tax_minor: number;
+            /** Format: int64 */
+            unit_minor: number;
+        };
+        SalePayment: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description How much of it can still go back the same way.
+             */
+            left_minor: number;
+            method: string;
+            name: string;
+            payer?: string | null;
+            /**
+             * Format: uuid
+             * @description Whose account was charged.
+             */
+            payer_id?: string | null;
+            reference?: string | null;
+        };
+        SaveMessageDraft: {
+            /** Format: uuid */
+            club_id?: string | null;
+            language: string;
+            text: components["schemas"]["MessageText"];
+            version: number;
+        };
+        Scan: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description The desk it was scanned at.
+             */
+            point_id?: string | null;
+            /** @description What the scanner typed. */
+            text: string;
+        };
+        ScanAnswer: {
+            /** @description They were already scanned a moment ago, so nothing new was written. */
+            again: boolean;
+            card?: components["schemas"]["DeskCard"] | null;
+            entry?: components["schemas"]["EntryRow"] | null;
+            guest?: components["schemas"]["Guest"] | null;
+            item?: components["schemas"]["Shelf"] | null;
+            /** @description `person`, `guest`, `item` or `unknown`. */
+            kind: string;
+            /** @description For `unknown`: what to say. */
+            words?: string | null;
+        };
+        SenderAsk: {
+            key_name?: string | null;
+        };
+        SenderCheck: {
+            /** Format: date-time */
+            asked_at: string;
+            found?: components["schemas"]["SenderRecord"][] | null;
+            /** Format: date-time */
+            read_at?: string | null;
+        };
+        SenderRecord: {
+            name: string;
+            says: string;
+            state: string;
+        };
+        /** @description An item as it stands at one club. */
+        Shelf: {
+            barcodes: string[];
+            category?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            /** @description A service is sold and never counted. */
+            counted: boolean;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            low_at?: number | null;
+            name: string;
+            /** Format: int32 */
+            on_hand: number;
+            /** Format: int64 */
+            price_minor: number;
+            /**
+             * Format: int32
+             * @description Hundredths of a percent, added to the price.
+             */
+            tax_rate: number;
+            /** Format: int32 */
+            version: number;
+        };
+        SignCode: {
+            code: string;
+        };
+        SignPage: {
+            asks_code: boolean;
+            at_desk: boolean;
+            club: string;
+            code_sent_to?: string | null;
+            electronic?: string | null;
+            finished: boolean;
+            papers: components["schemas"]["PaperToSign"][];
+            signer: string;
+        };
+        SignPass: {
+            pass: string;
+        };
+        Signature: {
+            agreed: boolean;
+            answers?: Record<string, never>;
+            drawn?: number[][][] | null;
+            may_sign?: boolean;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: uuid */
+            template_version_id: string;
+            text_sha256: string;
+        };
+        /** @description The list as it travels: the exact text that was signed, and the signature over it. */
+        SignedList: {
+            list: string;
+            signature: string;
+        };
+        Signer: {
+            name: string;
+            /** Format: date-time */
+            noted_at?: string | null;
+            noted_by?: string | null;
+            /** Format: uuid */
+            person_id: string;
+            proof?: string | null;
+            /** Format: uuid */
+            relationship_id: string;
+        };
+        SigningLink: {
+            /** Format: date-time */
+            expires_at: string;
+            papers: string[];
+            sent: boolean;
+            shown_before: boolean;
+            signer: string;
+            /** Format: uuid */
+            signer_person_id: string;
+            url?: string | null;
+        };
+        SigningRule: {
+            asks_code: boolean;
+            /** Format: uuid */
+            club_id: string;
+            electronic?: string | null;
+            /** Format: date */
+            lets_in_until?: string | null;
+            links_by_hand: boolean;
+            needs_proof: boolean;
+            version: number;
+        };
+        StillKept: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: date */
+            until?: string | null;
+        };
+        /** @description One stretch of the week a plan opens the door. */
+        Stretch: {
+            /** Format: int32 */
+            closes: number;
+            /** @description 1 is Monday and 7 is Sunday. */
+            days: number[];
+            /** @description Any club, and not only the one the membership belongs to. */
+            every_club: boolean;
+            /**
+             * Format: int32
+             * @description Minutes after midnight at the club. 1440 is the end of the day.
+             */
+            opens: number;
+        };
+        SwitchOff: {
+            /** @description Such as "Stolen" or "Replaced". */
+            reason: string;
+        };
+        TakeBack: {
+            /** Format: uuid */
+            said_by?: string | null;
+            why: string;
+        };
+        TakeOff: {
+            why: string;
+        };
+        Template: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            name: string;
+            versions: components["schemas"]["Version"][];
+        };
+        TemplateRow: {
+            draft: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            live?: number | null;
+            /** Format: date-time */
+            live_since?: string | null;
+            name: string;
+            signed_count: number;
+        };
+        TestSend: components["schemas"]["PreviewAsk"] & {
+            /** Format: uuid */
+            adapter_id: string;
+            /** @description Where to send it: your own address. */
+            address: string;
+        };
+        TestSent: {
+            address: string;
+        };
+        Text: {
+            body: string;
+            questions?: components["schemas"]["Question"][];
+            title: string;
+        };
+        /** @description Something to do about the person at the desk. */
+        Todo: {
+            /**
+             * Format: uuid
+             * @description The note or the account it is about.
+             */
+            about_id?: string | null;
+            /** Format: int64 */
+            amount_minor?: number | null;
+            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`. */
+            code: string;
+            currency?: string | null;
+            text: string;
+        };
+        Trigger: {
+            adapter: string;
+            /** Format: uuid */
+            adapter_id: string;
+            /** @description Sent at night too. */
+            any_hour: boolean;
+            event_type: string;
+            /** Format: int64 */
+            failed_30_days: number;
+            /** Format: uuid */
+            id: string;
+            /** @description `service` is about what they hold, and goes to everyone who did not say no. `news` goes only to those who said yes. */
+            purpose: string;
+            /** Format: int64 */
+            sent_30_days: number;
+            template: string;
+            /** Format: uuid */
+            template_id: string;
+        };
+        Try: {
+            /** Format: int32 */
+            number: number;
+            problem?: string | null;
+            /**
+             * Format: int32
+             * @description What the other side answered. Empty when it did not.
+             */
+            status?: number | null;
+            /** Format: int32 */
+            took_ms: number;
+            /** Format: date-time */
+            tried_at: string;
+        };
+        Unsigned: {
+            /** Format: date */
+            birth_date?: string | null;
+            email?: string | null;
+            name: string;
+            papers: components["schemas"]["Needed"][];
+            /** Format: uuid */
+            person_id: string;
+        };
+        UnsignedPage: {
+            count: number;
+            people: components["schemas"]["Unsigned"][];
+        };
+        Version: {
+            body: string;
+            /** Format: uuid */
+            id: string;
+            number: number;
+            /** Format: date-time */
+            published_at?: string | null;
+            published_by?: string | null;
+            questions: components["schemas"]["Question"][];
+            title: string;
+            version: number;
+        };
         WebhookDelivery: {
             /** Format: date-time */
             created_at: string;
@@ -8825,10 +10112,6 @@ export interface components {
             /** @description This is the answer to a repeat. What is shown once is no longer in it. */
             shown_before: boolean;
         };
-        WordChoice: {
-            label: string;
-            value: string;
-        };
     };
     responses: never;
     parameters: never;
@@ -8838,323 +10121,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    listMachines: {
-        parameters: {
-            query?: {
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Machine"][];
-                };
-            };
-        };
-    };
-    addMachine: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewMachine"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PairCode"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    makePairCode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PairCode"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    switchOffMachine: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SwitchOff"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Machine"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPlanAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlanAccess"][];
-                };
-            };
-        };
-    };
-    changePlanAccess: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlanAccessChange"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlanAccessChange"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPoints: {
-        parameters: {
-            query?: {
-                club_id?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Point"][];
-                };
-            };
-        };
-    };
-    addPoint: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewPoint"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Point"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    closePoint: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Point"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readEntryRules: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntryRule"];
-                };
-            };
-        };
-    };
-    changeEntryRules: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EntryRule"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntryRule"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     addActivity: {
         parameters: {
             query?: never;
@@ -9201,7 +10167,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9257,7 +10222,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9267,7 +10231,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9321,7 +10284,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9373,7 +10335,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9429,7 +10390,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9439,7 +10399,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9491,7 +10450,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9501,7 +10459,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9555,7 +10512,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -9761,62 +10717,6 @@ export interface operations {
             };
         };
     };
-    readAttachment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": number[];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    removeAttachment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     readAuditLog: {
         parameters: {
             query?: {
@@ -9873,6 +10773,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9881,20 +10782,40 @@ export interface operations {
                     "application/json": components["schemas"]["Block"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -9945,7 +10866,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10001,7 +10921,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10011,7 +10930,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10054,7 +10972,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10064,7 +10981,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10074,7 +10990,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10125,7 +11040,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10179,7 +11093,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10229,7 +11142,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10283,7 +11195,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10340,12 +11251,31 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyRow"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10363,6 +11293,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10371,12 +11302,31 @@ export interface operations {
                     "application/json": components["schemas"]["Company"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10392,6 +11342,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10400,12 +11351,31 @@ export interface operations {
                     "application/json": components["schemas"]["Company"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10427,6 +11397,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10435,20 +11406,40 @@ export interface operations {
                     "application/json": components["schemas"]["Company"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10468,6 +11459,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -10476,12 +11468,31 @@ export interface operations {
                     "application/json": components["schemas"]["Company"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10501,6 +11512,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10509,12 +11521,31 @@ export interface operations {
                     "application/json": components["schemas"]["ListAdded"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10536,6 +11567,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10544,20 +11576,40 @@ export interface operations {
                     "application/json": components["schemas"]["Company"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10575,6 +11627,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10583,20 +11636,40 @@ export interface operations {
                     "application/json": components["schemas"]["Company"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -10689,7 +11762,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -10739,1041 +11811,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listDrawers: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Drawer"][];
-                };
-            };
-        };
-    };
-    openDrawer: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OpenDrawer"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Drawer"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    countDrawer: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CountDrawer"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Drawer"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listEntries: {
-        parameters: {
-            query?: {
-                club_id?: string;
-                person_id?: string;
-                /** @description Only those let in, or only those refused. */
-                let_in?: boolean;
-                /** @description The id of the last entry you have, for more. */
-                after?: string;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntryPage"];
-                };
-            };
-        };
-    };
-    recordEntry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewDeskEntry"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntryRow"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    undoEntry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntryRow"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    findAtDesk: {
-        parameters: {
-            query: {
-                club_id: string;
-                text: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeskFound"];
-                };
-            };
-        };
-    };
-    listGuests: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Guest"][];
-                };
-            };
-        };
-    };
-    addGuest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewGuest"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Guest"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    cancelGuest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Guest"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    finishDeskNote: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPayMethods: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PayMethod"][];
-                };
-            };
-        };
-    };
-    choosePayMethods: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PayMethodChoice"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PayMethod"][];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    takeDeskPayment: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewDeskPayment"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Sale"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readDeskCard: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeskCard"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listSales: {
-        parameters: {
-            query?: {
-                club_id?: string;
-                person_id?: string;
-                /** @description The number on a receipt. */
-                number?: number;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SaleHead"][];
-                };
-            };
-        };
-    };
-    sell: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewSale"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Sale"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readSale: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Sale"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    returnSale: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewReturn"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Sale"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    scan: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Scan"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScanAnswer"];
-                };
-            };
-        };
-    };
-    listRequirements: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Requirement"][];
-                };
-            };
-        };
-    };
-    addRequirement: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewRequirement"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Requirement"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    endRequirement: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readSigningRule: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SigningRule"];
-                };
-            };
-        };
-    };
-    changeSigningRule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SigningRule"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SigningRule"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listDocumentTemplates: {
-        parameters: {
-            query?: {
-                /** @description `waiver`, `contract`, `form`, `letter` or `message`. */
-                kind?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TemplateRow"][];
-                };
-            };
-        };
-    };
-    addDocumentTemplate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewTemplate"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Template"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readDocumentTemplate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Template"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    saveDraft: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Text"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Template"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    previewPublish: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PublishEffect"];
-                };
-            };
-        };
-    };
-    publishTemplate: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Template"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    retireTemplate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listUnsigned: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnsignedPage"];
-                };
-            };
-        };
-    };
-    readDocumentFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/pdf": number[];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readHealthAnswers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnswerRow"][];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -11793,12 +11831,31 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["EndlessFreezes"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -11851,27 +11908,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listEventTypes: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": string[];
                 };
             };
         };
@@ -11958,7 +11995,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12015,7 +12051,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12069,7 +12104,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12079,7 +12113,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12122,6 +12155,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12130,20 +12164,40 @@ export interface operations {
                     "application/json": components["schemas"]["Home"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -12161,6 +12215,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12169,20 +12224,40 @@ export interface operations {
                     "application/json": components["schemas"]["Home"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -12200,6 +12275,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12208,12 +12284,31 @@ export interface operations {
                     "application/json": components["schemas"]["Home"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -12235,6 +12330,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12243,20 +12339,40 @@ export interface operations {
                     "application/json": components["schemas"]["Home"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -12278,6 +12394,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12286,28 +12403,49 @@ export interface operations {
                     "application/json": components["schemas"]["Home"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -12396,7 +12534,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12484,7 +12621,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12534,7 +12670,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12588,7 +12723,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12638,7 +12772,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12692,7 +12825,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12702,7 +12834,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12796,7 +12927,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12930,7 +13060,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -12980,7 +13109,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13070,7 +13198,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13158,7 +13285,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13214,7 +13340,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13224,7 +13349,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13278,7 +13402,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13288,7 +13411,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13342,7 +13464,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13392,7 +13513,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13444,7 +13564,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13498,7 +13617,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -13552,13 +13670,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
     };
-    listLetterRules: {
+    listKeys: {
         parameters: {
             query?: never;
             header?: never;
@@ -13567,17 +13684,36 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LetterRule"][];
+                    "application/json": components["schemas"]["ApiKey"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
     };
-    addLetterRule: {
+    makeKey: {
         parameters: {
             query?: never;
             header?: never;
@@ -13586,37 +13722,49 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewLetterRule"];
+                "application/json": components["schemas"]["NewKey"];
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LetterRule"];
+                    "application/json": components["schemas"]["MadeKey"];
                 };
             };
-            409: {
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
     };
-    endLetterRule: {
+    revokeKey: {
         parameters: {
             query?: never;
             header?: never;
@@ -13627,18 +13775,40 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            /** @description Done */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -13689,171 +13859,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readAllowList: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-Harbor-Machine": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignedList"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    machineCheck: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-Harbor-Machine": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MachineCheck"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MachineAnswer"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sendMachineEntries: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-Harbor-Machine": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MachineEntry"][];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntriesTaken"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pairMachine: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-Harbor-Pair": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Paired"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sendMachineReport: {
-        parameters: {
-            query?: never;
-            header: {
-                "X-Harbor-Machine": string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MachineReport"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -15323,367 +15329,6 @@ export interface operations {
             };
         };
     };
-    listMessageAdapters: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Adapter"][];
-                };
-            };
-        };
-    };
-    addMessageAdapter: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewAdapter"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MadeAdapter"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    changeMessageAdapter: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdapterChange"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Adapter"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    approveMessageLinks: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LinkApproval"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Adapter"];
-                };
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readQuietHours: {
-        parameters: {
-            query: {
-                club_id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["QuietHours"];
-                };
-            };
-        };
-    };
-    changeQuietHours: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["QuietHours"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["QuietHours"];
-                };
-            };
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listMessageTriggers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Trigger"][];
-                };
-            };
-        };
-    };
-    addMessageTrigger: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewTrigger"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Trigger"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    endMessageTrigger: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listMessages: {
-        parameters: {
-            query?: {
-                /** @description Written to them, or about them. */
-                person_id?: string;
-                state?: string;
-                /** @description The id of the last message you have, for more. */
-                after?: string;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MessagePage"];
-                };
-            };
-        };
-    };
-    previewMessage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PreviewAsk"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Preview"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    sendTestMessage: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TestSend"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MessageRow"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     readMyDay: {
         parameters: {
             query?: {
@@ -15964,7 +15609,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -16016,7 +15660,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -16117,7 +15760,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -16167,7 +15809,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -16223,7 +15864,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -16233,7 +15873,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -16310,42 +15949,6 @@ export interface operations {
             };
         };
     };
-    addAttachment: {
-        parameters: {
-            query: {
-                /** @description The name of the file, such as `letter from school.pdf`. */
-                name: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/octet-stream": number[];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Attachment"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     blockPerson: {
         parameters: {
             query?: never;
@@ -16361,6 +15964,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -16369,12 +15973,31 @@ export interface operations {
                     "application/json": components["schemas"]["Block"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -16419,176 +16042,6 @@ export interface operations {
             };
         };
     };
-    listCards: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Card"][];
-                };
-            };
-        };
-    };
-    addCard: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewCard"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Card"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    endCard: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["EndCard"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Card"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listConsents: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Consent"][];
-                };
-            };
-        };
-    };
-    addConsent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewConsent"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NewConsent"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readEntryCode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EntryCode"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     readFamily: {
         parameters: {
             query?: never;
@@ -16600,6 +16053,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16608,12 +16062,31 @@ export interface operations {
                     "application/json": components["schemas"]["Family"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -16629,6 +16102,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16637,12 +16111,31 @@ export interface operations {
                     "application/json": components["schemas"]["HeldMembership"][];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -16664,6 +16157,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16672,28 +16166,49 @@ export interface operations {
                     "application/json": components["schemas"]["Merged"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -16710,6 +16225,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16718,20 +16234,40 @@ export interface operations {
                     "application/json": components["schemas"]["Pair"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -16784,102 +16320,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listPapers: {
-        parameters: {
-            query?: {
-                /** @description The club whose papers are asked for. Their home club when empty. */
-                club_id?: string;
-                /** @description Also what is asked for this activity. */
-                activity?: string;
-            };
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Papers"];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readPhoto: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/jpeg": number[];
-                };
-            };
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    setPhoto: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "image/jpeg": number[];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -16980,47 +16421,6 @@ export interface operations {
             };
         };
     };
-    makeSignLink: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewSignLink"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SigningLink"];
-                };
-            };
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     readTimeline: {
         parameters: {
             query?: never;
@@ -17032,6 +16432,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17040,12 +16441,31 @@ export interface operations {
                     "application/json": components["schemas"]["Timeline"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17097,12 +16517,31 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["IncreaseRow"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17120,6 +16559,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -17128,12 +16568,31 @@ export interface operations {
                     "application/json": components["schemas"]["Increase"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17149,6 +16608,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17157,12 +16617,31 @@ export interface operations {
                     "application/json": components["schemas"]["Increase"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17180,6 +16659,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Accepted, and still to be done */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -17188,20 +16668,40 @@ export interface operations {
                     "application/json": components["schemas"]["Increase"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17219,6 +16719,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Accepted, and still to be done */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -17227,20 +16728,40 @@ export interface operations {
                     "application/json": components["schemas"]["Increase"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17264,6 +16785,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17272,12 +16794,31 @@ export interface operations {
                     "application/json": components["schemas"]["IncreaseItem"][];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17299,6 +16840,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17307,20 +16849,40 @@ export interface operations {
                     "application/json": components["schemas"]["Increase"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -17371,7 +16933,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17421,7 +16982,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17477,7 +17037,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17487,7 +17046,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17532,7 +17090,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17542,7 +17099,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17552,7 +17108,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17606,7 +17161,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17616,7 +17170,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17670,7 +17223,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17680,7 +17232,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17734,7 +17285,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17788,7 +17338,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -17798,7 +17347,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18005,7 +17553,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18024,6 +17571,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Made */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -18032,20 +17580,40 @@ export interface operations {
                     "application/json": components["schemas"]["TieMade"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -18067,6 +17635,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18075,20 +17644,40 @@ export interface operations {
                     "application/json": components["schemas"]["TieMade"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -18106,6 +17695,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18114,12 +17704,31 @@ export interface operations {
                     "application/json": components["schemas"]["TieMade"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
             412: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -18210,7 +17819,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18264,7 +17872,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18274,7 +17881,206 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Roles"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleTerms"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRole: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleTerms"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18327,7 +18133,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18379,7 +18184,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18389,7 +18193,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18439,7 +18242,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18540,7 +18342,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18596,7 +18397,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18606,7 +18406,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18616,7 +18415,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18670,7 +18468,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18722,7 +18519,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18732,7 +18528,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18784,7 +18579,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18794,7 +18588,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18844,7 +18637,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18900,7 +18692,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18910,7 +18701,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18920,7 +18710,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18974,7 +18763,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -18984,7 +18772,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19038,7 +18825,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19048,7 +18834,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19102,7 +18887,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19232,7 +19016,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19288,7 +19071,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19298,7 +19080,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19361,7 +19142,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19391,7 +19171,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19419,13 +19198,40 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    signOut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
             /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Session"];
+                    "application/json": components["schemas"]["SignedOut"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -19434,13 +19240,63 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
     };
-    signOut: {
+    beginSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Begin"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trip"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lockSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -19474,25 +19330,34 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-        };
-    };
-    signInWithDirectory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            200: {
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Session"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    endSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Nobody is signed in, or the key or token is not known */
             401: {
@@ -19500,7 +19365,24 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19526,90 +19408,188 @@ export interface operations {
             };
         };
     };
-    openSignLink: {
+    readProfile: {
         parameters: {
             query?: never;
-            header: {
-                "X-Harbor-Link": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SignPage"];
+                    "application/json": components["schemas"]["StaffProfile"];
                 };
             };
+            /** @description Nobody is signed in, or the key or token is not known */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
     };
-    signPaper: {
+    finishSignIn: {
         parameters: {
             query?: never;
-            header: {
-                "X-Harbor-Link": string;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Signature"];
+                "application/json": components["schemas"]["Return"];
             };
         };
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SignPage"];
+                    "application/json": components["schemas"]["Arrived"];
                 };
             };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Arrived"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            409: {
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProvider"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
     };
-    readSignedCopy: {
+    removeProvider: {
         parameters: {
             query?: never;
-            header: {
-                "X-Harbor-Link": string;
-            };
+            header?: never;
             path: {
                 id: string;
             };
@@ -19617,20 +19597,376 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/pdf": number[];
-                };
+                content?: never;
             };
+            /** @description Nobody is signed in, or the key or token is not known */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeProvider: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addGroupRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGroupRule"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeGroupRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                rule: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchProviderOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchProviderOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignInSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveSignInSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInSettings"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -19681,7 +20017,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19737,7 +20072,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
@@ -19747,8 +20081,3983 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    inviteStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStaff"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeStaff: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resetSecondStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endStaffSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerTeamInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteAnswer"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    inviteToTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Invite"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readUpdates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Updates"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTo"];
+            };
+        };
+        responses: {
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Updates"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMachines: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"][];
+                };
+            };
+        };
+    };
+    addMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMachine"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairCode"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    makePairCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairCode"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchOffMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchOff"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Machine"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPlanAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanAccess"][];
+                };
+            };
+        };
+    };
+    changePlanAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanAccessChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanAccessChange"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPoints: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Point"][];
+                };
+            };
+        };
+    };
+    addPoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPoint"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Point"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    closePoint: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Point"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readEntryRules: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryRule"];
+                };
+            };
+        };
+    };
+    changeEntryRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryRule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryRule"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeOff"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readAuditSeals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditSeals"];
+                };
+            };
+        };
+    };
+    listDrawers: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Drawer"][];
+                };
+            };
+        };
+    };
+    openDrawer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenDrawer"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Drawer"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    countDrawer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CountDrawer"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Drawer"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listEntries: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                person_id?: string;
+                /** @description Only those let in, or only those refused. */
+                let_in?: boolean;
+                /** @description The id of the last entry you have, for more. */
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryPage"];
+                };
+            };
+        };
+    };
+    recordEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDeskEntry"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryRow"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    undoEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryRow"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    findAtDesk: {
+        parameters: {
+            query: {
+                club_id: string;
+                text: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskFound"];
+                };
+            };
+        };
+    };
+    listGuests: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Guest"][];
+                };
+            };
+        };
+    };
+    addGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGuest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Guest"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Guest"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    finishDeskNote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPayMethods: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayMethod"][];
+                };
+            };
+        };
+    };
+    choosePayMethods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PayMethodChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayMethod"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeDeskPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDeskPayment"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sale"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readDeskCard: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskCard"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSales: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                person_id?: string;
+                /** @description The number on a receipt. */
+                number?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaleHead"][];
+                };
+            };
+        };
+    };
+    sell: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSale"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sale"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sale"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    returnSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewReturn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sale"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Scan"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanAnswer"];
+                };
+            };
+        };
+    };
+    listKeepRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepRule"][];
+                };
+            };
+        };
+    };
+    changeKeepRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepRule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeepRule"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRequirements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Requirement"][];
+                };
+            };
+        };
+    };
+    addRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRequirement"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Requirement"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endRequirement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSigningRule: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningRule"];
+                };
+            };
+        };
+    };
+    changeSigningRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SigningRule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningRule"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listDocumentTemplates: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateRow"][];
+                };
+            };
+        };
+    };
+    addDocumentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTemplate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readDocumentTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Text"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewPublish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishEffect"];
+                };
+            };
+        };
+    };
+    publishTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retireTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    recordSignedBefore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PapersBefore"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PapersBeforeResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUnsigned: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnsignedPage"];
+                };
+            };
+        };
+    };
+    readDocumentFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readHealthAnswers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnswerRow"][];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeBackDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeBack"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listEventTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+        };
+    };
+    listLetterRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LetterRule"][];
+                };
+            };
+        };
+    };
+    addLetterRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLetterRule"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LetterRule"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endLetterRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readAllowList: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Machine": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedList"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    machineCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Machine": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineCheck"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineAnswer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendMachineEntries: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Machine": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineEntry"][];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntriesTaken"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pairMachine: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Pair": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paired"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendMachineReport: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Machine": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineReport"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMessageAdapters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Adapter"][];
+                };
+            };
+        };
+    };
+    addMessageAdapter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAdapter"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MadeAdapter"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMessageAdapter: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdapterChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Adapter"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSenderCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SenderCheck"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SenderAsk"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SenderCheck"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approveMessageLinks: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkApproval"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Adapter"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    tellAboutMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                "Harbor-Signature": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageWord"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageWordAnswer"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMessageKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageKind"][];
+                };
+            };
+        };
+    };
+    addMessageKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMessageKind"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageKind"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMessageKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KindChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageKind"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    bringBackMessageText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageTextBack"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageTextVersion"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveMessageDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveMessageDraft"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageDraft"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endMessageKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewAsk"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagePreview"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishMessageText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishMessageText"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageTextVersion"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendTestMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewAsk"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestSent"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMessageText: {
+        parameters: {
+            query?: {
+                club_id?: string | null;
+                language?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageKindText"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMessageRule: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageRule"];
+                };
+            };
+        };
+    };
+    changeMessageRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageRule"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageRule"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMessageSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageSetup"];
+                };
+            };
+        };
+    };
+    changeMessageSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageSetup"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageSetup"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAddressStops: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressStop"][];
+                };
+            };
+        };
+    };
+    liftAddressStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiftStop"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMessages: {
+        parameters: {
+            query?: {
+                person_id?: string | null;
+                state?: string | null;
+                kind?: string | null;
+                after?: string | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagePage"];
+                };
+            };
+        };
+    };
+    addAttachment: {
+        parameters: {
+            query: {
+                name: string;
+                private?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": number[];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attachment"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listCards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"][];
+                };
+            };
+        };
+    };
+    addCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCard"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndCard"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listConsents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consent"][];
+                };
+            };
+        };
+    };
+    addConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewConsent"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewConsent"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readEntryCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryCode"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportPerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Export"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    placeHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPaperHold"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaperHold"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonLanguage"];
+                };
+            };
+        };
+    };
+    changeLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonLanguage"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonLanguage"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPapers: {
+        parameters: {
+            query?: {
+                club_id?: string | null;
+                activity?: string | null;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Papers"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askToForgetPapers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskToForget"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forgetting"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    agreeToForgetPapers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forgetting"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stopForgettingPapers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": number[];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": number[];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    makeSignLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSignLink"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SigningLink"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    noteRightProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RightProof"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RightProof"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    openSignLink: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Link": string;
+                "X-Harbor-Pass"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    signPaper: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Link": string;
+                "X-Harbor-Pass"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Signature"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendSignCode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Link": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkSignCode: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Link": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignCode"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignPass"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignedCopy: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Link": string;
+                "X-Harbor-Pass"?: string | null;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": number[];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    agreeToSignElectronically: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Harbor-Link": string;
+                "X-Harbor-Pass"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ElectronicYes"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignPage"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -19934,210 +24243,60 @@ export interface operations {
             };
         };
     };
-    answerTeamInvite: {
+    readNewsStop: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                id: string;
+                code: string;
             };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InviteAnswer"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Team"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    inviteToTeam: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Invite"];
-            };
-        };
-        responses: {
-            /** @description Made */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Team"][];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    readUpdates: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Done */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Updates"];
+                    "application/json": components["schemas"]["NewsStop"];
                 };
             };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    startUpdate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateTo"];
-            };
-        };
-        responses: {
-            /** @description Accepted, and still to be done */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Updates"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description It does not fit with how things are now */
-            409: {
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
-                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    stopNews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewsStop"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

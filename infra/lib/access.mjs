@@ -30,6 +30,9 @@ export function access() {
     // The database's own password, which RDS makes and keeps. Only the helper's role is also given it.
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
+    allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], [arn("ssm", `parameter/${NAME}/directory`), arn("ssm", `parameter/${NAME}/directory/*`)]),
+    allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
+    allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
     allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
     allow("cloudformation:GetTemplateSummary", "*"),
     allow("iam:PassRole", deployRole),

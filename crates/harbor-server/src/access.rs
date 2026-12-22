@@ -21,6 +21,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begun, event, expected_version, refused};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 /// A club, and the clock its business dates are read from.
 #[derive(Clone, FromRow)]
@@ -146,17 +147,18 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     }
 
     if let Some(limit) = rule(&mut *db, club.id).await?.owes_limit_minor {
-        // Their own account, and the one that pays for a plan that covers them.
+        // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
         let rows: Vec<(Uuid, i64, String)> = sqlx::query_as(
             "SELECT who.person_id, sum(l.amount_minor)::bigint, min(l.currency)::text FROM (
                SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
                UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
                  WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
-             JOIN billing.ledger_entry l ON l.account_id = who.account_id AND l.ledger_code = 'receivable'
+             JOIN billing.account a ON a.id = who.account_id AND a.club_id = $3 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
              GROUP BY who.person_id, who.account_id HAVING sum(l.amount_minor) > $2 ORDER BY 2",
         )
         .bind(people)
         .bind(limit)
+        .bind(club.id)
         .fetch_all(&mut *db)
         .await?;
         for (person, owed, currency) in rows {
@@ -244,14 +246,30 @@ pub fn picture(text: &str) -> Result<String> {
 #[utoipa::path(get, path = "/v1/people/{id}/entry-code", operation_id = "readEntryCode", tag = "Access", params(("id" = Uuid, Path)),
     responses((status = 200, body = EntryCode), (status = 404, body = Problem)))]
 pub async fn entry_code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<EntryCode>> {
-    caller.need("desk.use")?;
+    let clubs = caller.clubs("desk.use")?;
     let mut db = app.pool.acquire().await?;
+    let id = people::known_at(&mut db, id, &clubs).await?;
     let home: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT home_club_id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let (home,) = home.ok_or_else(|| Error::not_found("person"))?;
     let seconds = rule(&mut db, home.unwrap_or_default()).await?.code_seconds;
     let now = Utc::now();
     let code = rules::write_code(&signing(&mut db).await?.pair, id, now);
     Ok(Json(EntryCode { picture: picture(&code)?, code, good_until: now + chrono::Duration::seconds(seconds.into()) }))
+}
+
+/// For what is one club's own, or every club's when none is named.
+pub fn need_for(caller: &Caller, permission: &str, club: Option<Uuid>) -> Result<()> {
+    club.map_or_else(|| caller.need(permission), |club| caller.need_at(permission, club))
+}
+
+/// The id this person has now, for somebody at a desk. A desk knows the people of its own club, whoever was there in the
+/// last day, and those whose plan opens every club. Anybody else is as good as not there.
+pub async fn at_desk(db: &mut PgConnection, caller: &Caller, person: Uuid) -> Result<Uuid> {
+    let desks = caller.clubs("desk.use").or_else(|_| caller.clubs("people.read").map(|_| Some(vec![])))?;
+    let known = caller.clubs("people.read").or_else(|_| caller.clubs("desk.use"))?;
+    let id = people::now(&mut *db, person).await?;
+    let there: bool = sqlx::query_scalar("SELECT access.at_desk($1, $2, $3)").bind(id).bind(known).bind(desks).fetch_one(db).await?;
+    if there { Ok(id) } else { Err(Error::not_found("person")) }
 }
 
 /// What a scanner or a person typed, and who that is.
@@ -308,7 +326,9 @@ pub struct Card {
 /// The cards a person carries, newest first.
 #[utoipa::path(get, path = "/v1/people/{id}/cards", operation_id = "listCards", tag = "Access", params(("id" = Uuid, Path)), responses((status = 200, body = Vec<Card>)))]
 pub async fn cards(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Card>>> {
-    caller.need("desk.use")?;
+    let clubs = caller.clubs("desk.use")?;
+    let mut db = app.pool.acquire().await?;
+    let id = people::known_at(&mut db, id, &clubs).await?;
     Ok(Json(
         sqlx::query_as(
             "SELECT id, kind, value, ended_at, ended_why, created_at FROM access.entry_credential WHERE person_id = $1
@@ -318,7 +338,7 @@ pub async fn cards(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
              ORDER BY 4 DESC NULLS FIRST, 6 DESC",
         )
         .bind(id)
-        .fetch_all(&app.pool)
+        .fetch_all(&mut *db)
         .await?,
     ))
 }
@@ -338,7 +358,7 @@ fn card() -> String {
 #[utoipa::path(post, path = "/v1/people/{id}/cards", operation_id = "addCard", tag = "Access", params(("id" = Uuid, Path)), request_body = NewCard,
     responses((status = 201, body = Card), (status = 409, body = Problem)))]
 pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCard>) -> Result<Answer> {
-    caller.need("desk.use")?;
+    let clubs = caller.clubs("desk.use")?;
     let value = body.value.trim();
     if value.is_empty() || value.len() > 100 {
         return Err(Error::invalid("value", "Scan the card or type its number."));
@@ -351,6 +371,7 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     }
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards"));
     let tx = &mut change.tx;
+    let id = people::known_at(tx, id, &clubs).await?;
     match who(tx, value, Uuid::nil(), Utc::now()).await? {
         Some(Found::Person(other, _)) if other != id => return Err(Error::conflict("Someone else has this card. Switch it off on their page first.")),
         Some(Found::Person(..)) => return Err(Error::conflict("They already have this card.")),
@@ -384,13 +405,14 @@ pub struct EndCard {
 #[utoipa::path(post, path = "/v1/people/{id}/cards/end", operation_id = "endCard", tag = "Access", params(("id" = Uuid, Path)), request_body = EndCard,
     responses((status = 200, body = Card), (status = 404, body = Problem)))]
 pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndCard>) -> Result<Answer> {
-    caller.need("desk.use")?;
+    let clubs = caller.clubs("desk.use")?;
     let why = body.reason.trim();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say why, such as lost."));
     }
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards/end"));
     let tx = &mut change.tx;
+    let id = people::known_at(tx, id, &clubs).await?;
     if !matches!(who(tx, &body.value, Uuid::nil(), Utc::now()).await?, Some(Found::Person(p, "card")) if p == id) {
         return Err(Error::not_found("card"));
     }
@@ -494,7 +516,7 @@ pub struct PlanAccess {
 /// Where and when each plan opens the door.
 #[utoipa::path(get, path = "/v1/access/plans", operation_id = "listPlanAccess", tag = "Access", responses((status = 200, body = Vec<PlanAccess>)))]
 pub async fn plan_access(State(app): State<App>, caller: Caller) -> Result<Json<Vec<PlanAccess>>> {
-    caller.need("access.manage")?;
+    caller.need_any(&["access.manage"])?;
     let mut db = app.pool.acquire().await?;
     let plans: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM catalog.plan ORDER BY name, id").fetch_all(&mut *db).await?;
     let mut opens = opens(&mut db).await?;
@@ -634,7 +656,7 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
 #[utoipa::path(post, path = "/v1/access/points/{id}/close", operation_id = "closePoint", tag = "Access",
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Point), (status = 409, body = Problem)))]
 pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("access.manage")?;
+    caller.need_any(&["access.manage"])?;
     let version = expected_version(&headers)?;
     let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/access/points/{id}/close {version}"));
     let tx = &mut change.tx;
@@ -643,7 +665,7 @@ pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<
         .fetch_optional(&mut **tx)
         .await?;
     let mut point = point.ok_or_else(|| Error::not_found("desk or door"))?;
-    caller.need_at("access.manage", point.club_id)?;
+    caller.need_of("access.manage", point.club_id, "desk or door")?;
     if point.version != version {
         return Err(Error::stale());
     }

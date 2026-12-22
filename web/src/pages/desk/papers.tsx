@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { date, dayOf, moment } from "../../format";
+import { useEverywhere, useMay } from "../../session";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, LinkButton, Loading, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
 
@@ -18,6 +19,7 @@ export function cameBy(d: Doc) {
 /** One paper: who signed it, how that is known, and what can be done with it. */
 export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Doc; busy: boolean; onDownload: () => void; onHealth: () => void; onClose: () => void }) {
   const [taking, setTaking] = useState(false);
+  const writes = useMay("documents.write"), health = useMay("health.read");
   const back = useChange((form: FormData, key) => ask(api.POST("/v1/documents/{id}/take-back", { params: { path: { id: d.id } }, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers", "unsigned", "history"], done: () => { toast("It no longer counts."); onClose(); } });
   const rows: [string, React.ReactNode][] = [["Date", moment(d.created_at)]];
   if (d.signed_name) rows.push(["Signed by", d.signed_name], ["How", cameBy(d)], ["Good until", d.good_until ? date(d.good_until) : "No end"]);
@@ -39,7 +41,7 @@ export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Do
     <Dialog title={d.title} onClose={onClose}>
       <Facts rows={rows} />
       {!d.file_sha256 && <p className="hint">There is no file. It was signed in {d.signed_in} and only written down here.</p>}
-      <footer>{d.signed_name && !d.taken_back_at && <Button onClick={() => setTaking(true)}>It no longer counts</Button>}{d.has_health_answers && <Button onClick={onHealth}>Health answers</Button>}{d.file_sha256 && <Button kind="main" busy={busy} onClick={onDownload}>Download</Button>}</footer>
+      <footer>{writes && d.signed_name && !d.taken_back_at && <Button onClick={() => setTaking(true)}>It no longer counts</Button>}{health && d.has_health_answers && <Button onClick={onHealth}>Health answers</Button>}{d.file_sha256 && <Button kind="main" busy={busy} onClick={onDownload}>Download</Button>}</footer>
     </Dialog>
   );
 }
@@ -47,11 +49,12 @@ export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Do
 /** Who may sign for a child, and how staff know. */
 export function Signers({ rows }: { rows: Schemas["Signer"][] }) {
   const [on, setOn] = useState<Schemas["Signer"]>();
+  const writes = useMay("documents.write");
   const note = useChange((form: FormData, key) => ask(api.PUT("/v1/relationships/{id}/proof", { params: { path: { id: on!.relationship_id } }, headers: key, body: { how: String(form.get("how") ?? "").trim() } })), { fresh: ["papers"], done: () => { setOn(undefined); toast("Saved."); } });
   if (!rows.length) return null;
   return (
     <Section title="May sign for them">
-      <ul className="lines">{rows.map((s) => <li key={s.relationship_id}><span><strong>{s.name}</strong><small>{s.proof ? `${s.proof}. ${[s.noted_by, s.noted_at && date(dayOf(s.noted_at))].filter(Boolean).join(", ")}` : "Nobody wrote down how we know"}</small></span><Button small onClick={() => { note.clear(); setOn(s); }}>{s.proof ? "Change" : "Add proof"}</Button></li>)}</ul>
+      <ul className="lines">{rows.map((s) => <li key={s.relationship_id}><span><strong>{s.name}</strong><small>{s.proof ? `${s.proof}. ${[s.noted_by, s.noted_at && date(dayOf(s.noted_at))].filter(Boolean).join(", ")}` : "Nobody wrote down how we know"}</small></span>{writes && <Button small onClick={() => { note.clear(); setOn(s); }}>{s.proof ? "Change" : "Add proof"}</Button>}</li>)}</ul>
       {on && (
         <Dialog title={`How do you know that ${on.name} may sign?`} onClose={() => setOn(undefined)}>
           <form onSubmit={(e) => { e.preventDefault(); note.go(new FormData(e.currentTarget)); }} noValidate>
@@ -70,6 +73,8 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
   const [open, setOpen] = useState<"hold" | "forget" | "agree">();
   const [told, setTold] = useState<Schemas["Forgetting"]>();
   const [zip, setZip] = useState<string>();
+  const settings = useEverywhere("settings.manage"), holds = useMay("settings.manage");
+  const reads = [useEverywhere("export.read"), useEverywhere("health.read")].every(Boolean), deletes = [settings, useEverywhere("documents.write")].every(Boolean);
   const path = { params: { path: { id: p.id } } };
   const place = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/hold", { ...path, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: () => { setOpen(undefined); toast("Everything about them is kept."); } });
   const end = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/hold/end", { ...path, headers: key })), { fresh: ["papers"], done: () => toast("The hold is over.") });
@@ -79,13 +84,14 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
   const stop = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget/stop", { ...path, headers: key })), { fresh: ["papers"], done: () => toast("Nothing more is deleted.") });
   const write = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/export", { ...path, headers: key })), { done: (e) => setZip(e.id) });
   const error = end.error ?? write.error ?? stop.error;
+  if (!reads && !holds && !deletes && !hold && !asked) return null;
   return (
     <Section title="Their data">
       {error && <Failed error={error} />}
       <ul className="lines">
-        <li><span><strong>Give them everything</strong><small>All Harbor holds about them, with their signed papers, as one zip</small></span>{zip ? <Ready id={zip} /> : <Button small busy={write.busy} onClick={() => write.go()}>Prepare</Button>}</li>
-        <li><span><strong>{hold ? "Everything is held" : "Hold everything"}</strong><small>{hold ? `${hold.why}. ${[hold.placed_by, date(dayOf(hold.placed_at))].filter(Boolean).join(", ")}` : "For a claim or a legal case, so that nothing is deleted"}</small></span>{hold ? <Button small busy={end.busy} onClick={() => end.go()}>End the hold</Button> : <Button small onClick={() => { place.clear(); setOpen("hold"); }}>Hold</Button>}</li>
-        <li><span><strong>{asked ? (asked.approved_at ? "Their papers are being deleted" : "Delete their papers?") : "Delete their papers"}</strong><small>{asked ? `${asked.why}. ${asked.asked_by} asked on ${date(dayOf(asked.asked_at))}. ${asked.approved_at ? `${asked.approved_by} agreed. What is left goes on its day` : "Somebody else has to agree"}` : "When they ask for it. A second member of staff has to agree"}</small></span>{asked ? <span className="pair"><Button small busy={stop.busy} onClick={() => stop.go()}>Stop</Button>{!asked.approved_at && <Button small onClick={() => { agree.clear(); setOpen("agree"); }}>Agree</Button>}</span> : <Button small onClick={() => { forget.clear(); setOpen("forget"); }}>Delete</Button>}</li>
+        {reads && <li><span><strong>Give them everything</strong><small>All Harbor holds about them, with their signed papers, as one zip</small></span>{zip ? <Ready id={zip} /> : <Button small busy={write.busy} onClick={() => write.go()}>Prepare</Button>}</li>}
+        {(hold || holds) && <li><span><strong>{hold ? "Everything is held" : "Hold everything"}</strong><small>{hold ? `${hold.why}. ${[hold.placed_by, date(dayOf(hold.placed_at))].filter(Boolean).join(", ")}` : "For a claim or a legal case, so that nothing is deleted"}</small></span>{hold ? settings && <Button small busy={end.busy} onClick={() => end.go()}>End the hold</Button> : <Button small onClick={() => { place.clear(); setOpen("hold"); }}>Hold</Button>}</li>}
+        {(asked || deletes) && <li><span><strong>{asked ? (asked.approved_at ? "Their papers are being deleted" : "Delete their papers?") : "Delete their papers"}</strong><small>{asked ? `${asked.why}. ${asked.asked_by} asked on ${date(dayOf(asked.asked_at))}. ${asked.approved_at ? `${asked.approved_by} agreed. What is left goes on its day` : "Somebody else has to agree"}` : "When they ask for it. A second member of staff has to agree"}</small></span>{!deletes ? null : asked ? <span className="pair"><Button small busy={stop.busy} onClick={() => stop.go()}>Stop</Button>{!asked.approved_at && <Button small onClick={() => { agree.clear(); setOpen("agree"); }}>Agree</Button>}</span> : <Button small onClick={() => { forget.clear(); setOpen("forget"); }}>Delete</Button>}</li>}
       </ul>
       {open === "hold" && (
         <Dialog title={`Hold everything about ${p.first_name}`} onClose={() => setOpen(undefined)}>
@@ -129,9 +135,9 @@ export function SigningRules({ club }: { club: { id: string; name: string } }) {
   const [open, setOpen] = useState(false);
   const rule = useQuery({ queryKey: ["signing-rule", club.id], queryFn: () => ask(api.GET("/v1/document-rules", { params: { query: { club_id: club.id } } })) });
   const change = useChange((form: FormData, key) => ask(api.PUT("/v1/document-rules", { headers: key, body: { club_id: club.id, version: rule.data!.version, links_by_hand: form.has("links_by_hand"), asks_code: form.has("asks_code"), needs_proof: form.has("needs_proof"), electronic: String(form.get("electronic") ?? "").trim() || undefined, lets_in_until: String(form.get("lets_in_until") ?? "") || undefined } })), { fresh: ["signing-rule", "papers", "unsigned"], done: () => { setOpen(false); toast("Saved."); } });
-  const r = rule.data;
+  const r = rule.data, sets = useMay("settings.manage");
   return (
-    <Section title={`Signing at ${club.name}`} aside={r && <TextButton onClick={() => { change.clear(); setOpen(true); }}>Change</TextButton>}>
+    <Section title={`Signing at ${club.name}`} aside={r && sets && <TextButton onClick={() => { change.clear(); setOpen(true); }}>Change</TextButton>}>
       {rule.error ? <Failed error={rule.error} again={() => rule.refetch()} /> : !r ? <Loading rows={3} /> : (
         <Facts rows={[
           ["Links", r.links_by_hand ? "Sent by Harbor, or copied by staff" : "Sent by Harbor only"],
@@ -167,13 +173,14 @@ const kinds: Record<string, string> = { waiver: "Waivers", contract: "Contracts"
 export function KeepRules() {
   const rules = useQuery({ queryKey: ["keep-rules"], queryFn: () => ask(api.GET("/v1/document-keeping")) });
   const [on, setOn] = useState<Schemas["KeepRule"]>();
+  const sets = useEverywhere("settings.manage");
   const change = useChange((form: FormData, key) => ask(api.PUT("/v1/document-keeping", { headers: key, body: { ...on!, years: Number(form.get("years")), by_itself: form.has("by_itself") } })), { fresh: ["keep-rules"], done: () => { setOn(undefined); toast("Saved."); } });
   const years = (n: number) => (n === 1 ? "1 year" : `${n} years`);
   return (
     <Section title="How long papers are kept">
       <p className="quiet">Counted from the last of these: the day of the paper, the day it runs out, the end of the last membership, and the 18th birthday.</p>
       {rules.error ? <Failed error={rules.error} again={() => rules.refetch()} /> : !rules.data ? <Loading rows={4} /> : (
-        <ul className="lines">{rules.data.map((r) => <li key={r.kind}><span><strong>{kinds[r.kind] ?? r.kind}</strong><small>{years(r.years)}. {r.by_itself ? "Then deleted by itself" : "Then deleted when the person asks"}</small></span><Button small onClick={() => { change.clear(); setOn(r); }}>Change</Button></li>)}</ul>
+        <ul className="lines">{rules.data.map((r) => <li key={r.kind}><span><strong>{kinds[r.kind] ?? r.kind}</strong><small>{years(r.years)}. {r.by_itself ? "Then deleted by itself" : "Then deleted when the person asks"}</small></span>{sets && <Button small onClick={() => { change.clear(); setOn(r); }}>Change</Button>}</li>)}</ul>
       )}
       {on && (
         <Dialog title={`${kinds[on.kind] ?? on.kind}: how long they are kept`} onClose={() => setOn(undefined)}>

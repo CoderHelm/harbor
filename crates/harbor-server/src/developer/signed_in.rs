@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit};
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 /// One website or app a member is signed in on.
 #[derive(Serialize, FromRow, ToSchema)]
@@ -33,17 +34,16 @@ pub struct MemberSignIn {
 #[utoipa::path(get, path = "/v1/people/{id}/sign-ins", operation_id = "listMemberSignIns", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = [MemberSignIn]), (status = 404, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<MemberSignIn>>> {
-    caller.need("people.read")?;
-    if !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM people.person WHERE id = $1)").bind(id).fetch_one(&app.pool).await? {
-        return Err(Error::not_found("person"));
-    }
+    let mine = caller.clubs("people.read")?;
+    let mut db = app.pool.acquire().await?;
+    let id = people::known_at(&mut db, id, &mine).await?;
     Ok(Json(
         sqlx::query_as(
             "SELECT s.id, a.name AS app, s.device, s.created_at AS signed_in_at, s.last_used_at FROM members.session s JOIN members.app a ON a.id = s.app_id
              WHERE s.person_id = $1 AND s.ended_at IS NULL AND s.expires_at > now() AND s.code_used_at IS NOT NULL ORDER BY s.last_used_at DESC NULLS LAST, s.id",
         )
         .bind(id)
-        .fetch_all(&app.pool)
+        .fetch_all(&mut *db)
         .await?,
     ))
 }
@@ -52,12 +52,13 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 #[utoipa::path(delete, path = "/v1/people/{id}/sign-ins", operation_id = "endMemberSignIns", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 204, description = "Signed out"), (status = 404, body = Problem)))]
 pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("people.write")?;
+    let mine = caller.clubs("people.write")?;
     let mut change = match change::begin(&app, &caller, &headers, &id, "DELETE /v1/people/sign-ins").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    let id = people::known_at(tx, id, &mine).await?;
     // Waits for a sign-in of this person that is being finished, so that one ends too.
     if sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?.is_none() {
         return Err(Error::not_found("person"));

@@ -2,6 +2,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, local, moment, today } from "../format";
+import { Addresses } from "./settings/email";
+import { detail, done } from "./settings/words";
 import { Empty, Failed, Loading, More, Page } from "../ui";
 import { scheduleWords } from "./schedule/words";
 
@@ -32,7 +34,12 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "price_increase.dropped": return `Dropped a price increase for ${after.plan}`;
     case "price_increase.left_out": return "Left a member out of a price increase";
     case "price_increase.put_back": return "Put a member back into a price increase";
-    default: { const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own); return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : e.action; }
+    default: {
+      const said = done(e);
+      if (said) return said;
+      const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own);
+      return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : e.action;
+    }
   }
 }
 
@@ -46,18 +53,21 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
       <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
       <tbody>
         {entries.map((e) => {
+          const by = String((e.actor as { name?: string }).name ?? "Harbor");
           const changed = e.action === "person.updated" ? Object.keys((e.after ?? {}) as object) : [];
           return (
             <tr key={e.id}>
               <td><time dateTime={e.occurred_at}>{dayOf(e.occurred_at) === today() ? clock(e.occurred_at) : moment(e.occurred_at)}</time></td>
               <td>
-                {own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e, own) : sentence(e)}
-                {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}>{e.person_name ?? "someone"}</Link></>}
+                <Addresses text={own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e, own) : sentence(e)} />
+                {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}><Addresses text={e.person_name ?? "someone"} /></Link></>}
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
-                {says(e.after) && <small>{local(says(e.after)!)}</small>}
-                {changed.map((f) => <small key={f}>{fields[f] ?? f}: {show(f, (e.before as Record<string, unknown>)?.[f])}, now {show(f, (e.after as Record<string, unknown>)?.[f])}</small>)}
+                {detail(e).map((d) => <small key={d}><Addresses text={d} /></small>)}
+                {says(e.after) && <small><Addresses text={local(says(e.after)!)} /></small>}
+                {changed.map((f) => <small key={f}><Addresses text={`${fields[f] ?? f}: ${show(f, (e.before as Record<string, unknown>)?.[f])}, now ${show(f, (e.after as Record<string, unknown>)?.[f])}`} /></small>)}
+                <small className="by">By <Addresses text={by} /></small>
               </td>
-              <td>{String((e.actor as { name?: string }).name ?? "Harbor")}</td>
+              <td><Addresses text={by} /></td>
             </tr>
           );
         })}

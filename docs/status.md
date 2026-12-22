@@ -9,7 +9,7 @@ This is the one page that says how far along Harbor is. Everything else links he
 ## The install on AWS
 
 <!-- install -->
-**The install has finished in a real AWS account, in about ten minutes.** Signing in there works. So does removing Harbor and bringing it back from the kept database, after which people set their password and authenticator app again. Updating to a newer version has not been tried on AWS yet. There is no release yet, so the install commands in these pages have nothing to fetch until the first one is out. Until then, [try Harbor on your own machine](try-it.md).
+**The install has finished in a real AWS account, in about ten minutes.** Removing Harbor there and bringing it back from the kept database works too, after which people set their password and authenticator app again. Signing in was changed since, to add company directories, and has not been tried on AWS in its new form. Nor has updating to a newer version. There is no release yet, so the install commands in these pages have nothing to fetch until the first one is out. Until then, [try Harbor on your own machine](try-it.md).
 <!-- /install -->
 
 When you do install it, use an account that holds nothing you need, and [tell us what happened](https://github.com/CoderHelm/harbor/issues).
@@ -28,15 +28,14 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - **Papers.** Waivers, contracts and forms signed on a phone or at the desk, letters written by themselves, who still has to sign, how long each is kept, and everything about one person in one file.
 - **Email** to people, with texts you can change, such as for a booking or a freeze, news that can be stopped with one click, and quiet hours. The texts are in English. No email has been sent from a real AWS account yet.
 - **Webhooks** that are signed and tried again.
+- **Staff, roles and signing in.** Roles by club, with Microsoft, Okta, Google or any OpenID Connect provider, or a password and a second step. It is tested against a provider made for the tests, and not yet against a real one. [Signing in](sign-in.md) has the details.
 - **The back office** for all of that: today, the front desk, schedule, members, plans, documents, messages, access, moving data, activity and updates. Light, dark and on a phone.
-- **The API** behind it, with keys and permissions, an audit log, and events on AWS.
+- **The API** behind it, with keys made on screen, permissions, an audit log, and events on AWS.
 - **Installing and removing** as one CloudFormation stack.
 
 ## Being built, or still to come
 
-- Your own directory for staff sign-in, such as Microsoft, Okta, Google or any OpenID Connect provider, and roles by club. Today every member of staff who can sign in can do everything.
 - Updating on AWS, which is written and has not been tried there.
-- API keys made on screen.
 - People joining by themselves online.
 - Publishing what you sell and show: draft, preview, a second person approves, publish on a date, go back.
 - Invoices, monthly billing runs, payments and refunds.

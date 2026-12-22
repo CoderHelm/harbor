@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { date, dayOf, moment } from "../../format";
+import { useEverywhere, useMay } from "../../session";
 import { Area, Button, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, toast } from "../../ui";
 import { Sure, useChange, useOneClub } from "./common";
 import { Language } from "./message-text";
@@ -11,16 +12,16 @@ export function ClubSending() {
   const { club } = useOneClub();
   const rule = useQuery({ queryKey: ["message-rules", club?.id], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/message-rules", { params: { query: { club_id: club!.id } } })) });
   const [open, setOpen] = useState<"edit" | "begin" | "stop">();
-  const close = () => setOpen(undefined);
+  const close = () => setOpen(undefined), sets = useMay("settings.manage");
   const save = useChange((body: Schemas["MessageRule"], key) => ask(api.PUT("/v1/message-rules", { headers: key, body })), { fresh: ["message-rules", "messages"], done: () => { close(); toast("Saved."); } });
   const r = rule.data, short = (t: string) => t.slice(0, 5);
   if (!club) return <Section title="Sending"><p className="quiet">Choose a club at the top.</p></Section>;
   if (rule.error) return <Section title="Sending"><Failed error={rule.error} again={() => rule.refetch()} /></Section>;
   if (!r) return <Section title="Sending"><Loading rows={5} /></Section>;
   return (
-    <Section title={club.name} aside={<TextButton onClick={() => setOpen("edit")}>Change</TextButton>}>
+    <Section title={club.name} aside={sets && <TextButton onClick={() => setOpen("edit")}>Change</TextButton>}>
       <Facts rows={[
-        ["Messages to members", r.sends_from ? <>Sent since {date(dayOf(r.sends_from))} <TextButton onClick={() => setOpen("stop")}>Stop</TextButton></> : <><Problem>Nothing is sent yet</Problem> <Button small onClick={() => setOpen("begin")}>Begin</Button></>],
+        ["Messages to members", r.sends_from ? <>Sent since {date(dayOf(r.sends_from))} {sets && <TextButton onClick={() => setOpen("stop")}>Stop</TextButton>}</> : <><Problem>Nothing is sent yet</Problem> {sets && <Button small onClick={() => setOpen("begin")}>Begin</Button>}</>],
         ["Address under each message", r.postal ?? "Not written down yet"], ["Phone", r.phone],
         ["Quiet hours", r.quiet_from === r.quiet_until ? "None" : `${short(r.quiet_from)} to ${short(r.quiet_until)}`],
         ["Most in a day", `${r.most_a_day} for each person. The rest comes in one message the next morning.`],
@@ -49,10 +50,11 @@ const pages: [string, string][] = [["account", "The member's account"], ["book",
 export function Pages() {
   const setup = useQuery({ queryKey: ["message-setup"], queryFn: () => ask(api.GET("/v1/message-setup")) });
   const [editing, setEditing] = useState(false);
+  const sets = useEverywhere("settings.manage");
   const save = useChange((body: Schemas["MessageSetup"], key) => ask(api.PUT("/v1/message-setup", { headers: key, body })), { fresh: ["message-setup", "message-text"], done: () => { setEditing(false); toast("Saved."); } });
   const s = setup.data;
   return (
-    <Section title="Where buttons lead" aside={s && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
+    <Section title="Where buttons lead" aside={s && sets && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
       {setup.error ? <Failed error={setup.error} again={() => setup.refetch()} /> : !s ? <Loading rows={4} /> : <Facts rows={[["Harbor's own address", s.address ?? <Problem>Not written down, so no link to sign can be sent</Problem>], ...pages.map(([k, n]): [string, string] => [n, s.links[k] ?? "Left out of messages"])]} />}
       {editing && s && (
         <Dialog title="Where buttons lead" onClose={() => setEditing(false)}>

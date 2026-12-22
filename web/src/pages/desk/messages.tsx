@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { moment } from "../../format";
+import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, Page, Problem, Section, SidePanel, TextButton, toast, Views } from "../../ui";
 import { Sure, useChange } from "./common";
 import { Kinds, NewKind, useKinds } from "./message-kinds";
@@ -47,11 +48,12 @@ export function Messages() {
   const { "*": view = "" } = useParams();
   const [query] = useSearchParams();
   const [adding, setAdding] = useState(false);
+  const everywhere = useEverywhere("messages.send");
   const [part, kind] = view.split("/");
   if (part === "texts" && kind) return <MessageEditor key={kind} kind={kind} />;
   const show = trouble.find((t) => t === query.get("show"));
   return (
-    <Page title="Messages" actions={view === "texts" && <Button kind="main" onClick={() => setAdding(true)}>Add a message</Button>}>
+    <Page title="Messages" actions={view === "texts" && everywhere && <Button kind="main" onClick={() => setAdding(true)}>Add a message</Button>}>
       <Views label="Messages" items={[{ to: "/messages", name: "Sent", on: !view && !show }, { to: "/messages?show=came_back", name: "Did not arrive", on: !view && Boolean(show) }, { to: "/messages/texts", name: "What is sent" }, { to: "/messages/setup", name: "Setup" }]} />
       {!view ? <Log key={show ?? "all"} state={show} /> : view === "texts" ? <Kinds /> : view === "setup" ? <><ClubSending /><Pages /><Adapters /><LeftAlone /></> : <Empty title="There is nothing at this address" />}
       {adding && <NewKind onClose={() => setAdding(false)} />}
@@ -76,15 +78,16 @@ function Adapters() {
   const all = useAdapters();
   const [adding, setAdding] = useState(false);
   const [secret, setSecret] = useState<Schemas["MadeAdapter"]>();
+  const sets = useEverywhere("settings.manage");
   const turn = useChange((a: Schemas["Adapter"], key) => ask(api.PUT("/v1/message-adapters/{id}", { params: { path: { id: a.id }, header: { "If-Match": `"${a.version}"` } }, headers: key, body: { switched_on: !a.switched_on } })), { fresh: ["adapters", "messages"] });
   const [asking, setAsking] = useState<Schemas["Adapter"]>();
   const [checking, setChecking] = useState<Schemas["Adapter"]>();
   const links = useChange((a: Schemas["Adapter"], key) => ask(api.PUT("/v1/message-adapters/{id}/links", { params: { path: { id: a.id }, header: { "If-Match": `"${a.version}"` } }, headers: key, body: { approved: !a.links_by } })), { fresh: ["adapters", "messages"], done: () => setAsking(undefined) });
   return (
-    <Section title="Ways to send" aside={<TextButton onClick={() => setAdding(true)}>Add one</TextButton>}>
+    <Section title="Ways to send" aside={sets && <TextButton onClick={() => setAdding(true)}>Add one</TextButton>}>
       {turn.error && <Failed error={turn.error} />}
       {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={2} /> : (
-        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `May carry links to sign, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never carries links to sign" : "May not carry links to sign yet"}</small>}</span>{a.kind === "ses" && <Button small onClick={() => setChecking(a)}>Check</Button>}{a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}<Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button></li>)}</ul>
+        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `May carry links to sign, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never carries links to sign" : "May not carry links to sign yet"}</small>}</span>{a.kind === "ses" && <Button small onClick={() => setChecking(a)}>Check</Button>}{sets && a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}{sets && <Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
       )}
       {asking && (
         <Sure title={asking.links_by ? `Send no more links with ${asking.name}?` : `Send links to sign with ${asking.name}?`} does={asking.links_by ? "Stop links" : "Allow links"} busy={links.busy} onDo={() => links.go(asking)} onClose={() => setAsking(undefined)}>

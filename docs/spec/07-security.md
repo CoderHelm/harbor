@@ -2,14 +2,20 @@
 
 ## Signing in
 
-- **Staff, on AWS.** An Amazon Cognito user pool made by the install, with an authenticator app as a required second step. The gateway checks the token before Harbor sees the request. Only people in the pool get in, and there is no open sign-up.
-- **First admin.** The email given at install gets a first password from AWS that must be changed. There is no default password.
-- **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
-- **Roles by club** and your own directory are next on the roadmap. Until then every member of staff who can sign in can do everything.
-- **Members.** An email and a code on a page of Harbor's own, then OAuth 2.1 with PKCE for the club's website or app. A member's token opens that member's own things and can never reach a staff route. See [developers](09-developers.md).
-- **Systems.** API keys with named permissions, shown once and stored as a hash.
+The guide is [Signing in](../sign-in.md). This is what holds.
 
-A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It ends after twelve hours or on sign out. Changes made with a session must also carry a header that another site cannot send.
+- **Company directories.** Microsoft Entra, Okta, Google Workspace and any OpenID Connect provider, several at once. Authorization code flow with PKCE, a state tied to the browser, and a nonce. Each trip works once and for ten minutes.
+- **Password accounts, on AWS.** An Amazon Cognito user pool made by the install, with an authenticator app or a passkey required. There is no open sign-up.
+- **First admin.** The email given at install, once. There is no default password.
+- **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
+- **Who someone is** comes from the issuer and its id for them. An email alone never opens an account, also when the provider says it is verified.
+- **Client secrets** are sealed before they leave the API and kept encrypted where only the directory function can read them. That function sends a secret only to the addresses that were checked with it, over TLS, to public addresses, and follows no redirect.
+- **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
+- **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
+- **Members.** An email and a code on a page of Harbor's own, then OAuth 2.1 with PKCE for the club's website or app. A member's token opens that member's own things and can never reach a staff route. See [developers](09-developers.md).
+- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. A key can never decide who comes in.
+
+A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
 
 ## Protecting data
 
@@ -24,6 +30,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **Ways to send messages** are added and switched by whoever manages settings, and not by whoever writes messages. Links to sign go only by email that a signed in person has approved for it, never through a program of your own. Everybody who runs Harbor is told of each change, by the ways that were in use before it.
 - **Messages** never hold an answer about health, a card number or a birth date. Words that staff write are escaped, and buttons lead only to pages that were set up. A link that does something for whoever holds it is taken out of what staff can read later.
 - **An address that came back or complained** is left alone until somebody says why it works again. Whoever texts STOP can only take it back themselves.
+- **What a desk sees** is its own club. It knows the people of that club, those whose plan opens every club, and whoever came in there in the last day. For those from another club it opens only what serves them at the door: name, photo, whether they may come in, and what this club asks them to sign. Their page, papers, health answers, cards and what they owe elsewhere stay shut.
 - **Money at the desk** goes back the way it came and no more than came in that way. Anything else needs the right to refund.
 - **What is shown once**, such as a secret or a link to sign, is not kept for a repeated request.
 - **Answers about health** need their own permission, and each opening of them is in the audit log.

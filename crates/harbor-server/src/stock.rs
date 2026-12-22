@@ -238,6 +238,19 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if before.version != version {
         return Err(Error::stale());
     }
+    let shared = (&before.name, &before.category, before.counted, &before.barcodes) != (&name, &category, body.counted, &barcodes);
+    if shared && let Some(own) = caller.clubs("desk.use")? {
+        let elsewhere: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.item_club WHERE item_id = $1 AND club_id <> ALL($2))")
+            .bind(id)
+            .bind(own)
+            .fetch_one(&mut **tx)
+            .await?;
+        if elsewhere {
+            return Err(Error::forbidden(
+                "Other clubs sell this too. Only someone who works for all of them can change its name, kind or barcodes. The price here is yours to change.",
+            ));
+        }
+    }
     sqlx::query("UPDATE desk.item SET name = $2, category = $3, counted = $4, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(name)
@@ -257,9 +270,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 /// Stop selling an item everywhere. Its history stays.
 #[utoipa::path(post, path = "/v1/stock/{id}/retire", operation_id = "retireItem", tag = "Stock", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn retire(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    if caller.clubs("desk.use")?.is_some() {
-        return Err(Error::forbidden("Only someone who works for every club can do this, as it ends the item everywhere."));
-    }
+    caller.need("desk.use")?;
     let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/stock/{id}/retire"));
     let tx = &mut change.tx;
     let done: Option<(i32,)> =
@@ -324,6 +335,9 @@ pub struct NewMovement {
     responses((status = 201, body = Shelf), (status = 422, body = Problem)))]
 pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMovement>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
+    if let Some(to) = body.to_club_id {
+        caller.need_at("desk.use", to)?;
+    }
     let why = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/stock/{id}/movements"));
     let tx = &mut change.tx;

@@ -120,9 +120,9 @@ async fn home(db: &mut PgConnection, id: Uuid) -> Result<Home> {
 #[utoipa::path(get, path = "/v1/people/{id}/family", operation_id = "readFamily", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = Family), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Family>> {
-    caller.need("people.read")?;
+    let clubs = caller.clubs("people.read")?;
     let mut db = app.pool.acquire().await?;
-    let id = people::now(&mut db, id).await?;
+    let id = people::known_at(&mut db, id, &clubs).await?;
     let ids: Vec<(Uuid,)> =
         sqlx::query_as("SELECT household_id FROM people.household_member WHERE person_id = $1 AND left_on IS NULL ORDER BY joined_on DESC NULLS LAST, id")
             .bind(id)
@@ -269,13 +269,14 @@ pub struct NewHome {
 /// Start a household.
 #[utoipa::path(post, path = "/v1/households", operation_id = "startHousehold", tag = "People", request_body = NewHome, responses((status = 201, body = Home), (status = 422, body = Problem)))]
 pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewHome>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let name = called(&body.name)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/households").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    people::known_at(tx, body.person_id, &clubs).await.map_err(people::no_such("person_id"))?;
     let who = full_name(tx, body.person_id).await?;
     if body.leave_others {
         leave_all(tx, &caller, body.person_id, &who).await?;
@@ -304,6 +305,20 @@ pub struct HomeChange {
     pub name: String,
 }
 
+const PLACE: &str = "place in a household";
+
+/// A household has no club of its own. It belongs to those who look after someone in it.
+async fn ours(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>, what: &str) -> Result<()> {
+    let (is,): (bool,) = sqlx::query_as(
+        "SELECT $2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.household_member WHERE household_id = $1 AND left_on IS NULL AND people.at_clubs(person_id, $2))",
+    )
+    .bind(id)
+    .bind(clubs)
+    .fetch_one(db)
+    .await?;
+    if is { Ok(()) } else { Err(Error::not_found(what)) }
+}
+
 async fn locked(db: &mut PgConnection, id: Uuid, expected: i32) -> Result<()> {
     let row: Option<(i32,)> = sqlx::query_as("SELECT version FROM people.household WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(db).await?;
     match row {
@@ -317,7 +332,7 @@ async fn locked(db: &mut PgConnection, id: Uuid, expected: i32) -> Result<()> {
 #[utoipa::path(patch, path = "/v1/households/{id}", operation_id = "renameHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = HomeChange,
     responses((status = 200, body = Home), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<HomeChange>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let name = called(&body.name)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/households/{id} {expected}")).await? {
@@ -325,6 +340,7 @@ pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    ours(tx, id, &clubs, "household").await?;
     locked(tx, id, expected).await?;
     let before = home(tx, id).await?;
     sqlx::query("UPDATE people.household SET name = $2, version = version + 1, updated_at = now() WHERE id = $1")
@@ -352,7 +368,7 @@ pub struct NewHomePerson {
 #[utoipa::path(post, path = "/v1/households/{id}/people", operation_id = "addToHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewHomePerson,
     responses((status = 201, body = Home), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHomePerson>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let role = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/households/{id}/people {expected}")).await? {
@@ -360,7 +376,9 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    ours(tx, id, &clubs, "household").await?;
     locked(tx, id, expected).await?;
+    people::known_at(tx, body.person_id, &clubs).await.map_err(people::no_such("person_id"))?;
     let name = full_name(tx, body.person_id).await?;
     let there: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.household_member WHERE household_id = $1 AND person_id = $2 AND left_on IS NULL")
         .bind(id)
@@ -398,14 +416,17 @@ pub struct RoleChange {
     pub role: String,
 }
 
-async fn place(db: &mut PgConnection, id: Uuid, expected: i32) -> Result<(Uuid, Uuid, String)> {
+async fn place(db: &mut PgConnection, id: Uuid, expected: i32, clubs: &Option<Vec<Uuid>>) -> Result<(Uuid, Uuid, String)> {
     let row: Option<(Uuid, Uuid, String, i32, bool)> =
         sqlx::query_as("SELECT household_id, person_id, role, version, left_on IS NOT NULL FROM people.household_member WHERE id = $1 FOR UPDATE")
             .bind(id)
-            .fetch_optional(db)
+            .fetch_optional(&mut *db)
             .await?;
+    if let Some((household, ..)) = &row {
+        ours(db, *household, clubs, PLACE).await?;
+    }
     match row {
-        None => Err(Error::not_found("place in a household")),
+        None => Err(Error::not_found(PLACE)),
         Some((.., v, _)) if v != expected => Err(Error::stale()),
         Some((.., true)) => Err(Error::conflict("They have left this household already.")),
         Some((h, p, r, ..)) => Ok((h, p, r)),
@@ -416,7 +437,7 @@ async fn place(db: &mut PgConnection, id: Uuid, expected: i32) -> Result<(Uuid, 
 #[utoipa::path(patch, path = "/v1/household-people/{id}", operation_id = "changeHouseholdRole", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RoleChange,
     responses((status = 200, body = Home), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RoleChange>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let new = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/household-people/{id} {expected}")).await? {
@@ -424,7 +445,7 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let (household, person, old) = place(tx, id, expected).await?;
+    let (household, person, old) = place(tx, id, expected, &clubs).await?;
     let name = full_name(tx, person).await?;
     if new == "primary" {
         lead(tx, household, id, person).await?;
@@ -450,14 +471,14 @@ pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<
 #[utoipa::path(post, path = "/v1/household-people/{id}/leave", operation_id = "leaveHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Home), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn leave(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/household-people/{id}/leave {expected}")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let (_, person, _) = place(tx, id, expected).await?;
+    let (_, person, _) = place(tx, id, expected, &clubs).await?;
     let name = full_name(tx, person).await?;
     let made = depart(tx, &caller, id, &name).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
@@ -522,6 +543,17 @@ async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
         .ok_or_else(|| Error::not_found("tie"))
 }
 
+/// Either of the two is enough: the tie is on both of their pages.
+async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) -> Result<()> {
+    let (is,): (bool,) = sqlx::query_as("SELECT people.at_clubs($1, $3) OR people.at_clubs($2, $3)")
+        .bind(t.from_person_id)
+        .bind(t.to_person_id)
+        .bind(clubs)
+        .fetch_one(db)
+        .await?;
+    if is { Ok(()) } else { Err(Error::not_found("tie")) }
+}
+
 async fn tie_told(db: &mut PgConnection, caller: &Caller, action: &str, t: &TieMade, before: Option<Value>, title: &str, says: String) -> Result<()> {
     let actor = caller.actor();
     for p in [t.from_person_id, t.to_person_id] {
@@ -556,7 +588,7 @@ async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, rights: &[S
 #[utoipa::path(post, path = "/v1/relationships", operation_id = "addRelationship", tag = "People", request_body = NewTie,
     responses((status = 201, body = TieMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTie>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     if body.from_person_id == body.to_person_id {
         return Err(Error::invalid("to_person_id", "Choose someone else. Nobody needs rights for themselves."));
     }
@@ -568,6 +600,9 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    for (field, person) in [("from_person_id", body.from_person_id), ("to_person_id", body.to_person_id)] {
+        people::known_at(tx, person, &clubs).await.map_err(people::no_such(field))?;
+    }
     let (from, to) = (full_name(tx, body.from_person_id).await?, full_name(tx, body.to_person_id).await?);
     let kind: Option<(String, Vec<String>)> =
         sqlx::query_as("SELECT name, default_rights FROM people.relationship_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
@@ -612,7 +647,7 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
 #[utoipa::path(patch, path = "/v1/relationships/{id}", operation_id = "changeRelationship", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = TieChange,
     responses((status = 200, body = TieMade), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TieChange>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
     let given = rights(&body.rights)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/relationships/{id} {expected}")).await? {
@@ -621,6 +656,7 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     };
     let tx = &mut change.tx;
     let before = tie(tx, id).await?;
+    our_tie(tx, &before, &clubs).await?;
     if before.version != expected {
         return Err(Error::stale());
     }
@@ -644,7 +680,7 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
 #[utoipa::path(post, path = "/v1/relationships/{id}/end", operation_id = "endRelationship", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = TieMade), (status = 412, body = Problem)))]
 pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/relationships/{id}/end {expected}")).await? {
         Begin::New(change) => change,
@@ -652,6 +688,7 @@ pub async fn end_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     };
     let tx = &mut change.tx;
     let before = tie(tx, id).await?;
+    our_tie(tx, &before, &clubs).await?;
     if before.version != expected {
         return Err(Error::stale());
     }

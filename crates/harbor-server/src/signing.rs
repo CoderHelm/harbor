@@ -13,19 +13,19 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club};
+use crate::access::{self, AtClub, Club};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
 use crate::developer::door::Address;
 use crate::developer::limits::{self, Limit};
-use crate::documents::{FILES, Question, download, fill, home_club, locked_file, needed, print_of, values};
+use crate::documents::{FILES, Question, club_for, download, fill, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
 use crate::messages;
 use crate::messages::facts::{self, Facts, Happened, To, tame};
 use crate::messages::prepare::{self, write_now};
 use crate::pdf::{self, Line};
-use crate::people::age;
+use crate::people::{self, age};
 
 /// The words somebody agrees to before the first signature, where a club has none of its own.
 const ELECTRONIC: &str = "You can sign here, on this screen, instead of on paper. It counts the same.\n\n- You can have it on paper instead. Ask the club, it costs nothing.\n- You can save a copy of what you sign as soon as it is signed, and ask the club for one at any time.\n- To read it you need this phone or computer, and a program that opens PDF files.\n- You can change your mind before you sign. What you signed already stays signed.";
@@ -207,16 +207,21 @@ async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -
 #[utoipa::path(post, path = "/v1/people/{id}/sign-links", operation_id = "makeSignLink", tag = "Documents", params(("id" = Uuid, Path)), request_body = NewSignLink,
     responses((status = 201, body = SigningLink), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewSignLink>) -> Result<Answer> {
-    caller.need("documents.write")?;
+    let clubs = caller.clubs("documents.write")?;
     let address = body.address.trim().trim_end_matches('/');
     if !(address.starts_with("https://") || address.starts_with("http://")) || address.len() > 300 || address.contains(char::is_whitespace) {
         return Err(Error::invalid("address", "Send Harbor's own address."));
     }
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/sign-links"));
     let tx = &mut change.tx;
-    let club = body.club_id.or(home_club(tx, id).await?).ok_or_else(|| Error::invalid("club_id", "Choose a club."))?;
+    // Whoever stands at a desk can sign there for this club, though their record belongs to another.
+    let id = if body.at_desk && caller.clubs("desk.use").is_ok() { access::at_desk(tx, &caller, id).await? } else { people::known_at(tx, id, &clubs).await? };
+    let club = club_for(tx, &caller, "documents.write", body.club_id, id).await?.ok_or_else(|| Error::invalid("club_id", "Choose a club."))?;
     let club = Club::read(tx, club).await?;
     let today = club.today();
+    if let Some(signer) = body.signer_person_id {
+        people::seen(tx, &caller, "documents.write", signer).await.map_err(people::no_such("signer_person_id"))?;
+    }
     let alone = signs_alone(tx, id).await?;
     let signer = match (body.signer_person_id, alone) {
         (Some(s), _) if s != id => s,

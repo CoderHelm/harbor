@@ -15,7 +15,7 @@ Each kind of caller is its own type in the code. A route for staff reads only th
 
 ## Apps
 
-An **app** is one website or phone app that the club lets in. Staff with `settings.manage` register it. It has:
+An **app** is one website or phone app that the club lets in. Staff with `settings.manage` register it, after a sign in from the last ten minutes. A secret key can list apps but not add or change one. It has:
 
 - a **publishable key** that starts with `hbp_`. It is also the app's `client_id` when members sign in. It can be read in the page's source and that is fine: it opens only what the club shows everybody. It is stored as it is, and shown again at any time;
 - **allowed origins**, such as `https://www.example.com`. Exact, with no wildcards;
@@ -84,7 +84,7 @@ When a family shares one address, the page asks which adult it is, after the cod
 `people.is_adult` in the database decides, for signing in, for keeping a sign-in, for joining and for acting for a child. No route has a rule of its own.
 
 - With a birth date, the date decides: 18 years old today.
-- Without one, what staff said decides. They say it on the member's page, with how they know, and it is kept in the audit log.
+- Without one, what staff said decides. They say it on the member's page, with how they know, and it is kept in the audit log. The export and the import format carry it as `adult_said`.
 - Without either, somebody is an adult unless anything on record says child: a guardian or caregiver, now or before, the place of a child in a household, or a category such as "junior". Records from another system often have no birth dates, and a child there often has a parent's email. Somebody turned away by mistake can sign in once staff add their birth date or say they are an adult.
 
 Signing a document asks for more and has a check of its own: a birth date, or the word of staff.

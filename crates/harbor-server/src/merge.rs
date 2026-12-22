@@ -267,7 +267,7 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (version,): (i32,) = sqlx::query_as(
         "UPDATE people.person k SET first_name = CASE WHEN $3 THEN g.first_name ELSE k.first_name END, last_name = CASE WHEN $4 THEN g.last_name ELSE k.last_name END,
            preferred_name = CASE WHEN $5 THEN g.preferred_name ELSE coalesce(k.preferred_name, g.preferred_name) END,
-           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
+           birth_date = CASE WHEN $6 THEN g.birth_date ELSE coalesce(k.birth_date, g.birth_date) END, adult_said = coalesce(k.adult_said, g.adult_said), category = CASE WHEN $7 THEN g.category ELSE coalesce(k.category, g.category) END,
            home_club_id = CASE WHEN $8 THEN g.home_club_id ELSE coalesce(k.home_club_id, g.home_club_id) END,
            joined_on = least(k.joined_on, g.joined_on), version = greatest(k.version, g.version) + 1, updated_at = now()
          FROM people.person g WHERE k.id = $1 AND g.id = $2 RETURNING k.version",

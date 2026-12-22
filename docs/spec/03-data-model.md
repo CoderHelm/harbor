@@ -28,7 +28,7 @@ Tables marked **built** exist today. The others are the agreed shape for work on
 | `company`, `company_agreement`, `company_employee` | A company, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `person_photo` | The photo the front desk sees | built |
-| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Coming in and buying are checked today, booking and signing in are not yet |
+| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Coming in, buying and signing in are checked today, booking is not yet |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 

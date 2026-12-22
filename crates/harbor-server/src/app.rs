@@ -16,12 +16,16 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::auth::{self, SignInOptions};
 use crate::developer::{self, parts};
+use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
+use crate::signin::{self, Install};
 use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
-use crate::{adults, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
+use crate::{
+    adults, blocks, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule, staff,
+    updates, web,
+};
 
 #[derive(Clone)]
 pub struct App {
@@ -30,8 +34,10 @@ pub struct App {
     /// Where longer work runs.
     pub work: Work,
     pub secure_cookie: bool,
-    pub sign_in: Arc<SignInOptions>,
-    /// Other addresses the back office may call: the upload bucket and the sign-in page.
+    pub sign_in: Arc<Install>,
+    /// Speaks to the directories staff sign in with. None where a function outside the network does.
+    pub directory: Option<Arc<Directory>>,
+    /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
 }
 
@@ -90,6 +96,21 @@ impl App {
         if self.work != Work::Caller && routing::anything_wanted(self).await? {
             self.start(Job::Route).await?;
         }
+        Ok(())
+    }
+
+    /// Asks the directory something. The answer is found under this id.
+    pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
+        let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
+        if self.work == Work::Caller {
+            return Ok(directory.act(&self.files, id, question).await?);
+        }
+        let files = self.files.clone();
+        tokio::spawn(async move {
+            if let Err(e) = directory.act(&files, id, question).await {
+                tracing::error!(error = %format!("{e:#}"), "the directory's answer was lost");
+            }
+        });
         Ok(())
     }
 
@@ -227,6 +248,7 @@ async fn tidy(app: &App) -> Result<()> {
         "DELETE FROM platform.request_key WHERE expires_at < now()",
         "DELETE FROM platform.sign_in_link WHERE expires_at < now() - interval '7 days'",
         "DELETE FROM platform.staff_session WHERE expires_at < now() - interval '7 days'",
+        "DELETE FROM platform.sign_in_attempt WHERE expires_at < now() - interval '1 day'",
         "DELETE FROM platform.outbox_event WHERE published_at < now() - interval '30 days'",
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
@@ -245,9 +267,28 @@ struct Api;
 fn api() -> OpenApiRouter<App> {
     let api = OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
-        .routes(routes!(auth::options))
-        .routes(routes!(auth::current, auth::sign_in, auth::sign_out))
-        .routes(routes!(auth::sign_in_with_directory))
+        .routes(routes!(signin::options))
+        .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
+        .routes(routes!(signin::begin))
+        .routes(routes!(signin::come_back))
+        .routes(routes!(signin::lock))
+        .routes(routes!(signin::profile))
+        .routes(routes!(signin::end))
+        .routes(routes!(signin::settings, signin::save_settings))
+        .routes(routes!(providers::list, providers::add))
+        .routes(routes!(providers::update, providers::remove))
+        .routes(routes!(providers::on))
+        .routes(routes!(providers::off))
+        .routes(routes!(providers::add_group))
+        .routes(routes!(providers::remove_group))
+        .routes(routes!(staff::list, staff::invite))
+        .routes(routes!(staff::update))
+        .routes(routes!(staff::sign_out))
+        .routes(routes!(staff::second_step))
+        .routes(routes!(staff::roles, staff::add_role))
+        .routes(routes!(staff::change_role, staff::remove_role))
+        .routes(routes!(keys::list, keys::make))
+        .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
         .routes(routes!(plans::clubs))
         .routes(routes!(plans::plans))

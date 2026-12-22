@@ -257,8 +257,9 @@ async fn readers(db: &mut PgConnection, facts: &Facts, channel: &str, club: Opti
                 return Ok(vec![]);
             }
             let all: Vec<(Uuid, String, String)> =
-                sqlx::query_as("SELECT id, name, email FROM platform.staff_user WHERE disabled_at IS NULL AND ($1::uuid IS NULL OR id = $1) ORDER BY id")
+                sqlx::query_as("SELECT id, name, email FROM platform.staff_user WHERE disabled_at IS NULL AND CASE WHEN $1::uuid IS NULL THEN id IN (SELECT platform.staff_who_may('desk.use', $2)) ELSE id = $1 END ORDER BY id")
                     .bind(facts.about)
+                    .bind(facts.club)
                     .fetch_all(db)
                     .await?;
             let first = |n: &str| n.split_whitespace().next().map(tame);

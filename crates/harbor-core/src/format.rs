@@ -78,6 +78,7 @@ pub const FILES: &[File] = &[
             must("last_name", Kind::Text(200), "Last name"),
             may("preferred_name", Kind::Text(200), "What they like to be called"),
             may("birth_date", Kind::Date, "Birth date"),
+            may("adult_said", Kind::Bool, "Whether staff know them to be an adult. Only counts without a birth date"),
             may("category", Kind::Text(100), "Your own grouping, such as `student` or `staff`"),
             may("home_club_id", Kind::Ref("clubs"), "The club they mostly use"),
             may("status", Kind::OneOf(&["active", "closed"]), "`active` when left empty"),

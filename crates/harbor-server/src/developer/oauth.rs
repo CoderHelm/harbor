@@ -227,12 +227,22 @@ pub async fn email(State(app): State<App>, from: Address, headers: HeaderMap, fo
 async fn adults(db: &mut PgConnection, email: &str) -> Result<Vec<(Uuid, String)>> {
     Ok(sqlx::query_as(
         "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.person p
-         WHERE p.status = 'active' AND people.is_adult(p)
+         WHERE people.may_sign_in(p)
            AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = $1)
          ORDER BY p.created_at, p.id",
     )
     .bind(email)
     .fetch_all(db)
+    .await?)
+}
+
+/// Whether staff stopped somebody with this email from signing in. They do not come back as somebody new.
+async fn kept_out(db: &mut PgConnection, email: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM people.person_contact WHERE kind = 'email' AND ended_at IS NULL AND lower(value) = $1 AND people.kept_out(person_id))",
+    )
+    .bind(email)
+    .fetch_one(db)
     .await?)
 }
 
@@ -305,7 +315,7 @@ pub async fn code(State(app): State<App>, from: Address, headers: HeaderMap, for
     let mut tx = app.pool.begin().await?;
     let people = adults(&mut tx, &email).await?;
     let response = match people.as_slice() {
-        [] if site.may_join => page::newcomer(&shown, None, &NewForm::default()),
+        [] if site.may_join && !kept_out(&mut tx, &email).await? => page::newcomer(&shown, None, &NewForm::default()),
         [] => over(),
         [(one, name)] => finish(&mut tx, &a, &email, (*one, name), &headers).await?,
         several => page::choose(&shown, several),
@@ -358,7 +368,7 @@ pub async fn person(State(app): State<App>, headers: HeaderMap, form: Result<For
         tx.commit().await?;
         return Ok(response);
     }
-    if !site.may_join {
+    if !site.may_join || kept_out(&mut tx, &email).await? {
         return Ok(over());
     }
     let (first, last) = (form.new.first_name.trim(), form.new.last_name.trim());
@@ -429,13 +439,16 @@ async fn finish(tx: &mut PgConnection, a: &Attempt, email: &str, (person, name):
     .bind(email)
     .fetch_optional(&mut *tx)
     .await?;
+    // A statement of its own, after the lock: in the one before, the rule would still read the record as it was.
+    let may: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person p WHERE p.id = $1 AND people.may_sign_in(p))").bind(person).fetch_one(&mut *tx).await?;
     let app: Option<(String, Vec<String>)> =
         sqlx::query_as("SELECT name, scopes FROM members.app WHERE id = $1 AND ended_at IS NULL AND $2 = ANY(redirects) FOR SHARE")
             .bind(a.app_id)
             .bind(&a.redirect)
             .fetch_optional(&mut *tx)
             .await?;
-    let (Some(_), Some((app, may_ask))) = (stands, app) else { return Ok(over()) };
+    let (Some(_), true, Some((app, may_ask))) = (stands, may, app) else { return Ok(over()) };
     // What the app may ask for can have become less since the page was opened.
     let scopes: Vec<String> = a.scopes.iter().filter(|s| may_ask.contains(s)).cloned().collect();
     let (id, code) = (Uuid::now_v7(), secret());
@@ -585,7 +598,7 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk) -> Result<Opti
     let row: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "UPDATE members.token t SET used_at = now() FROM members.session s JOIN people.person p ON p.id = s.person_id
          WHERE t.hash = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.expires_at > now() AND s.id = t.session_id AND s.app_id = $2 AND s.ended_at IS NULL AND s.expires_at > now()
-           AND p.status = 'active' AND people.is_adult(p) RETURNING s.id, s.scopes",
+           AND people.may_sign_in(p) RETURNING s.id, s.scopes",
     )
     .bind(hash(token))
     .bind(site.id)

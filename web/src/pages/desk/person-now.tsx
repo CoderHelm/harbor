@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { clock, date, dayOf, local, many, month, today } from "../../format";
+import { useMay } from "../../session";
 import { Area, Button, Dialog, Failed, Field, PersonField, type Someone, TextButton, Tick } from "../../ui";
 import { Say } from "../adult";
 import { Face, useChange } from "./common";
@@ -92,6 +93,7 @@ function Todos({ card, club, point, onRead }: { card: Card; club: Club; point?: 
   const again = () => onRead(card.person_id);
   const done = useChange((id: string, key) => ask(api.POST("/v1/desk/notes/{id}/done", { params: { path: { id } }, headers: key })), { done: again });
   const [sent, setSent] = useState<string>();
+  const writes = useMay("documents.write");
   const sign = useChange((body: { at_desk: boolean; send: boolean }, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id: card.person_id } }, headers: key, body: { ...body, address: window.location.origin, club_id: club.id } })), {
     done: (link, asked) => { if (asked.at_desk && link.url) window.location.assign(link.url); else if (link.sent) setSent(link.signer); },
   });
@@ -105,8 +107,8 @@ function Todos({ card, club, point, onRead }: { card: Card; club: Club; point?: 
         {papers.length > 0 && (
           <li>
             <span><strong>{papers.map((p) => p.text).join(" ")}</strong>{sign.error && !unknown ? <small className="problem">{sign.error.message}</small> : sent && <small>Sent to {sent}.</small>}</span>
-            <Button small busy={sign.busy} onClick={() => sign.go({ at_desk: false, send: true })}>Send by email</Button>
-            <Button small busy={sign.busy} onClick={() => sign.go({ at_desk: true, send: false })}>Sign here</Button>
+            {writes && <Button small busy={sign.busy} onClick={() => sign.go({ at_desk: false, send: true })}>Send by email</Button>}
+            {writes && <Button small busy={sign.busy} onClick={() => sign.go({ at_desk: true, send: false })}>Sign here</Button>}
           </li>
         )}
         {others.map((t) => (

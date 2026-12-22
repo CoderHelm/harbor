@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { age, count, date, dayOf, many } from "../../format";
+import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
 import { eventWords, Sure, useChange, useEvents, useOneClub } from "./common";
 import { KeepRules, SigningRules } from "./papers";
@@ -18,8 +19,9 @@ export function Documents() {
   const { "*": view = "" } = useParams();
   const [adding, setAdding] = useState<"text" | "rule" | "letter">();
   const [page, id] = view.split("/");
+  const writes = useMay("documents.write"), everywhere = useEverywhere("documents.write");
   if (page === "texts" && id) return <Editor key={id} id={id} />;
-  const button = page === "texts" ? <Button kind="main" onClick={() => setAdding("text")}>Write a text</Button> : page === "rules" ? <Button kind="main" onClick={() => setAdding("rule")}>Ask for a signature</Button> : page === "letters" ? <Button kind="main" onClick={() => setAdding("letter")}>Add a letter</Button> : undefined;
+  const button = page === "texts" && everywhere ? <Button kind="main" onClick={() => setAdding("text")}>Write a text</Button> : page === "rules" && writes ? <Button kind="main" onClick={() => setAdding("rule")}>Ask for a signature</Button> : page === "letters" && everywhere ? <Button kind="main" onClick={() => setAdding("letter")}>Add a letter</Button> : undefined;
   return (
     <Page title="Documents" actions={button}>
       <Views label="Documents" items={[{ to: "/documents", name: "To sign", end: true }, { to: "/documents/rules", name: "Who signs what" }, { to: "/documents/texts", name: "Texts" }, { to: "/documents/letters", name: "Letters" }]} />
@@ -35,6 +37,7 @@ function Unsigned() {
   const { id: club } = useClub();
   const people = useQuery({ queryKey: ["unsigned", club], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/documents/unsigned", { params: { query: { club_id: club! } } })) });
   const [sent, setSent] = useState<Record<string, string>>({});
+  const writes = useMay("documents.write");
   const send = useChange((id: string, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id } }, headers: key, body: { at_desk: false, send: true, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: (link, id) => setSent((s) => ({ ...s, [id]: link.signer })) });
   if (!club) return <Empty title="Choose a club">What is still to sign is shown for one club at a time.</Empty>;
   if (people.error) return <Failed error={people.error} again={() => people.refetch()} />;
@@ -47,7 +50,7 @@ function Unsigned() {
       <List label="People with something to sign" rows={people.data.people} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => (p.birth_date && age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : p.email ?? "No email")} to={(p) => `/members/${p.person_id}/documents`} columns={[
         { name: "What", cell: (p) => p.papers.map((n) => <span key={n.requirement_id} className="line">{n.title}<small>{whyWords(n)}</small></span>) },
         { name: "At the door", cell: (p) => (p.papers.some((n) => n.stops_entry) ? <Problem>Not let in</Problem> : "May come in") },
-        { name: "Send", quiet: true, right: true, phone: true, cell: (p) => (sent[p.person_id] ? <span className="quiet">Sent to {sent[p.person_id]}</span> : <Button small disabled={send.busy} onClick={() => send.go(p.person_id)}>Send link</Button>) },
+        ...(writes ? [{ name: "Send", quiet: true, right: true, phone: true, cell: (p: Schemas["Unsigned"]) => (sent[p.person_id] ? <span className="quiet">Sent to {sent[p.person_id]}</span> : <Button small disabled={send.busy} onClick={() => send.go(p.person_id)}>Send link</Button>) }] : []),
       ]} />
     </>
   );
@@ -88,6 +91,7 @@ function whoWords(r: Schemas["Requirement"]) {
 function Rules() {
   const rules = useQuery({ queryKey: ["requirements"], queryFn: () => ask(api.GET("/v1/document-requirements")) });
   const [ending, setEnding] = useState<Schemas["Requirement"]>();
+  const writes = useMay("documents.write");
   const end = useChange((id: string, key) => ask(api.POST("/v1/document-requirements/{id}/end", { params: { path: { id } }, headers: key })), { fresh: ["requirements", "unsigned"], done: () => { setEnding(undefined); toast("It is no longer asked for."); } });
   if (rules.error) return <Failed error={rules.error} again={() => rules.refetch()} />;
   if (!rules.data) return <Loading />;
@@ -96,7 +100,7 @@ function Rules() {
     <>
       <List label="Who signs what" first="Text" rows={rules.data} id={(r) => r.id} name={(r) => r.template} sub={whoWords} columns={[
         { name: "Signed by", cell: (r) => signers[r.signer] ?? r.signer }, { name: "Again", cell: (r) => <>{r.renew_months ? (r.renew_months === 12 ? "Every year" : `Every ${r.renew_months} months`) : "Once"}{r.each_version && <small>And when the text changes</small>}</> },
-        { name: "At the door", phone: true, cell: (r) => (r.stops_entry ? "Must be signed" : "Only reminds") }, { name: "End", quiet: true, right: true, cell: (r) => <Button small onClick={() => setEnding(r)}>End</Button> },
+        { name: "At the door", phone: true, cell: (r) => (r.stops_entry ? "Must be signed" : "Only reminds") }, ...(writes ? [{ name: "End", quiet: true, right: true, cell: (r: Schemas["Requirement"]) => <Button small onClick={() => setEnding(r)}>End</Button> }] : []),
       ]} />
       <Links />
       <KeepRules />
@@ -136,12 +140,13 @@ function NewRule({ onClose }: { onClose: () => void }) {
 }
 
 function Letters() {
+  const everywhere = useEverywhere("documents.write");
   const rules = useQuery({ queryKey: ["letter-rules"], queryFn: () => ask(api.GET("/v1/letter-rules")) });
   const end = useChange((id: string, key) => ask(api.POST("/v1/letter-rules/{id}/end", { params: { path: { id } }, headers: key })), { fresh: ["letter-rules"], done: () => toast("It is no longer written.") });
   if (rules.error) return <Failed error={rules.error} again={() => rules.refetch()} />;
   if (!rules.data) return <Loading />;
   if (!rules.data.length) return <Empty title="No letters yet">Harbor can write a letter when something happens, such as the end of a membership, and keep it on the member.</Empty>;
-  return <Section title="Written by itself">{end.error && <Failed error={end.error} />}<ul className="lines">{rules.data.map((r) => <li key={r.id}><span><strong>{r.template}</strong><small>{eventWords(r.event_type)}</small></span><TextButton disabled={end.busy} onClick={() => end.go(r.id)}>Stop</TextButton></li>)}</ul></Section>;
+  return <Section title="Written by itself">{end.error && <Failed error={end.error} />}<ul className="lines">{rules.data.map((r) => <li key={r.id}><span><strong>{r.template}</strong><small>{eventWords(r.event_type)}</small></span>{everywhere && <TextButton disabled={end.busy} onClick={() => end.go(r.id)}>Stop</TextButton>}</li>)}</ul></Section>;
 }
 
 function NewLetter({ onClose }: { onClose: () => void }) {

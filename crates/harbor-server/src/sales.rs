@@ -12,12 +12,13 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, blocked};
+use crate::access::{AtClub, Club, at_desk, blocked};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::balance::{self, Post, post};
 use crate::change::{Answer, audit, begun, event, refused};
 use crate::error::{Error, Problem, Result};
+use crate::people;
 use crate::stock;
 use crate::tender::{self, Posting, Tender};
 
@@ -371,6 +372,9 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/sales");
     let tx = &mut change.tx;
     let (club, actor) = (Club::read(tx, body.club_id).await?, caller.actor());
+    if let Some(person) = body.person_id {
+        body.person_id = Some(at_desk(tx, &caller, person).await.map_err(people::no_such("person_id"))?);
+    }
     if let Some(person) = body.person_id
         && let Some((_, why)) = blocked(tx, club.id, &[person], "buy", club.today()).await?.into_iter().next()
     {
@@ -473,7 +477,7 @@ fn share(of: i64, back: i64, quantity: i64, already: i64) -> i64 {
 #[utoipa::path(post, path = "/v1/desk/sales/{id}/returns", operation_id = "returnSale", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = NewReturn,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewReturn>) -> Result<Answer> {
-    caller.need("desk.use")?;
+    caller.need_any(&["desk.use"])?;
     let why = body.reason.trim().to_string();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say why it comes back."));
@@ -490,7 +494,7 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     // Returns of one sale are worked out one after the other, so rounding is never given back twice.
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("return {id}"))).execute(&mut **tx).await?;
     let sold = read_sale(tx, id).await?;
-    caller.need_at("desk.use", sold.head.club_id)?;
+    caller.need_of("desk.use", sold.head.club_id, "sale")?;
     if sold.head.kind != "sale" {
         return Err(Error::conflict("Only a sale can be returned."));
     }
@@ -583,7 +587,8 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/payments");
     let tx = &mut change.tx;
     let (club, actor) = (Club::read(tx, body.club_id).await?, caller.actor());
-    let account = account(tx, body.person_id, &club).await?;
+    let person = at_desk(tx, &caller, body.person_id).await.map_err(people::no_such("person_id"))?;
+    let account = account(tx, person, &club).await?;
     balance::hold(tx, account, &club, amount).await?;
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
@@ -591,7 +596,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
         point: body.point_id,
         kind: "payment",
         returns: None,
-        person: Some(body.person_id),
+        person: Some(person),
         net: amount,
         tax: 0,
         reason: None,
@@ -638,9 +643,9 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaleFi
 #[utoipa::path(get, path = "/v1/desk/sales/{id}", operation_id = "readSale", tag = "Desk sales", params(("id" = Uuid, Path)),
     responses((status = 200, body = Sale), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Sale>> {
-    caller.need("desk.use")?;
+    caller.need_any(&["desk.use"])?;
     let sale = read_sale(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_at("desk.use", sale.head.club_id)?;
+    caller.need_of("desk.use", sale.head.club_id, "sale")?;
     Ok(Json(sale))
 }
 
@@ -689,7 +694,7 @@ pub struct OpenDrawer {
 #[utoipa::path(post, path = "/v1/desk/drawers", operation_id = "openDrawer", tag = "Desk sales", request_body = OpenDrawer,
     responses((status = 201, body = Drawer), (status = 409, body = Problem)))]
 pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<OpenDrawer>) -> Result<Answer> {
-    caller.need("desk.use")?;
+    caller.need_any(&["desk.use"])?;
     if body.float_minor < 0 {
         return Err(Error::invalid("float_minor", "This cannot be below zero."));
     }
@@ -699,8 +704,9 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
         .bind(body.point_id)
         .fetch_optional(&mut **tx)
         .await?;
-    let club = Club::read(tx, club.ok_or_else(|| Error::not_found("desk"))?).await?;
-    caller.need_at("desk.use", club.id)?;
+    let club = club.ok_or_else(|| Error::not_found("desk"))?;
+    caller.need_of("desk.use", club, "desk")?;
+    let club = Club::read(tx, club).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     sqlx::query("INSERT INTO desk.drawer (id, club_id, point_id, currency, float_minor, opened_by) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(id)
@@ -730,17 +736,21 @@ pub struct CountDrawer {
 #[utoipa::path(post, path = "/v1/desk/drawers/{id}/count", operation_id = "countDrawer", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = CountDrawer,
     responses((status = 200, body = Drawer), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CountDrawer>) -> Result<Answer> {
-    caller.need("desk.use")?;
+    caller.need_any(&["desk.use"])?;
     if body.counted_minor < 0 {
         return Err(Error::invalid("counted_minor", "This cannot be below zero."));
     }
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/desk/drawers/{id}/count"));
     let tx = &mut change.tx;
     // Held first: a sale that is taking cash finishes before the drawer is added up.
-    let club: Option<Uuid> =
-        sqlx::query_scalar("SELECT club_id FROM desk.drawer WHERE id = $1 AND closed_at IS NULL FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    let club = Club::read(tx, club.ok_or_else(|| Error::conflict("This drawer was counted already."))?).await?;
-    caller.need_at("desk.use", club.id)?;
+    let drawer: Option<(Uuid, bool)> =
+        sqlx::query_as("SELECT club_id, closed_at IS NOT NULL FROM desk.drawer WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
+    let (club, counted) = drawer.ok_or_else(|| Error::not_found("drawer"))?;
+    caller.need_of("desk.use", club, "drawer")?;
+    if counted {
+        return Err(Error::conflict("This drawer was counted already."));
+    }
+    let club = Club::read(tx, club).await?;
     let sql = format!("{DRAWER} WHERE d.id = $1");
     let open: Drawer = sqlx::query_as(crate::db::fixed(sql.clone())).bind(id).fetch_one(&mut **tx).await?;
     let expected = open.float_minor + open.taken_minor;

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count, date, dayOf } from "../../format";
+import { useEverywhere } from "../../session";
 import { Area, Button, Choose, Dialog, Failed, Field, Finish, IconButton, Loading, Menu, Page, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
 import { kindWords } from "./documents";
@@ -15,10 +16,22 @@ const kinds: Record<string, string> = { yes_no: "Yes or no", text: "Text", choic
 
 /** A text is written as a draft beside how it reads, and published when it is right. What is published never changes. */
 export function Editor({ id }: { id: string }) {
+  const writes = useEverywhere("documents.write");
   const q = useQuery({ queryKey: ["templates", id], refetchOnWindowFocus: false, queryFn: () => ask(api.GET("/v1/document-templates/{id}", { params: { path: { id } } })) });
   if (q.error) return <Page title="Text"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Text"><Loading /></Page>;
-  return <Write template={q.data} />;
+  return writes ? <Write template={q.data} /> : <Read template={q.data} />;
+}
+
+/** For whoever may read a text and not change it. */
+function Read({ template: t }: { template: Schemas["Template"] }) {
+  const live = t.versions.find((v) => v.published_at);
+  return (
+    <Page title={t.name} about={kindWords[t.kind] ?? t.kind}>
+      {!live ? <p className="quiet">Not published yet.</p> : <section aria-label="How it reads" className="reads"><h2>{live.title}</h2><Words text={live.body} /></section>}
+      {live && live.questions.length > 0 && <Section title="Questions"><ul className="lines">{live.questions.map((q) => <li key={q.key}><span><strong>{q.label}</strong><small>{kinds[q.type] ?? q.type}</small></span></li>)}</ul></Section>}
+    </Page>
+  );
 }
 
 function Write({ template: t }: { template: Schemas["Template"] }) {

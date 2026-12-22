@@ -1,18 +1,20 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import api, { ask, Failure, once, type Schemas } from "../api";
+import { useMay } from "../session";
 import { Button, Choose, Dialog, Failed, Field, TextButton, toast } from "../ui";
 
 type Who = Pick<Schemas["Person"], "id" | "first_name" | "adult" | "adult_said">;
 
 /** For a record without a birth date: how the person counts, and the way to say it. */
 export function AdultOrNot({ person: p }: { person: Who }) {
+  const writes = useMay("people.write");
   const [asking, setAsking] = useState(false);
   return (
     <>
       No birth date
       <small>{p.adult ? "Counts as an adult" : "Counts as a child"}{p.adult_said != null && ", as staff said"}</small>
-      <TextButton onClick={() => setAsking(true)}>{p.adult_said == null ? "Adult or child?" : "Change"}</TextButton>
+      {writes && <TextButton onClick={() => setAsking(true)}>{p.adult_said == null ? "Adult or child?" : "Change"}</TextButton>}
       {asking && <Say person={p} onClose={() => setAsking(false)} />}
     </>
   );

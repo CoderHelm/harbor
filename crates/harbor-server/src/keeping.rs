@@ -12,13 +12,16 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begun, event};
 use crate::db::{fixed, lock_key};
+use crate::documents::{of_person, paper_of};
 use crate::error::{Error, Problem, Result};
 use crate::export::Export;
 use crate::merge::pointing_at;
+use crate::people;
 
 /// Something a person has to write in a few words.
 pub(crate) fn words(field: &str, text: &str, detail: &str) -> Result<String> {
@@ -63,7 +66,7 @@ pub struct RightProof {
 #[utoipa::path(put, path = "/v1/relationships/{id}/proof", operation_id = "noteRightProof", tag = "Documents", params(("id" = Uuid, Path)), request_body = RightProof,
     responses((status = 200, body = RightProof), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RightProof>) -> Result<Answer> {
-    caller.need("documents.write")?;
+    caller.need_any(&["documents.write"])?;
     let how = words("how", &body.how, "Say in a few words how you know.")?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("PUT /v1/relationships/{id}/proof"));
     let tx = &mut change.tx;
@@ -72,6 +75,7 @@ pub async fn prove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .fetch_optional(&mut **tx)
         .await?;
     let (child, may) = tie.ok_or_else(|| Error::not_found("relationship"))?;
+    of_person(tx, &caller, "documents.write", child, "relationship").await?;
     if !may {
         return Err(Error::conflict("They have no right to sign for this person."));
     }
@@ -98,21 +102,17 @@ pub struct TakeBack {
 #[utoipa::path(post, path = "/v1/documents/{id}/take-back", operation_id = "takeBackDocument", tag = "Documents", params(("id" = Uuid, Path)), request_body = TakeBack,
     responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeBack>) -> Result<Answer> {
-    caller.need("documents.write")?;
+    caller.need_any(&["documents.write"])?;
     let why = words("why", &body.why, "Say why it no longer counts.")?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/documents/{id}/take-back"));
     let tx = &mut change.tx;
-    let paper: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT person_id, signed_name IS NOT NULL FROM documents.document WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
-    let (person, signed) = paper.ok_or_else(|| Error::not_found("document"))?;
+    let person = paper_of(tx, &caller, "documents.write", id).await?;
+    let signed: bool = sqlx::query_scalar("SELECT signed_name IS NOT NULL FROM documents.document WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     if !signed {
         return Err(Error::conflict("Only something signed can be taken back."));
     }
     if let Some(who) = body.said_by {
-        let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person WHERE id = $1)").bind(who).fetch_one(&mut **tx).await?;
-        if !known {
-            return Err(Error::not_found("person"));
-        }
+        people::seen(tx, &caller, "documents.write", who).await.map_err(people::no_such("said_by"))?;
     }
     let actor = caller.actor();
     let done = sqlx::query("INSERT INTO documents.withdrawal (document_id, said_by, why, written_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING")
@@ -176,10 +176,10 @@ enum Before {
     Wrong(String),
 }
 
-async fn write_before(tx: &mut PgConnection, actor: &Value, club: Option<Uuid>, signed_in: &str, p: &PaperBefore) -> Result<Before> {
+async fn write_before(tx: &mut PgConnection, caller: &Caller, club: Option<Uuid>, signed_in: &str, p: &PaperBefore) -> Result<Before> {
     let wrong = |detail: &str| Ok(Before::Wrong(detail.into()));
     let person: Option<Uuid> = match (p.person_id, &p.system, &p.old_id) {
-        (Some(id), _, _) => sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?,
+        (Some(id), _, _) => Some(id),
         (None, Some(system), Some(old)) => {
             sqlx::query_scalar("SELECT person_id FROM people.person_external_ref WHERE system = $1 AND value = $2 LIMIT 1")
                 .bind(system)
@@ -189,7 +189,16 @@ async fn write_before(tx: &mut PgConnection, actor: &Value, club: Option<Uuid>, 
         }
         _ => return wrong("Say whose paper it is, by person_id or by system and old_id."),
     };
-    let Some(person) = person else { return wrong("Nobody here has this id.") };
+    let person = match person {
+        Some(id) => people::known_at(&mut *tx, id, &caller.clubs("documents.write")?).await,
+        None => Err(Error::not_found("person")),
+    };
+    let person = match person {
+        Ok(id) => id,
+        Err(Error::Told(_)) => return wrong("Nobody here has this id."),
+        Err(e) => return Err(e),
+    };
+    let actor = &caller.actor();
     let template: Option<(String, String)> = sqlx::query_as(
         "SELECT t.kind, coalesce((SELECT title FROM documents.template_version WHERE template_id = t.id AND published_at IS NOT NULL ORDER BY number DESC LIMIT 1), t.name)
          FROM documents.template t JOIN documents.template_kind k ON k.code = t.kind WHERE t.id = $1 AND k.signed",
@@ -248,16 +257,15 @@ async fn write_before(tx: &mut PgConnection, actor: &Value, club: Option<Uuid>, 
 #[utoipa::path(post, path = "/v1/documents/signed-before", operation_id = "recordSignedBefore", tag = "Documents", request_body = PapersBefore,
     responses((status = 200, body = PapersBeforeResult), (status = 422, body = Problem)))]
 pub async fn before(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<PapersBefore>) -> Result<Answer> {
-    caller.need("documents.write")?;
+    need_for(&caller, "documents.write", body.club_id)?;
     if body.papers.is_empty() || body.papers.len() > 500 {
         return Err(Error::invalid("papers", "Send between 1 and 500 papers at once."));
     }
     let signed_in = words("signed_in", &body.signed_in, "Say in which system they were signed.")?;
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/documents/signed-before");
-    let actor = caller.actor();
     let mut said = PapersBeforeResult { written: 0, known: 0, problems: vec![] };
     for (row, paper) in body.papers.iter().enumerate() {
-        match write_before(&mut change.tx, &actor, body.club_id, &signed_in, paper).await? {
+        match write_before(&mut change.tx, &caller, body.club_id, &signed_in, paper).await? {
             Before::Written => said.written += 1,
             Before::Known => said.known += 1,
             Before::Wrong(detail) => said.problems.push(PaperBeforeProblem { row, detail }),
@@ -283,7 +291,7 @@ const RULES: &str = "SELECT kind, years, by_itself, version FROM documents.keep_
 /// How long papers are kept.
 #[utoipa::path(get, path = "/v1/document-keeping", operation_id = "listKeepRules", tag = "Documents", responses((status = 200, body = Vec<KeepRule>)))]
 pub async fn rules(State(app): State<App>, caller: Caller) -> Result<Json<Vec<KeepRule>>> {
-    caller.need("documents.read")?;
+    caller.need_any(&["documents.read"])?;
     Ok(Json(sqlx::query_as(fixed(format!("{RULES} ORDER BY kind"))).fetch_all(&app.pool).await?))
 }
 
@@ -346,12 +354,12 @@ pub struct NewPaperHold {
 #[utoipa::path(post, path = "/v1/people/{id}/hold", operation_id = "placeHold", tag = "Documents", params(("id" = Uuid, Path)), request_body = NewPaperHold,
     responses((status = 201, body = PaperHold), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPaperHold>) -> Result<Answer> {
-    caller.need("settings.manage")?;
+    let clubs = caller.clubs("settings.manage")?;
     let why = words("why", &body.why, "Say why it is kept.")?;
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/hold"));
     let tx = &mut change.tx;
-    let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    known.ok_or_else(|| Error::not_found("person"))?;
+    let id = people::known_at(tx, id, &clubs).await?;
+    sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
     if hold_of(tx, id).await?.is_some() {
         return Err(Error::conflict("Everything about them is held already."));
     }
@@ -369,7 +377,7 @@ pub async fn place_hold(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(made)? }).await
 }
 
-/// End a hold. What is past its time can be deleted again.
+/// End a hold. What is past its time can be deleted again, at every club, so it takes someone who works for all of them.
 #[utoipa::path(post, path = "/v1/people/{id}/hold/end", operation_id = "endHold", tag = "Documents", params(("id" = Uuid, Path)),
     responses((status = 204), (status = 404, body = Problem)))]
 pub async fn end_hold(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
@@ -444,7 +452,8 @@ async fn forgetting(db: &mut PgConnection, person: Uuid) -> Result<Forgetting> {
 }
 
 /// Ask for the papers and files of a person to be deleted, because they want it. Nothing goes before a second member
-/// of staff agreed. What must be kept stays until its time is up, and then goes by itself.
+/// of staff agreed. What must be kept stays until its time is up, and then goes by itself. It reaches every club they
+/// were at, so it takes someone who works for all of them.
 #[utoipa::path(post, path = "/v1/people/{id}/papers/forget", operation_id = "askToForgetPapers", tag = "Documents", params(("id" = Uuid, Path)), request_body = AskToForget,
     responses((status = 202, body = Forgetting), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn forget(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskToForget>) -> Result<Answer> {
@@ -493,7 +502,8 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         return Err(Error::conflict("Somebody agreed to this already."));
     }
     let others: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.staff_user WHERE disabled_at IS NULL AND id <> $1)").bind(staff).fetch_one(&mut **tx).await?;
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.staff_who_may('documents.write', NULL) d JOIN platform.staff_who_may('settings.manage', NULL) s ON s = d WHERE d <> $1)")
+            .bind(staff).fetch_one(&mut **tx).await?;
     if others && asked_by == Some(staff.to_string()) {
         return Err(Error::conflict("You asked for this yourself. Somebody else has to agree."));
     }

@@ -3,6 +3,7 @@ import { type ChangeEvent, useRef, useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, moment, size } from "../../format";
+import { useMay } from "../../session";
 import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { Say } from "../adult";
 import { Face, save, useChange } from "./common";
@@ -21,6 +22,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
   const { id: club } = useClub();
   const papers = useQuery({ queryKey: ["papers", p.id, club], queryFn: () => ask(api.GET("/v1/people/{id}/papers", { params: { path: { id: p.id }, query: { club_id: club || undefined } } })) });
   const [link, setLink] = useState<Schemas["SigningLink"]>();
+  const writes = useMay("documents.write");
   const [health, setHealth] = useState<string>();
   const [open, setOpen] = useState<Doc>();
   const [adding, setAdding] = useState<File>();
@@ -40,7 +42,7 @@ export function MemberPapers({ person: p }: { person: Person }) {
     <>
       {error && <Failed error={error} />}
       {needed.length > 0 && (
-        <Section title="To sign" aside={<><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton>{links_by_hand && <TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton>}</>}>
+        <Section title="To sign" aside={writes && <><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton>{links_by_hand && <TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton>}</>}>
           <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Not let in without it</Problem>}</li>)}</ul>
         </Section>
       )}
@@ -54,10 +56,10 @@ export function MemberPapers({ person: p }: { person: Person }) {
           ]} />
         )}
       </Section>
-      <Section title="Files" aside={<TextButton onClick={() => file.current?.click()}>Add a file</TextButton>}>
+      <Section title="Files" aside={writes && <TextButton onClick={() => file.current?.click()}>Add a file</TextButton>}>
         <input ref={file} type="file" hidden accept="application/pdf,image/jpeg,image/png" onChange={pick} aria-label="File to add" />
         {!attachments.length ? <p className="quiet">None. A PDF or a picture of up to 4 MB can be added.</p> : (
-          <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[a.private && "Private", size(a.size_bytes), a.added_by, date(dayOf(a.created_at)), "not checked for viruses"].filter(Boolean).join(", ")}</small></span><Button small onClick={() => { remove.clear(); setTaking(a); }}>Take off</Button><Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
+          <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[a.private && "Private", size(a.size_bytes), a.added_by, date(dayOf(a.created_at)), "not checked for viruses"].filter(Boolean).join(", ")}</small></span>{writes && <Button small onClick={() => { remove.clear(); setTaking(a); }}>Take off</Button>}<Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
         )}
       </Section>
       <Signers rows={signers} />
@@ -162,7 +164,7 @@ function Code({ person: p, onClose }: { person: Person; onClose: () => void }) {
 /** What they agreed to be sent, and what was sent. */
 export function MemberMessages({ person: p }: { person: Person }) {
   const all = useQuery({ queryKey: ["consents", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/consents", { params: { path: { id: p.id } } })) });
-  const sent = useMessages({ person_id: p.id });
+  const writes = useMay("people.write"), reads = useMay("messages.send");
   const set = useChange((c: Schemas["Consent"], key) => ask(api.POST("/v1/people/{id}/consents", { params: { path: { id: p.id } }, headers: key, body: { channel: c.channel, purpose: c.purpose, agreed: !c.agreed, how: "Said so to staff" } })), { fresh: ["consents"], done: () => toast("Written down.") });
   const spoken = useQuery({ queryKey: ["language", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/language", { params: { path: { id: p.id } } })) });
   const speak = useChange((language: string, key) => ask(api.PUT("/v1/people/{id}/language", { params: { path: { id: p.id } }, headers: key, body: { language: language || undefined } })), { fresh: ["language"], done: () => toast("Saved.") });
@@ -172,11 +174,15 @@ export function MemberMessages({ person: p }: { person: Person }) {
       <Section title="May be sent">
         {set.error && <Failed error={set.error} />}
         {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={4} /> : (
-          <ul className="lines">{all.data.map((c) => <li key={c.channel + c.purpose}><span><strong>{c.purpose === "news" ? "News" : "About the membership"}, {(channel[c.channel] ?? c.channel).toLowerCase()}</strong><small>{c.agreed ? "Yes" : "No"}. {c.how ? `${c.how}${c.noted_at ? `, ${date(dayOf(c.noted_at))}` : ""}` : "Never asked"}</small></span><Button small busy={set.busy} onClick={() => set.go(c)}>{c.agreed ? "Said no" : "Said yes"}</Button></li>)}</ul>
+          <ul className="lines">{all.data.map((c) => <li key={c.channel + c.purpose}><span><strong>{c.purpose === "news" ? "News" : "About the membership"}, {(channel[c.channel] ?? c.channel).toLowerCase()}</strong><small>{c.agreed ? "Yes" : "No"}. {c.how ? `${c.how}${c.noted_at ? `, ${date(dayOf(c.noted_at))}` : ""}` : "Never asked"}</small></span>{writes && <Button small busy={set.busy} onClick={() => set.go(c)}>{c.agreed ? "Said no" : "Said yes"}</Button>}</li>)}</ul>
         )}
       </Section>
-      {spoken.data && <Section title="Written to in">{speak.error && <Failed error={speak.error} />}<div className="whose"><Language empty="The language of the club" value={spoken.data.language ?? ""} onChange={(l) => speak.go(l)} /></div></Section>}
-      <Section title="Sent"><MessageList query={sent} person /></Section>
+      {spoken.data && writes && <Section title="Written to in">{speak.error && <Failed error={speak.error} />}<div className="whose"><Language empty="The language of the club" value={spoken.data.language ?? ""} onChange={(l) => speak.go(l)} /></div></Section>}
+      {reads && <Sent person={p.id} />}
     </>
   );
+}
+
+function Sent({ person }: { person: string }) {
+  return <Section title="Sent"><MessageList query={useMessages({ person_id: person })} person /></Section>;
 }

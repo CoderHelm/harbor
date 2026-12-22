@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { ago, date, dayOf, money } from "../../format";
+import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, SidePanel, TextButton, Tick, toast, Views } from "../../ui";
 import { useChange, useOneClub, usePoints } from "./common";
 
@@ -74,6 +75,7 @@ function stretchWords(s: Schemas["Stretch"]) {
 function Plans() {
   const plans = useQuery({ queryKey: ["access-plans"], queryFn: () => ask(api.GET("/v1/access/plans")) });
   const [open, setOpen] = useState<Schemas["PlanAccess"]>();
+  const everywhere = useEverywhere("access.manage");
   return (
     <Section title="When each plan opens the door">
       {plans.error ? <Failed error={plans.error} again={() => plans.refetch()} /> : !plans.data ? <Loading rows={4} /> : !plans.data.length ? <p className="quiet">There are no plans yet.</p> : (
@@ -81,7 +83,7 @@ function Plans() {
           {plans.data.map((p) => (
             <li key={p.plan_id}>
               <span><strong>{p.plan}</strong>{p.stretches.length ? p.stretches.map((s, n) => <small key={n}>{s.every_club ? "Every club" : "Own club"}. {stretchWords(s)}</small>) : <small>Own club. Every day</small>}</span>
-              <Button small onClick={() => setOpen(p)}>Change</Button>
+              {everywhere && <Button small onClick={() => setOpen(p)}>Change</Button>}
             </li>
           ))}
         </ul>
