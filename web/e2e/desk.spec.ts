@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { link } from "./sign-in";
 
-type Card = { person_id: string; first_name: string; last_name: string; decision: { allowed: boolean; reason: string } };
+type Card = { person_id: string; first_name: string; last_name: string; age: number; decision: { allowed: boolean; reason: string } };
 let context: BrowserContext;
 let page: Page;
 let club: string;
@@ -63,8 +63,7 @@ test.beforeAll(async ({ browser }) => {
   }
   for (const p of (await get<{ people: { person_id: string }[] }>(`/v1/documents/unsigned?club_id=${club}`)).people) {
     const card = await get<Card>(`/v1/desk/people/${p.person_id}?club_id=${club}`);
-    const alike = await get<{ people: unknown[] }>(`/v1/desk/find?club_id=${club}&text=${encodeURIComponent(nameOf(card))}`);
-    if (card.decision.reason === "unsigned" && alike.people.length === 1) { child = card; break; }
+    if (card.decision.reason === "unsigned") { child = card; break; }
   }
   expect(member, "the demo has a member who may come in").toBeTruthy();
 });
@@ -111,7 +110,10 @@ test("somebody without a card is found by name and let in with the keyboard alon
   expect(child, "the demo has a child without a waiver").toBeTruthy();
   await openDesk();
   await page.keyboard.type(nameOf(child));
-  await expect(page.getByRole("option").first()).toContainText(nameOf(child));
+  // Two people may have the same name, and the age tells them apart.
+  const found = page.getByRole("option", { name: new RegExp(`${nameOf(child)}.*${child.age} years old`) });
+  await expect(found).toBeVisible();
+  for (let n = 0; n < 8 && (await found.getAttribute("aria-selected")) !== "true"; n++) await page.keyboard.press("ArrowDown");
   await pictures("desk-found");
   await page.keyboard.press("Enter");
   await expect(page.getByText("Ask first", { exact: true })).toBeVisible();
@@ -130,7 +132,7 @@ test("somebody without a card is found by name and let in with the keyboard alon
 test("a card nobody has is said, and stays in the field", async () => {
   await openDesk();
   await scan("9990001112223");
-  await expect(page.getByText(/Nobody has this card/)).toBeVisible();
+  await expect(page.getByText("Nothing here has that code.")).toBeVisible();
   await expect(field()).toHaveValue("9990001112223");
   await page.keyboard.press("Escape");
 });

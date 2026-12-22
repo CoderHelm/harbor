@@ -104,7 +104,7 @@ function PlanDialog({ plan, onClose }: { plan: Schemas["PlanAccess"]; onClose: (
             <div className="ways">{days.map((d, i) => <label key={d}><input type="checkbox" checked={s.days.includes(i + 1)} onChange={(e) => set(n, { days: e.target.checked ? [...s.days, i + 1].sort() : s.days.filter((x) => x !== i + 1) })} />{d}</label>)}</div>
             <div className="two">
               <Field label="From" type="time" value={clockOf(s.opens)} onChange={(e) => set(n, { opens: minutesOf(e.target.value) })} />
-              <Field label="Until" type="time" hint="00:00 is the end of the day" value={clockOf(s.closes % 1440)} onChange={(e) => set(n, { closes: minutesOf(e.target.value) || 1440 })} />
+              <Field label="Until" type="time" hint="Midnight is the end of the day" value={clockOf(s.closes % 1440)} onChange={(e) => set(n, { closes: minutesOf(e.target.value) || 1440 })} />
             </div>
             <Tick label="At every club" checked={s.every_club} onChange={(e) => set(n, { every_club: e.target.checked })} />
             {all.length > 1 && <TextButton onClick={() => setAll(all.filter((_, i) => i !== n))}>Take this time out</TextButton>}

@@ -436,12 +436,15 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
 async fn sending(db: &PgPool) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO messages.message (id, person_id, about_id, trigger_id, event_id, adapter_id, channel, address, subject, body, state, why, due_at, sent_at, created_at)
-         SELECT (lpad(to_hex((extract(epoch FROM p.at) * 1000)::bigint), 12, '0') || '70008' || left(md5(p.id::text), 15))::uuid, p.id, p.id, t.id, gen_random_uuid(), t.adapter_id, 'email', c.value, replace(v.title, '{{first_name}}', p.first_name), replace(v.body, '{{first_name}}', p.first_name),
+         SELECT (lpad(to_hex((extract(epoch FROM p.at) * 1000)::bigint), 12, '0') || '70008' || left(md5(p.id::text), 15))::uuid, p.id, p.id, t.id, gen_random_uuid(), t.adapter_id, 'email', c.value, replace(v.title, '{{first_name}}', p.first_name), replace(replace(replace(replace(replace(replace(v.body, '{{first_name}}', p.first_name), '{{club}}', m.club), '{{plan}}', m.plan), '{{starts_on}}', m.starts), '{{frozen_from}}', to_char(p.at, 'YYYY-MM-DD')), '{{frozen_until}}', to_char(p.at + interval '30 days', 'YYYY-MM-DD')),
            CASE WHEN p.n % 11 = 0 THEN 'not_sent' WHEN p.n % 17 = 0 THEN 'failed' ELSE 'sent' END, CASE WHEN p.n % 11 = 0 THEN 'They did not agree to it.' WHEN p.n % 17 = 0 THEN 'The mailbox does not exist.' END,
            p.at, CASE WHEN p.n % 11 <> 0 AND p.n % 17 <> 0 THEN p.at END, p.at
          FROM (SELECT id, first_name, row_number() OVER (ORDER BY joined_on DESC, id) AS n, now() - row_number() OVER (ORDER BY joined_on DESC, id) * interval '7 hours' AS at FROM people.person WHERE birth_date < current_date - interval '18 years') p
          JOIN people.person_contact c ON c.person_id = p.id AND c.kind = 'email' JOIN messages.trigger t ON t.event_type = CASE WHEN p.n % 4 = 0 THEN 'membership.frozen' ELSE 'membership.started' END
-         JOIN documents.template_version v ON v.template_id = t.template_id WHERE p.n <= 60",
+         JOIN documents.template_version v ON v.template_id = t.template_id
+         JOIN LATERAL (SELECT c.name AS club, pl.name AS plan, ms.starts_on::text AS starts FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id
+           JOIN platform.club c ON c.id = ms.club_id JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = p.id ORDER BY ms.starts_on DESC, ms.id LIMIT 1) m ON true
+         WHERE p.n <= 60",
     )
     .execute(db)
     .await?;

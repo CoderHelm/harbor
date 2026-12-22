@@ -30,7 +30,7 @@ export function Sell({ club, point, cart, onChange, onAdd, onClose, onDrawer }: 
     <div className="sell">
       <section aria-label="Items">
         {items.error ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={5} /> : !items.data.length ? <Empty title="Nothing to sell yet" action={<LinkButton to="/stock">Add an item</LinkButton>} /> : groups.map(([name, all]) => (
-          <div key={name} className="shelf"><h3>{name}</h3>
+          <div key={name} className="shelf"><h2>{name}</h2>
             <ul>{all.map((i) => <li key={i.id}><button type="button" onClick={() => add(i)}><span>{i.name}{i.counted && i.on_hand <= 0 && <small className="problem">None left</small>}</span><span>{money(i.price_minor, i.currency)}</span></button></li>)}</ul>
           </div>
         ))}
