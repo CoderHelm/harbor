@@ -17,6 +17,8 @@ use crate::access::{AtClub, Club};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
+use crate::developer::door::Address;
+use crate::developer::limits::{self, Limit};
 use crate::documents::{Question, download, fill, home_club, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
 use crate::messages;
@@ -25,13 +27,29 @@ use crate::messages::prepare::{self, write_now};
 use crate::pdf::{self, Line};
 use crate::people::age;
 
+/// The words somebody agrees to before the first signature, where a club has none of its own.
+const ELECTRONIC: &str = "You can sign here, on this screen, instead of on paper. It counts the same.\n\n- You can have it on paper instead. Ask the club, it costs nothing.\n- You can save a copy of what you sign as soon as it is signed, and ask the club for one at any time.\n- To read it you need this phone or computer, and a program that opens PDF files.\n- You can change your mind before you sign. What you signed already stays signed.";
+/// Links nobody made, tried from one address.
+const GUESSES: Limit = Limit { name: "sign-guess", most: 20, seconds: 900 };
+/// Codes sent for one link.
+const CODES: Limit = Limit { name: "sign-code", most: 5, seconds: 3600 };
+const TRIES: i32 = 5;
+const MINUTES: i64 = 10;
+
 /// The code from a signing link, sent in `X-Harbor-Link` so that it is in no log.
-pub struct SignLink(String);
+pub struct SignLink {
+    token: String,
+    /// Given to the browser that typed the code in.
+    pass: Option<String>,
+    from: String,
+}
 
 impl FromRequestParts<App> for SignLink {
     type Rejection = Error;
-    async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
-        parts.headers.get("x-harbor-link").and_then(|v| v.to_str().ok()).map(|v| Self(auth::hash(v))).ok_or_else(no_link)
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        let Address(from) = Address::from_request_parts(parts, app).await?;
+        let read = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).map(auth::hash);
+        Ok(Self { token: read("x-harbor-link").ok_or_else(no_link)?, pass: read("x-harbor-pass"), from })
     }
 }
 
@@ -135,6 +153,21 @@ async fn standing(db: &mut PgConnection, signer: Uuid, person: Uuid, by: &str, t
     Ok(signers(db, person, today).await?.contains(&signer).then_some("guardian"))
 }
 
+/// Whether a paper for this child waits until staff write down how they know who may sign.
+async fn proof_missing(db: &mut PgConnection, needs_proof: bool, signed_as: &str, signer: Uuid, person: Uuid) -> Result<bool> {
+    if !needs_proof || signed_as != "guardian" {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM people.relationship r JOIN documents.right_proof p ON p.relationship_id = r.id WHERE r.from_person_id = $1 AND r.to_person_id = $2
+           AND 'sign_for' = ANY(r.rights) AND (r.ends_on IS NULL OR r.ends_on >= current_date))",
+    )
+    .bind(signer)
+    .bind(person)
+    .fetch_one(db)
+    .await?)
+}
+
 struct Covered {
     person: Uuid,
     version: Uuid,
@@ -203,10 +236,22 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     } else {
         "by_hand"
     };
-    if handed == "by_hand" && !rule(tx, club.id).await?.links_by_hand {
+    let club_rule = rule(tx, club.id).await?;
+    if handed == "by_hand" && !club_rule.links_by_hand {
         return Err(Error::conflict("This club lets Harbor send every link. Send it by email, or let them sign at the desk."));
     }
-    let papers = covers(tx, signer, id, &club).await?;
+    let mut papers = Vec::new();
+    let mut unproven = false;
+    for p in covers(tx, signer, id, &club).await? {
+        if proof_missing(tx, club_rule.needs_proof, p.signed_as, signer, p.person).await? {
+            unproven = true;
+        } else {
+            papers.push(p);
+        }
+    }
+    if papers.is_empty() && unproven {
+        return Err(Error::invalid("proof", "Write down first how you know that they may sign for this child. This club asks for it."));
+    }
     if papers.is_empty() {
         return Err(Error::conflict("There is nothing for them to sign."));
     }
@@ -226,7 +271,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     } else {
         None
     };
-    sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+    sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, expires_at, asks_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(link)
         .bind(auth::hash(&token))
         .bind(signer)
@@ -234,6 +279,8 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .bind(handed)
         .bind(&sent_to)
         .bind(expires_at)
+        // At the desk staff see who signs.
+        .bind(club_rule.asks_code && handed != "desk")
         .execute(&mut **tx)
         .await?;
     for p in &papers {
@@ -314,7 +361,7 @@ pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>>
     let mut url = None;
     if let (Some(to), Some(address)) = (to, prepare::setup(&mut *db).await?.address) {
         let (link, token) = (Uuid::now_v7(), auth::secret());
-        sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, purpose, after_link, expires_at) VALUES ($1, $2, $3, $4, 'email', $5, $6, $7, $8)")
+        sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, purpose, after_link, expires_at, asks_code) VALUES ($1, $2, $3, $4, 'email', $5, $6, $7, $8, $9)")
             .bind(link)
             .bind(auth::hash(&token))
             .bind(b.signer_person_id)
@@ -323,6 +370,7 @@ pub async fn facts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>>
             .bind(if copy { "copy" } else { "sign" })
             .bind(e.subject_id)
             .bind(until)
+            .bind(rule(&mut *db, b.club_id).await?.asks_code)
             .execute(&mut *db)
             .await?;
         if !copy {
@@ -346,12 +394,29 @@ pub struct SigningRule {
     pub club_id: Uuid,
     /// Staff may copy a link and pass it on. Otherwise Harbor sends it, or it is signed at the desk.
     pub links_by_hand: bool,
+    /// A link shows nothing until a code sent to the signer is typed in as well.
+    pub asks_code: bool,
+    /// Nobody signs for a child before staff wrote down how they know that they may.
+    pub needs_proof: bool,
+    /// What is read before the first signature. Empty is the text that comes with Harbor.
+    pub electronic: Option<String>,
+    /// Until this day a missing paper only reminds and stops nobody, for a club that has just moved in.
+    pub lets_in_until: Option<NaiveDate>,
     pub version: i32,
 }
+const RULE: &str = "club_id, links_by_hand, asks_code, needs_proof, electronic, lets_in_until, version";
 
 pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<SigningRule> {
-    let own = sqlx::query_as("SELECT club_id, links_by_hand, version FROM documents.club_rule WHERE club_id = $1").bind(club).fetch_optional(db).await?;
-    Ok(own.unwrap_or(SigningRule { club_id: club, links_by_hand: true, version: 0 }))
+    let own = sqlx::query_as(crate::db::fixed(format!("SELECT {RULE} FROM documents.club_rule WHERE club_id = $1"))).bind(club).fetch_optional(db).await?;
+    Ok(own.unwrap_or(SigningRule {
+        club_id: club,
+        links_by_hand: true,
+        asks_code: false,
+        needs_proof: false,
+        electronic: None,
+        lets_in_until: None,
+        version: 0,
+    }))
 }
 
 /// How a club hands over links to sign.
@@ -372,14 +437,33 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     let before = rule(tx, body.club_id).await?;
-    let saved: Option<SigningRule> = sqlx::query_as(
-        "INSERT INTO documents.club_rule (club_id, links_by_hand) SELECT $1, $2 WHERE $3 = 0 OR EXISTS (SELECT 1 FROM documents.club_rule WHERE club_id = $1)
-         ON CONFLICT (club_id) DO UPDATE SET links_by_hand = excluded.links_by_hand, version = documents.club_rule.version + 1, updated_at = now()
-           WHERE documents.club_rule.version = $3 RETURNING club_id, links_by_hand, version",
-    )
+    if body.asks_code && !before.asks_code {
+        let sends: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages.club_rule WHERE club_id = $1 AND sends_from <= now())")
+            .bind(body.club_id)
+            .fetch_one(&mut **tx)
+            .await?;
+        if !sends {
+            return Err(Error::conflict("This club does not send messages yet, so no code would arrive. Switch it on under Messages, Setup."));
+        }
+    }
+    let electronic = body.electronic.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if electronic.is_some_and(|t| !(40..=4_000).contains(&t.chars().count())) {
+        return Err(Error::invalid("electronic", "Say in a few sentences what they agree to, and that they can have paper instead."));
+    }
+    let saved: Option<SigningRule> = sqlx::query_as(crate::db::fixed(format!(
+        "INSERT INTO documents.club_rule (club_id, links_by_hand, asks_code, needs_proof, electronic, lets_in_until)
+           SELECT $1, $2, $4, $5, $6, $7 WHERE $3 = 0 OR EXISTS (SELECT 1 FROM documents.club_rule WHERE club_id = $1)
+         ON CONFLICT (club_id) DO UPDATE SET links_by_hand = excluded.links_by_hand, asks_code = excluded.asks_code, needs_proof = excluded.needs_proof, electronic = excluded.electronic,
+             lets_in_until = excluded.lets_in_until, version = documents.club_rule.version + 1, updated_at = now()
+           WHERE documents.club_rule.version = $3 RETURNING {RULE}"
+    )))
     .bind(body.club_id)
     .bind(body.links_by_hand)
     .bind(body.version)
+    .bind(body.asks_code)
+    .bind(body.needs_proof)
+    .bind(electronic)
+    .bind(body.lets_in_until)
     .fetch_optional(&mut **tx)
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;
@@ -415,7 +499,32 @@ pub struct SignPage {
     /// Signed at the desk, so the page belongs to the club's screen.
     pub at_desk: bool,
     pub finished: bool,
+    /// A code has to be typed in first. Until then nothing else is said here, not even whose papers they are.
+    pub asks_code: bool,
+    /// Where the code went, with most of it hidden. Empty before it is asked for.
+    pub code_sent_to: Option<String>,
+    /// What to agree to before the first signature. Empty once that is done.
+    pub electronic: Option<String>,
     pub papers: Vec<PaperToSign>,
+}
+
+/// Send it back in `X-Harbor-Pass` with everything that follows.
+#[derive(Serialize, ToSchema)]
+pub struct SignPass {
+    /// Shown once, to the browser that typed the code in.
+    pub pass: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SignCode {
+    pub code: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ElectronicYes {
+    pub agreed: bool,
+    /// The words that were read, as the page gave them.
+    pub text: String,
 }
 
 #[derive(FromRow)]
@@ -427,6 +536,13 @@ struct LinkRow {
     handed: String,
     sent_to: Option<String>,
     made_by: Value,
+    purpose: String,
+    asks_code: bool,
+    /// The code was typed in, in this browser.
+    proven: bool,
+    code_sent_to: Option<String>,
+    electronic_at: Option<DateTime<Utc>>,
+    electronic: Option<String>,
 }
 impl LinkRow {
     /// How it reached whoever signed, as the paper says it.
@@ -440,14 +556,53 @@ impl LinkRow {
     }
 }
 
-async fn find_link(db: &mut PgConnection, link: &SignLink) -> Result<LinkRow> {
+async fn find_link(app: &App, db: &mut PgConnection, link: &SignLink) -> Result<LinkRow> {
     let row = sqlx::query_as(
-        "UPDATE documents.sign_link SET opened_at = coalesce(opened_at, now()) WHERE token_hash = $1 AND expires_at > now() AND ended_at IS NULL RETURNING id, CASE purpose WHEN 'copy' THEN after_link ELSE id END AS shows, signer_person_id, handed, sent_to, made_by",
+        "UPDATE documents.sign_link SET opened_at = coalesce(opened_at, now()) WHERE token_hash = $1 AND expires_at > now() AND ended_at IS NULL
+         RETURNING id, CASE purpose WHEN 'copy' THEN after_link ELSE id END AS shows, signer_person_id, handed, sent_to, made_by, purpose, asks_code, coalesce(pass_hash = $2, false) AS proven, code_sent_to, electronic_at, electronic",
     )
-    .bind(&link.0)
+    .bind(&link.token)
+    .bind(&link.pass)
     .fetch_optional(db)
     .await?;
-    row.ok_or_else(no_link)
+    match row {
+        Some(row) => Ok(row),
+        None => {
+            limits::count(&app.pool, None, &GUESSES, &link.from).await?;
+            Err(no_link())
+        }
+    }
+}
+
+/// The link, once it is known who holds it.
+async fn proven_link(app: &App, db: &mut PgConnection, link: &SignLink) -> Result<LinkRow> {
+    let row = find_link(app, db, link).await?;
+    if row.asks_code && !row.proven {
+        return Err(Error::Told(Box::new(Problem {
+            kind: "code_needed".into(),
+            status: 401,
+            detail: "Type in the code that was sent to you first.".into(),
+            field: None,
+        })));
+    }
+    Ok(row)
+}
+
+/// Enough of an address to know it by, and no more.
+fn masked(address: &str) -> String {
+    let start: String = address.chars().take(2).collect();
+    match address.rsplit_once('@') {
+        Some((_, domain)) => format!("{start}...@{domain}"),
+        None => format!("...{}", address.chars().rev().take(2).collect::<Vec<_>>().into_iter().rev().collect::<String>()),
+    }
+}
+
+/// The club whose papers a link shows.
+async fn club_of(db: &mut PgConnection, link: &LinkRow) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT club_id FROM documents.link_item WHERE link_id = $1 AND club_id IS NOT NULL LIMIT 1")
+        .bind(link.shows)
+        .fetch_optional(db)
+        .await?)
 }
 
 /// Who a paper asks for, from how it is signed.
@@ -456,6 +611,15 @@ fn asked_of(signed_as: &str) -> &'static str {
 }
 
 async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
+    let first = club_of(&mut *db, link).await?;
+    if link.asks_code && !link.proven {
+        let club = match first {
+            Some(id) => Club::read(&mut *db, id).await?.name,
+            None => String::new(),
+        };
+        let code_sent_to = link.code_sent_to.as_deref().map(masked);
+        return Ok(SignPage { club, signer: String::new(), at_desk: false, finished: false, asks_code: true, code_sent_to, electronic: None, papers: vec![] });
+    }
     #[derive(FromRow)]
     struct Item {
         person_id: Uuid,
@@ -510,17 +674,111 @@ async fn page(db: &mut PgConnection, link: &LinkRow) -> Result<SignPage> {
     if papers.is_empty() {
         return Err(no_link());
     }
-    let signer = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(link.signer_person_id).fetch_one(db).await?;
-    Ok(SignPage { club: at.unwrap_or_default(), signer, at_desk: link.handed == "desk", finished: papers.iter().all(|p| p.document_id.is_some()), papers })
+    let signer =
+        sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(link.signer_person_id).fetch_one(&mut *db).await?;
+    let finished = papers.iter().all(|p| p.document_id.is_some());
+    let electronic = if finished || link.purpose == "copy" || link.electronic_at.is_some() { None } else { Some(electronic(db, first).await?) };
+    Ok(SignPage { club: at.unwrap_or_default(), signer, at_desk: link.handed == "desk", finished, asks_code: false, code_sent_to: None, electronic, papers })
+}
+
+async fn electronic(db: &mut PgConnection, club: Option<Uuid>) -> Result<String> {
+    let own = match club {
+        Some(club) => rule(db, club).await?.electronic,
+        None => None,
+    };
+    Ok(own.unwrap_or_else(|| ELECTRONIC.into()))
 }
 
 /// What a signing link asks for. The code from the link goes in `X-Harbor-Link`.
-#[utoipa::path(get, path = "/v1/sign", operation_id = "openSignLink", tag = "Signing", params(("X-Harbor-Link" = String, Header)),
+#[utoipa::path(get, path = "/v1/sign", operation_id = "openSignLink", tag = "Signing", params(("X-Harbor-Link" = String, Header), ("X-Harbor-Pass" = Option<String>, Header, description = "Where the club asks for a code")),
     responses((status = 200, body = SignPage), (status = 401, body = Problem)))]
 pub async fn open(State(app): State<App>, link: SignLink) -> Result<Json<SignPage>> {
     let mut db = app.pool.acquire().await?;
-    let row = find_link(&mut db, &link).await?;
+    let row = find_link(&app, &mut db, &link).await?;
     Ok(Json(page(&mut db, &row).await?))
+}
+
+/// Send the signer a code for this link. A newer code takes the place of the one before.
+#[utoipa::path(post, path = "/v1/sign/code", operation_id = "sendSignCode", tag = "Signing", params(("X-Harbor-Link" = String, Header)),
+    responses((status = 200, body = SignPage), (status = 401, body = Problem), (status = 409, body = Problem), (status = 429, body = Problem)))]
+pub async fn send_code(State(app): State<App>, link: SignLink) -> Result<Json<SignPage>> {
+    let mut tx = app.pool.begin().await?;
+    let mut row = find_link(&app, &mut tx, &link).await?;
+    if !row.asks_code {
+        return Err(Error::conflict("This link asks for no code."));
+    }
+    limits::count(&app.pool, None, &CODES, &link.token).await?;
+    let code = format!("{:06}", rand::random_range(0..1_000_000u32));
+    let mut facts = Facts::new(club_of(&mut tx, &row).await?, To::Person(row.signer_person_id), None);
+    facts.say("code", format!("{} {}", &code[..3], &code[3..]));
+    facts.say("minutes", MINUTES.to_string());
+    let to = write_now(&mut tx, "sign_code", &facts).await?;
+    sqlx::query(
+        "UPDATE documents.sign_link SET code_hash = $2, code_until = now() + make_interval(mins => $3), code_tries = 0, code_sent_to = $4 WHERE id = $1",
+    )
+    .bind(row.id)
+    .bind(auth::hash(&format!("{}{code}", row.id)))
+    .bind(MINUTES as i32)
+    .bind(&to)
+    .execute(&mut *tx)
+    .await?;
+    row.code_sent_to = Some(to);
+    let page = page(&mut tx, &row).await?;
+    tx.commit().await?;
+    app.start(crate::app::Job::Send).await?;
+    Ok(Json(page))
+}
+
+/// Type the code in. Five tries for each code. The answer opens the papers for this browser only.
+#[utoipa::path(post, path = "/v1/sign/code/check", operation_id = "checkSignCode", tag = "Signing", params(("X-Harbor-Link" = String, Header)), request_body = SignCode,
+    responses((status = 200, body = SignPass), (status = 401, body = Problem), (status = 422, body = Problem)))]
+pub async fn check_code(State(app): State<App>, link: SignLink, Json(body): Json<SignCode>) -> Result<Json<SignPass>> {
+    let mut db = app.pool.acquire().await?;
+    let row = find_link(&app, &mut db, &link).await?;
+    let code: String = body.code.chars().filter(char::is_ascii_digit).collect();
+    let pass = auth::secret();
+    // One statement, saved at once: two tries at the same time are two tries.
+    let right: Option<(bool,)> = sqlx::query_as(
+        "UPDATE documents.sign_link SET code_tries = code_tries + 1, pass_hash = CASE WHEN code_hash = $2 THEN $3 ELSE pass_hash END, code_until = CASE WHEN code_hash = $2 THEN now() ELSE code_until END
+         WHERE id = $1 AND code_hash IS NOT NULL AND code_until > now() AND code_tries < $4 RETURNING code_hash = $2",
+    )
+    .bind(row.id)
+    .bind(auth::hash(&format!("{}{code}", row.id)))
+    .bind(auth::hash(&pass))
+    .bind(TRIES)
+    .fetch_optional(&mut *db)
+    .await?;
+    match right {
+        Some((true,)) => Ok(Json(SignPass { pass })),
+        Some((false,)) => Err(Error::invalid("code", "That is not the code. Look at the newest message.")),
+        None => Err(Error::invalid("code", "This code no longer works. Ask for a new one.")),
+    }
+}
+
+/// Agree to sign on a screen instead of on paper. Nothing can be signed before.
+#[utoipa::path(post, path = "/v1/sign/electronic", operation_id = "agreeToSignElectronically", tag = "Signing", params(("X-Harbor-Link" = String, Header), ("X-Harbor-Pass" = Option<String>, Header, description = "Where the club asks for a code")), request_body = ElectronicYes,
+    responses((status = 200, body = SignPage), (status = 401, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn agree(State(app): State<App>, link: SignLink, Json(body): Json<ElectronicYes>) -> Result<Json<SignPage>> {
+    let mut tx = app.pool.begin().await?;
+    let mut row = proven_link(&app, &mut tx, &link).await?;
+    if !body.agreed {
+        return Err(Error::invalid("agreed", "Agree to sign on this screen, or ask the club for paper."));
+    }
+    if row.electronic_at.is_none() {
+        let club = club_of(&mut tx, &row).await?;
+        if electronic(&mut tx, club).await? != body.text {
+            return Err(Error::conflict("This text changed since you opened it. Read it again."));
+        }
+        let at: DateTime<Utc> = sqlx::query_scalar("UPDATE documents.sign_link SET electronic_at = coalesce(electronic_at, now()), electronic = coalesce(electronic, $2) WHERE id = $1 RETURNING electronic_at")
+            .bind(row.id)
+            .bind(&body.text)
+            .fetch_one(&mut *tx)
+            .await?;
+        row.electronic_at = Some(at);
+    }
+    let page = page(&mut tx, &row).await?;
+    tx.commit().await?;
+    Ok(Json(page))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -540,6 +798,9 @@ pub struct Signature {
     pub answers: serde_json::Map<String, Value>,
     /// They said that they read it and agree.
     pub agreed: bool,
+    /// Signing for a child, they said that they are its parent or guardian.
+    #[serde(default)]
+    pub may_sign: bool,
 }
 
 /// An answer in words, when it fits its question.
@@ -560,8 +821,19 @@ fn came_from(headers: &HeaderMap) -> Value {
     json!({ "address": read("x-forwarded-for"), "device": read("user-agent") })
 }
 
+/// Until when the storage itself refuses to give a signed file up: as long as the kind is kept, from today.
+async fn locked_until(db: &mut PgConnection, version: Uuid, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    let years: i32 = sqlx::query_scalar(
+        "SELECT k.years FROM documents.template_version v JOIN documents.template t ON t.id = v.template_id JOIN documents.keep_rule k ON k.kind = t.kind WHERE v.id = $1",
+    )
+    .bind(version)
+    .fetch_one(db)
+    .await?;
+    Ok(now.checked_add_months(Months::new(12 * years.unsigned_abs())).unwrap_or(now))
+}
+
 /// Sign one paper of a link. The same paper is signed once, however often this is sent.
-#[utoipa::path(post, path = "/v1/sign", operation_id = "signPaper", tag = "Signing", params(("X-Harbor-Link" = String, Header)), request_body = Signature,
+#[utoipa::path(post, path = "/v1/sign", operation_id = "signPaper", tag = "Signing", params(("X-Harbor-Link" = String, Header), ("X-Harbor-Pass" = Option<String>, Header, description = "Where the club asks for a code")), request_body = Signature,
     responses((status = 200, body = SignPage), (status = 401, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Json(body): Json<Signature>) -> Result<Json<SignPage>> {
     let name = body.name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -576,7 +848,12 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         return Err(Error::invalid("drawn", "Draw your signature again, or type it."));
     }
     let mut tx = app.pool.begin().await?;
-    let link = find_link(&mut tx, &link).await?;
+    let link = proven_link(&app, &mut tx, &link).await?;
+    // Two links for the same paper, open at once on two phones, are one after the other from here on.
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::db::lock_key(&format!("sign {} {} {}", link.signer_person_id, body.person_id, body.template_version_id)))
+        .execute(&mut *tx)
+        .await?;
     #[derive(FromRow)]
     struct Item {
         signed_as: String,
@@ -597,10 +874,22 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         tx.commit().await?;
         return Ok(Json(page));
     }
+    let Some(electronic_at) = link.electronic_at else {
+        return Err(Error::invalid("electronic", "Agree first to sign on this screen."));
+    };
+    if item.signed_as == "guardian" && !body.may_sign {
+        return Err(Error::invalid("may_sign", "Say that you are the parent or guardian."));
+    }
     let club = match item.club_id {
         Some(id) => Some(Club::read(&mut tx, id).await?),
         None => None,
     };
+    if let Some(club) = &club {
+        let needs_proof = rule(&mut tx, club.id).await?.needs_proof;
+        if proof_missing(&mut tx, needs_proof, &item.signed_as, link.signer_person_id, body.person_id).await? {
+            return Err(Error::conflict("The club has to see first that you may sign for them. Ask at the desk."));
+        }
+    }
     let today = club.as_ref().map_or_else(|| Utc::now().date_naive(), Club::today);
     // The right to sign may have ended since the link was made.
     if standing(&mut tx, link.signer_person_id, body.person_id, asked_of(&item.signed_as), today).await? != Some(item.signed_as.as_str()) {
@@ -632,7 +921,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     let from = came_from(&headers);
     let there = club.as_ref().map_or_else(String::new, |c| format!("{} at the club, ", c.clock(now).format("%B %-d, %Y %H:%M")));
     let relation = match item.signed_as.as_str() {
-        "guardian" => format!("{}, as the person who may sign for them", paper.person),
+        "guardian" => format!("{}. They said that they are the parent or guardian", paper.person),
         "payer" => format!("{}, as the person who pays", paper.person),
         _ => paper.person.clone(),
     };
@@ -642,7 +931,12 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         ("For".into(), relation),
         ("When".into(), format!("{there}{} UTC", now.format("%Y-%m-%d %H:%M:%S"))),
         ("How".into(), link.how()),
+        ("Without paper".into(), format!("Agreed to on {} UTC", electronic_at.format("%Y-%m-%d %H:%M:%S"))),
     ];
+    let proven_by = link.code_sent_to.as_ref().filter(|_| link.asks_code);
+    if let Some(to) = proven_by {
+        signing.push(("Code".into(), format!("Typed in the code that Harbor sent to {to}")));
+    }
     for (label, key) in [("Address", "address"), ("Device", "device")] {
         if let Some(v) = from[key].as_str() {
             signing.push((label.into(), v.into()));
@@ -662,11 +956,12 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         foot: &format!("Text fingerprint {}", paper.text_sha256),
     })?;
     let key = format!("documents/signed/{id}.pdf");
-    app.files.put(&key, bytes.clone()).await?;
+    let until = locked_until(&mut tx, body.template_version_id, now).await?;
+    app.files.keep(&key, bytes.clone(), until).await?;
     sqlx::query(
         "INSERT INTO documents.document (id, person_id, club_id, template_version_id, kind, title, body, text_sha256, object_key, file_sha256, size_bytes, signer_person_id, signed_name, drawn,
-           signed_as, signed_through, signed_from, witnessed_by, sign_link_id, good_until, created_at)
-         SELECT $1, $2, $3, $4, t.kind, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
+           signed_as, signed_through, signed_from, witnessed_by, sign_link_id, good_until, created_at, template_id, proven_by, electronic_at, electronic)
+         SELECT $1, $2, $3, $4, t.kind, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, t.id, $21, $22, $23
          FROM documents.template_version v JOIN documents.template t ON t.id = v.template_id WHERE v.id = $4",
     )
     .bind(id)
@@ -689,6 +984,9 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     .bind(link.id)
     .bind(item.renew_months.and_then(|m| today.checked_add_months(Months::new(m as u32))))
     .bind(now)
+    .bind(proven_by)
+    .bind(electronic_at)
+    .bind(&link.electronic)
     .execute(&mut *tx)
     .await?;
     for (q, value, _) in &answers {
@@ -702,13 +1000,17 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("UPDATE documents.link_item SET document_id = $4 WHERE link_id = $1 AND person_id = $2 AND template_version_id = $3")
-        .bind(link.id)
-        .bind(body.person_id)
-        .bind(body.template_version_id)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    // Every link that asks the same signer for this paper has its answer now.
+    sqlx::query(
+        "UPDATE documents.link_item i SET document_id = $4 FROM documents.sign_link l
+         WHERE l.id = i.link_id AND l.signer_person_id = $1 AND i.person_id = $2 AND i.template_version_id = $3 AND i.document_id IS NULL",
+    )
+    .bind(link.signer_person_id)
+    .bind(body.person_id)
+    .bind(body.template_version_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     // Long enough to save a copy. A screen at the desk is somebody else's a moment later.
     let open_for = if link.handed == "desk" { 5 } else { 30 };
     let finished = sqlx::query("UPDATE documents.sign_link SET finished_at = now(), expires_at = least(expires_at, now() + make_interval(mins => $2)) WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM documents.link_item WHERE link_id = $1 AND document_id IS NULL)")
@@ -717,7 +1019,9 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
         .execute(&mut *tx)
         .await?;
     let actor = json!({ "kind": "person", "id": link.signer_person_id, "name": now_reads.signer });
-    audit(&mut tx, &actor, "document.signed", ("document", id), Some(body.person_id), None, Some(json!({ "title": paper.title }))).await?;
+    // With both fingerprints in the audit log, its seals cover the paper as well.
+    let prints = json!({ "title": paper.title, "text_sha256": paper.text_sha256, "file_sha256": hex::encode(Sha256::digest(&bytes)) });
+    audit(&mut tx, &actor, "document.signed", ("document", id), Some(body.person_id), None, Some(prints)).await?;
     event(&mut tx, &actor, "document.signed", ("document", id), 1, json!({ "person_id": body.person_id, "club_id": item.club_id })).await?;
     if finished.rows_affected() > 0 {
         event(&mut tx, &actor, "sign_link.finished", ("sign_link", link.id), 2, json!({ "signer_id": link.signer_person_id, "club_id": item.club_id })).await?;
@@ -729,11 +1033,11 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
 }
 
 /// The signer's own copy of what they signed with this link.
-#[utoipa::path(get, path = "/v1/sign/copies/{id}", operation_id = "readSignedCopy", tag = "Signing", params(("id" = Uuid, Path), ("X-Harbor-Link" = String, Header)),
+#[utoipa::path(get, path = "/v1/sign/copies/{id}", operation_id = "readSignedCopy", tag = "Signing", params(("id" = Uuid, Path), ("X-Harbor-Link" = String, Header), ("X-Harbor-Pass" = Option<String>, Header, description = "Where the club asks for a code")),
     responses((status = 200, content_type = "application/pdf", body = Vec<u8>), (status = 401, body = Problem)))]
 pub async fn copy(State(app): State<App>, link: SignLink, Path(id): Path<Uuid>) -> Result<Response> {
-    let row = find_link(&mut *app.pool.acquire().await?, &link).await?;
     let mut db = app.pool.acquire().await?;
+    let row = proven_link(&app, &mut db, &link).await?;
     let own: Option<(Uuid, String, Option<Uuid>)> =
         sqlx::query_as("SELECT person_id, signed_as, club_id FROM documents.link_item WHERE link_id = $1 AND document_id = $2")
             .bind(row.shows)
@@ -750,7 +1054,7 @@ pub async fn copy(State(app): State<App>, link: SignLink, Path(id): Path<Uuid>) 
     }
     drop(db);
     let (title, bytes) = locked_file(&app, id).await?;
-    Ok(download(&format!("{title}.pdf"), "application/pdf", bytes, false))
+    Ok(download(&format!("{title}.pdf"), "application/pdf", bytes))
 }
 
 #[cfg(test)]

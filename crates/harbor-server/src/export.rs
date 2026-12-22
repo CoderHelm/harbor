@@ -73,7 +73,11 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
 
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     let made = async {
-        let (folder, rows) = folder(&app.pool).await?;
+        let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM platform.export WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
+        let (folder, rows) = match person {
+            Some(person) => crate::keeping::everything(app, person).await?,
+            None => folder(&app.pool).await?,
+        };
         let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await??;
         let key = format!("exports/{id}.zip");
         let size = bytes.len() as i64;
@@ -138,6 +142,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
     caller.need("export.read")?;
     let r = sqlx::query("SELECT * FROM platform.export WHERE id = $1").bind(id).fetch_optional(&app.pool).await?.ok_or_else(|| Error::not_found("export"))?;
+    if r.get::<Option<Uuid>, _>("person_id").is_some() {
+        caller.need("health.read")?;
+    }
     let ready = r.get::<String, _>("state") == "done" && r.get::<Option<DateTime<Utc>>, _>("file_removed_at").is_none();
     Ok(Json(Export {
         id,
@@ -154,11 +161,15 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 404, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("export.read")?;
-    let key: Option<(String,)> = sqlx::query_as("SELECT object_key FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
-        .bind(id)
-        .fetch_optional(&app.pool)
-        .await?;
-    let (key,) = key.ok_or_else(|| Error::not_found("export"))?;
+    let key: Option<(String, Option<Uuid>)> =
+        sqlx::query_as("SELECT object_key, person_id FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
+            .bind(id)
+            .fetch_optional(&app.pool)
+            .await?;
+    let (key, person) = key.ok_or_else(|| Error::not_found("export"))?;
+    if person.is_some() {
+        caller.need("health.read")?;
+    }
     let name = format!("harbor-export-{}.zip", Utc::now().format("%Y-%m-%d"));
     if let Some(url) = app.files.link(&key, &name).await? {
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());

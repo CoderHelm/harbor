@@ -148,8 +148,10 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published | built |
 | `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
 | `sign_link`, `link_item` | A link that lets one person sign, once, what it covers and how it was handed over | built |
-| `club_rule` | Whether staff of a club may pass on a link themselves | built |
 | `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
+| `club_rule`, `right_proof` | How a club lets people sign, and how staff know that somebody may sign for a child | built |
+| `withdrawal` | Why a signed paper no longer counts, and since when | built |
+| `keep_rule`, `hold`, `forget_request` | How long each kind is kept, what stops deleting for a claim, and who asked for theirs to be deleted | built |
 
 ### Messages
 
@@ -174,6 +176,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `staff_user`, `staff_session`, `sign_in_link` | A staff member, a signed in browser, a link that works once | built |
 | `api_key` | A key a system calls with, stored as a hash | built |
 | `audit_log` | Who did what, with before and after | built |
+| `audit_seal` | A fingerprint over each stretch of the audit log and the seal before it | built |
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
@@ -194,7 +197,8 @@ These hold even if the program has a bug.
 - Changing what a membership change says, or removing one.
 - One price increase reaching a membership twice.
 - The same row from the same old system loaded as two records.
-- Changing or deleting a signed copy, an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no.
+- Changing a signed copy, or deleting one before its time.
+- Changing or deleting an entry, a sale, a stock movement, a yes or no to messages, or a published template. Only when two records of one person become one do they follow to the record that is kept, and a no on either record stays a no.
 - A return of more than was sold.
 - The same entry from a machine, or the same message for one event and person, twice.
 - Two things in one room at one time, counting the minutes kept free after a session.

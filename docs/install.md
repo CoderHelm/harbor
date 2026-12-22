@@ -51,7 +51,7 @@ The update role cannot give itself more permission. If a release needs more, its
 
 ## Removing
 
-Delete the stack, in the console or with `uninstall`. A last snapshot of the database is **always** kept, and so are the files unless `KeepFilesOnDelete` is `false`. Deleting in the console also leaves the update role and its limit, in IAM under the path `/harbor-update/`: a role cannot delete itself. They cost nothing, and `uninstall` removes them.
+Delete the stack, in the console or with `uninstall`. A last snapshot of the database is **always** kept, and so are the files unless `KeepFilesOnDelete` is `false`. The bucket with signed papers always stays, and AWS refuses to empty it before their time is up. Deleting in the console also leaves the update role and its limit, in IAM under the path `/harbor-update/`: a role cannot delete itself. They cost nothing, and `uninstall` removes them.
 
 AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure. To come back, run the command `uninstall` printed at the end, `npx -y github:CoderHelm/harbor install --restore <snapshot>`, or set `RestoreFromSnapshot` to the name of the snapshot in the console. Sign-in starts fresh: staff are invited again.
 

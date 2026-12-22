@@ -23,7 +23,7 @@ flowchart LR
   files -- messages --> q3[Queue] --> courier[Courier function] --> out[Email and webhooks]
 ```
 
-- **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus and cannot reach the database. The courier sends email through Amazon SES and calls webhooks, and writes a file with how each one ended. It cannot reach the database either.
+- **The API and the worker have no route to the internet.** They reach the database and the install's own buckets, and nothing else. The relay can reach the event bus and cannot reach the database. The courier sends email through Amazon SES and calls webhooks, and writes a file with how each one ended. It cannot reach the database either.
 - **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
 - **Nothing is shared.** One install is one account's own stack. There is no service of this project in the path of a request.
 

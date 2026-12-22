@@ -20,7 +20,7 @@ use crate::auth::{self, SignInOptions};
 use crate::developer::{self, parts};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{access, desk, documents, machines, messages, routing, sales, signing, stock, webhooks};
+use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
 use crate::{adults, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
@@ -68,6 +68,8 @@ pub enum Job {
     Remind,
     /// Reads what the domain of a sender says about it.
     Sender(Uuid),
+    /// Deletes papers whose time is up.
+    Keep,
 }
 
 impl App {
@@ -168,6 +170,8 @@ impl App {
             }
             Job::Tidy => {
                 tidy(self).await?;
+                keeping::sweep(self).await?;
+                seal::run(self).await?;
                 messages::remind::run(self).await?;
                 routing::route(self).await?;
                 developer::tidy(&self.pool).await?;
@@ -182,6 +186,7 @@ impl App {
             Job::Remind => messages::remind::run(self).await?,
             Job::Sender(id) => routing::check_sender(self, id).await?,
             Job::Schedule => self.keep_schedule(deadline).await?,
+            Job::Keep => keeping::sweep(self).await?,
         }
         self.publish().await;
         Ok(())
@@ -365,6 +370,18 @@ fn front_desk() -> OpenApiRouter<App> {
         .routes(routes!(signing::read_rule, signing::save_rule))
         .routes(routes!(signing::open, signing::sign))
         .routes(routes!(signing::copy))
+        .routes(routes!(signing::send_code))
+        .routes(routes!(signing::check_code))
+        .routes(routes!(signing::agree))
+        .routes(routes!(keeping::prove))
+        .routes(routes!(keeping::take_back))
+        .routes(routes!(keeping::before))
+        .routes(routes!(keeping::rules, keeping::save_rule))
+        .routes(routes!(keeping::place_hold))
+        .routes(routes!(keeping::end_hold))
+        .routes(routes!(keeping::forget))
+        .routes(routes!(keeping::export))
+        .routes(routes!(seal::read))
         .routes(routes!(messages::adapters, messages::add_adapter))
         .routes(routes!(messages::change_adapter))
         .routes(routes!(messages::approve_links))

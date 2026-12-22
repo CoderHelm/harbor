@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begun, event, expected_version, refused};
 use crate::error::{Error, Problem, Result};
+use crate::keeping::{self, Signer};
 use crate::pdf;
 
 /// Something a form asks.
@@ -55,14 +56,14 @@ pub struct TemplateRow {
 }
 const TEMPLATES: &str = "SELECT t.id, t.name, t.kind, v.number AS live, v.published_at AS live_since,
     EXISTS (SELECT 1 FROM documents.template_version WHERE template_id = t.id AND published_at IS NULL) AS draft,
-    (SELECT count(*) FROM documents.document d JOIN documents.template_version dv ON dv.id = d.template_version_id WHERE dv.template_id = t.id) AS signed_count
+    (SELECT count(*) FROM documents.document d WHERE d.template_id = t.id) AS signed_count
   FROM documents.template t
   LEFT JOIN LATERAL (SELECT number, published_at FROM documents.template_version WHERE template_id = t.id AND published_at IS NOT NULL ORDER BY number DESC LIMIT 1) v ON true";
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct TemplateFilter {
-    /// `waiver`, `contract`, `form`, `letter` or `message`.
+    /// `waiver`, `contract`, `form` or `letter`.
     pub kind: Option<String>,
 }
 
@@ -207,7 +208,7 @@ fn check(kind: &str, text: &Text) -> Result<()> {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewTemplate {
     pub name: String,
-    /// `waiver`, `contract`, `form`, `letter` or `message`.
+    /// `waiver`, `contract`, `form` or `letter`.
     pub kind: String,
     #[serde(flatten)]
     pub text: Text,
@@ -499,7 +500,7 @@ pub struct Needed {
     pub signer: String,
     pub renew_months: Option<i32>,
     pub stops_entry: bool,
-    /// `never`, `ran_out` or `new_text`.
+    /// `never`, `ran_out`, `new_text`, `taken_back`, or `grown_up` when a guardian signed for somebody who is an adult now.
     pub why: String,
     pub last_signed_on: Option<NaiveDate>,
 }
@@ -507,20 +508,25 @@ pub struct Needed {
 /// What each of these people still has to sign at a club. An activity adds what is asked for it.
 pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activity: Option<&str>, today: NaiveDate) -> Result<HashMap<Uuid, Vec<Needed>>> {
     let rows: Vec<Needed> = sqlx::query_as(
-        "SELECT p.id AS person_id, r.id AS requirement_id, v.id AS template_version_id, v.title, t.kind, r.signer, r.renew_months, r.stops_entry, last.day AS last_signed_on,
-           CASE WHEN last.day IS NULL THEN 'never' WHEN last.day + make_interval(months => r.renew_months) <= $3 THEN 'ran_out' ELSE 'new_text' END AS why
+        "SELECT p.id AS person_id, r.id AS requirement_id, v.id AS template_version_id, v.title, t.kind, r.signer, r.renew_months,
+           r.stops_entry AND NOT EXISTS (SELECT 1 FROM documents.club_rule c WHERE c.club_id = $2 AND c.lets_in_until >= $3) AS stops_entry, coalesce(last.day, lost.day) AS last_signed_on,
+           CASE WHEN last.day IS NULL THEN coalesce(lost.why, 'never') WHEN last.day + make_interval(months => r.renew_months) <= $3 THEN 'ran_out' ELSE 'new_text' END AS why
          FROM documents.requirement r JOIN documents.template t ON t.id = r.template_id
          JOIN LATERAL (SELECT id, title FROM documents.template_version WHERE template_id = t.id AND published_at IS NOT NULL ORDER BY number DESC LIMIT 1) v ON true
          JOIN people.person p ON p.id = ANY($1)
-         LEFT JOIN LATERAL (SELECT (d.created_at AT TIME ZONE $4)::date AS day, d.template_version_id FROM documents.document d JOIN documents.template_version dv ON dv.id = d.template_version_id
-           WHERE d.person_id = p.id AND dv.template_id = t.id AND d.signed_name IS NOT NULL ORDER BY d.created_at DESC LIMIT 1) last ON true
+         LEFT JOIN LATERAL (SELECT (d.created_at AT TIME ZONE $4)::date AS day, d.template_version_id FROM documents.document d
+           WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL AND NOT (d.signed_as = 'guardian' AND coalesce(people.of_age(p.birth_date), false))
+             AND NOT EXISTS (SELECT 1 FROM documents.withdrawal w WHERE w.document_id = d.id) ORDER BY d.created_at DESC LIMIT 1) last ON true
+         LEFT JOIN LATERAL (SELECT (d.created_at AT TIME ZONE $4)::date AS day, CASE WHEN w.document_id IS NOT NULL THEN 'taken_back' ELSE 'grown_up' END AS why
+           FROM documents.document d LEFT JOIN documents.withdrawal w ON w.document_id = d.id WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL
+           ORDER BY d.created_at DESC LIMIT 1) lost ON true
          WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND (r.activity IS NULL OR lower(r.activity) = lower($5))
            AND (r.age_from IS NULL OR p.birth_date <= $3::date - make_interval(years => r.age_from))
            AND (r.age_to IS NULL OR p.birth_date > $3::date - make_interval(years => r.age_to + 1))
            AND (r.plan_id IS NULL OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
              WHERE mp.person_id = p.id AND m.plan_id = r.plan_id AND m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= $3)))
-           AND (last.day IS NULL OR last.day + make_interval(months => r.renew_months) <= $3 OR (r.each_version AND last.template_version_id <> v.id))
-         ORDER BY r.stops_entry DESC, v.title, r.id",
+           AND (last.day IS NULL OR last.day + make_interval(months => r.renew_months) <= $3 OR (r.each_version AND last.template_version_id IS DISTINCT FROM v.id))
+         ORDER BY stops_entry DESC, v.title, r.id",
     )
     .bind(people)
     .bind(club.id)
@@ -592,22 +598,31 @@ pub struct DocumentRow {
     pub signed_name: Option<String>,
     /// `self`, `guardian` or `payer`.
     pub signed_as: Option<String>,
-    /// `email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk.
+    /// `email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk, `before`
+    /// when it was signed in the system the club used before and only written down here.
     pub signed_through: Option<String>,
+    /// Where the code went that they typed in, when the club asks for one.
+    pub proven_by: Option<String>,
+    /// Who wrote a paper from before down.
+    pub recorded_by: Option<String>,
+    /// Taken back or found wrong: it does not count from then on.
+    pub taken_back_at: Option<DateTime<Utc>>,
+    pub taken_back_why: Option<String>,
     /// Who made the link.
     pub link_by: Option<String>,
     /// Where Harbor sent it.
     pub sent_to: Option<String>,
     pub witnessed_by: Option<String>,
     pub good_until: Option<NaiveDate>,
-    /// Checks that the file is the one that was signed.
-    pub file_sha256: String,
+    /// Checks that the file is the one that was signed. Empty when there is no file.
+    pub file_sha256: Option<String>,
     pub has_health_answers: bool,
     pub created_at: DateTime<Utc>,
 }
-pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, d.signed_as, d.signed_through, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
+pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, d.signed_as, d.signed_through, d.proven_by, d.recorded_by->>'name' AS recorded_by, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
     EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) AS has_health_answers, d.created_at
-  FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id";
+  FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id
+  LEFT JOIN documents.withdrawal w ON w.document_id = d.id";
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Attachment {
@@ -616,9 +631,11 @@ pub struct Attachment {
     pub content_type: String,
     pub size_bytes: i64,
     pub added_by: Option<String>,
+    /// An identity paper or something about health. It opens only with `health.read`, and each look is written down.
+    pub private: bool,
     pub created_at: DateTime<Utc>,
 }
-const ATTACHMENT: &str = "SELECT id, name, content_type, size_bytes, added_by->>'name' AS added_by, created_at FROM documents.attachment";
+const ATTACHMENT: &str = "SELECT id, CASE WHEN private AND NOT $2 THEN 'Private file' ELSE name END AS name, content_type, size_bytes, added_by->>'name' AS added_by, private, created_at FROM documents.attachment";
 
 #[derive(Serialize, ToSchema)]
 pub struct Papers {
@@ -627,6 +644,10 @@ pub struct Papers {
     pub links_by_hand: bool,
     pub documents: Vec<DocumentRow>,
     pub attachments: Vec<Attachment>,
+    /// Who may sign for them, and how staff know.
+    pub signers: Vec<Signer>,
+    /// What keeps their papers from being deleted, such as a claim.
+    pub hold: Option<keeping::PaperHold>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -670,28 +691,42 @@ pub async fn papers(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     let attachments = sqlx::query_as(crate::db::fixed(format!("{ATTACHMENT} WHERE person_id = $1 AND removed_at IS NULL ORDER BY id DESC")))
         .bind(id)
+        .bind(caller.need("health.read").is_ok())
         .fetch_all(&mut *db)
         .await?;
-    Ok(Json(Papers { needed, links_by_hand, documents, attachments }))
+    let (signers, hold) = (keeping::signers(&mut db, id).await?, keeping::hold_of(&mut db, id).await?);
+    Ok(Json(Papers { needed, links_by_hand, documents, attachments, signers, hold }))
 }
 
 /// Reads a locked file, and refuses it when it is not what was signed.
 pub(crate) async fn locked_file(app: &App, id: Uuid) -> Result<(String, Vec<u8>)> {
-    let row: Option<(String, String, String)> =
+    let row: Option<(String, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT title, object_key, file_sha256 FROM documents.document WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
     let (title, key, print) = row.ok_or_else(|| Error::not_found("document"))?;
-    let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("file"))?;
-    if hex::encode(Sha256::digest(&bytes)) != print {
-        tracing::error!(document = %id, "a signed file does not match its fingerprint");
-        return Err(Error::conflict("This file is not the one that was signed. Tell whoever looks after Harbor before anyone relies on it."));
-    }
-    Ok((title, bytes))
+    let (Some(key), Some(print)) = (key, print) else { return Err(Error::not_found("file")) };
+    Ok((title, same(app, id, &key, &print).await?))
 }
 
-pub(crate) fn download(name: &str, kind: &str, bytes: Vec<u8>, inline: bool) -> Response {
+/// The file, when it is still the one whose fingerprint was taken.
+async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
+    let bytes = app.files.get(key).await?.ok_or_else(|| Error::not_found("file"))?;
+    if hex::encode(Sha256::digest(&bytes)) != print {
+        tracing::error!(file = %id, "a file does not match its fingerprint");
+        return Err(Error::conflict("This file is not the one that was filed. Tell whoever looks after Harbor before anyone relies on it."));
+    }
+    Ok(bytes)
+}
+
+/// Always saved and never opened in place, so nothing in a file runs next to Harbor.
+pub(crate) fn download(name: &str, kind: &str, bytes: Vec<u8>) -> Response {
     let plain: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || " .-_".contains(c) { c } else { '_' }).collect();
-    let how = if inline { "inline" } else { "attachment" };
-    ([(header::CONTENT_TYPE, kind.to_string()), (header::CONTENT_DISPOSITION, format!("{how}; filename=\"{plain}\""))], bytes).into_response()
+    let headers = [
+        (header::CONTENT_TYPE, kind.to_string()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{plain}\"")),
+        (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'".into()),
+        (header::CACHE_CONTROL, "no-store".into()),
+    ];
+    (headers, bytes).into_response()
 }
 
 /// The PDF of a signed or filed document.
@@ -700,7 +735,7 @@ pub(crate) fn download(name: &str, kind: &str, bytes: Vec<u8>, inline: bool) -> 
 pub async fn file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("documents.read")?;
     let (title, bytes) = locked_file(&app, id).await?;
-    Ok(download(&format!("{title}.pdf"), "application/pdf", bytes, true))
+    Ok(download(&format!("{title}.pdf"), "application/pdf", bytes))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -735,6 +770,9 @@ pub async fn health_answers(State(app): State<App>, caller: Caller, Path(id): Pa
 pub struct FileName {
     /// The name of the file, such as `letter from school.pdf`.
     pub name: String,
+    /// An identity paper or something about health.
+    #[serde(default)]
+    pub private: bool,
 }
 
 /// Only what a browser can show without running anything in it.
@@ -767,8 +805,8 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     app.files.put(&key, bytes.to_vec()).await?;
     let mut tx = app.pool.begin().await?;
     let made: Attachment = sqlx::query_as(
-        "INSERT INTO documents.attachment (id, person_id, name, content_type, size_bytes, object_key, file_sha256, added_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING id, name, content_type, size_bytes, added_by->>'name' AS added_by, created_at",
+        "INSERT INTO documents.attachment (id, person_id, name, content_type, size_bytes, object_key, file_sha256, added_by, private) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, name, content_type, size_bytes, added_by->>'name' AS added_by, private, created_at",
     )
     .bind(attachment)
     .bind(id)
@@ -778,6 +816,7 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(&key)
     .bind(hex::encode(Sha256::digest(&bytes)))
     .bind(&actor)
+    .bind(q.private)
     .fetch_one(&mut *tx)
     .await?;
     audit(&mut tx, &actor, "attachment.added", ("attachment", attachment), Some(id), None, Some(json!({ "size_bytes": made.size_bytes }))).await?;
@@ -792,14 +831,18 @@ pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     responses((status = 200, content_type = "application/octet-stream", body = Vec<u8>), (status = 404, body = Problem)))]
 pub async fn attachment(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("documents.read")?;
-    let row: Option<(String, String, String)> =
-        sqlx::query_as("SELECT name, content_type, object_key FROM documents.attachment WHERE id = $1 AND removed_at IS NULL")
+    let row: Option<(String, String, String, String, bool, Uuid)> =
+        sqlx::query_as("SELECT name, content_type, object_key, file_sha256, private, person_id FROM documents.attachment WHERE id = $1 AND removed_at IS NULL")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
-    let (name, kind, key) = row.ok_or_else(|| Error::not_found("file"))?;
-    let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("file"))?;
-    Ok(download(&name, &kind, bytes, true))
+    let (name, kind, key, print, private, person) = row.ok_or_else(|| Error::not_found("file"))?;
+    if private {
+        caller.need("health.read")?;
+        let mut db = app.pool.acquire().await?;
+        audit(&mut db, &caller.actor(), "attachment.read", ("attachment", id), Some(person), None, None).await?;
+    }
+    Ok(download(&name, &kind, same(&app, id, &key, &print).await?))
 }
 
 /// Take an attached file off a person. The audit log keeps who did it.
@@ -1018,8 +1061,8 @@ pub async fn file_letters(
         let key = format!("documents/letters/{id}.pdf");
         app.files.put(&key, bytes.clone()).await?;
         let filed = sqlx::query(
-            "INSERT INTO documents.document (id, person_id, club_id, template_version_id, kind, title, body, text_sha256, object_key, file_sha256, size_bytes, event_id, created_at)
-             VALUES ($1, $2, $3, $4, 'letter', $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING",
+            "INSERT INTO documents.document (id, person_id, club_id, template_version_id, kind, title, body, text_sha256, object_key, file_sha256, size_bytes, event_id, created_at, template_id)
+             SELECT $1, $2, $3, $4, 'letter', $5, $6, $7, $8, $9, $10, $11, $12, template_id FROM documents.template_version WHERE id = $4 ON CONFLICT DO NOTHING",
         )
         .bind(id)
         .bind(person)

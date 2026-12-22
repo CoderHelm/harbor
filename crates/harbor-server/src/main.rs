@@ -7,7 +7,7 @@ use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::developer::sample::Sample;
 use harbor::files::Files;
 use harbor::imports::{self, Counts};
-use harbor::{auth, db, demo, export};
+use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
 use serde_json::json;
@@ -93,6 +93,11 @@ enum Command {
     },
     /// Print the API description.
     Openapi,
+    /// Look at the whole audit log for a row that was changed, added late or taken away.
+    CheckAudit {
+        #[command(flatten)]
+        store: Store,
+    },
     /// Remove old uploads, answers and sessions.
     Tidy {
         #[command(flatten)]
@@ -245,6 +250,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Wrote {rows} rows to {}.", folder.display());
         }
         Command::Openapi => println!("{}", serde_json::to_string_pretty(&openapi())?),
+        Command::CheckAudit { store } => {
+            let broken = seal::check_all(&open(&store, Work::Caller).await?).await?;
+            for s in &broken {
+                println!("Something between {} and {} is not as it was written.", s.since, s.until);
+            }
+            anyhow::ensure!(broken.is_empty(), "the audit log does not fit {} of its seals", broken.len());
+            println!("The audit log fits all its seals.");
+        }
         Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
     }
     Ok(())

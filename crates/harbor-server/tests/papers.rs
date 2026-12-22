@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::desk::{Place, id, member, place};
+use common::desk::{Place, agrees, id, member, place};
 use common::{Client, Reply};
 use harbor::app::Job;
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ fn holder(p: &Place, made: &Value) -> Client {
 }
 
 fn signature(paper: &Value, more: Value) -> Value {
-    let mut body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true });
+    let mut body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "may_sign": true });
     body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     body
 }
@@ -53,6 +53,14 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
     assert!(paper["body"].as_str().unwrap().contains("I, Ada Moss, say that Leo Moss may take part at Tidewater North."));
 
     let send = |more: Value| phone.send("POST", "/v1/sign", Some(signature(&paper, more)));
+    // Agreeing to sign without paper is a step of its own, with the words that were on the screen.
+    assert_eq!(send(json!({ "answers": { "swims": true } })).await.body["field"], "electronic");
+    let agree = |yes: bool, text: Value| phone.send("POST", "/v1/sign/electronic", Some(json!({ "agreed": yes, "text": text })));
+    assert_eq!(agree(false, page["electronic"].clone()).await.status, 422);
+    assert_eq!(agree(true, json!("Something else")).await.status, 409);
+    let now = agree(true, page["electronic"].clone()).await;
+    assert_eq!((now.status.as_u16(), &now.body["electronic"]), (200, &Value::Null));
+    assert_eq!(send(json!({ "answers": { "swims": true }, "may_sign": false })).await.body["field"], "may_sign");
     let swims = json!({ "swims": true, "asthma": "An inhaler, in the blue bag" });
     assert_eq!(send(json!({ "answers": {} })).await.body["field"], "swims");
     assert_eq!(send(json!({ "answers": { "swims": "maybe" } })).await.status, 422);
@@ -86,6 +94,8 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
         assert!(sqlx::query(sql).execute(&p.app.pool).await.is_err(), "{sql}");
     }
     let key: String = p.one("SELECT object_key FROM documents.document").await;
+    assert!(p.app.files.put(&key, b"%PDF another".to_vec()).await.is_err(), "the storage lets nobody write over it");
+    p.app.files.let_go(&key).await.unwrap();
     p.app.files.put(&key, b"%PDF another".to_vec()).await.unwrap();
     assert_eq!(p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await.status, 409);
 }
@@ -103,12 +113,14 @@ async fn a_link_holds_only_while_it_should(pool: PgPool) {
     assert_eq!(made["papers"], json!(["Waiver for Ada Moss", "Waiver for Leo Moss"]));
     assert_eq!(link(&p, p.leo, json!({ "signer_person_id": p.leo })).await.body["papers"], Value::Null);
     let phone = holder(&p, &made);
+    agrees(&phone).await;
     let papers = phone.get("/v1/sign").await.body["papers"].clone();
     let for_leo = papers.as_array().unwrap().iter().find(|x| x["person_id"] == json!(p.leo)).unwrap();
     // The right to sign ends between opening and signing.
     sqlx::query("UPDATE people.relationship SET ends_on = current_date - 5").execute(db).await.unwrap();
     assert_eq!(phone.send("POST", "/v1/sign", Some(signature(for_leo, json!({})))).await.status, 401);
     let phone = holder(&p, &link(&p, p.ada, json!({})).await.body);
+    agrees(&phone).await;
     // A name changed, so the text is another one.
     sqlx::query("UPDATE people.person SET last_name = 'Reyes' WHERE id = $1").bind(p.ada).execute(db).await.unwrap();
     let own = papers.as_array().unwrap().iter().find(|x| x["person_id"] == json!(p.ada)).unwrap();
@@ -127,6 +139,7 @@ async fn a_new_text_is_signed_again_only_where_the_club_says(pool: PgPool) {
     asks(&p, waiver, json!({ "plan_id": p.plan, "each_version": true })).await;
     let made = link(&p, p.ada, json!({ "at_desk": true })).await.body;
     let desk = holder(&p, &made);
+    agrees(&desk).await;
     let paper = desk.get("/v1/sign").await.body["papers"][0].clone();
     assert_eq!(desk.send("POST", "/v1/sign", Some(signature(&paper, json!({})))).await.status, 200);
     let need = async || p.staff.get(&format!("/v1/people/{}/papers", p.ada)).await.body["needed"].clone();
@@ -189,6 +202,12 @@ async fn files_are_kept_and_taken_off(pool: PgPool) {
     let file = id(&papers().await[0]);
     let r = p.staff.get(&format!("/v1/attachments/{file}/file")).await;
     assert_eq!((r.bytes.as_slice(), r.headers["x-content-type-options"].to_str().unwrap()), (b"%PDF-1.7 x".as_slice(), "nosniff"));
+    // It is saved and never opened next to Harbor, and a file that changed is not given out.
+    let head = |name: &str| r.headers[name].to_str().unwrap().to_string();
+    assert!(head("content-disposition").starts_with("attachment") && head("content-security-policy").contains("sandbox"));
+    let key: String = p.one("SELECT object_key FROM documents.attachment").await;
+    p.app.files.put(&key, b"%PDF-1.7 y".to_vec()).await.unwrap();
+    assert_eq!(p.staff.get(&format!("/v1/attachments/{file}/file")).await.status, 409);
     assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({})).await.status, 204);
     assert_eq!((papers().await, p.staff.get(&format!("/v1/attachments/{file}/file")).await.status.as_u16()), (json!([]), 404));
 }

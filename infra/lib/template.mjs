@@ -64,6 +64,13 @@ export function template({ version, files, source, helper, updater }) {
   }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
+  // Signed papers and the seals over the audit log. The storage itself lets nobody change one, or delete one
+  // before the day it was stored with, so this bucket also stays when the stack is deleted.
+  add("Kept", "AWS::S3::Bucket", {
+    BucketName: sub(bucketName("kept")), ...locked, ObjectLockEnabled: true, VersioningConfiguration: { Status: "Enabled" },
+  }, { DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  add("KeptPolicy", "AWS::S3::BucketPolicy", tlsOnly("kept"), { DependsOn: "Kept", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+
   // ------------------------------------------------------------------- queues
   const queue = (id, name, visible, tries, more = []) => {
     add(`${id}Holding`, "AWS::SQS::Queue", { QueueName: sub(`${NAME}-${name}-holding`), MessageRetentionPeriod: 14 * DAY, SqsManagedSseEnabled: true, Tags: tags });
@@ -120,7 +127,8 @@ export function template({ version, files, source, helper, updater }) {
   // The one way out of the network, and it leads only to this install's files.
   add("BucketDoor", "AWS::EC2::VPCEndpoint", {
     VpcId: ref("Network"), VpcEndpointType: "Gateway", ServiceName: sub("com.amazonaws.${AWS::Region}.s3"), RouteTableIds: [ref("Routes")],
-    PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] }),
+    PolicyDocument: policy({ Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"], Resource: [sub(s3("files")), sub(s3("files", "/*"))] },
+      { Effect: "Allow", Principal: "*", Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"], Resource: [sub(s3("kept")), sub(s3("kept", "/*"))] }),
   });
   add("FunctionGroup", "AWS::EC2::SecurityGroup", {
     GroupDescription: "Harbor functions", VpcId: ref("Network"), Tags: tags,
@@ -175,13 +183,13 @@ export function template({ version, files, source, helper, updater }) {
   };
   const rust = (role, environment = {}) => ({
     Runtime: "provided.al2023", Handler: "bootstrap", Code: { S3Bucket: sub(bucketName("release")), S3Key: programKey },
-    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), ...environment } },
+    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_KEPT: sub(bucketName("kept")), ...environment } },
   });
   const python = (code, environment) => ({ Runtime: "python3.13", Handler: "index.handler", Code: { ZipFile: code }, Environment: { Variables: environment } });
   const database = (user) => ({ HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
   const connect = (user) => allow("rds-db:connect", { "Fn::Sub": [arn("rds-db", `dbuser:\${Cluster}/${user}`), { Cluster: att("Database", "DBClusterResourceId") }] });
   // Without this, S3 says "not allowed" about a file that is not there, instead of "not there".
-  const canTellMissing = allow("s3:ListBucket", s3("files"));
+  const canTellMissing = allow("s3:ListBucket", [s3("files"), s3("kept")]);
   const inQueue = (id) => allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], att(id));
 
   fn("Helper", "helper", {
@@ -216,13 +224,17 @@ export function template({ version, files, source, helper, updater }) {
         '"sign_out_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/logout"', '"client_id":"${SignInClient}"}'].join(",")),
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", s3("files", "/documents/photos/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*")])],
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", s3("files", "/documents/photos/*")),
+      allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*")])],
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", s3("files", "/events/*")),
       // It files letters, and takes back one that was filed already. A signed copy is never deleted.
-      allow("s3:PutObject", s3("files", "/documents/*")), allow("s3:DeleteObject", s3("files", "/documents/letters/*")),
+      allow("s3:PutObject", s3("files", "/documents/*")), allow("s3:DeleteObject", [s3("files", "/documents/letters/*"), s3("files", "/documents/attachments/*")]),
+      // A person's export and the seals read here. What is past its time is deleted here, and the storage refuses the rest.
+      allow("s3:GetObject", s3("files", "/documents/*")), allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/seals/*")),
+      allow(["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"], s3("kept", "/documents/signed/*")), allow("s3:ListBucketVersions", s3("kept")),
       allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*"))],
   });
   fn("Courier", "courier", {

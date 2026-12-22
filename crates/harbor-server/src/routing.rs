@@ -24,7 +24,7 @@ const WANTED: &str = "EXISTS (SELECT 1 FROM platform.webhook_endpoint w WHERE w.
   OR e.type = ANY($1) OR EXISTS (SELECT 1 FROM documents.letter_rule l WHERE l.ended_at IS NULL AND split_part(l.event_type, ':', 1) = e.type)";
 
 /// Links in a message are kept no longer than it takes to send it.
-const CLEARED: &str = "body = regexp_replace(body, '(/[a-z]+)#\\S+', '\\1', 'g'), html = NULL, stop_code = NULL";
+const CLEARED: &str = "body = CASE WHEN kind IN ('sign_code', 'sign_in_code') THEN 'The code is not shown.' ELSE regexp_replace(body, '(/[a-z]+)#\\S+', '\\1', 'g') END, html = NULL, stop_code = NULL";
 
 /// Passes over what nobody waits for, and says whether anything is left to look at.
 pub async fn anything_wanted(app: &App) -> Result<bool> {
@@ -362,7 +362,7 @@ pub async fn finish(app: &App, o: &Outcome) -> Result<()> {
         // Once it is sent, the link in it is no longer kept here.
         sqlx::query(
             "UPDATE messages.message SET state = $3, why = $4, reference = $5, due_at = coalesce($6, due_at), sent_at = CASE WHEN $3 = 'sent' THEN now() END,
-               body = CASE WHEN $3 = 'waiting' THEN body ELSE regexp_replace(body, '(/[a-z]+)#\\S+', '\\1', 'g') END, html = CASE WHEN $3 = 'waiting' THEN html END,
+               body = CASE WHEN $3 = 'waiting' THEN body WHEN kind IN ('sign_code', 'sign_in_code') THEN 'The code is not shown.' ELSE regexp_replace(body, '(/[a-z]+)#\\S+', '\\1', 'g') END, html = CASE WHEN $3 = 'waiting' THEN html END,
                stop_code = CASE WHEN $3 = 'waiting' THEN stop_code END WHERE id = $1 AND tries = $2 AND state IN ('sending', 'unsure')",
         )
         .bind(o.id)

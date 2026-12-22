@@ -130,6 +130,15 @@ pub fn id(v: &Value) -> Uuid {
     v["id"].as_str().unwrap_or_else(|| panic!("no id in {v}")).parse().unwrap()
 }
 
+/// Agrees to sign on a screen, the step before any signature.
+pub async fn agrees(phone: &Client) {
+    let text = phone.get("/v1/sign").await.body["electronic"].clone();
+    if text.is_string() {
+        let r = phone.send("POST", "/v1/sign/electronic", Some(json!({ "agreed": true, "text": text }))).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+}
+
 impl Place {
     pub async fn post(&self, path: &str, body: Value) -> super::Reply {
         self.staff.send("POST", path, Some(body)).await

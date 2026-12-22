@@ -424,6 +424,14 @@ CREATE TABLE documents.club_rule (
   club_id        uuid PRIMARY KEY REFERENCES platform.club (id),
   -- staff may copy a link and pass it on themselves
   links_by_hand  boolean NOT NULL DEFAULT true,
+  -- a link alone shows nothing: a code sent to the signer has to be typed in as well
+  asks_code      boolean NOT NULL DEFAULT false,
+  -- nobody signs for a child before staff wrote down how they know that they may
+  needs_proof    boolean NOT NULL DEFAULT false,
+  -- what is read before the first signature. Empty is the text that comes with Harbor
+  electronic     text CHECK (electronic <> ''),
+  -- until this day a paper that is missing only reminds, for a club that has just moved in
+  lets_in_until  date,
   version        int NOT NULL DEFAULT 1,
   updated_at     timestamptz NOT NULL DEFAULT now()
 );
@@ -441,6 +449,16 @@ CREATE TABLE documents.sign_link (
   -- copy: it only shows what was signed with the link before it
   purpose           text NOT NULL DEFAULT 'sign' CHECK (purpose IN ('sign', 'copy')),
   after_link        uuid REFERENCES documents.sign_link (id),
+  asks_code         boolean NOT NULL DEFAULT false,
+  code_hash         text,
+  code_until        timestamptz,
+  code_tries        int NOT NULL DEFAULT 0,
+  code_sent_to      text,
+  -- the browser that typed the code in, and no other
+  pass_hash         text,
+  -- when they agreed to sign without paper, and to which words
+  electronic_at     timestamptz,
+  electronic        text,
   expires_at        timestamptz NOT NULL,
   opened_at         timestamptz,
   finished_at       timestamptz,
@@ -457,29 +475,42 @@ CREATE TABLE documents.document (
   id                  uuid PRIMARY KEY,
   person_id           uuid NOT NULL REFERENCES people.person (id),
   club_id             uuid REFERENCES platform.club (id),
-  template_version_id uuid NOT NULL REFERENCES documents.template_version (id),
+  -- empty for a paper signed in the system before: nobody here knows which words it had
+  template_version_id uuid REFERENCES documents.template_version (id),
+  template_id         uuid NOT NULL REFERENCES documents.template (id),
   kind                text NOT NULL REFERENCES documents.template_kind (code),
   title               text NOT NULL,
   -- exactly what was read, with every name filled in
   body                text NOT NULL,
   text_sha256         text NOT NULL,
-  object_key          text NOT NULL UNIQUE,
-  file_sha256         text NOT NULL,
-  size_bytes          bigint NOT NULL,
+  object_key          text UNIQUE,
+  file_sha256         text,
+  size_bytes          bigint,
   signer_person_id    uuid REFERENCES people.person (id),
   signed_name         text,
   -- the signature as it was drawn, when it was drawn: lines of points
   drawn               jsonb,
   signed_as           text CHECK (signed_as IN ('self', 'guardian', 'payer')),
-  signed_through      text CHECK (signed_through IN ('email', 'by_hand', 'desk')),
+  -- before: in the system the club used before, and only written down here
+  signed_through      text CHECK (signed_through IN ('email', 'by_hand', 'desk', 'before')),
+  -- the code they typed in went here
+  proven_by           text,
+  electronic_at       timestamptz,
+  electronic          text,
   signed_from         jsonb,
   witnessed_by        jsonb,
   sign_link_id        uuid REFERENCES documents.sign_link (id),
   good_until          date,
   -- the event a letter came from
   event_id            uuid,
+  recorded_by         jsonb,
   created_at          timestamptz NOT NULL DEFAULT now(),
-  CHECK ((signed_name IS NULL) = (signer_person_id IS NULL) AND (signed_name IS NULL) = (signed_as IS NULL) AND (signed_name IS NULL) = (signed_through IS NULL)),
+  CHECK ((signed_name IS NULL) = (signed_as IS NULL) AND (signed_name IS NULL) = (signed_through IS NULL)),
+  CHECK (signed_through IS NOT DISTINCT FROM 'before' OR ((signed_name IS NULL) = (signer_person_id IS NULL) AND template_version_id IS NOT NULL
+    AND object_key IS NOT NULL AND file_sha256 IS NOT NULL AND size_bytes IS NOT NULL)),
+  CHECK (signed_through <> 'before' OR recorded_by IS NOT NULL),
+  -- nobody signs here without having agreed to sign without paper
+  CHECK (signed_through NOT IN ('email', 'by_hand', 'desk') OR electronic_at IS NOT NULL),
   CHECK (signed_through <> 'desk' OR witnessed_by IS NOT NULL)
 );
 CREATE INDEX document_person ON documents.document (person_id, created_at DESC);
@@ -492,9 +523,70 @@ CREATE TABLE documents.link_item (
   signed_as           text NOT NULL CHECK (signed_as IN ('self', 'guardian', 'payer')),
   club_id             uuid REFERENCES platform.club (id),
   renew_months        int,
-  document_id         uuid UNIQUE REFERENCES documents.document (id),
+  -- one paper answers every link that asks the same signer for it
+  document_id         uuid REFERENCES documents.document (id) ON DELETE SET NULL,
   PRIMARY KEY (link_id, person_id, template_version_id)
 );
+CREATE INDEX link_item_document ON documents.link_item (document_id);
+
+-- A signature that was taken back or doubted. The paper stays, and no longer counts from then on.
+CREATE TABLE documents.withdrawal (
+  document_id   uuid PRIMARY KEY REFERENCES documents.document (id) ON DELETE CASCADE,
+  -- who said so. Empty when staff found it wrong
+  said_by       uuid REFERENCES people.person (id),
+  why           text NOT NULL CHECK (why <> ''),
+  written_by    jsonb NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+
+-- How staff know that somebody may sign for a child.
+CREATE TABLE documents.right_proof (
+  relationship_id uuid PRIMARY KEY REFERENCES people.relationship (id) ON DELETE CASCADE,
+  how             text NOT NULL CHECK (how <> ''),
+  noted_by        jsonb NOT NULL,
+  noted_at        timestamptz NOT NULL DEFAULT now()
+);
+
+-- How long papers are kept, counted from the last of these: the day of the paper, the end of its validity, the end
+-- of the last membership, and the 18th birthday.
+CREATE TABLE documents.keep_rule (
+  -- a kind of text, attachment, or health for the answers about it
+  kind          text PRIMARY KEY,
+  years         int NOT NULL CHECK (years BETWEEN 1 AND 100),
+  -- deleted by itself when the time is up. Otherwise only when somebody asked for it
+  by_itself     boolean NOT NULL DEFAULT false,
+  version       int NOT NULL DEFAULT 1,
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO documents.keep_rule (kind, years) VALUES ('waiver', 7), ('contract', 7), ('form', 7), ('letter', 3), ('attachment', 3), ('health', 3);
+
+-- While one is open nothing about the person is deleted.
+CREATE TABLE documents.hold (
+  id            uuid PRIMARY KEY,
+  person_id     uuid NOT NULL REFERENCES people.person (id),
+  why           text NOT NULL CHECK (why <> ''),
+  placed_by     jsonb NOT NULL,
+  placed_at     timestamptz NOT NULL DEFAULT now(),
+  ended_by      jsonb,
+  ended_at      timestamptz
+);
+CREATE INDEX hold_open ON documents.hold (person_id) WHERE ended_at IS NULL;
+
+-- Somebody asked for their papers to be deleted. What must be kept goes when its time is up.
+CREATE TABLE documents.forget_request (
+  person_id     uuid PRIMARY KEY REFERENCES people.person (id),
+  asked_by      jsonb NOT NULL,
+  asked_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- The first day a paper may be deleted. Empty while a membership goes on or somebody put a hold on it.
+CREATE FUNCTION documents.kept_until(who uuid, what text, day date) RETURNS date LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM documents.hold WHERE person_id = who AND ended_at IS NULL)
+      OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.person_id = who AND m.state <> 'ended' AND coalesce(mp.ends_on, m.ends_on) IS NULL)
+    THEN NULL ELSE (greatest(day, (SELECT birth_date + interval '18 years' FROM people.person WHERE id = who),
+      (SELECT max(coalesce(mp.ends_on, m.ends_on)) FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.person_id = who))
+      + make_interval(years => (SELECT years FROM documents.keep_rule WHERE kind = what)))::date END;
+$$;
 
 -- What a link stood on can end at the desk, by an import or when two records become one. The tables themselves
 -- end the link, in the same transaction. A right that runs out by its own date is looked at with each request.
@@ -542,6 +634,26 @@ CREATE TABLE documents.answer (
   PRIMARY KEY (document_id, question)
 );
 
+-- The database itself refuses to delete a paper before its time.
+CREATE FUNCTION documents.only_after_its_time() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE d documents.document; free date;
+BEGIN
+  IF TG_TABLE_NAME = 'document' THEN
+    d := OLD;
+    free := documents.kept_until(d.person_id, d.kind, greatest(d.created_at::date, d.good_until));
+  ELSE
+    SELECT * INTO d FROM documents.document WHERE id = OLD.document_id;
+    free := documents.kept_until(d.person_id, CASE WHEN OLD.health THEN 'health' ELSE d.kind END, greatest(d.created_at::date, d.good_until));
+  END IF;
+  IF free IS NULL OR free > current_date THEN
+    RAISE EXCEPTION 'this paper is kept until %', coalesce(free::text, 'somebody ends what holds it');
+  END IF;
+  RETURN OLD;
+END $$;
+CREATE TRIGGER only_after_its_time BEFORE DELETE ON documents.document FOR EACH ROW EXECUTE FUNCTION documents.only_after_its_time();
+CREATE TRIGGER only_after_its_time BEFORE DELETE ON documents.answer FOR EACH ROW EXECUTE FUNCTION documents.only_after_its_time();
+CREATE TRIGGER never_changed BEFORE UPDATE OR TRUNCATE ON documents.answer FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
+
 CREATE TABLE documents.letter_rule (
   id          uuid PRIMARY KEY,
   event_type  text NOT NULL,
@@ -561,7 +673,11 @@ CREATE TABLE documents.attachment (
   object_key    text NOT NULL,
   file_sha256   text NOT NULL,
   added_by      jsonb NOT NULL,
+  -- an identity paper or something about health: read with a permission of its own, and each look is written down
+  private       boolean NOT NULL DEFAULT false,
   removed_at    timestamptz,
+  -- the file itself is gone
+  cleared_at    timestamptz,
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX attachment_person ON documents.attachment (person_id) WHERE removed_at IS NULL;
@@ -813,7 +929,7 @@ CREATE INDEX outbox_unrouted ON platform.outbox_event (id) WHERE routed_at IS NU
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['access.entry_undone', 'desk.sale_line', 'desk.stock_movement', 'documents.answer', 'platform.webhook_try'] LOOP
+  FOREACH t IN ARRAY ARRAY['access.entry_undone', 'desk.sale_line', 'desk.stock_movement', 'platform.webhook_try'] LOOP
     EXECUTE format('CREATE TRIGGER only_added_to BEFORE UPDATE OR DELETE OR TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t);
   END LOOP;
 END $$;
@@ -848,7 +964,7 @@ DECLARE t record;
 BEGIN
   FOR t IN SELECT * FROM (VALUES ('access.entry', '''person_id'''), ('desk.sale', '''person_id'''), ('desk.sale_payment', '''account_id'''),
     ('documents.document', '''person_id'', ''signer_person_id'''), ('messages.consent', '''person_id''')) x (name, columns) LOOP
-    EXECUTE format('CREATE TRIGGER only_added_to BEFORE DELETE OR TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t.name);
+    EXECUTE format('CREATE TRIGGER only_added_to BEFORE ' || CASE t.name WHEN 'documents.document' THEN '' ELSE 'DELETE OR ' END || 'TRUNCATE ON %s FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to()', t.name);
     EXECUTE format('CREATE TRIGGER only_the_person_moves BEFORE UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION platform.only_the_person_moves(%s)', t.name, t.columns);
     EXECUTE format('CREATE CONSTRAINT TRIGGER moved_with_a_merge AFTER UPDATE ON %s DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION platform.moved_with_a_merge(%s)', t.name, t.columns);
   END LOOP;
@@ -869,6 +985,8 @@ CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON documents.link_i
 CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id, about_id ON messages.message
   FOR EACH ROW WHEN (NEW.event_id IS NOT NULL AND (NEW.person_id, NEW.about_id) IS DISTINCT FROM (OLD.person_id, OLD.about_id))
   EXECUTE FUNCTION platform.keep_the_one_there('event_id', 'kind', 'channel', 'person_id', 'about_id', 'staff_id');
+CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON documents.forget_request
+  FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('person_id');
 CREATE TRIGGER keep_the_one_there BEFORE UPDATE OF person_id ON messages.person_language
   FOR EACH ROW WHEN (NEW.person_id <> OLD.person_id) EXECUTE FUNCTION platform.keep_the_one_there('person_id');
 
@@ -898,3 +1016,30 @@ CREATE FUNCTION desk.payers(person uuid) RETURNS uuid[] LANGUAGE sql STABLE AS $
     UNION SELECT a.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN billing.account a ON a.id = m.account_id
       WHERE mp.person_id = person AND m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= current_date)) x
 $$;
+
+-- Seals over the audit log. Each one covers an hour or more of it and the seal before, so a row that is changed,
+-- added late or taken away no longer fits, also when somebody does it in the database itself.
+CREATE TABLE platform.audit_seal (
+  number        int PRIMARY KEY CHECK (number > 0),
+  since         timestamptz NOT NULL,
+  until         timestamptz NOT NULL CHECK (until > since),
+  rows_total    bigint NOT NULL,
+  seal          text NOT NULL,
+  sealed_at     timestamptz NOT NULL DEFAULT now(),
+  -- its copy is where the storage refuses a change
+  stored_at     timestamptz,
+  checked_at    timestamptz NOT NULL DEFAULT now(),
+  -- when it was first found not to fit
+  broken_at     timestamptz
+);
+
+CREATE FUNCTION platform.audit_print(since timestamptz, until timestamptz, before text, OUT rows_total bigint, OUT seal text)
+LANGUAGE sql STABLE SET timezone = 'UTC' SET datestyle = 'ISO' AS $$
+  SELECT count(*), encode(sha256(convert_to(before || coalesce(string_agg(encode(sha256(convert_to(
+      jsonb_build_array(id, occurred_at::text, actor, action, subject_type, subject_id, person_id, before_it, after_it)::text, 'UTF8')), 'hex'), '' ORDER BY id), ''), 'UTF8')), 'hex')
+  FROM (SELECT id, occurred_at, actor, action, subject_type, subject_id, person_id, a.before AS before_it, a.after AS after_it FROM platform.audit_log a
+    WHERE occurred_at >= audit_print.since AND occurred_at < audit_print.until) x;
+$$;
+
+-- An export of everything about one person.
+ALTER TABLE platform.export ADD COLUMN person_id uuid REFERENCES people.person (id);

@@ -255,10 +255,10 @@ async fn sign(app: &App, home: &Club, version: Uuid) -> anyhow::Result<()> {
         };
         let bytes = pdf::write(&paper)?;
         let key = format!("documents/signed/{id}.pdf");
-        app.files.put(&key, bytes.clone()).await?;
+        app.files.keep(&key, bytes.clone(), at + Duration::days(7 * 365)).await?;
         sqlx::query(
-            "INSERT INTO documents.document (id, person_id, club_id, template_version_id, kind, title, body, text_sha256, object_key, file_sha256, size_bytes, signer_person_id, signed_name, signed_as, signed_through, good_until, created_at)
-             VALUES ($1, $2, $3, $4, 'waiver', $5, $6, $7, $8, $9, $10, $11, $12, 'guardian', 'email', ($13::timestamptz + interval '12 months')::date, $13)",
+            "INSERT INTO documents.document (id, person_id, club_id, template_version_id, kind, title, body, text_sha256, object_key, file_sha256, size_bytes, signer_person_id, signed_name, signed_as, signed_through, good_until, created_at, electronic_at, electronic, template_id)
+             SELECT $1, $2, $3, $4, 'waiver', $5, $6, $7, $8, $9, $10, $11, $12, 'guardian', 'email', ($13::timestamptz + interval '12 months')::date, $13, $13, 'Agreed to sign on a screen.', template_id FROM documents.template_version WHERE id = $4",
         )
         .bind(id)
         .bind(child)

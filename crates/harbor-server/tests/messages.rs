@@ -4,7 +4,7 @@
 mod common;
 mod town;
 
-use common::desk::{Place, account, email, id, member, person, place};
+use common::desk::{Place, account, agrees, email, id, member, person, place};
 use common::{Client, with_key};
 use harbor::app::Job;
 use harbor::outside::sign;
@@ -405,7 +405,8 @@ async fn a_paper_is_reminded_of_once_and_the_copy_comes_by_mail(pool: PgPool) {
     };
     let phone = link().await;
     let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
-    let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true });
+    let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "may_sign": true });
+    agrees(&phone).await;
     assert_eq!(phone.send("POST", "/v1/sign", Some(body.clone())).await.status, 200);
     go(&p).await;
     assert_eq!(kinds().await, ["guardian_asked", "paper_reminder", "paper_signed"]);

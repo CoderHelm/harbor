@@ -3,13 +3,14 @@ import { type ChangeEvent, useRef, useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, moment, size } from "../../format";
-import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, toast } from "../../ui";
+import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { Say } from "../adult";
 import { Face, save, Sure, useChange } from "./common";
 import { kindWords, whyWords } from "./documents";
 import { EntryList, useEntries } from "./entries";
 import { Language } from "./message-text";
 import { MessageList, useMessages } from "./messages";
+import { cameBy, Keeping, Paper, Signers } from "./papers";
 import "../desk.css";
 
 type Person = { id: string; first_name: string; last_name: string };
@@ -21,18 +22,20 @@ export function MemberPapers({ person: p }: { person: Person }) {
   const papers = useQuery({ queryKey: ["papers", p.id, club], queryFn: () => ask(api.GET("/v1/people/{id}/papers", { params: { path: { id: p.id }, query: { club_id: club || undefined } } })) });
   const [link, setLink] = useState<Schemas["SigningLink"]>();
   const [health, setHealth] = useState<string>();
+  const [open, setOpen] = useState<Doc>();
+  const [adding, setAdding] = useState<File>();
   const [taking, setTaking] = useState<Schemas["Attachment"]>();
   const file = useRef<HTMLInputElement>(null);
   const send = useChange((sends: boolean, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id: p.id } }, headers: key, body: { at_desk: false, send: sends, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: setLink });
   const unknown = Boolean(send.wrong("adult"));
   const fetchFile = useChange(({ id, attached }: { id: string; name: string; attached?: boolean }) => ask(attached ? api.GET("/v1/attachments/{id}/file", { params: { path: { id } }, parseAs: "blob" }) : api.GET("/v1/documents/{id}/file", { params: { path: { id } }, parseAs: "blob" })), { done: (blob, asked) => save(blob as unknown as Blob, asked.name) });
-  const attach = useChange((f: File, key) => ask(api.POST("/v1/people/{id}/attachments", { params: { path: { id: p.id }, query: { name: f.name } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["papers"], done: () => toast("File added.") });
+  const attach = useChange(({ f, hidden }: { f: File; hidden: boolean }, key) => ask(api.POST("/v1/people/{id}/attachments", { params: { path: { id: p.id }, query: { name: f.name, private: hidden } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["papers"], done: () => { setAdding(undefined); toast("File added."); } });
   const remove = useChange((id: string, key) => ask(api.POST("/v1/attachments/{id}/remove", { params: { path: { id } }, headers: key })), { fresh: ["papers"], done: () => { setTaking(undefined); toast("File taken off."); } });
   if (papers.error) return <Failed error={papers.error} again={() => papers.refetch()} />;
   if (!papers.data) return <Loading />;
-  const { needed, links_by_hand, documents, attachments } = papers.data;
-  const error = (unknown ? null : send.error) ?? fetchFile.error ?? attach.error;
-  const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) attach.go(f); e.target.value = ""; };
+  const { needed, links_by_hand, documents, attachments, signers, hold } = papers.data;
+  const error = (unknown ? null : send.error) ?? fetchFile.error;
+  const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) { attach.clear(); setAdding(f); } e.target.value = ""; };
   return (
     <>
       {error && <Failed error={error} />}
@@ -45,18 +48,31 @@ export function MemberPapers({ person: p }: { person: Person }) {
         {!documents.length ? <p className="quiet">Nothing yet.</p> : (
           <List label="Documents" first="Document" rows={documents} id={(d) => d.id} name={(d) => d.title} sub={(d) => kindWords[d.kind] ?? d.kind} columns={[
             { name: "Date", cell: (d: Doc) => date(dayOf(d.created_at)) },
-            { name: "Signed by", cell: (d) => d.signed_name && <>{d.signed_name}<small>{cameBy(d)}</small></> },
+            { name: "Signed by", cell: (d) => d.signed_name && <>{d.signed_name}<small>{d.taken_back_at ? "No longer counts" : cameBy(d)}</small></> },
             { name: "Good until", cell: (d) => (d.good_until ? date(d.good_until) : d.signed_name && "No end") },
-            { name: "Open", quiet: true, right: true, phone: true, cell: (d) => <span className="pair">{d.has_health_answers && <Button small onClick={() => setHealth(d.id)}>Health</Button>}<Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: d.id, name: `${d.title} ${p.first_name} ${p.last_name}.pdf` })}>Download</Button></span> },
+            { name: "Open", quiet: true, right: true, phone: true, cell: (d) => <Button small aria-label={`Open ${d.title}`} onClick={() => setOpen(d)}>Open</Button> },
           ]} />
         )}
       </Section>
-      <Section title="Files" aside={<TextButton disabled={attach.busy} onClick={() => file.current?.click()}>Add a file</TextButton>}>
+      <Section title="Files" aside={<TextButton onClick={() => file.current?.click()}>Add a file</TextButton>}>
         <input ref={file} type="file" hidden accept="application/pdf,image/jpeg,image/png" onChange={pick} aria-label="File to add" />
         {!attachments.length ? <p className="quiet">None. A PDF or a picture of up to 4 MB can be added.</p> : (
-          <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[size(a.size_bytes), a.added_by, date(dayOf(a.created_at))].filter(Boolean).join(", ")}</small></span><Button small onClick={() => setTaking(a)}>Take off</Button><Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
+          <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[a.private && "Private", size(a.size_bytes), a.added_by, date(dayOf(a.created_at))].filter(Boolean).join(", ")}</small></span><Button small onClick={() => setTaking(a)}>Take off</Button><Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
         )}
       </Section>
+      <Signers rows={signers} />
+      <Keeping person={p} hold={hold} />
+      {open && <Paper doc={open} busy={fetchFile.busy} onDownload={() => fetchFile.go({ id: open.id, name: `${open.title} ${p.first_name} ${p.last_name}.pdf` })} onHealth={() => { setHealth(open.id); setOpen(undefined); }} onClose={() => setOpen(undefined)} />}
+      {adding && (
+        <Dialog title={`Add ${adding.name}`} onClose={() => setAdding(undefined)}>
+          <form onSubmit={(e) => { e.preventDefault(); attach.go({ f: adding, hidden: new FormData(e.currentTarget).has("private") }); }}>
+            <Tick label="An identity paper, or about health" name="private" />
+            <p className="hint">Only those who may read about health can open it then, and each time is written down.</p>
+            {attach.error && <Failed error={attach.error} />}
+            <footer><Button onClick={() => setAdding(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={attach.busy}>Add file</Button></footer>
+          </form>
+        </Dialog>
+      )}
       {link && (
         <Dialog title={link.sent ? "The link is on its way" : "A link to sign"} onClose={() => setLink(undefined)}>
           <p>{link.sent ? `${link.signer} gets it by email.` : `For ${link.signer} only.`} It works until {moment(link.expires_at)}.</p>
@@ -69,12 +85,6 @@ export function MemberPapers({ person: p }: { person: Person }) {
       {taking && <Sure title={`Take off ${taking.name}?`} does="Take it off" busy={remove.busy} onDo={() => remove.go(taking.id)} onClose={() => setTaking(undefined)}><p>The history keeps who did it.</p>{remove.error && <Failed error={remove.error} />}</Sure>}
     </>
   );
-}
-
-function cameBy(d: Doc) {
-  if (d.witnessed_by) return `At the desk with ${d.witnessed_by}`;
-  if (d.signed_through === "email") return d.sent_to ? `Link sent to ${d.sent_to}` : "Link sent by email";
-  return `Link passed on by hand${d.link_by ? ` by ${d.link_by}` : ""}`;
 }
 
 function Health({ id, onClose }: { id: string; onClose: () => void }) {

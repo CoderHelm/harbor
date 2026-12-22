@@ -48,6 +48,8 @@ A folder, or a zip of it, with a small `harbor.json` and up to fourteen CSV file
 | `balances.csv` | What each payer owes, or has in credit, on a date |
 | `notes.csv` | Staff notes with their dates |
 
+Papers signed in the old system are written down with `POST /v1/documents/signed-before`, up to 500 at a time, by the old id of each person. Sending them again writes nothing twice.
+
 Bookings, documents, entries, packs and gift cards join the format as those modules are built. New files and new optional columns are additions, so a version 1 folder keeps working.
 
 ## The steps of a move

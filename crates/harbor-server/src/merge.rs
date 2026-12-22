@@ -148,7 +148,7 @@ const BY_HAND: &[&str] = &[
 ];
 
 /// Every column anywhere that points at this table, so an area added later is never forgotten.
-async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
+pub(crate) async fn pointing_at(db: &mut PgConnection, table: &str) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT n.nspname || '.' || t.relname, a.attname::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]

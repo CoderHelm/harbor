@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::desk::{Place, email, id, member, person, place};
+use common::desk::{Place, agrees, email, id, member, person, place};
 use common::{Client, Reply, with_key};
 use harbor::app::Job;
 use serde_json::{Value, json};
@@ -36,7 +36,10 @@ async fn opened(p: &Place, who: Uuid) -> Client {
 }
 
 async fn signs(phone: &Client, paper: &Value) -> Reply {
-    let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true });
+    let body = json!({ "person_id": paper["person_id"], "template_version_id": paper["template_version_id"], "text_sha256": paper["text_sha256"], "name": "Ada Moss", "agreed": true, "may_sign": true });
+    if phone.get("/v1/sign").await.status == 200 {
+        agrees(phone).await;
+    }
     phone.send("POST", "/v1/sign", Some(body)).await
 }
 
@@ -102,7 +105,6 @@ async fn a_link_to_sign_never_leaves_by_a_way_nobody_approved(pool: PgPool) {
 async fn a_paper_says_how_its_link_was_handed_over(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
-    p.sends().await;
     waiver(&p).await;
     // Sent: whoever made it never sees it.
     let sent = ask(&p, p.leo, json!({ "send": true })).await;
@@ -126,7 +128,7 @@ async fn a_paper_says_how_its_link_was_handed_over(pool: PgPool) {
     assert_eq!((&doc["signed_through"], &doc["link_by"], &doc["sent_to"]), (&json!("by_hand"), &json!("test"), &Value::Null));
 
     // A club that does not want that: by email or at the desk only.
-    let rules = json!({ "club_id": p.club, "links_by_hand": false, "version": 0 });
+    let rules = json!({ "club_id": p.club, "links_by_hand": false, "asks_code": false, "needs_proof": false, "version": 0 });
     let writer = with_key(&p.app, &["documents.write"]).await;
     assert_eq!(writer.send("PUT", "/v1/document-rules", Some(rules.clone())).await.status, 403);
     assert_eq!(p.staff.send("PUT", "/v1/document-rules", Some(rules.clone())).await.status, 200);

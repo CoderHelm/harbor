@@ -204,6 +204,13 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   expect(phone.url()).not.toContain("#");
   await axe(phone);
   const onPhone = [["light", 390, 844], ["dark", 390, 844], ["light", 1024, 768]] as const;
+  await pictures("sign-first", phone, onPhone);
+  await phone.getByRole("button", { name: "I want paper" }).click();
+  await expect(phone.getByRole("heading", { name: "On paper then" })).toBeVisible();
+  await phone.getByRole("button", { name: "Sign here after all" }).click();
+  await phone.getByRole("button", { name: "I agree, go on" }).click();
+  await expect(phone.getByLabel("Your full name")).toBeVisible();
+  await axe(phone);
   await pictures("sign", phone, onPhone);
   const sign = phone.getByRole("button", { name: `Sign for ${child.first_name}` });
   // Left empty, it says what is missing and signs nothing.
@@ -220,6 +227,7 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await phone.mouse.move(box.x + 120, box.y + 40, { steps: 6 });
   await phone.mouse.move(box.x + 220, box.y + 110, { steps: 6 });
   await phone.mouse.up();
+  await phone.getByRole("checkbox", { name: `I am ${child.first_name}'s parent or guardian` }).check();
   await phone.getByRole("checkbox", { name: "I have read this and I agree" }).check();
   await pictures("sign-filled", phone, onPhone);
   await axe(phone);
@@ -232,6 +240,46 @@ test("a parent signs for a child on a phone, with nobody to help", async ({ brow
   await mobile.close();
   await page.goto(`/members/${child.person_id}/documents`);
   await expect(page.getByRole("table", { name: "Documents" })).toContainText("Robin Tidewell");
+});
+
+test("a paper says who signed it, stops counting when somebody says so, and a hold keeps it", async () => {
+  await page.goto(`/members/${child.person_id}/documents`);
+  await page.getByRole("button", { name: /^Open / }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Robin Tidewell")).toBeVisible();
+  await expect(dialog.getByText("Fingerprint")).toBeVisible();
+  await axe();
+  await pictures("paper");
+  await dialog.getByRole("button", { name: "It no longer counts" }).click();
+  await dialog.getByRole("button", { name: "Stop counting it" }).click();
+  await expect(dialog.locator(".wrong")).toBeVisible();
+  await dialog.getByLabel("Why").fill("The other parent does not agree");
+  await dialog.getByRole("button", { name: "Stop counting it" }).click();
+  await expect(page.getByText("The last one no longer counts")).toBeVisible();
+  await page.getByRole("button", { name: "Hold", exact: true }).click();
+  await dialog.getByLabel("Why").fill("Claim about a fall in the pool");
+  await dialog.getByRole("button", { name: "Hold", exact: true }).click();
+  await expect(page.getByText("Everything is held")).toBeVisible();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "Nothing can go yet" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await axe();
+  await pictures("member-papers");
+  const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Prepare" }).click().then(() => page.getByRole("link", { name: "Download", exact: true }).click({ timeout: 30_000 }))]);
+  expect(zip.suggestedFilename()).toMatch(/\.zip$/);
+});
+
+test("a club chooses how its papers are signed and how long they are kept", async () => {
+  await page.goto("/documents/rules");
+  await page.getByRole("heading", { name: /^Signing at/ }).locator("xpath=ancestor::section").getByRole("button", { name: "Change" }).click();
+  const dialog = page.getByRole("dialog");
+  await axe();
+  await pictures("signing-rules");
+  await dialog.getByRole("checkbox", { name: /A guardian signs only after/ }).check();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Only once staff wrote down how they know")).toBeVisible();
+  await expect(page.getByText("Waivers", { exact: true })).toBeVisible();
 });
 
 test("a new text says who has to sign again before it is published", async () => {
