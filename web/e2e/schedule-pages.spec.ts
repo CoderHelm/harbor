@@ -101,10 +101,22 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.locator(".loading")).toHaveCount(0);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
+        // A phone opens the page at its own width, and that is when the current page is brought into sight.
+        const anew = width === 390 && !open;
+        if (anew) {
+          await page.reload();
+          await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          await expect(page.locator(".loading")).toHaveCount(0);
+        }
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: !open && name !== "schedule class" });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
         expect.soft(await page.evaluate(broken), `broken text at ${width}`).toEqual([]);
+        const outside = () => page.evaluate(() => [...document.querySelectorAll(".pages nav, .views")].filter((row) => {
+          const link = row.querySelector('[aria-current="page"]')?.getBoundingClientRect(), box = row.getBoundingClientRect();
+          return link && (link.left < box.left - 1 || link.right > box.right + 1);
+        }).map((row) => row.getAttribute("aria-label")));
+        if (anew) await expect.configure({ soft: true }).poll(outside, { message: `rows that hide the current page at ${width}` }).toEqual([]);
         if (width === 1024) continue;
         const { violations } = await new AxeBuilder({ page }).analyze();
         expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
