@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club};
+use crate::access::{AtClub, Club, blocked};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::balance::{self, Post, post};
@@ -371,6 +371,11 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/sales");
     let tx = &mut change.tx;
     let (club, actor) = (Club::read(tx, body.club_id).await?, caller.actor());
+    if let Some(person) = body.person_id
+        && let Some((_, why)) = blocked(tx, club.id, &[person], "buy", club.today()).await?.into_iter().next()
+    {
+        return Err(Error::conflict(format!("Blocked from buying. {why}")));
+    }
     let mut lines = Vec::new();
     let (mut net, mut tax) = (0i64, 0i64);
     for l in &body.lines {
@@ -759,11 +764,7 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .await?;
     post(
         tx,
-        Uuid::now_v7(),
-        club.today(),
-        &open.currency,
-        "Drawer difference",
-        &actor,
+        &Post { txn: Uuid::now_v7(), day: club.today(), currency: &open.currency, memo: "Drawer difference", actor: &actor },
         &[("desk_cash", None, difference), ("drawer_difference", None, -difference)],
     )
     .await?;

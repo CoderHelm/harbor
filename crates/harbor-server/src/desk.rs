@@ -648,6 +648,9 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         _ => return Err(Error::invalid("person_id", "Name a person or a guest pass.")),
     };
     let overruled = body.let_in && !decision.allowed;
+    if overruled && decision.reason == "blocked" {
+        return Err(Error::conflict(format!("{} Whoever may change members can lift it on their page.", decision.words)));
+    }
     if overruled && note.is_none() {
         return Err(Error::invalid("note", format!("{} Say why you are letting them in.", decision.words)));
     }

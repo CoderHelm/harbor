@@ -23,8 +23,6 @@ use crate::change::{Answer, audit, begun, event, expected_version, refused};
 use crate::error::{Error, Problem, Result};
 use crate::pdf;
 
-/// Who may sign for themselves.
-
 /// Something a form asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Question {

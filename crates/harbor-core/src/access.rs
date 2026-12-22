@@ -37,6 +37,8 @@ pub struct Hold {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Facts {
     pub closed: bool,
+    /// Why somebody at the club stopped them from coming in.
+    pub blocked: Option<String>,
     /// Owes more than the club allows, in words.
     pub owes: Option<String>,
     /// Papers that must be signed before coming in.
@@ -47,7 +49,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct EntryDecision {
     pub allowed: bool,
-    /// `ok`, or why not: `closed`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`.
+    /// `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`.
     pub reason: String,
     /// The same in a sentence for the person at the desk.
     pub words: String,
@@ -71,6 +73,9 @@ fn clock(minute: u32) -> String {
 pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
     if facts.closed {
         return EntryDecision::no("closed", "This record is closed.");
+    }
+    if let Some(why) = &facts.blocked {
+        return EntryDecision::no("blocked", format!("Blocked from coming in. {why}"));
     }
     let today = at.date();
     let minute = at.hour() * 60 + at.minute();
@@ -370,9 +375,10 @@ mod tests {
         assert_eq!(says(vec![off_peak.clone()]), "outside_hours");
         // One good plan is enough, whatever the others say.
         assert_eq!(says(vec![off_peak, hold("2020-01-01", Some("2021-01-01")), good.clone()]), "ok");
-        let owes = Facts { owes: Some("Owes 129.00 USD.".into()), unsigned: vec!["Waiver".into()], holds: vec![good], closed: false };
+        let owes = Facts { owes: Some("Owes 129.00 USD.".into()), unsigned: vec!["Waiver".into()], holds: vec![good], ..Default::default() };
         assert_eq!(decide(&owes, noon).reason, "owes");
         assert_eq!(decide(&Facts { owes: None, ..owes.clone() }, noon).reason, "unsigned");
+        assert_eq!(decide(&Facts { blocked: Some("Took a towel.".into()), ..owes.clone() }, noon).reason, "blocked");
         assert_eq!(decide(&Facts { closed: true, ..owes }, noon).reason, "closed");
     }
 

@@ -20128,7 +20128,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`ok`, or why not: `closed`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`."
+            "description": "`ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`."
           },
           "until": {
             "type": [

@@ -89,6 +89,11 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         .into_iter()
         .map(|(id, closed)| (id, Facts { closed, ..Default::default() }))
         .collect();
+    for (person, why) in blocked(&mut *db, club.id, people, "enter", today).await? {
+        if let Some(f) = out.get_mut(&person) {
+            f.blocked = Some(why);
+        }
+    }
 
     #[derive(FromRow)]
     struct Covered {
@@ -166,6 +171,20 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         }
     }
     Ok(out)
+}
+
+/// Who is stopped from this at the club on this day, and why.
+pub async fn blocked(db: &mut PgConnection, club: Uuid, people: &[Uuid], from: &str, day: NaiveDate) -> Result<Vec<(Uuid, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT DISTINCT ON (person_id) person_id, reason FROM people.block WHERE person_id = ANY($1) AND (club_id IS NULL OR club_id = $2) AND $3 = ANY(scope)
+           AND lifted_at IS NULL AND starts_on <= $4 AND (ends_on IS NULL OR ends_on >= $4) ORDER BY person_id, id",
+    )
+    .bind(people)
+    .bind(club)
+    .bind(from)
+    .bind(day)
+    .fetch_all(db)
+    .await?)
 }
 
 /// Where and when each plan opens the door. True is every club.

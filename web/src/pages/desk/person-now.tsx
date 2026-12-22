@@ -41,7 +41,7 @@ function MemberNow({ card, answer, club, point, onRead, onSell, onDone }: { card
           {said && <p className="desk-why">{said}</p>}
           <div className="actions" ref={main}>
             {allowed && !entry && <Button kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Button>}
-            {!allowed && !inside && <><Button kind="main" onClick={() => setAsking("in")}>Let in anyway</Button>{!entry && <Button onClick={() => setAsking("out")}>Turn away</Button>}</>}
+            {!allowed && !inside && <>{reason !== "blocked" && <Button kind="main" onClick={() => setAsking("in")}>Let in anyway</Button>}{!entry && <Button onClick={() => setAsking("out")}>Turn away</Button>}</>}
             <Button onClick={() => onSell({ id: card.person_id, name })}>Sell</Button>
             <Link className="link" to={`/members/${card.person_id}`}>Open member</Link>
           </div>

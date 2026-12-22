@@ -291,12 +291,17 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     if body.text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
-    Ok(Json(match who(&mut db, &body.text, at.club.id, now).await? {
+    let mut answer = match who(&mut db, &body.text, at.club.id, now).await? {
         Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
         Some(Found::No(person_id, decision)) => MachineAnswer { person_id, decision },
         Some(Found::Guest(_)) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
         None => MachineAnswer { person_id: None, decision: EntryDecision::no("unknown", "Nothing here has that code.") },
-    }))
+    };
+    // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
+    if answer.decision.reason == "blocked" {
+        answer.decision.words = "Please ask at the desk.".into();
+    }
+    Ok(Json(answer))
 }
 
 /// Send what happened at a machine, in the order it happened. What was taken before is not taken twice.
@@ -377,7 +382,7 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     // Someone who must first speak to the desk is left off. So a door without its link sends them there.
     let mut listed: Vec<Listed> = facts
         .into_iter()
-        .filter(|(_, f)| !f.closed && f.owes.is_none() && f.unsigned.is_empty())
+        .filter(|(_, f)| !f.closed && f.blocked.is_none() && f.owes.is_none() && f.unsigned.is_empty())
         .map(|(id, f)| Listed { id, cards: prints.remove(&id).unwrap_or_default(), holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect() })
         .filter(|l| !l.holds.is_empty())
         .collect();

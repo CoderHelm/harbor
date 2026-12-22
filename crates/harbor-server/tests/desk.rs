@@ -162,6 +162,42 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn somebody_who_is_blocked_comes_in_nowhere(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    p.made(&format!("/v1/people/{}/cards", p.ada), json!({ "value": "TW0001" })).await;
+    let made = p.made("/v1/access/machines", json!({ "point_id": p.desk, "club_id": p.club, "name": "Left", "kind": "desk" })).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    assert_eq!(paired.status, 200, "{}", paired.body);
+    let machine = Client::new(&p.app).with("x-harbor-machine", paired.body["key"].as_str().unwrap());
+    let check = async || machine.send("POST", "/v1/machine/check", Some(json!({ "text": "TW0001" }))).await.body["decision"].clone();
+    let on_list = async || machine.get("/v1/machine/allow-list").await.body["list"].as_str().unwrap().contains(&p.ada.to_string());
+    assert_eq!((check().await["allowed"].clone(), on_list().await), (json!(true), true));
+
+    let block = p.made(&format!("/v1/people/{}/blocks", p.ada), json!({ "scope": ["enter", "buy"], "reason": "Took a towel", "club_id": p.club })).await;
+    let desk = p.scan("TW0001").await;
+    let decision = &desk["card"]["decision"];
+    assert_eq!((&decision["reason"], &desk["entry"]["let_in"]), (&json!("blocked"), &json!(false)));
+    assert!(decision["words"].as_str().unwrap().contains("Took a towel"));
+    // A door says no and does not say why, also without its link.
+    let door = check().await;
+    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please ask at the desk.")));
+    assert!(!on_list().await);
+    // A reason at the desk does not lift it.
+    let anyway = json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": "Only for today" });
+    assert_eq!(p.post("/v1/desk/entries", anyway).await.status, 409);
+    let towel = item(&p, "Towel", 500, 5).await;
+    let sale = json!({ "club_id": p.club, "person_id": p.ada, "lines": [{ "item_id": towel, "quantity": 1, "unit_minor": 500 }], "payments": [] });
+    let r = p.post("/v1/desk/sales", sale).await;
+    assert!(r.status == 409 && r.body["detail"].as_str().unwrap().contains("Took a towel"), "{}", r.body);
+    // The rest of the family, and once it is lifted.
+    let leo = p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.leo, p.club)).await.body;
+    assert_eq!(leo["decision"]["reason"], "ok");
+    sqlx::query("UPDATE people.block SET lifted_at = now(), lifted_by = '{}' WHERE id = $1").bind(id(&block)).execute(&p.app.pool).await.unwrap();
+    assert_eq!(check().await["allowed"], true);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn guests_are_counted_and_a_pass_works_once(pool: PgPool) {
     let p = place(pool).await;
     let ask = |name: &str, extra: Value| p.post("/v1/desk/guests", json!({ "club_id": p.club, "host_person_id": p.ada, "name": name, "extra_reason": extra }));

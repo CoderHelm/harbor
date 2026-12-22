@@ -4946,7 +4946,7 @@ export interface components {
             allowed: boolean;
             /** @description The plan that opened the door. */
             plan?: string | null;
-            /** @description `ok`, or why not: `closed`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
+            /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
             reason: string;
             /**
              * Format: date
