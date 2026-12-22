@@ -9,6 +9,8 @@ use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::Known;
+use crate::billing::corrections::first_day;
 use crate::error::{Error, Result};
 
 #[derive(Clone, Debug, FromRow)]
@@ -115,6 +117,7 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
     // One that nobody changed yet is read from the rows it was moved in with.
     let fresh: Vec<Uuid> = rows.iter().filter(|r| r.life.is_none()).map(|r| r.id).collect();
     let mut brought = brought_in(db, &fresh).await?;
+    let harbor_from = first_day(db, &fresh).await?;
     let now_known_as: HashMap<Uuid, Uuid> = sqlx::query_as::<_, (Uuid, Uuid)>(
         "SELECT p.id, p.merged_into FROM people.person p WHERE p.merged_into IS NOT NULL
          UNION ALL SELECT a.id, a.merged_into FROM billing.account a WHERE a.merged_into IS NOT NULL",
@@ -129,7 +132,7 @@ pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Re
             let today = today_in(&row.time_zone, now);
             let (start, undated) = match row.life.take() {
                 Some(life) => (life.0, None),
-                None => first_life(&row, brought.remove(&row.id).unwrap_or_default(), today),
+                None => first_life(&row, brought.remove(&row.id).unwrap_or_default(), harbor_from.get(&row.id).copied(), today),
             };
             Record { now, today, start, undated, changes: changes.remove(&row.id).unwrap_or_default(), now_known_as: now_known_as.clone(), row }
         })
@@ -204,11 +207,12 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
 }
 
 /// How it was moved in, and the first day of a freeze that came without dates.
-fn first_life(row: &Row, mut b: Brought, today: NaiveDate) -> (Life, Option<NaiveDate>) {
+fn first_life(row: &Row, mut b: Brought, harbor_from: Option<NaiveDate>, today: NaiveDate) -> (Life, Option<NaiveDate>) {
     let day = today.max(row.starts_on);
     let covered = b.freezes.iter().any(|f| within(f.from, f.to, day));
     // Without dates it began once the other system had nothing more to bill, so nobody is asked to pay for those days.
-    let began = row.billed_through.and_then(|b| b.succ_opt()).map_or(row.starts_on, |b| b.max(row.starts_on)).min(day);
+    // A bill from Harbor moves the last billed day on, and must not move the freeze.
+    let began = harbor_from.or(row.billed_through.and_then(|b| b.succ_opt())).map_or(row.starts_on, |b| b.max(row.starts_on)).min(day);
     // The state is what the file said until Harbor worked out the next day. After that only the dates count.
     let undated = match row.next_on {
         _ if covered => None,
@@ -266,6 +270,11 @@ impl Record {
 
     pub fn with(&self, changes: &[Change]) -> Result<Built> {
         build(&self.start, changes).map_err(|r| Error::Broken(anyhow::anyhow!("membership {} cannot be read: change {}: {}", self.row.id, r.change, r.why)))
+    }
+
+    /// What billing works from, with this life in place of the one it has.
+    pub fn known_as(&self, life: &Life) -> Known {
+        Known { membership_id: self.row.id, version: self.row.version, billed_through: self.row.billed_through, life: self.current(life.clone()) }
     }
 
     pub fn known(&self, id: Uuid) -> Uuid {

@@ -192,6 +192,8 @@ test("the service role can make each kind of thing a new stack holds, and change
       "AWS::EC2::SecurityGroupEgress": { make: [["ec2:AuthorizeSecurityGroupEgress", ...group], ["ec2:AuthorizeSecurityGroupEgress", at("ec2", "security-group-rule/*")]] }, "AWS::EC2::SecurityGroupIngress": { make: [["ec2:AuthorizeSecurityGroupIngress", ...group], ["ec2:AuthorizeSecurityGroupIngress", at("ec2", "security-group-rule/*")]] },
       "AWS::EC2::SubnetRouteTableAssociation": { make: [["ec2:AssociateRouteTable", ec2("subnet"), tag(n)], ["ec2:AssociateRouteTable", ec2("route-table"), tag(n)]] },
       "AWS::Events::EventBus": { make: [["events:CreateEventBus", at("events", `event-bus/${n}`)]] }, "AWS::Events::Rule": { make: [["events:PutRule", at("events", `rule/${n}-tidy`)], ["events:PutTargets", at("events", `rule/${n}-tidy`)]] },
+      // Only in a club's own install, which neither of these is.
+      "AWS::SecretsManager::Secret": { elsewhere: true },
       "AWS::IAM::Role": { make: [["iam:CreateRole", role(n), limit], ["iam:PutRolePolicy", role(n), limit], ["iam:TagRole", role(n)]], change: [["iam:UpdateAssumeRolePolicy", role(n), limit], ["iam:DeleteRole", role(n)]] },
       "AWS::Lambda::EventSourceMapping": { make: [["lambda:CreateEventSourceMapping", "*", feed]], change: [["lambda:UpdateEventSourceMapping", at("lambda", "event-source-mapping:x"), feed]] },
       "AWS::Lambda::Function": { make: [["lambda:CreateFunction", fn], ["iam:PassRole", role(n), { "iam:PassedToService": "lambda.amazonaws.com" }], ["s3:GetObject", `arn:aws:s3:::${n}-release-x/v1.2.3/harbor.zip`], ["ec2:DescribeSubnets"]] }, "AWS::Lambda::Permission": { make: [["lambda:AddPermission", fn]] },
@@ -211,6 +213,7 @@ test("the service role can make each kind of thing a new stack holds, and change
     for (const type of types) {
       const call = calls(s.name, s.id)[type];
       assert.ok(call, `${type} is new. Add what makes it here, and to infra/lib/deploys.mjs when the service role may not.`);
+      if (call.elsewhere) continue;
       for (const ask of call.make) assert.ok(first.can(...ask), `${s.name}, being made: ${ask[0]} ${ask[1] ?? ""}`);
       for (const ask of [...(call.change ?? []), ...(call.first ? [] : call.make)]) assert.ok(s.can(...ask), `${s.name}: ${ask[0]} ${ask[1] ?? ""}`);
     }
@@ -220,7 +223,7 @@ test("the service role can make each kind of thing a new stack holds, and change
 test("whatever a function of the product is given, its limit allows", () => {
   for (const s of services(filled({ Making: "none" }))) {
     for (const [id, role] of kinds("AWS::IAM::Role")) {
-      if (id === "DeployRole") continue;
+      if (id === "DeployRole" || role.Condition === "IsForAClub") continue;
       const given = role.Properties.Policies.filter((p) => p["Fn::If"]?.[0] !== "UpdatesItself").flatMap((p) => (p["Fn::If"]?.[1] ?? p).PolicyDocument.Statement).filter((x) => x.Effect === "Allow");
       for (const g of given) for (const action of list(g.Action)) for (const resource of list(g.Resource)) {
         // Names as this stack fills them in. An id is replaced by one of the same kind.

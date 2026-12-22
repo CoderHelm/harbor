@@ -26,7 +26,7 @@ Tables marked **built** exist today. The others are the agreed shape for work on
 | `person_note` | A note staff wrote | built |
 | `login_identity`, `login_invite` | A member's login, and an invitation to take over a profile | |
 | `person_merge` | Two records of one person made one: both as they were, what was chosen, who did it and why | built |
-| `company`, `company_agreement`, `company_employee` | A company, what it agreed to pay, and a person on its list | built |
+| `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Buying is checked today, the others wait for the areas they belong to |
 | `consent` | A yes or no to contact | |
@@ -69,7 +69,7 @@ When versioned products arrive, each existing plan becomes version one of a prod
 
 A membership that was moved in and never changed in Harbor has no start of its own yet. The rows from the files say how it stands and what is ahead, and a later file may still correct them. The first change made in Harbor keeps how it stood, and from then on a file no longer touches it.
 
-**What is owed.** `memberships::due` says what each live membership owes for the periods that begin in given dates, line by line: the price and its reason, frozen and free days, extras, the company's part, and anything owed once. Part of a period is counted by the day in whole cents, and the parts always add up to the whole.
+**What is owed.** `memberships::due` says what each live membership owes for the periods that begin in given dates, line by line: the price and its reason, frozen and free days, extras, the company's part, and anything owed once. Part of a period is counted by the day in whole cents, and the parts always add up to the whole. A billing run leaves out what was billed already, see [Billing](10-billing.md).
 
 ### Billing
 
@@ -78,11 +78,18 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `account` | Who pays, at which club | built |
 | `payment_method` | A stored way to pay: the provider's reference and never a card number | built |
 | `ledger_account`, `ledger_entry` | The chart of accounts, and one line of a balanced transaction | built |
-| `invoice`, `invoice_line`, `payment`, `payment_allocation`, `refund`, `dispute` | Bills and the money against them | |
-| `billing_run`, `billing_run_item` | A monthly run, and one membership in it | |
-| `order`, `order_line`, `gift_card`, `installment_plan`, `installment` | Sales and ways of paying over time | |
-| `debt_case`, `debt_step` | An unpaid balance and each step taken | |
-| `tax_rate`, `terminal`, `drawer_count`, `bank_deposit`, `stock_item`, `stock_movement` | The front desk and finance | |
+| `ledger_txn` | What a transaction is for. One thing is posted once | built |
+| `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `accounting_map` | What a club decides about its billing | built |
+| `split` | A part of a membership another person pays, or a fixed amount from anybody | built |
+| `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it | built |
+| `payment`, `refund`, `dispute` | Money taken, given back and argued about | built |
+| `billed_days` | Days a membership or one of its extras was billed for, by Harbor or by the system before it | built |
+| `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
+| `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
+| `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
+| `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
+| `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
+| `order`, `order_line`, `terminal`, `drawer_count`, `stock_item`, `stock_movement` | Sales at the front desk | |
 
 ### Bookings
 
@@ -144,6 +151,10 @@ These hold even if the program has a bug.
 - Changing what a membership change says, or removing one.
 - One price increase reaching a membership twice.
 - The same row from the same old system loaded as two records.
+- Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
+- An invoice that does not add up, or one settled for more than it comes to.
+- Giving back more than was taken, or spending more credit than there is.
+- Two charges on their way for the same payer.
 - Two things in one room at one time, counting the minutes kept free after a session.
 - An instructor in two places at one time, at any club, or teaching while away.
 - One place, one waitlist place or one spot more than there is.
@@ -151,4 +162,4 @@ These hold even if the program has a bug.
 - Taking more sessions from a pack than it holds.
 - A cancelled session without a reason.
 
-Append only records, balanced ledgers and the history of changes are held by three small trigger functions, because a role with fewer grants would do part of the same job, but only for clubs that set one up. In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. There are no other triggers.
+Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed, and in the bookings schema for two things: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. Everything else is a constraint.

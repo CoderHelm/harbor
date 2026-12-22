@@ -27,7 +27,9 @@ Four mistakes to look for:
 - A record at several clubs needs the permission at each of them before what they share is changed.
 - An id in the body is a record too. A person, a plan or a room named there has to be one the caller can reach, or a caller learns about another club through it. For a person ask `people::seen`, or `people::known_at` with the clubs where they may be changed. Both follow the rule that opens the page of a person, so whoever staff can see they can book, and nobody else.
 
-Something that cannot be undone, or that gives access or money away, also asks `caller.just_proved()?`, which wants a sign in from the last ten minutes. A key passes that, so where a key must never do it, ask `caller.person()?` as well.
+Something that cannot be undone, or that gives access or money away, also asks `caller.just_proved()?`, which wants a sign in from the last ten minutes. A key passes that, so where a key must never do it, ask `caller.proved_person()?` instead, or `caller.person()?` when an older sign in is good enough.
+
+Money has two rules more. Approving, starting or resuming a run, approving a write off, changing the payment provider and changing who shares a bill ask `proved_person`, and the refund limit of a club asks `person`. Giving money away asks for `caller.gives_back()` where another route names a permission: `billing.write` for a person and `billing.refund` for a key. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
 
 A new permission goes in `PERMISSIONS` in `auth.rs`, in the table in [the API page](spec/04-api-and-events.md), in the roles of a migration where it belongs, and with words people understand in `web/src/pages/settings/rights.ts`.
 
@@ -41,12 +43,19 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
 ```
 
+What only a person may do is written `person(...)`:
+
+```rust
+("changeBillingRun", person(May("billing.write", Its)), json!({ "action": "start" })),
+```
+
 `cargo test --test roles` fails for a route without a line. For each line it signs in and asks as
 
 - someone who is not signed in, and someone without a role
 - someone with every permission but this one
 - someone with this permission at every club
 - someone with this permission at one club
+- a key that was given everything, which is refused where the line says `person(...)` and nowhere else
 
 | Written as | Someone with it at one club |
 | --- | --- |
@@ -54,9 +63,11 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 | `Named` | Is refused, as the line names another club. Put `NOBODY` where the club goes |
 | `Its` | Gets past the first question. The record decides the rest |
 
+A route that changes something also goes in one of two lists. `NEEDS_KEY` in `change.rs` is for what moves money or changes what somebody owes, so it is refused without an `Idempotency-Key`. `FREE` in `tests/keys.rs` is for the rest. A field that is a secret is a `change::Secret`, which is shown once and not kept. `cargo test --test keys` fails for a route in neither list.
+
 ## 4. Prove the club of a record
 
-The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy. For a list, check that nothing of the second club is in it, counts and totals included.
+The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy, and `the_money_of_another_club_is_not_there` in `tests/billing_clubs.rs` does it for every record of an area at once. For a list, check that nothing of the second club is in it, counts and totals included.
 
 ## 5. Show it to those who may use it
 
