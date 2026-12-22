@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, verify, webcrypto } from "node:crypto";
 import { test } from "node:test";
-import { HarborError, ask, createHarbor, createHarborServer, memory } from "../src/index.ts";
+import { type DeviceKey, HarborError, ask, createHarbor, createHarborServer, memory } from "../src/index.ts";
 import { verifyWebhook } from "../src/webhooks.ts";
 
 const url = "https://harbor.example.com";
@@ -126,6 +126,72 @@ test("a token that was refused is replaced once, with the same key for the chang
   assert.deepEqual(seen.map((s) => s.headers.get("authorization")), ["Bearer a0", null, "Bearer a1"]);
   assert.equal(seen[0]?.headers.get("idempotency-key"), seen[2]?.headers.get("idempotency-key"));
   assert.equal(seen[2]?.body, seen[0]?.body);
+});
+
+async function phone() {
+  const pair = await webcrypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+  const { x = "", y = "" } = await webcrypto.subtle.exportKey("jwk", pair.publicKey);
+  const key: DeviceKey = {
+    point: async () => ({ x, y }),
+    sign: async (of) => new Uint8Array(await webcrypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, of)),
+  };
+  return key;
+}
+const part = (token: string | null | undefined, n: number) => JSON.parse(Buffer.from(token?.split(".")[n] ?? "", "base64url").toString());
+
+test("tokens are tied to the phone, and every try has a proof of its own", async () => {
+  const tied = (n: number) => json({ access_token: `a${n}`, refresh_token: `r${n}`, expires_in: 600, scope: "profile", token_type: "DPoP" });
+  const nonce = { "dpop-nonce": "n1", "www-authenticate": 'DPoP algs="ES256", error="use_dpop_nonce"' };
+  const { seen, fetch } = fake(json({ error: "use_dpop_nonce" }, 400, nonce), tied(1), json({}, 401, nonce), json({}, 503), json({}), tied(2), json({}));
+  const [device, kept] = [await phone(), memory()];
+  // A phone's secure storage answers later, and its browser gives the address back.
+  const store = { getItem: async (k: string) => kept.getItem(k), setItem: async (k: string, v: string) => void kept.setItem(k, v), removeItem: async (k: string) => void kept.removeItem(k) };
+  let opened = new URL(url);
+  const open = async (address: string, to: string) => {
+    opened = new URL(address);
+    return `${to}?code=c1&iss=${encodeURIComponent(url)}&state=${opened.searchParams.get("state")}`;
+  };
+  const options = { url, key: "hbp_x", redirect: "com.example.app:/account", fetch, store, device, open, retry };
+  const harbor = createHarbor(options);
+  await harbor.signIn.ready();
+  assert.equal(harbor.signIn.signedIn, false);
+  assert.equal(await harbor.signIn.device(), null);
+  assert.equal(await harbor.signIn.start(), true);
+  assert.equal(await harbor.signIn.device(), device);
+  const { x, y } = await device.point();
+  assert.equal(opened.searchParams.get("dpop_jkt"), createHash("sha256").update(`{"crv":"P-256","kty":"EC","x":"${x}","y":"${y}"}`).digest("base64url"));
+  await ask(harbor.api.GET("/v1/me"));
+  const proofs = seen.map((s) => s.headers.get("dpop"));
+  assert.equal(seen.length, 5);
+  assert.equal(new Set(proofs.map((p) => part(p, 1).jti)).size, 5);
+  assert.deepEqual(proofs.map((p) => part(p, 1).nonce), [undefined, "n1", "n1", "n1", "n1"]);
+  const last = part(proofs[4], 1);
+  assert.deepEqual([last.htm, last.htu, last.ath], ["GET", `${url}/v1/me`, createHash("sha256").update("a1").digest("base64url")]);
+  assert.deepEqual([part(proofs[4], 0).typ, seen[4]?.headers.get("authorization")], ["dpop+jwt", "DPoP a1"]);
+  const [text, mark] = [proofs[4]?.split(".").slice(0, 2).join("."), Buffer.from(proofs[4]?.split(".")[2] ?? "", "base64url")];
+  assert.ok(verify("sha256", Buffer.from(text ?? ""), { key: { kty: "EC", crv: "P-256", x, y }, format: "jwk", dsaEncoding: "ieee-p1363" }, mark));
+
+  // Opened again: signed in once the store has answered.
+  const later = createHarbor(options);
+  assert.equal(later.signIn.signedIn, false);
+  await later.signIn.ready();
+  assert.equal(later.signIn.signedIn, true);
+  assert.equal(await later.signIn.token("a1"), "a2");
+  assert.ok(part(seen[5]?.headers.get("dpop"), 1).jti);
+
+  // Closing the browser is not an error, and an answer from another Harbor is.
+  assert.equal(await createHarbor({ ...options, open: async () => null }).signIn.start(), false);
+  const other = async (address: string, to: string) => `${to}?code=c&iss=https://other.example.com&state=${new URL(address).searchParams.get("state")}`;
+  await assert.rejects(createHarbor({ ...options, open: other }).signIn.start(), { type: "wrong_issuer" });
+});
+
+test("a Harbor without an address gives tokens that are tied to nothing", async () => {
+  const { seen, fetch } = fake(json({ error: "address_needed" }, 400), tokens(1), json({}));
+  const open = async (address: string, to: string) => `${to}?code=c&state=${new URL(address).searchParams.get("state")}`;
+  const harbor = createHarbor({ url, key: "hbp_x", redirect, fetch, store: memory(), device: await phone(), open });
+  assert.equal(await harbor.signIn.start(), true);
+  await ask(harbor.api.GET("/v1/me"));
+  assert.deepEqual(seen.map((s) => [s.headers.has("dpop"), s.headers.get("authorization")]), [[true, null], [false, null], [false, "Bearer a1"]]);
 });
 
 test("signing out ends it here even when the network is gone", async () => {

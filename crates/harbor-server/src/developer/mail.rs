@@ -33,10 +33,42 @@ impl Code {
     }
 }
 
+pub fn can_send(app: &App) -> bool {
+    matches!(app.files, Files::Folder(_))
+}
+
+/// Tells a member that a way to sign in was added or taken away. The change stands even when this fails.
+pub async fn tell_way(app: &App, to: &str, what: &str) {
+    let text = format!(
+        "To: {to}\nSubject: {what}\n\n{what}\n\nIf it was you, you do not need to do anything. If not, sign in with a code by email, take it away again and sign out everywhere. Or tell the club.\n"
+    );
+    let sent = if can_send(app) {
+        app.files.put(&format!("mail/{}.txt", Uuid::now_v7()), text.into_bytes()).await
+    } else {
+        Err(anyhow::anyhow!("no way to send messages is set up"))
+    };
+    if let Err(e) = sent {
+        tracing::error!(error = %format!("{e:#}"), "a member could not be told that a way to sign in changed");
+    }
+}
+
+/// Tells the emails that were on record that there is a new one. The new one is not written out, since
+/// whoever reads the old one may not be the member any more.
+pub async fn send_change(app: &App, change: Uuid, to: &[String], name: &str, link: Option<&str>) -> Result<()> {
+    let object = link.map_or_else(|| "tell the club at once.".to_string(), |l| format!("open this link and the club stops it:\n{l}"));
+    for (n, to) in to.iter().enumerate() {
+        let text = format!(
+            "To: {to}\nSubject: Your email at the club was changed\n\nHello {name},\n\nThe club has another email for you now, and you sign in with that one.\n\nIf you asked for this, you do not need to do anything. If you did not, {object}\n"
+        );
+        app.files.put(&format!("mail/{change}-{n}.txt"), text.into_bytes()).await?;
+    }
+    Ok(())
+}
+
 /// On a developer's machine the message is a file. Anywhere else there is no way out yet, and
 /// saying so in the log is better than a code left in a bucket.
 pub async fn send_code(app: &App, code: &Code) -> Result<()> {
-    if !matches!(app.files, Files::Folder(_)) {
+    if !can_send(app) {
         return Err(anyhow::anyhow!("no way to send messages is set up, so members cannot sign in yet").into());
     }
     let text = format!("To: {}\nSubject: {}\n\n{}", code.email, code.subject(), code.text());

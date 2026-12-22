@@ -233,7 +233,7 @@ fn unique(e: sqlx::Error) -> Error {
 }
 
 /// Seals a secret, making the install's key first when this is the first one ever.
-async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
+pub(crate) async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
     let secret = clean("client_secret", secret, "Paste the client secret.")?;
     for tries in 0..25 {
         if let Some(sealed) = directory::seal(&app.files, provider, &secret).await? {

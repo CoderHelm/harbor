@@ -176,6 +176,7 @@ pub async fn quote(State(app): State<App>, Extension(parts): Extension<Shared>, 
 pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, headers: HeaderMap, Json(body): Json<NewJoin>) -> Result<Answer> {
     me.asks("membership")?;
     back_to(&me, &body.return_url)?;
+    me.sure(&app).await?;
     may_join(&mut *app.pool.acquire().await?, &me, &body.ask).await?;
     let mut change = begun!(app, me, headers, &body, "POST /v1/me/memberships");
     let tx = &mut change.tx;
@@ -225,6 +226,7 @@ pub async fn change(
     Json(body): Json<ChangeAsk>,
 ) -> Result<Answer> {
     me.asks("membership")?;
+    me.sure(&app).await?;
     let mut change = begun!(app, me, headers, &body, &format!("POST /v1/me/memberships/{id}/changes"));
     let tx = &mut change.tx;
     mine(tx, &me, id).await?;

@@ -1,0 +1,149 @@
+# 18. How members sign in
+
+What Harbor does so that a member can sign in on a club's website, in its app, or in somebody else's, and why. How to use it is in the [developer guide](../developers/sign-in.md).
+
+**Status: being built, and never yet reviewed by anybody outside the project. Members' sign-in is not released before an independent security review.** The list at the end says which parts work.
+
+## Signed tokens or sessions?
+
+A signed token (a JWT) can be checked without asking anybody. That is its strength when the one who checks cannot ask, and its weakness everywhere else: it stays good until it runs out, whatever happened to the person since. Harbor reads its database for every request in any case, so it gains nothing by not asking. A sign-in that has been ended has to be over at the next request, not ten minutes later.
+
+So **Harbor gives out random values and looks them up, and uses signatures to prove who holds one.**
+
+| Who calls | What they carry | Why |
+| --- | --- | --- |
+| Harbor's own pages | A cookie that scripts cannot read, and a session in the database | One address, so a cookie is the safest place. Ends at once |
+| A club's website that has a server | The same between the browser and that server. The server holds Harbor's tokens and proves itself with a secret | No token ever reaches the browser. This is the way we recommend |
+| A club's website without a server | A 10 minute access token and a refresh token, both looked up, both bound to a key the browser will not hand out | A browser refuses cookies between sites. What a bad script copies is of no use on another machine |
+| A phone app | The same, with the key and tokens in the phone's secure storage | As above. Sign-in happens in the system's browser and never inside the app |
+| A server of the club | A secret API key with named permissions | It acts for the club and not for a member. It can never do what is kept for a person |
+| Another company's app | Its own secret, and tokens for what each member agreed to | The member sees who asks and for what, and can take it back |
+| A club's own sign-in | **A signed token**, made by the club, good for minutes and used once to get a Harbor session | Two systems that share no database. This is what signed tokens are for |
+| A door reader | An API key for the reader, and it asks Harbor | A door has to know about a block at once. A reader that must open without a network needs a signed entry code, for one door and a few minutes. The phone signs it with the same key that its sign-in is tied to, and it ends with that sign-in |
+
+Harbor signs no tokens of its own today, because nobody has to check one without asking Harbor. A key to sign with, its rotation and a published list of keys would be one more thing to steal. When a caller appears that needs it, the tokens follow RFC 9068, with keys in AWS KMS that never leave it.
+
+## What holds
+
+**Tokens**
+
+- An access token lasts 10 minutes, a refresh token 30 days without use, and a sign-in 90 days in any case. Only hashes are stored.
+- A caller that can sign binds its tokens to a key (DPoP, RFC 9449). Each request then carries a proof that is good for one request, one minute and one address. A server can say that an app has to do this.
+- A refresh proof also carries a value Harbor gave out within the last five minutes, so proofs cannot be made ahead and taken away.
+- A refresh token works once. **When the answer got lost**, the same one may be sent again as long as the new one was never used: at any time with the key it is bound to, or within a minute without one. The answer that got lost stops working. Any other second use ends the sign-in, because two parties hold it.
+- A token says nothing about who holds it. Members' tokens, staff sessions, API keys and publishable keys are different types in the code, and none is accepted in place of another.
+
+**The way there and back**
+
+- Authorization code with PKCE, always, also for apps with a secret. Addresses to come back to are compared letter by letter. The answer names the Harbor it came from (`iss`, RFC 9207), and Harbor describes itself at `/.well-known/oauth-authorization-server`.
+- Every step belongs to the browser that began it. Harbor's pages cannot be put in a frame, load nothing from elsewhere, and take forms from themselves only.
+- A browser that is signed in on Harbor's own page still needs a press of a button for each app. Nothing is given out silently.
+
+**Proving who you are**
+
+| Way | Default | Notes |
+| --- | --- | --- |
+| Passkey | On | Bound to Harbor's address, so it cannot be given to a false page. The phone or computer checks the finger, face or code |
+| Code by email | Always on | Eight digits, 10 minutes, five tries, for one browser. Also the way back in |
+| A provider, any that speaks OpenID Connect | Off | Known by the provider and its id for the person, and never by an email it sends. The first time, the member also proves the email the club has. Harbor asks the provider for no name and no email |
+| Password | Off | 15 characters or more, or 8 when a code by email follows. Checked against common ones and the member's own name, stored with Argon2id |
+| Password of the system a club comes from | Off | Asked there, five times at most, never stored or logged, and never again once it was right. It is enough to look. Money, and a passkey or password here, need a code by email first |
+| The club's own sign-in | Off | By token exchange (RFC 8693), from the club's server only. The member links the two once |
+
+There is no code by text message, no security question and no hint. The second step after a password helps against a stolen password, and not against a stolen mailbox, since a code by email is also a way in by itself.
+
+- **Money and serious changes need a sign-in from the last 10 minutes:** paying, storing a card, joining, and changing or ending a membership. The answer is `prove_again`, and the app sends the member through sign-in once more.
+- **Ways to sign in are changed only on Harbor's own page**, after a fresh sign-in. No token of any app can add a passkey or set a password, so an app that was broken into cannot leave a door open for later.
+- Each new passkey, password or linked account is followed by an email.
+
+**A changed email**
+
+A changed email is how an account is taken over at a desk. So whenever somebody who had an email gets another one, by hand, by an import or as a second one:
+
+- the emails that worked until then are told at once, without naming the new one, with a link to say "it was not me"
+- until somebody has signed in with the new one, nobody can pay, store a card, join or change a membership online with an older sign-in
+- "it was not me" signs the person out everywhere and lets nobody in as them, until somebody who may read the audit log has settled it and written down how they know
+- objections, and a second change within seven days, are on a list for that person
+
+**Ending it**
+
+- A member sees every place they are signed in and can end one or all. Staff can end all of a member's.
+- A sign-in, a passkey, a password and a linked account last only as long as what they stood on. When the club ends or changes the email they were made with, they end in the same transaction. So a record that got into the wrong hands is taken back with one change at the desk.
+
+**Families and clubs**
+
+- One person has one sign-in for every club of the group. An app can be limited to some clubs.
+- **Many families share one mailbox.** A child has no sign-in, so a child's record with a parent's email opens nothing. When several adults share an email, each signs in as themselves and picks their name, and one is never turned into the other without a new code. Whoever reads that mailbox can still ask for a code and pick another name. So for somebody who shares an email and has a passkey or a password, a code by email is enough to look. Money, and changing how they sign in, need the passkey or password, and the answer to an app is `prove_better`. Whoever loses both goes to the club.
+- An adult acts for a child with the rights the club gave, asked at every request, and is written down as themselves. When the club takes a right away, it ends at once, and the adult stays signed in for the others. Nobody signs in as somebody else.
+- **Staff cannot become a member.** There is no way in the program to do it, with or without a trace. Staff see a member's record with their own name in the log.
+
+## Getting back in
+
+This is the weak point of most systems, so it is written out.
+
+- **Lost phone or passkey:** sign in with a code by email, and remove the old passkey.
+- **Lost email:** go to the club. Staff check who it is and change the email. That ends every old way in. It is in the audit log with the name of who did it.
+- There is no way by phone call that skips the change of email, so nobody at the desk can be talked into "just letting somebody in".
+
+It follows that **whoever reads a member's email can sign in as them.** That is true of nearly every service. Fresh sign-in for money does not stop such a person, since the code comes to the same email. What helps is that the club can take it back at once, and that cards never pass through Harbor.
+
+## A phone that was stolen
+
+Locked, it gives nothing: the tokens are in the phone's secure storage. Unlocked, a thief sees what the member sees in the app. To pay or change a membership they have to sign in again. A passkey asks for the face, finger or code of the phone, but an open mailbox on the same phone would do as well. The member signs out everywhere from another device, or the desk does it.
+
+## Threats
+
+| Threat | What stops it | What is left |
+| --- | --- | --- |
+| A script in the club's page steals tokens | Keys the browser does not hand out, short tokens. With a server, there are no tokens in the page | While the page is open the script can act as the member. No design prevents that |
+| A refresh token is copied | It works once and with its key. A second use ends the sign-in | Without a key, the thief has it until either side uses the old one |
+| A false page asks for the code | Passkeys do not work there | A code by email can be passed on by a member who is fooled |
+| Guessing codes or passwords, or trying stolen lists | Limits by address, by email and both. Five tries for a code | Many addresses at once reach the limit for one email, which slows that member down but never locks out a passkey |
+| Finding out who is a member | The same answer and the same time for every email | |
+| A login page sent to a member by a thief who began it | Bound to the browser that began it | |
+| Another company's app asks for too much | Staff register each app and what it may ask for. The member sees the company's name and agrees | A member can agree to something they should not have |
+| One provider's answer used for another | `state`, `nonce`, issuer and audience of each trip are fixed before it begins | |
+| A club's signed token is caught or used twice | Minutes long, for one app, once, and only with that app's secret | Whoever steals the club's signing key can be any member it may name |
+| Somebody with a shared mailbox adds a passkey for a member who has none | The member is told by email | Until the first passkey or password, a shared mailbox is all there is to go by |
+| A provider signs somebody in from an old visit, without asking anything | | It counts as a fresh sign-in here. On an unlocked phone that is no worse than its mailbox |
+| Two requests at the same moment | Each step names, in one statement, the state it expects | |
+| Harbor's database is read by a thief | Hashes of tokens and codes. Argon2id for passwords. Passkeys are public keys | Names and contacts are in there. It is encrypted at rest |
+| Somebody at the desk is fooled or dishonest and changes an email | The old email is told and can stop it. The change has a name on it | Until the old email objects, the new one can sign in. A member who has lost the old one hears nothing |
+| Somebody with an old mailbox objects to a change that was right | Staff settle it and let the member in | The member is kept out until then |
+
+## What we follow
+
+Read on 22 December 2026.
+
+- [OAuth 2.1, draft 18](https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/), [Best practice for OAuth security, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html) and [its update, draft 3](https://datatracker.ietf.org/doc/draft-ietf-oauth-security-topics-update/)
+- [OAuth for browser based applications, RFC 10017](https://www.rfc-editor.org/rfc/rfc10017.html), which advises against tokens in the page for personal data. That is why a site with a server is the recommended way
+- [PKCE, RFC 7636](https://www.rfc-editor.org/rfc/rfc7636.html), [phone apps, RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html), [DPoP, RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html), [revocation, RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html), [token exchange, RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html), [issuer in the answer, RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html)
+- [Best practice for JWT, RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) and [access tokens as JWT, RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html). [Introspection, RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html), was read and is not offered: no other server has to check Harbor's tokens
+- [WebAuthn level 3](https://www.w3.org/TR/webauthn-3/), a W3C Recommendation since August 2026
+- [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html) for passwords, codes, sessions and recovery. NIST does not count a code by email as proof of having something. We offer it because every member has an email, and lead people to passkeys
+- The OWASP pages on [sessions](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [stolen password lists](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html) and [forgotten passwords](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+
+## What works
+
+| Part | State |
+| --- | --- |
+| Code by email, PKCE, sessions a member and staff can end | Built and tested |
+| Tokens tied to a key, secrets for apps with a server, lost answers, fresh sign-in for money, changed emails | Built and tested |
+| Passkeys, passwords, providers, the page where a member changes them | Built and tested with a made-up phone and a made-up provider. Never tried with a real phone or a real provider |
+| Apps of other companies, with consent | Built and tested |
+| A club's own sign-in | Built and tested |
+| The password of the system before | Only the place where such a system is plugged in. No system is |
+| Sending email from AWS | Not built. Until it is, no member can sign in there |
+| A look by somebody independent | Not done. Nothing here is released before it |
+
+## What an attacker would try next
+
+Written after building it, by going through each step and asking what is left.
+
+- **Sending a member to a sign-in that the attacker began**, so that the member works in the attacker's account or links their provider to it. Every step needs the cookie of the browser that began it. An app has to check `state`, or this protection ends at its door.
+- **The five minutes in which a value of ours is good in a proof.** A script in the page can have proofs made while it runs, and use each once within that time. It cannot take the key.
+- **The desk.** A staff member with `people.write` can put in an email and sign in as that member. The old email hears of it at once, the log names them, and two changes in a week are on a list. A member who had no email before is told nothing, because there is nobody to tell.
+- **Keys of the club's own sign-in.** Whoever has them, and the app's secret, is every member that was linked. Both are needed, so they should not live in one place.
+- **Filling the limits for one email** slows down a code or a password for that member, for up to an hour. A passkey and a provider still work.
+- **Memory.** Checking a password takes 19 MiB for a moment. No more than four are checked at a time in one copy of the program, and each address has a limit.
+- **Changing Harbor's own address** to another host ends every passkey. Only somebody with `settings.manage` who signed in within the last ten minutes can, and from a browser only to the address it is on.

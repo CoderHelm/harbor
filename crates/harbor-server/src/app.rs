@@ -110,6 +110,9 @@ impl App {
             }
             Err(e) => tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet"),
         }
+        if let Err(e) = developer::notice::tell(self).await {
+            tracing::error!(error = %e, "somebody could not be told that their email was changed");
+        }
     }
 
     async fn route(&self) -> Result<()> {

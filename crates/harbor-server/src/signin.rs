@@ -338,7 +338,7 @@ pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMa
 }
 
 /// Waits a little for an answer.
-async fn wait(app: &App, id: Uuid) -> Result<Option<Answer>> {
+pub(crate) async fn wait(app: &App, id: Uuid) -> Result<Option<Answer>> {
     let until = std::time::Instant::now() + PATIENCE;
     loop {
         if let Some(answer) = directory::answer_to(&app.files, id).await? {

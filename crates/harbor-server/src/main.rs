@@ -210,6 +210,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
             if demo {
                 return serve_demo(app, &listen).await;
             }
+            // Members' tokens are tied to an address. On a developer's machine it is this one, until staff save another.
+            let here = format!("http://localhost:{}", listen.rsplit(':').next().unwrap_or("4600"));
+            sqlx::query("UPDATE members.setting SET address = $1 WHERE address IS NULL").bind(here).execute(&app.pool).await?;
             // A load cut off by a stop carries on where it was.
             let left: Vec<(uuid::Uuid, String)> =
                 sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
