@@ -1,0 +1,36 @@
+version = 1
+source = "court-book"
+engine = "mysql"
+
+[files.clubs]
+select = "SELECT code AS id, label AS name, 'Europe/Lisbon' AS time_zone, 'EUR' AS currency, 'PT' AS country FROM venue"
+
+[files.people]
+select = "SELECT ref AS id, given AS first_name, family AS last_name, dob AS birth_date, edited AS _changed FROM player"
+clocks = { birth_date = "UTC" }
+days = { birth_date = "Europe/Lisbon" }
+
+[files.contacts]
+select = """
+SELECT CONCAT('mail-', ref) AS id, ref AS person_id, 'email' AS kind, email AS value, 1 AS is_primary, edited AS _changed
+FROM player WHERE email IS NOT NULL
+"""
+
+[files.plans]
+select = "SELECT kind AS id, CONCAT(upper(left(kind, 1)), substring(kind, 2)) AS name, 'monthly' AS billing_cadence FROM deal GROUP BY kind"
+
+[files.memberships]
+select = """
+SELECT ref AS id, kind AS plan_id, venue AS club_id, player AS payer_person_id, if(stopped = 1, 'ended', 'active') AS state,
+  date(opened) AS starts_on, date(closed) AS ends_on, fee AS amount, 'EUR' AS currency, edited AS _changed
+FROM deal
+"""
+
+[files.notes]
+select = "SELECT ref AS id, player AS person_id, words AS body, said_at AS written_at FROM remark"
+clocks = { written_at = "Europe/Lisbon" }
+
+[[checks]]
+file = "memberships"
+sum = "amount"
+select = "SELECT sum(fee) FROM deal"

@@ -16,6 +16,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Every route checks permission on the server. The screens hide what a person cannot do, and the server refuses it.
 - Payment provider keys are in AWS Secrets Manager. One function reads them, and it cannot reach the database.
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
+- The password for another system's database is asked for by the command or read from its environment. It is never an argument, never in a message and never sent to Harbor. A connection without encryption, or with a certificate that cannot be checked, is refused, and nothing turns that off.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.

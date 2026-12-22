@@ -260,6 +260,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(feeds::list))
         .routes(routes!(feeds::save))
         .routes(routes!(feeds::deliveries))
+        .routes(routes!(feeds::next))
+        .routes(routes!(feeds::new_key))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))

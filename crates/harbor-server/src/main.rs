@@ -87,6 +87,10 @@ enum Command {
     /// Move data in from another system.
     #[command(subcommand)]
     Import(Import),
+    /// Read another system's database and hand what is there to Harbor. Reads only.
+    Bring(Box<harbor::reader::bring::Bring>),
+    /// Look at the tables of another system's database and write a first recipe for it.
+    Recipe(Box<harbor::reader::bring::Look>),
     /// Write everything out to a new folder, in the import format.
     Export {
         #[command(flatten)]
@@ -269,6 +273,16 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Keep this key somewhere safe. It is not shown again.\n{}", auth::create_key(&app.pool, &name, &permissions).await?);
         }
         Command::Import(import) => run_import(import).await?,
+        Command::Bring(args) => {
+            if !harbor::reader::bring::run(*args).await {
+                std::process::exit(1);
+            }
+        }
+        Command::Recipe(args) => {
+            if !harbor::reader::bring::look(*args).await {
+                std::process::exit(1);
+            }
+        }
         Command::Export { store, folder } => {
             let app = open(&store, Work::Caller).await?;
             let (files, rows) = export::folder(&app.pool).await?;

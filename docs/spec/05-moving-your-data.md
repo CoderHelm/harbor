@@ -107,6 +107,19 @@ A followed system sends deliveries: everything, or only what changed. They come 
 
 Only a complete delivery can show that something is gone. It is marked then, and never erased.
 
+### Reading the other database
+
+`harbor bring` reads the other system's database with a [recipe](../recipe.md) and hands over a delivery like any other. There is no second import: the files, the checks, the rules for holding a delivery and the load are the same.
+
+- **It only reads.** Harbor sends one kind of statement: a SELECT that was taken apart, compared with a short list of allowed parts, and written anew. The transaction is read only as well, and the club asks for a user who can only read.
+- **One moment.** All SELECTs of a read run in one transaction that sees one moment. Because not every engine keeps to that, the time of the last refresh is read before and after. When it moved, the read starts again, three times at most.
+- **Nothing half.** Files are sent after every SELECT and every check in the recipe went well. A read that breaks off sends nothing, and the next one starts from the beginning.
+- **Nothing missed.** A read of changes starts a day before the newest data here, or as long before as the recipe says. A file whose SELECT does not say when a row changed is read whole each time. Everything is read again as often as the regular updates ask for it, and only then can a deletion be seen.
+- **Nothing guessed.** A time without a zone, a day kept as a time, an amount that is not exact, a lost column: each stops the read and says what the recipe has to say.
+- **One system, one key.** The key it uses can hand over files for one source and read how that went. It opens nothing else.
+
+PostgreSQL is read with the simplest part of its protocol, where every value is text, so that older databases that speak the same language can be read too. **That has been tried with PostgreSQL only.** No other database with this protocol has been tried yet.
+
 ### Some people first
 
 People can be chosen by member, plan or club, in two ways. **Trying** loads only them, and the old system goes on running them. **Moving** gives them to Harbor. Who pays, what they pay for and everyone it covers always stay together: a choice that would part them is refused. Other family comes along and may be left behind.
@@ -157,6 +170,8 @@ flowchart TD
 | `harbor import preview <folder>` | Says what a load would do |
 | `harbor import run <folder>` | Loads it |
 | `harbor import deliver <folder> --source <name>` | Hands over an export of a system Harbor follows |
+| `harbor bring --recipe <file>` | Reads another system's database and hands over what is there. `--every 15m` keeps doing it |
+| `harbor recipe <file>` | Looks at another system's tables and writes a first recipe |
 | `harbor import example <folder>` | Writes the exports of an invented club, dated today, to practise with |
 | `harbor import reconcile <folder>` | Proves the load, or says exactly where it differs |
 | `harbor export <folder>` | Writes everything back out in the same format |

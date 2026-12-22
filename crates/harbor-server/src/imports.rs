@@ -1450,7 +1450,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Imp
 
 #[utoipa::path(get, path = "/v1/imports/{id}", operation_id = "readImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Import), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Import>> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, None, Some(id)).await?;
     Ok(Json(fetch(&app, id).await?))
 }
 
@@ -1500,7 +1500,7 @@ pub struct Receiving {
 /// Start an import. Answers with where to send each file.
 #[utoipa::path(post, path = "/v1/imports", operation_id = "newImport", tag = "Moving data", request_body = NewImport, responses((status = 201, body = Receiving), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImport>) -> Result<Answer> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, body.delivery.as_ref().map(|d| d.source.as_str()), None).await?;
     if body.files.is_empty() || body.files.len() > 40 {
         return Err(Error::invalid("files", "Choose the spreadsheets from your old system, or one zip of them."));
     }
@@ -1562,7 +1562,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 
 /// Takes a file on a local server.
 pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path<(Uuid, usize)>, bytes: Bytes) -> Result<StatusCode> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, None, Some(id)).await?;
     let key = format!("imports/{id}/{n}");
     let expected: Option<(i64,)> = sqlx::query_as(
         "SELECT f.size_bytes FROM platform.import_file f JOIN platform.import_batch b ON b.id = f.batch_id WHERE f.object_key = $1 AND b.state = 'receiving'",
@@ -1584,7 +1584,7 @@ pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path
 /// Check the files that were sent. Writes no data. Read the import again until it is `ready`.
 #[utoipa::path(post, path = "/v1/imports/{id}/check", operation_id = "checkImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<(StatusCode, Json<Import>)> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, None, Some(id)).await?;
     let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
         .bind(id).execute(&app.pool).await?.rows_affected();
     let now = fetch(&app, id).await?;

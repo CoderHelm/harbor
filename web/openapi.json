@@ -3304,6 +3304,84 @@
         }
       }
     },
+    "/v1/feeds/{source}/key": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Make a key for the program that hands over this system's files. The key made before stops working.",
+        "operationId": "makeDeliveryKey",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryKey"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feeds/{source}/next": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "What the next delivery should hold. For the program that brings it.",
+        "operationId": "nextDelivery",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextDelivery"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/games/{id}/score": {
       "put": {
         "tags": [
@@ -12229,6 +12307,18 @@
         },
         "additionalProperties": false
       },
+      "DeliveryKey": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Shown once. It can hand over files for this system and do nothing else."
+          }
+        }
+      },
       "DepositRow": {
         "type": "object",
         "required": [
@@ -16512,6 +16602,34 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "NextDelivery": {
+        "type": "object",
+        "required": [
+          "whole"
+        ],
+        "properties": {
+          "seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The newest delivery that arrived, loaded or not. The same one is not needed again."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the newest data in Harbor was taken. A delivery of changes starts before this."
+          },
+          "whole": {
+            "type": "boolean",
+            "description": "The next delivery has to hold everything."
           }
         }
       },

@@ -1,0 +1,105 @@
+//! MySQL and MariaDB. Every value is taken as the text the database writes.
+
+use futures_util::TryStreamExt;
+use sqlx::mysql::{MySqlConnectOptions, MySqlDatabaseError, MySqlRow, MySqlSslMode};
+use sqlx::{AssertSqlSafe, Column, ConnectOptions, Either, Executor, MySqlConnection, Row, SqlSafeStr, Statement};
+
+use super::{ANSWER, Connection, Failure, REACH, Result, Take, certificate, reach, tls};
+
+pub struct Source(MySqlConnection);
+
+impl Source {
+    pub async fn open(to: &Connection) -> Result<Self> {
+        // The driver has one word for every way of not getting there, so it is tried by hand first.
+        tls(to)?;
+        drop(reach(to).await?);
+        let mut session = MySqlConnectOptions::new()
+            .host(&to.host)
+            .port(to.port)
+            .username(&to.user)
+            .password(to.password.open())
+            .database(&to.database)
+            .ssl_mode(MySqlSslMode::VerifyIdentity)
+            .disable_statement_logging();
+        if let Some(pem) = &to.trust {
+            session = session.ssl_ca_from_pem(pem.clone());
+        }
+        let made = tokio::time::timeout(REACH, session.connect()).await.map_err(|_| Failure::NoAnswer(to.host.clone()))?;
+        Ok(Self(made.map_err(|e| refused(to, &e))?))
+    }
+
+    async fn tell(&mut self, sql: &'static str) -> Result<()> {
+        self.0.execute(sqlx::raw_sql(sql)).await.map_err(|e| said("the connection", &e))?;
+        Ok(())
+    }
+
+    pub async fn begin(&mut self) -> Result<()> {
+        self.tell("SET SESSION TRANSACTION READ ONLY").await?;
+        self.tell("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+        self.tell("START TRANSACTION WITH CONSISTENT SNAPSHOT").await
+    }
+
+    pub async fn end(&mut self) -> Result<()> {
+        self.tell("ROLLBACK").await
+    }
+
+    /// The SQL was written by `Select`, which lets one plain SELECT through and nothing else.
+    pub async fn read(&mut self, at: &str, sql: &str, take: &mut dyn Take) -> Result<()> {
+        let mut told = false;
+        let mut answer = self.0.fetch_many(sqlx::raw_sql(AssertSqlSafe(sql.to_string())));
+        while let Some(next) = tokio::time::timeout(ANSWER, answer.try_next()).await.map_err(|_| Failure::Broke { at: at.into() })?.map_err(|e| said(at, &e))? {
+            let Either::Right(row) = next else { continue };
+            if !told {
+                take.headings(&row.columns().iter().map(|c| c.name().to_string()).collect::<Vec<_>>())?;
+                told = true;
+            }
+            let cells: Result<Vec<Option<&str>>, _> = (0..row.len()).map(|n| cell(&row, n)).collect();
+            take.row(&cells.map_err(|e| said(at, &e))?)?;
+        }
+        drop(answer);
+        if !told {
+            // An answer without rows does not say its columns here, so they are asked for.
+            let asked = self.0.prepare(AssertSqlSafe(sql.to_string()).into_sql_str()).await.map_err(|e| said(at, &e))?;
+            take.headings(&asked.columns().iter().map(|c| c.name().to_string()).collect::<Vec<_>>())?;
+        }
+        Ok(())
+    }
+}
+
+fn cell(row: &MySqlRow, n: usize) -> Result<Option<&str>, sqlx::Error> {
+    row.try_get_unchecked(n)
+}
+
+fn refused(to: &Connection, e: &sqlx::Error) -> Failure {
+    if let Some(bad) = certificate(to, e) {
+        return bad;
+    }
+    if let sqlx::Error::Tls(why) = e
+        && why.to_string().contains("does not support TLS")
+    {
+        return Failure::NotEncrypted(to.host.clone());
+    }
+    match number(e) {
+        Some(1045) => Failure::Password,
+        Some(1130) => Failure::NotLetIn(to.user.clone()),
+        Some(1044 | 1049) => Failure::NoSuchDatabase(to.database.clone()),
+        Some(_) => said("Signing in", e),
+        None if matches!(e, sqlx::Error::Protocol(_) | sqlx::Error::Configuration(_)) => Failure::SignIn,
+        None => Failure::Broke { at: "Signing in".into() },
+    }
+}
+
+fn number(e: &sqlx::Error) -> Option<u16> {
+    e.as_database_error().and_then(|e| e.try_downcast_ref::<MySqlDatabaseError>()).map(MySqlDatabaseError::number)
+}
+
+fn said(at: &str, e: &sqlx::Error) -> Failure {
+    let at = at.to_string();
+    let Some(db) = e.as_database_error() else { return Failure::Broke { at } };
+    let said = db.message().to_string();
+    match number(e) {
+        Some(1044 | 1142 | 1143) => Failure::NoRight { at, said },
+        Some(1049 | 1054 | 1146) => Failure::Lost { at, said },
+        _ => Failure::Said { at, said },
+    }
+}

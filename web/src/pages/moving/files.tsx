@@ -5,6 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { ago, count, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { send } from "../send";
+import { Connect } from "./connect";
 import { failure, match, type Move, other, useDo } from "./use";
 import { Why } from "./why";
 
@@ -58,6 +59,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
           ]} />
         </Section>
       )}
+      {feed && !feed.stopped_at && <Connect source={source} minutes={feed.every_minutes} />}
       <Deliveries source={source} feed={feed} />
       <Refusals move={m} />
       {editing && <FeedForm source={source} feed={feed} onClose={() => setEditing(false)} />}

@@ -996,6 +996,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/feeds/{source}/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a key for the program that hands over this system's files. The key made before stops working. */
+        post: operations["makeDeliveryKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the next delivery should hold. For the program that brings it. */
+        get: operations["nextDelivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/games/{id}/score": {
         parameters: {
             query?: never;
@@ -3807,6 +3841,10 @@ export interface components {
             /** @default  */
             time_zone: string;
         };
+        DeliveryKey: {
+            /** @description Shown once. It can hand over files for this system and do nothing else. */
+            key: string;
+        };
         DepositRow: {
             /** Format: int64 */
             amount_minor: number;
@@ -5208,6 +5246,20 @@ export interface components {
              */
             amount_minor?: number | null;
             reason: string;
+        };
+        NextDelivery: {
+            /**
+             * Format: date-time
+             * @description The newest delivery that arrived, loaded or not. The same one is not needed again.
+             */
+            seen?: string | null;
+            /**
+             * Format: date-time
+             * @description When the newest data in Harbor was taken. A delivery of changes starts before this.
+             */
+            since?: string | null;
+            /** @description The next delivery has to hold everything. */
+            whole: boolean;
         };
         Note: {
             author?: string | null;
@@ -9174,6 +9226,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Import"][];
+                };
+            };
+        };
+    };
+    makeDeliveryKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryKey"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    nextDelivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NextDelivery"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };

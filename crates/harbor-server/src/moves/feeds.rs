@@ -45,6 +45,24 @@ pub async fn deliver(db: &mut PgConnection, batch: Uuid, d: &Delivery) -> Result
     Ok(())
 }
 
+/// Lets in everyone who may run imports, and the key that hands over for this one source or import.
+pub async fn may_deliver(app: &App, caller: &Caller, source: Option<&str>, import: Option<Uuid>) -> Result<()> {
+    let Err(refused) = caller.need("imports.run") else { return Ok(()) };
+    if caller.need("imports.deliver").is_err() {
+        return Err(refused);
+    }
+    let own: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM platform.feed f WHERE f.key_id = $1
+           AND (f.source = $2 OR EXISTS (SELECT 1 FROM platform.import_batch b WHERE b.id = $3 AND b.feed_id = f.id)))",
+    )
+    .bind(caller.id())
+    .bind(source)
+    .bind(import)
+    .fetch_one(&app.pool)
+    .await?;
+    if own { Ok(()) } else { Err(Error::forbidden("This key hands over the files of another system.")) }
+}
+
 /// The columns a person matched last time, when they fit these files without any doubt.
 pub async fn recipe(app: &App, batch: Uuid, folder: &Folder) -> Result<Option<bring::Recipe>> {
     let settled: Option<Value> = sqlx::query_scalar(
@@ -400,4 +418,61 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
     audit(tx, &caller.actor(), "feed.saved", ("feed", after.id), None, before.map(|b| json!(b)), Some(json!(after))).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[schema(as = NextDelivery)]
+pub struct Next {
+    /// The next delivery has to hold everything.
+    pub whole: bool,
+    /// When the newest data in Harbor was taken. A delivery of changes starts before this.
+    pub since: Option<DateTime<Utc>>,
+    /// The newest delivery that arrived, loaded or not. The same one is not needed again.
+    pub seen: Option<DateTime<Utc>>,
+}
+
+/// What the next delivery should hold. For the program that brings it.
+#[utoipa::path(get, path = "/v1/feeds/{source}/next", operation_id = "nextDelivery", tag = "Moving data", params(("source" = String, Path)),
+    responses((status = 200, body = Next), (status = 404, body = Problem)))]
+pub async fn next(State(app): State<App>, caller: Caller, Path(source): Path<String>) -> Result<Json<Next>> {
+    may_deliver(&app, &caller, Some(&source), None).await?;
+    let feed = fetch(&mut *app.pool.acquire().await?, &source).await?.filter(|f| f.stopped_at.is_none());
+    let feed = feed.ok_or_else(|| Error::conflict(format!("Harbor does not follow {source}. Turn it on under Settings, Move data, Keep current.")))?;
+    let seen: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT max(taken_at) FROM platform.import_batch WHERE feed_id = $1 AND state IN ('checking', 'mapping', 'ready', 'loading', 'done')",
+    )
+    .bind(feed.id)
+    .fetch_one(&app.pool)
+    .await?;
+    let due = |last: DateTime<Utc>| Utc::now() - last >= chrono::Duration::days(feed.full_every_days.into());
+    Ok(Json(Next { whole: feed.last_whole.is_none_or(due), since: feed.data_from, seen }))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct DeliveryKey {
+    /// Shown once. It can hand over files for this system and do nothing else.
+    pub key: String,
+}
+
+/// Make a key for the program that hands over this system's files. The key made before stops working.
+#[utoipa::path(post, path = "/v1/feeds/{source}/key", operation_id = "makeDeliveryKey", tag = "Moving data", params(("source" = String, Path)),
+    responses((status = 201, body = DeliveryKey), (status = 404, body = Problem)))]
+pub async fn new_key(State(app): State<App>, caller: Caller, Path(source): Path<String>) -> Result<(StatusCode, Json<DeliveryKey>)> {
+    caller.need("imports.run")?;
+    let feed = fetch(&mut *app.pool.acquire().await?, &source).await?.ok_or_else(|| Error::not_found("source"))?;
+    let key = crate::auth::create_key(&app.pool, &format!("Files from {source}"), &["imports.deliver".into()]).await?;
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("UPDATE platform.api_key SET revoked_at = now() WHERE revoked_at IS NULL AND id = (SELECT key_id FROM platform.feed WHERE id = $1 FOR UPDATE)")
+        .bind(feed.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE platform.feed SET key_id = (SELECT id FROM platform.api_key WHERE key_hash = $2) WHERE id = $1")
+        .bind(feed.id)
+        .bind(crate::auth::hash(&key))
+        .execute(&mut *tx)
+        .await?;
+    audit(&mut tx, &caller.actor(), "feed.key_made", ("feed", feed.id), None, None, None).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok((StatusCode::CREATED, Json(DeliveryKey { key })))
 }

@@ -166,6 +166,39 @@ Thank you,
 (your name)
 ```
 
+## The best answer: let us read it
+
+Many providers keep a second copy of your data for reports, and can let you read it. Then nobody makes files, and Harbor stays current by itself. Ask for this first, and send the letter above as well, because an answer to one can come sooner than to the other.
+
+Ask for five things:
+
+1. **A user who may only read**, made for this and used for nothing else.
+2. **Where it is**: the address, the port, the name of the database, and which kind of database it is.
+3. **To be let in.** Tell them the address you connect from. Most databases answer only to addresses on a list.
+4. **A list of the tables and what is in them**, with the time zone each date and time is kept in, and whether amounts are in cents.
+5. **How often it is refreshed**, and which table says when that last happened.
+
+```text
+Subject: Reading our data
+
+Hello,
+
+We would like to read our own data directly, from the copy you keep for reports. Please set up a user who can only read, and tell us:
+
+- the address, the port, the name and the kind of the database
+- which tables hold members, contact details, families, memberships, prices, freezes, balances, payment references and classes
+- the time zone of each date and time, and whether amounts are in whole cents
+- how often the data is refreshed, and where we can see when that last happened
+- whether rows that are deleted disappear, or stay and are marked
+
+We need an encrypted connection. If the certificate is your own, please send us the file with your certificate authority. We will connect from this address: (your address).
+
+Thank you,
+(your name)
+```
+
+Then follow [Connect your current system](connect.md).
+
 ## What cannot be moved
 
 - **Passwords.** No system can read them back, and it should not try. Members get a link by email the first time and choose a new one.
