@@ -503,8 +503,15 @@ pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): P
         return Err(Error::invalid("keys", "Choose only memberships that differ for the same cause."));
     }
     let actor = caller.actor();
-    for a in these {
-        let what = json!({ "about": "who_pays", "key": a.key, "reason": why, "membership_id": a.membership_id, "cause": a.says.join(" ") });
+    let (all, together) = (these.len(), Uuid::now_v7());
+    for (n, a) in these.into_iter().enumerate() {
+        let mut what = json!({ "about": "who_pays", "key": a.key, "reason": why, "membership_id": a.membership_id, "cause": a.says.join(" ") });
+        if all > 1 {
+            what["part_of"] = json!(together);
+        }
+        if all > 1 && n == 0 {
+            what["count"] = json!(all);
+        }
         explain(tx, id, ("who_pays", &a.key, &why), a.person_id, &actor, what).await?;
     }
     let answer = Answer::unversioned(StatusCode::OK, &compared(tx, &about, at.as_ref()).await?)?;

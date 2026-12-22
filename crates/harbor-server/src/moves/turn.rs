@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, decides, hold, joins, no_load, one, payers, shares, steps};
+use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, decides, hold, joins, no_load, noted, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
@@ -89,7 +89,7 @@ pub async fn freeze(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .execute(&mut **tx)
         .await?;
     if body.frozen != about.frozen_at.is_some() {
-        audit(tx, &caller.actor(), if body.frozen { "move.frozen" } else { "move.thawed" }, ("move", id), None, None, None).await?;
+        noted(tx, &caller.actor(), if body.frozen { "move.frozen" } else { "move.thawed" }, id, None, None, None).await?;
     }
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
@@ -308,11 +308,11 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .execute(&mut **tx)
             .await?;
     }
-    audit(
+    noted(
         tx,
         &caller.actor(),
-        "move.switch_started",
-        ("move", id),
+        if body.rehearsal { "move.rehearsal_started" } else { "move.switch_started" },
+        id,
         None,
         None,
         Some(json!({ "turn": new, "what": body.what, "rehearsal": body.rehearsal, "people": people.len() })),
@@ -338,7 +338,7 @@ pub async fn stop(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
             return Err(Error::conflict("It has switched already. Go back to undo it."));
         }
     } else {
-        audit(&mut tx, &caller.actor(), "move.switch_stopped", ("move", id), None, None, Some(json!({ "turn": at }))).await?;
+        noted(&mut tx, &caller.actor(), "move.switch_stopped", id, None, None, Some(json!({ "turn": at }))).await?;
     }
     let now = turn(&mut tx, id, at).await?;
     tx.commit().await?;
@@ -515,7 +515,28 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
 
 async fn told(db: &mut PgConnection, actor: &Value, action: &str, work: &Work, id: Uuid, club: Uuid, changes: usize) -> Result<()> {
     let what = json!({ "turn": id, "what": work.what, "club_id": club, "rehearsal": work.rehearsal, "changes": changes });
-    audit(db, actor, action, ("move", work.move_id), None, None, Some(what.clone())).await?;
+    let mut line = what.clone();
+    line["started_by"] = actor.clone();
+    if work.what == "people" && !work.rehearsal {
+        let people: Vec<Uuid> =
+            sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1 ORDER BY person_id").bind(id).fetch_all(&mut *db).await?;
+        line["part_of"] = json!(id);
+        line["count"] = json!(people.len());
+        let each = json!({ "club_id": club, "part_of": id, "started_by": actor });
+        sqlx::query(
+            "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, person_id, after)
+             SELECT i, $3, $4, 'move', $5, p, $6 FROM unnest($1::uuid[], $2::uuid[]) t (i, p)",
+        )
+        .bind(people.iter().map(|_| Uuid::now_v7()).collect::<Vec<_>>())
+        .bind(&people)
+        .bind(actor)
+        .bind(if action == "move.returned" { "move.person_returned" } else { "move.person_switched" })
+        .bind(work.move_id)
+        .bind(each)
+        .execute(&mut *db)
+        .await?;
+    }
+    audit(db, actor, action, ("move", work.move_id), None, None, Some(line)).await?;
     event(db, actor, action, ("move", work.move_id), 1, what).await
 }
 
@@ -596,7 +617,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
         .bind(&why)
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.return_started", ("move", id), None, None, Some(json!({ "turn": at, "reason": why, "shares": shares }))).await?;
+    noted(tx, &caller.actor(), "move.return_started", id, None, None, Some(json!({ "turn": at, "reason": why, "shares": shares }))).await?;
     let answer = Answer::new(StatusCode::ACCEPTED, 1, &turn(tx, id, at).await?)?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Turn(at)).await?;
@@ -710,7 +731,7 @@ pub async fn off(State(app): State<App>, caller: Caller, Path((id, at)): Path<(U
             .bind(&listed)
             .execute(&mut **tx)
             .await?;
-        audit(tx, &caller.actor(), "move.said_off", ("move", id), None, None, Some(json!({ "turn": at, "payers": listed.len() }))).await?;
+        noted(tx, &caller.actor(), "move.said_off", id, None, None, Some(json!({ "turn": at, "payers": listed.len() }))).await?;
     }
     let answer = Answer::new(StatusCode::OK, 1, &turn(tx, id, at).await?)?;
     change.finish(&app, answer).await
@@ -771,11 +792,11 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         } else {
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
         }
-        audit(
+        noted(
             tx,
             &caller.actor(),
             "move.off_billing_confirmed",
-            ("move", id),
+            id,
             None,
             None,
             Some(json!({ "turn": at, "payers": listed.len(), "import": compared.id, "made_at": compared.taken_at })),
@@ -1018,11 +1039,11 @@ pub async fn who_billed(
                 .await?;
         }
     }
-    audit(
+    noted(
         tx,
         &caller.actor(),
         "move.who_billed",
-        ("move", id),
+        id,
         None,
         None,
         Some(json!({ "turn": at, "memberships": body.memberships, "through": body.through, "only": body.only, "reason": why })),
@@ -1291,11 +1312,11 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(
+    noted(
         tx,
         &caller.actor(),
         "move.change_settled",
-        ("move", id),
+        id,
         before.person_id,
         Some(json!({ "state": before.state })),
         Some(json!({ "change": at, "state": body.state })),

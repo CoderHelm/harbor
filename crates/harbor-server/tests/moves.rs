@@ -2894,6 +2894,8 @@ async fn a_key_delivers_and_reads_and_decides_nothing(pool: PgPool) {
         ("POST", format!("{of}/turns/{none}/confirm"), json!({ "payers": 0 })),
         ("PUT", format!("{of}/turns/{none}/unbilled"), json!({ "memberships": [none], "through": null, "reason": "Report 12" })),
         ("PUT", format!("{of}/gates/billing/pass"), why.clone()),
+        ("POST", format!("{of}/close"), why.clone()),
+        ("POST", format!("{of}/drop"), why.clone()),
         ("POST", format!("/v1/imports/{none}/nobody-shares"), json!({ "name": "Rosa Hale" })),
         ("POST", format!("/v1/imports/{none}/never-billed"), json!({ "name": "Rosa Hale", "memberships": ["m1"] })),
         ("POST", "/v1/feeds/old/key".into(), json!({})),
@@ -3099,11 +3101,19 @@ async fn rows_with_one_cause_are_answered_together_and_each_is_kept_by_itself(po
     assert_eq!(kept().await, 0, "nothing is kept in part");
     let said = say(prices, "Agreed at the desk").await;
     assert_eq!((said.status.as_u16(), kept().await), (200, 2), "{}", said.body);
-    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.explained' AND after ->> 'cause' = 'price'")
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'move.said_harbor_is_right' AND after ->> 'cause' = 'price'")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(told, 2);
+    let counted: Vec<Option<i64>> = sqlx::query_scalar(
+        "SELECT (after ->> 'count')::bigint FROM platform.audit_log WHERE action = 'move.said_harbor_is_right'
+         AND after ->> 'part_of' = (SELECT min(after ->> 'part_of') FROM platform.audit_log WHERE action = 'move.said_harbor_is_right') ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counted, [Some(2), None], "one line stands for what was answered together");
     assert!(not_confirmed(&boss, &path, 2).await.contains("the import does not have it"));
 }
 
@@ -3289,4 +3299,47 @@ async fn nobody_goes_back_alone_who_pays_for_somebody_who_stays(pool: PgPool) {
     sqlx::query("UPDATE billing.split SET ends_on = current_date - 1 WHERE membership_id = $1").bind(membership).execute(&pool).await.unwrap();
     let yes = give().await;
     assert_eq!(yes.status, 202, "{}", yes.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_moved_whom_can_be_asked_by_club_and_by_member(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let (path, _, _) = fay_first(&app, &boss, &pool, None).await;
+    let (north, fay): (Uuid, Uuid) = (id(&pool, "clubs", "N").await, id(&pool, "people", "fay").await);
+    let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
+    let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The desk is not ready", "shares": mark }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    app.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+
+    let told: Vec<(String, Value, Value)> =
+        sqlx::query_as("SELECT action, actor, after FROM platform.audit_log WHERE person_id = $1 AND action LIKE 'move.person_%' ORDER BY occurred_at")
+            .bind(fay)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(told.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["move.person_switched", "move.person_returned"]);
+    for (action, actor, after) in &told {
+        assert_eq!((&after["club_id"], &after["started_by"]), (&json!(north), actor), "{action}");
+        assert!(actor["name"].as_str().is_some_and(|n| !n.is_empty()), "{action}: {actor}");
+    }
+    let stands: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT (a.after ->> 'count')::bigint, (SELECT count(*) FROM platform.audit_log p WHERE p.after ->> 'part_of' = a.after ->> 'part_of' AND p.action = replace(a.action, 'move.', 'move.person_'))
+         FROM platform.audit_log a WHERE a.action IN ('move.switched', 'move.returned')",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(stands.len() == 2 && stands.iter().all(|(said, lines)| *said > 0 && said == lines), "{stands:?}");
+    let nowhere: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM platform.audit_log WHERE subject_type = 'move' AND action <> 'move.started' AND after ->> 'club_id' IS DISTINCT FROM $1::text",
+    )
+    .bind(north.to_string())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(nowhere, Vec::<String>::new());
+    let why: String =
+        sqlx::query_scalar("SELECT after ->> 'reason' FROM platform.audit_log WHERE action = 'move.return_started'").fetch_one(&pool).await.unwrap();
+    assert_eq!(why, "The desk is not ready");
 }

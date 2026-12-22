@@ -11,10 +11,10 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, decides, feeds, hold, joins, one, payers, proof, reasons, shares};
+use super::{MoveRow, asks_now, decides, feeds, hold, joins, noted, one, payers, proof, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, begin_change, event};
 use crate::content::new_member_prices_step;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::Reconcile;
@@ -459,7 +459,7 @@ pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path
         .bind(caller.actor())
         .execute(&mut **tx)
         .await?;
-    audit(tx, &caller.actor(), "move.gate_passed_over", ("move", id), None, None, Some(json!({ "gate": gate, "reason": body.reason.trim() }))).await?;
+    noted(tx, &caller.actor(), "move.gate_passed_over", id, None, None, Some(json!({ "gate": gate, "reason": body.reason.trim() }))).await?;
     event(tx, &caller.actor(), "move.gate_passed_over", ("move", id), 1, json!({ "gate": gate })).await?;
     let answer = Answer::new(StatusCode::OK, 1, &body)?;
     change.finish(&app, answer).await
@@ -476,7 +476,7 @@ pub async fn unpass(State(app): State<App>, caller: Caller, Path((id, gate)): Pa
         .execute(&mut *tx)
         .await?;
     if ended.rows_affected() > 0 {
-        audit(&mut tx, &caller.actor(), "move.gate_kept", ("move", id), None, None, Some(json!({ "gate": gate }))).await?;
+        noted(&mut tx, &caller.actor(), "move.gate_kept", id, None, None, Some(json!({ "gate": gate }))).await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -544,11 +544,11 @@ pub async fn save_staff(State(app): State<App>, caller: Caller, Path(id): Path<U
         .execute(&mut **tx)
         .await?;
     }
-    audit(
+    noted(
         tx,
         &caller.actor(),
         "move.staff_listed",
-        ("move", id),
+        id,
         None,
         None,
         Some(json!({ "people": body.len(), "trained": body.iter().filter(|s| s.trained).count() })),

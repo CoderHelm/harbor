@@ -15,12 +15,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, csv_file, decides, hold, joins, one};
+use super::{MoveRow, Why, csv_file, decides, hold, joins, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::{self, Invoice, Line, New};
 use crate::billing::{payments, settings};
-use crate::change::{Answer, audit, begin_change};
+use crate::change::{Answer, begin_change};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// The shared bills of a switch, and a mark that is another one as soon as anything on the list is.
@@ -431,8 +431,9 @@ pub async fn bill(
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id });
-    audit(tx, &actor, "move.part_billed", ("move", id), open.person_id, None, Some(what)).await?;
+    let what =
+        json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id, "amount_minor": open.amount_minor, "currency": open.currency });
+    noted(tx, &actor, "move.part_billed", id, open.person_id, None, Some(what)).await?;
     let invoice = invoices::one(tx, made.id).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &invoice)?;
     change.finish(&app, answer).await
@@ -457,8 +458,8 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Pat
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "reason": why, "amount_minor": open.amount_minor, "membership_id": open.membership_id });
-    audit(tx, &actor, "move.part_waived", ("move", id), open.person_id, None, Some(what)).await?;
+    let what = json!({ "part": part, "reason": why, "amount_minor": open.amount_minor, "currency": open.currency, "membership_id": open.membership_id });
+    noted(tx, &actor, "move.part_waived", id, open.person_id, None, Some(what)).await?;
     let now: OpenPart = sqlx::query_as(crate::db::fixed(format!("{PARTS} AND x.id = $2"))).bind(id).bind(part).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, 1, &now)?;
     change.finish(&app, answer).await
