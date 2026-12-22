@@ -65,6 +65,13 @@ fn score(table: &Sketch, spec: &SubjectSpec, columns: &Columns) -> Option<usize>
         Subject::Memberships if has("plan") && person => 40,
         Subject::Plans if has("name") && (called || has("cadence") || has("commitment_months")) => 20,
         Subject::Clubs if has("name") && (called || has("time_zone")) => 20,
+        Subject::Companies if has("name") && called => 20,
+        // An amount and a payer are on many lists, so the file has to be called so too.
+        Subject::Payers
+            if called && has("membership_id") && (person || has("company_id") || has("company")) && (has("pays") || has("amount") || has("percent")) =>
+        {
+            45
+        }
         Subject::Balances if has("balance") && person => 25,
         Subject::Notes if has("body") && person => 25,
         _ => return None,

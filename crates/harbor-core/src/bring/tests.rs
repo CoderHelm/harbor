@@ -289,3 +289,41 @@ fn amounts_and_dates_as_people_write_them() {
     assert_eq!(read_date("04.03.2030", DateOrder::DayFirst), day);
     assert_eq!(read_date("13/40/2030", DateOrder::MonthFirst), None);
 }
+
+const SHARED: &str = "Agreement ID,Payer ID,Sponsor,Percentage,Share Amount\nA1,1,,,40.00\nA1,2,,25%,\nA1,,Quayside Books,,56.75\n";
+
+fn shared(rows: &str) -> (Recipe, Vec<Table>, Vec<Sketch>) {
+    let folder = files(&[
+        ("Members.csv", "Member ID,First Name,Last Name\n1,Ada,Moss\n2,Ben,Moss\n"),
+        ("Agreements.csv", "Agreement ID,Member ID,Agreement Type,Start Date,Monthly Dues\nA1,1,Single,01/15/2029,$129.00\n"),
+        ("Companies.csv", "Company ID,Company Name\nK7,Quayside Books\n"),
+        ("Split payers.csv", rows),
+    ]);
+    let (tables, sketches) = sketches(&folder);
+    (settled(guess(&sketches)), tables, sketches)
+}
+
+#[test]
+fn companies_and_shared_bills_are_understood() {
+    let (recipe, tables, sketches) = shared(SHARED);
+    let subject = |name: &str| recipe.tables.iter().find(|t| t.name == name).unwrap().subject;
+    assert_eq!((subject("Companies.csv"), subject("Split payers.csv")), (Subject::Companies, Subject::Payers));
+    let found = review(&sketches, &recipe, today());
+    assert!(found.needs.iter().all(|n| !n.must), "{:?}", found.needs);
+    let (made, checked) = through(&tables, &recipe);
+    assert_eq!(checked.refused(), 0, "{:?}", checked.problems);
+    let bills = crate::shares::first_bills(&checked.files);
+    let of: Vec<i64> = bills["A1"].iter().map(|b| b.1).collect();
+    assert_eq!(of, [4_000, 3_225, 5_675]);
+    // The company is the one in the list, though this file only has its name.
+    assert_eq!(rows(&checked, "companies"), 1);
+    assert_eq!(made.places[&("membership_payers".into(), 3)], ("Split payers.csv".into(), 3));
+}
+
+#[test]
+fn nobody_is_taken_for_the_one_who_pays_the_rest() {
+    let (recipe, tables, _) = shared("Agreement ID,Payer ID,Sponsor,Percentage,Share Amount\nA1,1,,,40.00\nA1,,Quayside Books,,\n");
+    let (_, checked) = through(&tables, &recipe);
+    assert_eq!(rows(&checked, "memberships"), 0, "somebody has to say what the company pays");
+    assert_eq!(checked.unsettled.len(), 1);
+}

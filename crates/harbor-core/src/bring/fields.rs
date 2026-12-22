@@ -10,6 +10,8 @@ pub enum Subject {
     Memberships,
     Plans,
     Clubs,
+    Companies,
+    Payers,
     Balances,
     Notes,
     Ignore,
@@ -66,6 +68,18 @@ pub const SUBJECTS: &[SubjectSpec] = &[
         label: "Clubs",
         about: "Your locations.",
         words: &["club", "clubs", "location", "locations", "facility", "facilities", "site", "sites", "center", "centers", "branch", "branches"],
+    },
+    SubjectSpec {
+        subject: Subject::Companies,
+        label: "Companies",
+        about: "Companies that pay for memberships.",
+        words: &["company", "companies", "corporate", "corporates", "employer", "employers", "organisation", "organisations"],
+    },
+    SubjectSpec {
+        subject: Subject::Payers,
+        label: "Who shares a bill",
+        about: "One row for each person or company that pays a part of a membership.",
+        words: &["payer", "payers", "sponsor", "sponsors", "sponsorship", "sponsorships", "split", "splits", "share", "shares"],
     },
     SubjectSpec {
         subject: Subject::Balances,
@@ -482,6 +496,70 @@ const CLUBS: &[Field] = &[
     f("country", "Country", Text, &["country", "country code"]),
 ];
 
+const COMPANIES: &[Field] = &[
+    f(
+        "company_id",
+        "Company number",
+        Text,
+        &["id", "company id", "company number", "company no", "corporate id", "employer id", "account number", "code", "number"],
+    ),
+    f("name", "Name", Text, &["name", "company name", "company", "corporate name", "employer", "employer name", "organisation"]),
+    f("tax_number", "Tax number", Text, &["tax number", "tax id", "vat number", "vat id", "ein"]),
+    f("address", "Billing address", Text, &["address", "billing address", "invoice address"]),
+    f("contact_name", "Contact", Text, &["contact", "contact name", "contact person"]),
+    f("email", "Contact's email", Email, &["email", "email address", "contact email"]),
+    f("bill_email", "Email for bills", Email, &["billing email", "invoice email", "bill email", "accounts email"]),
+    f("terms_days", "Days to pay", Text, &["terms", "payment terms", "terms days", "days to pay", "net days"]),
+    f("po_number", "Order number", Text, &["po number", "po", "purchase order", "order number"]),
+];
+
+const PAYERS: &[Field] = &[
+    f("payer_row_id", "Row number", Text, &["id", "row id", "split id", "share id", "sponsorship id", "record id"]),
+    f(
+        "membership_id",
+        "Membership number",
+        Text,
+        &[
+            "membership id",
+            "membership number",
+            "membership no",
+            "agreement id",
+            "agreement number",
+            "agreement no",
+            "subscription id",
+            "contract id",
+            "contract number",
+        ],
+    ),
+    f(
+        "person_id",
+        "Payer's member number",
+        Text,
+        &[
+            "payer id",
+            "payer",
+            "payer number",
+            "paid by",
+            "paid by id",
+            "member id",
+            "member number",
+            "customer id",
+            "customer number",
+            "person id",
+            "client id",
+        ],
+    ),
+    EMAIL,
+    f("company_id", "Company number", Text, &["company id", "company number", "company no", "corporate id", "employer id", "sponsor id"]),
+    f("company", "Company", Text, &["company", "company name", "employer", "sponsor", "sponsor name", "corporate", "corporate name"]),
+    f("pays", "What they pay", Choice, &["pays", "share type", "split type", "sponsorship type", "payment type", "type", "kind"]),
+    f("amount", "Amount", Money, &["amount", "share amount", "sponsored amount", "fixed amount", "part", "contribution"]),
+    f("percent", "Percent", Text, &["percent", "percentage", "share percent", "sponsored percent", "sponsorship percentage", "pct", "share"]),
+    f("starts_on", "First day", Date, &["start date", "start", "starts on", "valid from", "from date", "effective date"]),
+    f("ends_on", "Last day", Date, &["end date", "end", "ends on", "valid to", "valid until", "to date", "expires"]),
+    f("note", "Note", Text, &["note", "notes", "comment", "reason"]),
+];
+
 const BALANCES: &[Field] = &[
     PERSON_ID,
     EMAIL,
@@ -530,6 +608,8 @@ pub fn fields(subject: Subject) -> Vec<&'static Field> {
         Subject::Memberships => [&PERSON_ID, &EMAIL, &CLUB].into_iter().chain(MEMBERSHIP).collect(),
         Subject::Plans => PLANS.iter().collect(),
         Subject::Clubs => CLUBS.iter().collect(),
+        Subject::Companies => COMPANIES.iter().collect(),
+        Subject::Payers => PAYERS.iter().collect(),
         Subject::Balances => BALANCES.iter().collect(),
         Subject::Notes => NOTES.iter().collect(),
         Subject::Ignore => Vec::new(),
@@ -560,6 +640,11 @@ pub fn choices(field: &str) -> &'static [(&'static str, &'static str, &'static [
                 "Ended",
                 &["ended", "expired", "cancelled", "canceled", "terminated", "inactive", "closed", "former", "completed", "lapsed", "no", "false"],
             ),
+        ],
+        "pays" => &[
+            ("amount", "A fixed amount", &["amount", "fixed", "fixed amount", "money", "flat"]),
+            ("percent", "A percent", &["percent", "percentage", "pct", "share"]),
+            ("rest", "What is left", &["rest", "remainder", "remaining", "balance", "full", "all", "everything"]),
         ],
         "cadence" => &[
             ("monthly", "Every month", &["monthly", "month", "1 month", "every month", "per month", "m", "mo", "recurring monthly"]),
