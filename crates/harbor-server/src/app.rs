@@ -292,6 +292,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
         .routes(routes!(billing::overview::read))
+        .routes(routes!(billing::overview::clubs))
         .routes(routes!(billing::runs::list, billing::runs::create))
         .routes(routes!(billing::runs::read, billing::runs::act))
         .routes(routes!(billing::runs::items))

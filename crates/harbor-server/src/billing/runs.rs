@@ -1148,6 +1148,14 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
     Ok(BillingRun { row, net_minor, tax_minor, previous_minor, by_state: take(), by_how: take(), by_change: take(), odd: take(), by_line: take(), corrections })
 }
 
+/// The newest billing run of each club.
+pub async fn newest(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<RunRow>> {
+    let sql = format!(
+        "{ROWS} WHERE r.id IN (SELECT DISTINCT ON (club_id) id FROM billing.run WHERE kind = 'bill' AND state <> 'dropped' AND ($1::uuid[] IS NULL OR club_id = ANY($1)) ORDER BY club_id, created_at DESC, id DESC)"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(db).await?)
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RunFind {

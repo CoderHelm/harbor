@@ -72,7 +72,7 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
       {off && <Decide debt={d} off={off} />}
       <Wrong error={charge.error ?? drop.error} />
       <Facts rows={[
-        ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", many(d.tries, "time")], ["Since", `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
+        ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", d.tries ? many(d.tries, "time") : "Never"], ["Since", `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
         ["Promised", d.promised_on && <>{date(d.promised_on)}{d.promised_minor ? `, ${money(d.promised_minor, d.currency)}` : ""}{d.promise_note && <small>{d.promise_note}</small>}</>], ["Not kept", d.promises_broken > 0 && many(d.promises_broken, "promise")],
         ["Next", asksFor(d) ?? (!d.next_action ? "Nothing planned" : <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>)], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
       ]} />

@@ -22,12 +22,44 @@ export function MemberPayments({ person }: { person: string }) {
   return q.data.map((a) => <One key={a.id} account={a} many={q.data.length > 1} />);
 }
 
+/** What is still owed for: the charges that payments have not reached, the oldest last. */
+function unpaid(a: Account) {
+  let left = a.owes_minor;
+  const out: Schemas["AccountEntry"][] = [];
+  for (const e of a.entries) if (left > 0 && e.amount_minor > 0) { out.push(e); left -= e.amount_minor; }
+  return out;
+}
+
+/** The box on a member's page: how much, what for, since when, and taking a payment. */
+export function Owes({ person, account: b, many: several, label, children }: { person: string; account: Schemas["Account"]; many: boolean; label: string; children?: ReactNode }) {
+  const [paying, setPaying] = useState(false);
+  const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
+  const a = q.data?.find((x) => x.id === b.id), can = useCan(a?.club_id ?? "");
+  const charges = a ? unpaid(a) : [], oldest = charges.at(-1);
+  // The ledger has the day something was written down. Since when it is owed only the debt knows, and of an amount brought over from another system nobody does.
+  const from = a?.debt?.opened_on, one = charges.length === 1;
+  const what = oldest && [one ? named(oldest) : `${charges.length} charges, the first ${lower(named(oldest))}`, from ? `owed since ${date(from)}.` : `${oldest.kind === "opening" ? "on" : "of"} ${date(oldest.on)}.`].join(from ? ", " : " ");
+  return (
+    <>
+      <Now label={label} problem title={`Owes ${money(b.owes_minor, b.currency)}${several ? ` at ${b.club}` : ""}`} action={a && can("billing.write") && <Button kind="blue" onClick={() => setPaying(true)}>Take payment</Button>}>
+        {q.isPending ? <p><span className="soon" aria-hidden="true" /></p> : (what || a?.debt) && <p>{[what, a?.debt && happening(a.debt)].filter(Boolean).join(" ")}</p>}
+        {children}
+      </Now>
+      {paying && a && <TakePayment account={a} onClose={() => setPaying(false)} />}
+    </>
+  );
+}
+
+const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1);
+const named = (e: Schemas["AccountEntry"]) => `${kinds[e.kind] ?? e.memo ?? e.kind}${e.label ? ` ${e.kind === "payment" ? `by ${how[e.label]?.toLowerCase() ?? e.label}` : e.label}` : ""}`;
+/** Where the collecting of a debt stands. Empty when nothing was tried and nothing is planned. */
+const happening = (d: NonNullable<Account["debt"]>) => [d.in_flight ? "A payment is on its way." : d.last_text, d.promised_on ? `Promised for ${date(d.promised_on)}.` : d.next_action === "retry" && d.next_on && `The next try is on ${date(d.next_on)}.`].filter(Boolean).join(" ");
+
 function One({ account: a, many }: { account: Account; many: boolean }) {
   const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const c = a.currency, close = () => setAsking(undefined), can = useCan(a.club_id), writes = can("billing.write");
   const change = useDo((x: { id: string; action: string; instead?: string | null }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead } })), () => { setRemoving(undefined); toast("Saved."); });
   const goes = (e: Schemas["AccountEntry"]) => (e.source_id && ["invoice", "credit_note", "correction"].includes(e.kind) ? `/invoices/${e.source_id}` : undefined);
-  const named = (e: Schemas["AccountEntry"]) => `${kinds[e.kind] ?? e.memo ?? e.kind}${e.label ? ` ${e.kind === "payment" ? `by ${how[e.label]?.toLowerCase() ?? e.label}` : e.label}` : ""}`;
   const actions = writes && <><Menu words="More" items={[{ name: "Give credit", do: () => setAsking("credit") }, { name: "Use a gift card", do: () => setAsking("card") }]} /><Button kind={a.owes_minor > 0 ? "blue" : "plain"} onClick={() => setAsking("pay")}>Take payment</Button></>;
   return (
     <>

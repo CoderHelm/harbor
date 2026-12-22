@@ -3,16 +3,31 @@ import { useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { date, many, money, today } from "../../format";
-import { Area, Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
-import { how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, type Someone, PersonField, Problem, Section, Sum, Tick, toast } from "../../ui";
+import { type ClubLine, how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Line = Schemas["PayoutLine"];
 type Deposit = Schemas["DepositRow"];
 const what: Record<string, string> = { payment: "Payment", refund: "Refund", dispute: "Dispute", fee: "Fee", other: "Other" };
 const problem: Record<string, string> = { unknown: "Harbor does not know this payment", amount: "Another amount than Harbor recorded", again: "Paid out before", not_paid_here: "Not paid in Harbor", sum: "The lines do not add up to the payout" };
 
+/** With all clubs chosen: what is not matched yet at each. */
+const unmatched = (clubs: ClubLine[]) => {
+  const open = clubs.reduce((sum, c) => sum + c.unmatched + c.late, 0);
+  const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} not in the bank yet`].filter(Boolean).join(", ");
+  return {
+    about: open ? `${many(open, "thing")} to look at in ${many(clubs.length, "club")}.` : "Everything the bank got is accounted for.",
+    short: (c: ClubLine) => say(c),
+    columns: [
+      { name: "To look at", cell: (c) => say(c) || <span className="quiet">Nothing</span> },
+      { name: "Last payout", cell: (c) => (c.last_payout_on ? date(c.last_payout_on) : <span className="quiet">None yet</span>) },
+      { name: "To deposit", right: true, phone: true, cell: (c) => (c.to_deposit ? money(c.to_deposit_minor, c.currency) : <span className="quiet">None</span>) },
+    ] satisfies Column<ClubLine>[],
+  };
+};
+
 /** What the bank got, held against what Harbor recorded. */
-export const Matching = () => <OneClub title="Matching">{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export const Matching = () => <OneClub title="Matching" every={unmatched}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false), writes = useCan(club.id)("billing.write");
@@ -57,7 +72,7 @@ export function PayoutPage() {
   return (
     <Page title={money(net, first.currency)} about={`Reached the bank on ${date(first.arrived_on)}. ${first.payout_ref}`}>
       <Section title="What it is made of"><div className="half"><Sum lines={[...by.map((x): [string, string] => [`${what[x.k]}s`, money(x.sum, first.currency)]), ["Kept by the provider", money(-fees, first.currency)]]} total={["In the bank", money(net, first.currency)]} /></div></Section>
-      <Section title="Lines"><List label="Lines" rows={rows} id={(r) => r.id} name={(r) => r.payer ?? what[r.kind] ?? r.kind} sub={(r) => r.provider_ref} to={(r) => (r.payment_id ? `/payments?open=${r.payment_id}` : "/matching")} columns={[
+      <Section title="Lines"><List headed first="Payer" short={(r) => r.problem && !r.settled_note && <Problem>{problem[r.problem]}</Problem>} label="Lines" rows={rows} id={(r) => r.id} name={(r) => r.payer ?? what[r.kind] ?? r.kind} sub={(r) => r.provider_ref} to={(r) => (r.payment_id ? `/payments?open=${r.payment_id}` : "/matching")} columns={[
         { name: "What", cell: (r) => <>{what[r.kind]}{r.problem && <small>{r.settled_note ? r.settled_note : <Problem>{problem[r.problem]}</Problem>}</small>}</> }, { name: "Fee", right: true, cell: (r) => (r.fee_minor ? money(-r.fee_minor, r.currency) : null) }, { name: "Amount", right: true, phone: true, cell: (r) => money(r.gross_minor, r.currency) },
       ]} /></Section>
     </Page>

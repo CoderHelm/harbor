@@ -165,11 +165,18 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     let overview = me.get("/v1/overview").await.body;
     assert_eq!(overview["clubs"].as_array().unwrap().len(), 4);
     assert_eq!(overview["months"].as_array().unwrap().len(), 12);
-    // What the overview counts, the member list can show.
-    for a in overview["attention"].as_array().unwrap() {
-        let code = a["code"].as_str().unwrap();
-        let list = me.get(&format!("/v1/people?standing={code}")).await.body;
-        assert!(list["count"].as_i64().unwrap() >= 1 && list["count"].as_i64() <= a["count"].as_i64(), "{code}");
+    // What the overview counts is what the member list shows, for all clubs and for each.
+    let needs = ["owes", "no_payment_method", "nobody_covered", "no_guardian", "endless_freeze", "ending_soon"];
+    let clubs: Vec<String> = overview["clubs"].as_array().unwrap().iter().map(|c| format!("club_id={}", c["id"].as_str().unwrap())).collect();
+    for at in std::iter::once(String::new()).chain(clubs) {
+        let overview = me.get(&format!("/v1/overview?{at}")).await.body;
+        let attention = overview["attention"].as_array().unwrap();
+        assert!(!at.is_empty() || !attention.is_empty());
+        for code in needs {
+            let list = me.get(&format!("/v1/people?standing={code}&{at}")).await.body;
+            let counted = attention.iter().find(|a| a["code"] == code).map_or(0, |a| a["count"].as_i64().unwrap());
+            assert_eq!(list["count"].as_i64(), Some(counted), "{code} {at}");
+        }
     }
     let person = me.get("/v1/people?standing=owes").await.body;
     if let Some(p) = person["people"].get(0) {

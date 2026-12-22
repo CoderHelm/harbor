@@ -69,6 +69,9 @@ export function readMoney(text: string, currency: string): number | null {
   return Number.isSafeInteger(minor) ? minor : null;
 }
 
+/** How long something takes: 45 min, and 6 h 30 min for a whole day. */
+export const length = (minutes: number) => (minutes < 120 ? `${minutes} min` : [`${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" "));
+
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
 export const weekdayDate = (text: string) => `${weekday.format(day(text))}, ${date(text)}`;
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });

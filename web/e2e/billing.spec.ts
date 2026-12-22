@@ -105,6 +105,20 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
   await page.screenshot({ path: "shots/billing-refund.png" });
 });
 
+test("with all clubs chosen the pages of one club open with a line about each", async ({ page }) => {
+  for (const [at, says] of [["/billing", "Newest run"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
+    await page.goto(at);
+    await page.evaluate(() => localStorage.removeItem("harbor-club"));
+    await page.reload();
+    const clubs = page.getByRole("table", { name: "Clubs" });
+    await expect(clubs.getByRole("columnheader", { name: says })).toBeVisible();
+    const first = clubs.locator(".opens").first(), club = await first.innerText();
+    await first.click();
+    await expect(clubs).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Club: / })).toHaveAccessibleName(`Club: ${club}. Change`);
+  }
+});
+
 test("whoever may only look sees who can do the rest", async ({ page }) => {
   await chooseClub(page);
   await page.route("**/v1/session", async (route) => {
