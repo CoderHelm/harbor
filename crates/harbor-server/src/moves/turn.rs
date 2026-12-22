@@ -189,6 +189,9 @@ async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
 #[utoipa::path(post, path = "/v1/moves/{id}/turns", operation_id = "switchToHarbor", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewTurn, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewTurn>) -> Result<Answer> {
     caller.need("imports.run")?;
+    if !body.rehearsal && body.what != "classes" {
+        caller.just_proved()?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns"));
     let tx = &mut change.tx;
     alone(tx, false).await?;
@@ -318,6 +321,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 /// Stop a switch that has not happened yet. Nothing has changed then.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/stop", operation_id = "stopSwitch", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, body = Turn), (status = 409, body = Problem)))]
 pub async fn stop(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Json<Turn>> {
+    caller.need("imports.run")?;
     let mut tx = app.pool.begin().await?;
     alone(&mut tx, false).await?;
     hold(&mut tx, &caller, "imports.run", id).await?;
@@ -527,6 +531,7 @@ pub struct GoBack {
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/back", operation_id = "switchBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = GoBack, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<GoBack>) -> Result<Answer> {
     caller.need("imports.run")?;
+    caller.just_proved()?;
     let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
     let tx = &mut change.tx;
@@ -657,6 +662,7 @@ pub async fn confirm(
     Json(body): Json<Confirm>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
+    caller.just_proved()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     alone(tx, false).await?;

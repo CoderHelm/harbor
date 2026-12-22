@@ -24,6 +24,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Method {
@@ -229,10 +230,17 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/accounts");
     let tx = &mut change.tx;
     let club = settings::club(tx, body.club_id).await?;
-    let id = account_for(tx, (club.id, &club.currency), body.person_id, body.company_id).await?;
+    let person = seen(tx, &caller, body.person_id).await?;
+    let id = account_for(tx, (club.id, &club.currency), person, body.company_id).await?;
     let account = one(tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, account.version, &account)?;
     change.finish(&app, answer).await
+}
+
+/// The person a request names, when the caller may know them.
+async fn seen(tx: &mut PgConnection, caller: &Caller, person: Option<Uuid>) -> Result<Option<Uuid>> {
+    let Some(person) = person else { return Ok(None) };
+    people::seen(tx, caller, "billing.write", person).await.map(Some).map_err(people::no_such("person_id"))
 }
 
 pub(super) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, &str), person: Option<Uuid>, company: Option<Uuid>) -> Result<Uuid> {
@@ -256,10 +264,10 @@ pub(super) async fn account_for(tx: &mut PgConnection, (club, currency): (Uuid, 
 /// One account with its balance, ways to pay and history.
 #[utoipa::path(get, path = "/v1/billing/accounts/{id}", operation_id = "readAccount", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = BillingAccount), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<BillingAccount>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let mut db = app.pool.acquire().await?;
     let account = one(&mut db, id).await?;
-    caller.need_at("billing.read", account.club_id)?;
+    caller.need_of("billing.read", account.club_id, "account")?;
     Ok(Json(account))
 }
 
@@ -277,7 +285,7 @@ pub struct AccountChange {
 #[utoipa::path(patch, path = "/v1/billing/accounts/{id}", operation_id = "changeAccount", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AccountChange,
     responses((status = 200, body = BillingAccount), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AccountChange>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let expected = expected_version(&headers)?;
     if !["charge", "invoice"].contains(&body.collect.as_str()) {
         return Err(Error::invalid("collect", "Choose to charge at once or to send an invoice."));
@@ -288,7 +296,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, body, &format!("PATCH /v1/billing/accounts/{id} {expected}"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let changed = sqlx::query(
         "UPDATE billing.account SET collect = $3, terms_days = $4, po_number = nullif(trim($5), ''), version = version + 1 WHERE id = $1 AND version = $2",
     )
@@ -331,17 +339,17 @@ pub struct PayingCompany {
 }
 
 const COMPANIES: &str = "SELECT c.id, c.name, c.address, c.tax_number, c.bill_email, c.contact_email, c.version,
-    (SELECT count(*) FROM (SELECT s.membership_id FROM memberships.membership_share s WHERE s.company_id = c.id AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)
-       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE a.company_id = c.id AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) x) AS members,
-    (SELECT coalesce(sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.company_id = c.id AND e.ledger_code = 'receivable') AS owes_minor,
-    (SELECT min(currency)::text FROM billing.account WHERE company_id = c.id) AS currency
+    (SELECT count(*) FROM (SELECT s.membership_id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.company_id = c.id AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)
+       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) x) AS members,
+    (SELECT coalesce(sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND e.ledger_code = 'receivable') AS owes_minor,
+    (SELECT min(currency)::text FROM billing.account WHERE company_id = c.id AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS currency
   FROM people.company c";
 
 /// Companies with what they pay for and what they owe.
 #[utoipa::path(get, path = "/v1/billing/companies", operation_id = "listPayingCompanies", tag = "Billing", responses((status = 200, body = [PayingCompany])))]
 pub async fn companies(State(app): State<App>, caller: Caller) -> Result<Json<Vec<PayingCompany>>> {
-    caller.need("billing.read")?;
-    Ok(Json(sqlx::query_as(fixed(format!("{COMPANIES} ORDER BY lower(c.name) LIMIT 500"))).fetch_all(&app.pool).await?))
+    let clubs = caller.clubs("billing.read")?;
+    Ok(Json(sqlx::query_as(fixed(format!("{COMPANIES} ORDER BY lower(c.name) LIMIT 500"))).bind(clubs).fetch_all(&app.pool).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -383,7 +391,7 @@ pub async fn company_billing(
     let actor = caller.actor();
     audit(tx, &actor, "company.billing_changed", ("company", id), None, None, Some(serde_json::to_value(&body)?)).await?;
     event(tx, &actor, "company.changed", ("company", id), expected + 1, json!({})).await?;
-    let company: PayingCompany = sqlx::query_as(fixed(format!("{COMPANIES} WHERE c.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
+    let company: PayingCompany = sqlx::query_as(fixed(format!("{COMPANIES} WHERE c.id = $2"))).bind(None::<Vec<Uuid>>).bind(id).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, company.version, &company)?;
     change.finish(&app, answer).await
 }
@@ -407,7 +415,7 @@ pub struct NewSplit {
 #[utoipa::path(post, path = "/v1/billing/splits", operation_id = "splitBill", tag = "Billing", request_body = NewSplit,
     responses((status = 201, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewSplit>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if body.person_id.is_some() == body.company_id.is_some() {
         return Err(Error::invalid("company_id", "Choose a person or a company."));
     }
@@ -429,9 +437,10 @@ pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, J
         .fetch_optional(&mut **tx)
         .await?;
     let (club, own) = own.ok_or_else(|| Error::not_found("membership"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "membership")?;
     let club = settings::club(tx, club).await?;
-    let account = account_for(tx, (club.id, &club.currency), body.person_id, body.company_id).await?;
+    let person = seen(tx, &caller, body.person_id).await?;
+    let account = account_for(tx, (club.id, &club.currency), person, body.company_id).await?;
     let own_currency: String = sqlx::query_scalar("SELECT currency::text FROM billing.account WHERE id = $1").bind(own).fetch_one(&mut **tx).await?;
     if account == own {
         return Err(Error::invalid("person_id", "They pay for this membership already."));
@@ -485,7 +494,7 @@ pub struct EndSplit {
 #[utoipa::path(post, path = "/v1/billing/splits/{id}/end", operation_id = "endSplit", tag = "Billing", params(("id" = Uuid, Path)), request_body = EndSplit,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn end_split(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndSplit>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}/end"));
     let tx = &mut change.tx;
     let row: Option<(Uuid, Uuid, Uuid, NaiveDate)> = sqlx::query_as(
@@ -495,7 +504,7 @@ pub async fn end_split(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     .fetch_optional(&mut **tx)
     .await?;
     let (club, own, membership, starts_on) = row.ok_or_else(|| Error::not_found("shared bill"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "shared bill")?;
     if body.ends_on < starts_on {
         return Err(Error::invalid("ends_on", format!("Choose {starts_on} or later, which is when it began.")));
     }
@@ -538,14 +547,14 @@ pub struct NewMethod {
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/methods", operation_id = "storePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewMethod,
     responses((status = 201, body = StoreSetup), (status = 409, body = Problem)))]
 pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMethod>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/methods"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let provider: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on' AND $2 = ANY(kinds) ORDER BY provider = 'demo', updated_at DESC LIMIT 1",
@@ -597,11 +606,11 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 /// How far storing a way to pay is.
 #[utoipa::path(get, path = "/v1/billing/setups/{id}", operation_id = "readSetup", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = StoreSetup), (status = 404, body = Problem)))]
 pub async fn setup(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<StoreSetup>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let mut db = app.pool.acquire().await?;
     let row = setup_row(&mut db, id).await?;
     let club: Uuid = sqlx::query_scalar("SELECT club_id FROM billing.account WHERE id = $1").bind(row.account_id).fetch_one(&mut *db).await?;
-    caller.need_at("billing.read", club)?;
+    caller.need_of("billing.read", club, "page")?;
     Ok(Json(row))
 }
 
@@ -615,7 +624,7 @@ pub struct Pretend {
 #[utoipa::path(post, path = "/v1/billing/setups/{id}/pretend", operation_id = "pretendToStore", tag = "Billing", params(("id" = Uuid, Path)), request_body = Pretend,
     responses((status = 200, body = StoreSetup), (status = 409, body = Problem)))]
 pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<Pretend>) -> Result<Json<StoreSetup>> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if !["good", "declined", "stolen", "timeout"].contains(&body.behaves.as_str()) {
         return Err(Error::invalid("behaves", "Choose good, declined, stolen or timeout."));
     }
@@ -626,7 +635,7 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     .fetch_optional(&app.pool)
     .await?;
     let (club, provider_account, provider) = row.ok_or_else(|| Error::not_found("page"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "page")?;
     if provider != "demo" {
         return Err(Error::conflict("Only the demo provider has a pretend page."));
     }
@@ -678,13 +687,13 @@ async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&s
 #[utoipa::path(post, path = "/v1/billing/methods/{id}", operation_id = "changePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = MethodAction,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MethodAction>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment_method WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let account = account.ok_or_else(|| Error::not_found("way to pay"))?;
     let payer = hold(tx, account).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "way to pay")?;
     // Read once the payer is held, because somebody else may just have removed it.
     let label: Option<Option<String>> =
         sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND ended_at IS NULL").bind(id).fetch_optional(&mut **tx).await?;
@@ -755,7 +764,8 @@ pub struct GiveCredit {
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/credit", operation_id = "giveCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = GiveCredit,
     responses((status = 200, body = BillingAccount), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<GiveCredit>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
+    caller.just_proved()?;
     let why = reason(&body.reason)?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
@@ -763,7 +773,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/credit"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
     let (source, actor) = (Uuid::now_v7(), caller.actor());
@@ -821,7 +831,10 @@ const GIFT_CARDS: &str = "SELECT g.id, g.ends_with, (SELECT coalesce(sum(amount_
 #[utoipa::path(post, path = "/v1/billing/gift-cards", operation_id = "sellGiftCard", tag = "Billing", request_body = NewGiftCard,
     responses((status = 201, body = GiftCard), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewGiftCard>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
+    if body.how == "given" {
+        caller.just_proved()?;
+    }
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
@@ -831,7 +844,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/gift-cards");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     let mut invoice = None;
@@ -930,13 +943,13 @@ pub struct UseGiftCard {
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/gift-card", operation_id = "useGiftCard", tag = "Billing", params(("id" = Uuid, Path)), request_body = UseGiftCard,
     responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     // The code is left out of what is kept for a repeat.
     let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let card: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.gift_card WHERE code_hash = $1 AND club_id = $2 FOR UPDATE")
         .bind(crate::auth::hash(&plain_code(&body.code)))

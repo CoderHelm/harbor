@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import api, { ask, Failure, type Schemas } from "../../api";
+import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee } from "./account";
@@ -91,7 +91,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
 function Actions({ run: r, named }: { run: Run; named: string }) {
   const [asking, setAsking] = useState<"start" | "few" | "drop">();
   const act = useDo(
-    (body: Partial<Schemas["RunAction"]> & { action: string }, key) => ask(api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], ...body } })),
+    (body: Partial<Schemas["RunAction"]> & { action: string }, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], ...body } })),
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };

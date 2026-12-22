@@ -42,6 +42,11 @@ const say = async (reason: string, does: string | RegExp) => {
   await dialog.getByRole("button", { name: does }).click();
   await expect(dialog).toHaveCount(0, { timeout: 15_000 });
 };
+/** Giving a club to another system wants a sign in from the last ten minutes. */
+const signIn = async () => {
+  await page.goto(link());
+  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+};
 const view = (name: string) => page.getByRole("navigation", { name: "Move", exact: true }).getByRole("link", { name, exact: true }).click();
 
 test.describe.configure({ mode: "serial" });
@@ -50,8 +55,7 @@ test.beforeAll(async ({ browser }) => {
   execFileSync(harbor, ["import", "example", folder]);
   context = await browser.newContext({ reducedMotion: "reduce" });
   page = await context.newPage();
-  await page.goto(link());
-  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+  await signIn();
 });
 test.afterAll(async () => { await context.close(); });
 
@@ -211,6 +215,7 @@ test("before the switch a member is read only, and the page says who runs them",
 });
 
 test("a rehearsal goes there and back, and lists the change made in it", async () => {
+  await signIn();
   await page.goto(`${move}/switch`);
   await page.getByRole("button", { name: "Rehearse", exact: true }).click();
   await page.getByRole("button", { name: "Start the rehearsal" }).click();
@@ -226,6 +231,7 @@ test("a rehearsal goes there and back, and lists the change made in it", async (
 });
 
 test("the club switches once every question is answered, and nobody is charged before somebody confirms", async () => {
+  await signIn();
   await page.goto(`${move}/switch`);
   await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeDisabled();
   const without = page.getByRole("button", { name: /^Go without/ });

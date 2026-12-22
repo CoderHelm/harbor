@@ -83,6 +83,15 @@ def empty(bucket):
             s3.delete_object(Bucket=bucket, Key=item["Key"])
 
 
+def forget_secrets(path):
+    """Takes the secrets of company directories away with the install."""
+    ssm = boto3.client("ssm")
+    for page in ssm.get_paginator("get_parameters_by_path").paginate(Path=path, WithDecryption=False):
+        names = [item["Name"] for item in page["Parameters"]]
+        if names:
+            ssm.delete_parameters(Names=names)
+
+
 def act(event):
     props, kind, deleting = event["ResourceProperties"], event["ResourceProperties"]["Kind"], event["RequestType"] == "Delete"
     if kind == "release":
@@ -94,6 +103,8 @@ def act(event):
         database_users(props)
     elif kind == "migrate" and not deleting:
         migrate(props)
+    elif kind == "secrets" and deleting:
+        forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":
         # CloudFormation leaves the bucket alone, so it goes here, once its owner has said so.
         empty(os.environ["FILES"])

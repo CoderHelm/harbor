@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { ago, date, local, many, weekdayDate } from "../../format";
 import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, PersonField, Problem, Section, type Someone, TextButton, Tick } from "../../ui";
 import { match, type Move, turnWords, useDo } from "./use";
@@ -13,7 +13,7 @@ type Gate = Schemas["Gate"];
 /** The five questions, the run sheet, the rehearsal and the switch. */
 export function Switch({ move: m }: { move: Move }) {
   const [asking, setAsking] = useState<"switch" | "rehearse">();
-  const start = useDo((rehearsal: boolean, key) => ask(api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "club", rehearsal, activities: [], who: { people: [], plans: [], leave_out: [] } } })), () => setAsking(undefined));
+  const start = useDo((rehearsal: boolean, key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "club", rehearsal, activities: [], who: { people: [], plans: [], leave_out: [] } } })), () => setAsking(undefined));
   const freeze = useDo((frozen: boolean, key) => ask(api.PUT("/v1/moves/{id}/freeze", { params: { path: { id: m.id } }, headers: key, body: { frozen } })));
   const stop = useDo((turn: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/stop", { params: { path: { id: m.id, turn } }, headers: key })));
   const live = m.turns.find((t) => t.what === "club" && ["switching", "switched", "returning"].includes(t.state));
@@ -196,7 +196,7 @@ function Some({ move: m }: { move: Move }) {
   const some = people.length + plans.length > 0;
   const coming = useQuery({ queryKey: ["move", m.id, "coming", who], enabled: open && some, queryFn: () => ask(api.POST("/v1/moves/{id}/people", { params: { path: { id: m.id } }, body: who })) });
   const close = () => { setOpen(false); setPeople([]); setPlans([]); setOut([]); };
-  const move = useDo((_: void, key) => ask(api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "people", rehearsal: false, activities: [], who } })), close);
+  const move = useDo((_: void, key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "people", rehearsal: false, activities: [], who } })), close);
   return (
     <Section title="Some people first" aside={<TextButton onClick={() => setOpen(true)}>Move some people first</TextButton>}>
       <p>You can move a few members before the rest of the club. Harbor runs them for real: staff change them here, and Harbor charges them once you confirmed that your current system stopped.</p>

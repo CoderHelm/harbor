@@ -6,7 +6,7 @@ order: 1500
 
 # Memberships
 
-Harbor charges nobody yet. It works out the next payment and shows it, and does not take it.
+What a membership owes goes on the next bill, see [Billing](../spec/10-billing.md). No payment provider has been tried with a real account yet, so do not charge real people with it. See [what works today](../status.md).
 
 ## Sell one
 

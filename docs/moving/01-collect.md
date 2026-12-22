@@ -11,6 +11,7 @@
 - Choose the club and a day for the switch. You can change the day later.
 - Know the day of the month on which the club bills.
 - Have a sign in to your current system that may export reports.
+- In Harbor, an administrator leads the move. It brings people and plans that all clubs share, so a role for one club is not enough.
 
 ## Do this
 

@@ -1,15 +1,18 @@
 import { QueryClient } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
+import { unused } from "./use";
 
 export type Schemas = components["schemas"];
 
 const client = createClient<paths>({ baseUrl: window.location.origin, headers: { "x-harbor-request": "1" } });
+// A page that loads by itself does not count as someone using it, or a forgotten screen would never lock.
+client.use({ onRequest: ({ request }) => { if (unused() > 60_000) request.headers.set("x-harbor-quiet", "1"); } });
 export default client;
 
 /** A failure in words a person can act on. */
 export class Failure extends Error {
-  constructor(message: string, readonly status: number, readonly field?: string | null) {
+  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string) {
     super(message);
   }
 }
@@ -26,7 +29,23 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   }
   if (reply.response.ok) return reply.data as T;
   const problem = (reply.error ?? {}) as Partial<Schemas["Problem"]>;
-  throw new Failure(problem.detail ?? "Something went wrong. Try again.", reply.response.status, problem.field);
+  if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
+  throw new Failure(problem.detail ?? "Something went wrong. Try again.", reply.response.status, problem.field, problem.type);
+}
+
+let prove: (() => Promise<boolean>) | undefined;
+/** The part of the page that asks someone to show who they are. */
+export const provesWith = (way: typeof prove) => { prove = way; };
+
+/** The same for the most serious actions. Harbor may want a fresh sign in first, and then does it. */
+export async function sure<T>(request: () => Promise<Reply<T>>): Promise<T> {
+  try {
+    return await ask(request());
+  } catch (e) {
+    if (!(e instanceof Failure && e.kind === "prove_again" && prove)) throw e;
+    if (!(await prove())) throw new Failure("Nothing was changed. This needs a fresh sign in.", 403);
+    return ask(request());
+  }
 }
 
 /** One key for one intention, so pressing twice or a retry never does it twice. */
@@ -36,7 +55,7 @@ export const queries = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 15_000,
-      retry: (count, error) => count < 2 && !(error instanceof Failure && error.status >= 400 && error.status < 500),
+      retry: (count, error) => (error instanceof Failure && error.kind === "checking" ? count < 20 : count < 2 && !(error instanceof Failure && error.status >= 400 && error.status < 500)),
     },
   },
 });

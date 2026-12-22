@@ -31,7 +31,7 @@ Somebody with the right to manage settings can let a club pass without one of th
 3. Press **Stop the regular updates**.
 4. Make the last export. Send it, and say that it is the last one for this club.
 5. Read the five questions. All of them say yes, or somebody has written why not.
-6. Press **Switch**. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
+6. Press **Switch**. If you signed in more than ten minutes ago, Harbor asks you to do it again. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.
 9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. It names everyone who pays, also a second person or a company who pays a part of a bill. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**

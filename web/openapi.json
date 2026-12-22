@@ -5764,6 +5764,114 @@
         }
       }
     },
+    "/v1/keys": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "listKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiKey"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Make a key. It is in this answer and nowhere else.",
+        "operationId": "makeKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeKey"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/keys/{id}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Stop a key from working, at once and for good.",
+        "operationId": "revokeKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKey"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/levels": {
       "post": {
         "tags": [
@@ -10929,6 +11037,167 @@
         }
       }
     },
+    "/v1/roles": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "listRoles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Roles"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "addRole",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/roles/{id}": {
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change a role. Everyone who has it can do the new things, and no longer the old, from their next click.",
+        "operationId": "changeRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Remove a role nobody has.",
+        "operationId": "removeRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/run-by": {
       "get": {
         "tags": [
@@ -11940,6 +12209,7 @@
         "tags": [
           "Session"
         ],
+        "summary": "Who is signed in, and what they may do.",
         "operationId": "readSession",
         "responses": {
           "200": {
@@ -11979,15 +12249,7 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Session"
-                }
-              }
-            }
-          },
+          "204": {},
           "401": {
             "content": {
               "application/json": {
@@ -12005,28 +12267,108 @@
         ],
         "operationId": "signOut",
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            }
+          }
         }
       }
     },
-    "/v1/session/directory": {
+    "/v1/session/begin": {
       "post": {
         "tags": [
           "Session"
         ],
-        "summary": "Sign in with a token from the staff directory.",
-        "operationId": "signInWithDirectory",
+        "summary": "Go to a sign-in page. The browser is remembered, and only it can come back.",
+        "operationId": "beginSignIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Begin"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Session"
+                  "$ref": "#/components/schemas/Trip"
                 }
               }
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/lock": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Lock this screen. Opening it again takes a new sign in.",
+        "operationId": "lockSession",
+        "responses": {
+          "204": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/open/{id}": {
+      "delete": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Sign out somewhere else.",
+        "operationId": "endSession",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12050,6 +12392,484 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SignInOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/profile": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Your own account: what you may do, how you sign in, and where you are signed in.",
+        "operationId": "readProfile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffProfile"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/return": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Come back from a sign-in page.",
+        "operationId": "finishSignIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Return"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Arrived"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Arrived"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "The company directories that are set up here.",
+        "operationId": "listProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Provider"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Set a provider up. It is checked at once, and nobody else sees it yet.",
+        "operationId": "addProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Remove a provider and throw its secret away.",
+        "operationId": "removeProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change how a provider is set up. What decides who gets in has to be tried again before it is on.",
+        "operationId": "changeProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/groups": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Give everyone in a directory group a role.",
+        "operationId": "addGroupRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGroupRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/groups/{rule}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Stop a group from giving a role. It takes effect at once.",
+        "operationId": "removeGroupRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/off": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Take it off the sign-in page, and sign everyone out who came in with it.",
+        "operationId": "switchProviderOff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/on": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Put it on the sign-in page. It has to have signed an administrator in first.",
+        "operationId": "switchProviderOn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/settings": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "readSignInSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "saveSignInSettings",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSettings"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -12152,6 +12972,240 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Everyone who can sign in, or could.",
+        "operationId": "listStaff",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffMember"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Invite someone.",
+        "operationId": "inviteStaff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStaff"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff/{id}": {
+      "patch": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change someone's roles, or take their access away.",
+        "operationId": "changeStaff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff/{id}/second-step": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "For someone who lost their phone: the next sign in with their password sets up a new second step.",
+        "operationId": "resetSecondStep",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff/{id}/sessions": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Sign someone out everywhere.",
+        "operationId": "endStaffSessions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12824,6 +13878,77 @@
           }
         }
       },
+      "ApiKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "key_prefix",
+          "permissions",
+          "created_at"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null is every club."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key_prefix": {
+            "type": "string",
+            "description": "How the key begins, to tell it from others."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "made_by": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "Approver": {
         "type": "object",
         "required": [
@@ -12837,6 +13962,31 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "Arrived": {
+        "type": "object",
+        "required": [
+          "done",
+          "purpose"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "False while the directory has not answered. Send the same request again."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The provider that was tried."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What the trip was for."
           }
         }
       },
@@ -13067,6 +14217,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "subject_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the member of staff, role, key or provider it is about."
+          },
           "subject_type": {
             "type": "string"
           }
@@ -13128,6 +14285,29 @@
           "owed",
           "credit"
         ]
+      },
+      "Begin": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at, such as https://harbor.example.com"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/Purpose"
+          },
+          "way": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`password` or the id of a provider. Left out when proving who you are again."
+          }
+        }
       },
       "BillChange": {
         "type": "object",
@@ -16652,6 +17832,29 @@
           }
         }
       },
+      "Grant": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null for every club."
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Group": {
         "type": "object",
         "required": [
@@ -16681,6 +17884,48 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "GroupRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "group_value",
+          "label",
+          "role_id",
+          "role"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null is every club."
+          },
+          "group_value": {
+            "type": "string",
+            "description": "The group as the directory sends it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "description": "What people call it."
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -18838,6 +20083,29 @@
           }
         }
       },
+      "MadeKey": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiKey"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Secret",
+                    "description": "The key itself, only in the first answer. Harbor does not keep it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
       "Mapping": {
         "type": "object",
         "required": [
@@ -20309,6 +21577,37 @@
           }
         }
       },
+      "NewGroupRule": {
+        "type": "object",
+        "required": [
+          "group_value",
+          "role_id"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Left out for every club."
+          },
+          "group_value": {
+            "type": "string",
+            "description": "The group exactly as the directory sends it: a name, or an id for Microsoft."
+          },
+          "label": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "NewHold": {
         "type": "object",
         "required": [
@@ -20560,6 +21859,44 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/NewLine"
+            }
+          }
+        }
+      },
+      "NewKey": {
+        "type": "object",
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Left out for every club."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Left out for a key that does not expire."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is for."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -20947,6 +22284,59 @@
           }
         }
       },
+      "NewProvider": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "issuer",
+          "client_id",
+          "address",
+          "domains"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address people open Harbor at."
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The email domains people may have."
+          },
+          "groups_claim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderProof",
+                "description": "Proof of a second step to insist on."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "NewRate": {
         "type": "object",
         "required": [
@@ -21238,6 +22628,32 @@
           "starts_on": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "NewStaff": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "way"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            }
+          },
+          "way": {
+            "type": "string",
+            "description": "The one way they may come in the first time: `password`, the id of a provider, or `link` where links are used."
           }
         }
       },
@@ -21868,6 +23284,47 @@
           }
         }
       },
+      "OpenSession": {
+        "type": "object",
+        "required": [
+          "id",
+          "device",
+          "started_at",
+          "last_seen_at",
+          "expires_at",
+          "locked",
+          "here"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "The browser and the kind of machine."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "here": {
+            "type": "boolean",
+            "description": "Whether it is the one asking."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Opening": {
         "type": "object",
         "required": [
@@ -21964,6 +23421,67 @@
           },
           "totals": {
             "$ref": "#/components/schemas/Totals"
+          }
+        }
+      },
+      "OwnRole": {
+        "type": "object",
+        "required": [
+          "name",
+          "about"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null is every club."
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The directory group it came from."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "OwnWay": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "last_sign_in_at"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "last_sign_in_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for the password account."
           }
         }
       },
@@ -23747,6 +25265,32 @@
           }
         }
       },
+      "Provider": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProviderRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "return_address",
+              "groups"
+            ],
+            "properties": {
+              "groups": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GroupRule"
+                }
+              },
+              "return_address": {
+                "type": "string",
+                "description": "The address to give the provider, exactly."
+              }
+            }
+          }
+        ]
+      },
       "ProviderAccount": {
         "type": "object",
         "required": [
@@ -23807,6 +25351,63 @@
           }
         }
       },
+      "ProviderChange": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domains": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "groups_claim": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty for no groups."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only until it has been checked once."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderProof",
+                "description": "An empty claim asks for no proof."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ProviderField": {
         "type": "object",
         "required": [
@@ -23841,6 +25442,128 @@
             "items": {
               "$ref": "#/components/schemas/ProviderField"
             }
+          }
+        }
+      },
+      "ProviderProof": {
+        "type": "object",
+        "required": [
+          "claim",
+          "values"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string",
+            "description": "`amr` or `acr`, whichever the provider sends."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Any one of these is enough."
+          }
+        }
+      },
+      "ProviderRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "issuer",
+          "client_id",
+          "address",
+          "domains",
+          "proof_values",
+          "state",
+          "people",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "groups_claim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`microsoft`, `okta`, `google` or `openid`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People who sign in this way."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof_claim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking`, `problem`, `checked` when it can be tried, `tried` when it can be switched on, or `on`."
+          },
+          "trial": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What came back the last time it was tried."
+          },
+          "tried_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -23927,6 +25650,15 @@
             "format": "date"
           }
         }
+      },
+      "Purpose": {
+        "type": "string",
+        "enum": [
+          "sign_in",
+          "again",
+          "try",
+          "link"
+        ]
       },
       "Qualification": {
         "type": "object",
@@ -24499,6 +26231,30 @@
           }
         }
       },
+      "Return": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "What the sign-in page sent back in the address."
+          }
+        }
+      },
       "Review": {
         "type": "object",
         "required": [
@@ -24527,6 +26283,55 @@
           }
         }
       },
+      "Role": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "about",
+          "everything",
+          "permissions",
+          "people",
+          "groups",
+          "version"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "everything": {
+            "type": "boolean",
+            "description": "Can do everything, and cannot be changed or removed."
+          },
+          "groups": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Directory groups that give it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Staff who hold it by name."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "RoleChange": {
         "type": "object",
         "required": [
@@ -24535,6 +26340,49 @@
         "properties": {
           "role": {
             "type": "string"
+          }
+        }
+      },
+      "RoleTerms": {
+        "type": "object",
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Roles": {
+        "type": "object",
+        "required": [
+          "roles",
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every permission a role can have."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            }
           }
         }
       },
@@ -25673,15 +27521,77 @@
       "Session": {
         "type": "object",
         "required": [
+          "id",
           "name",
-          "email"
+          "email",
+          "kind",
+          "permissions"
         ],
         "properties": {
           "email": {
             "type": "string"
           },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idle_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes without use before the screen locks. Null for a key."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`staff` or `key`."
+          },
           "name": {
             "type": "string"
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Each permission held, with the clubs it is held at. Null is every club.",
+            "additionalProperties": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "proved_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the most serious actions need no new sign in."
+          },
+          "way": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Way",
+                "description": "How this person signed in. Null for a one time link."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -26635,32 +28545,52 @@
       },
       "SignInOptions": {
         "type": "object",
-        "description": "How this install signs staff in.",
+        "required": [
+          "ways",
+          "links"
+        ],
         "properties": {
-          "authorize_url": {
+          "links": {
+            "type": "boolean",
+            "description": "Whether one time links are used here."
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Way"
+            },
+            "description": "The ways that are on, in the order to show them."
+          }
+        }
+      },
+      "SignInSettings": {
+        "type": "object",
+        "required": [
+          "idle_minutes",
+          "session_hours"
+        ],
+        "properties": {
+          "idle_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes without use before a screen locks, from 5 to 240."
+          },
+          "session_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Hours before everyone signs in again, 12 at most."
+          }
+        }
+      },
+      "SignedOut": {
+        "type": "object",
+        "properties": {
+          "go_to": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The sign-in page of the staff directory. Empty when links are used."
-          },
-          "client_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "sign_out_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "token_url": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Where to send the browser so that the sign-in page forgets it too."
           }
         }
       },
@@ -26977,6 +28907,186 @@
           "row_no": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "StaffChange": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "off": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True takes their access away at once, false gives it back."
+          },
+          "roles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "description": "All the roles they should have from now on."
+          }
+        }
+      },
+      "StaffMember": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "state",
+          "roles",
+          "group_roles",
+          "ways",
+          "added_at",
+          "open_sessions",
+          "version"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string"
+          },
+          "group_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "description": "Roles that come from directory groups."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they last used Harbor."
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where they are signed in now."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong with their password account."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "description": "Roles given by name."
+          },
+          "state": {
+            "type": "string",
+            "description": "`active`, `invited` until the first sign in, `waiting` for a role, or `off`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffWay"
+            }
+          }
+        }
+      },
+      "StaffProfile": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "roles",
+          "ways",
+          "sessions"
+        ],
+        "properties": {
+          "add_passkey_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to add a passkey to a password account, for someone who has one."
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnRole"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenSession"
+            }
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnWay"
+            }
+          }
+        }
+      },
+      "StaffWay": {
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for a password account."
           }
         }
       },
@@ -27732,6 +29842,18 @@
           "people": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Trip": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The sign-in page to send the browser to."
           }
         }
       },
@@ -28676,6 +30798,27 @@
           }
         ],
         "description": "What to change. Days are days at the club."
+      },
+      "Way": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`password`, or the id of a provider."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`password`, `microsoft`, `okta`, `google` or `openid`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "WhichPeople": {
         "type": "object",

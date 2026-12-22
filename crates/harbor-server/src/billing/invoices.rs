@@ -847,9 +847,9 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Invoice> {
 /// One invoice or credit note, with every line and everything put against it.
 #[utoipa::path(get, path = "/v1/invoices/{id}", operation_id = "readInvoice", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Invoice), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Invoice>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let invoice = one(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_at("billing.read", invoice.club_id)?;
+    caller.need_of("billing.read", invoice.club_id, "invoice")?;
     Ok(Json(invoice))
 }
 
@@ -874,14 +874,14 @@ pub struct NewLine {
 /// Bill somebody for something that is not a membership.
 #[utoipa::path(post, path = "/v1/invoices", operation_id = "createInvoice", tag = "Billing", request_body = NewInvoice, responses((status = 201, body = Invoice), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewInvoice>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if body.lines.is_empty() || body.lines.len() > 100 {
         return Err(Error::invalid("lines", "Add between 1 and 100 lines."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/invoices");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     if body.due_on.is_some_and(|d| d < club.today) {
         return Err(Error::invalid("due_on", "This day has passed."));
@@ -940,14 +940,15 @@ pub fn reason(text: &str) -> Result<&str> {
 #[utoipa::path(post, path = "/v1/invoices/{id}/credit", operation_id = "creditInvoice", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewCredit,
     responses((status = 201, body = Invoice), (status = 422, body = Problem)))]
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCredit>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
+    caller.just_proved()?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;
     let payer = hold(tx, account.ok_or_else(|| Error::not_found("invoice"))?).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "invoice")?;
     let club = settings::club(tx, payer.club_id).await?;
     let left: i64 = sqlx::query_scalar("SELECT total_minor - credited_minor FROM billing.invoice_standing WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     if left == 0 {
@@ -992,13 +993,13 @@ pub async fn installments(
     headers: HeaderMap,
     Json(body): Json<NewInstallments>,
 ) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/installments"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;
     let payer = hold(tx, account.ok_or_else(|| Error::not_found("invoice"))?).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "invoice")?;
     let club = settings::club(tx, payer.club_id).await?;
     let open: i64 = sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     let parts = &body.parts;

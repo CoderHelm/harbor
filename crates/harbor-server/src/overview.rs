@@ -58,14 +58,16 @@ pub struct Overview {
 /// How the clubs stand today.
 #[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", responses((status = 200, body = Overview)))]
 pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Overview>> {
-    caller.need("people.read")?;
+    let mine = caller.clubs("people.read")?;
     let totals: Totals = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM people.person WHERE status = 'active') AS people, (SELECT count(*) FROM people.household) AS households,
+        "SELECT (SELECT count(*) FROM people.person p WHERE status = 'active' AND people.at_clubs(p.id, $1)) AS people,
+           (SELECT count(*) FROM people.household h WHERE $1::uuid[] IS NULL OR EXISTS (SELECT 1 FROM people.household_member hm WHERE hm.household_id = h.id AND people.at_clubs(hm.person_id, $1))) AS households,
            count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen,
            count(*) FILTER (WHERE state = 'pending') AS pending,
            count(*) FILTER (WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30) AS ending_soon
-         FROM memberships.membership",
+         FROM memberships.membership WHERE $1::uuid[] IS NULL OR club_id = ANY($1)",
     )
+    .bind(&mine)
     .fetch_one(&app.pool)
     .await?;
     let clubs = sqlx::query_as(
@@ -74,27 +76,28 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
          FROM platform.club c LEFT JOIN memberships.membership m ON m.club_id = c.id LEFT JOIN catalog.plan p ON p.id = m.plan_id
          LEFT JOIN LATERAL (SELECT sum(amount_minor) AS amount FROM memberships.membership_price_line
            WHERE membership_id = m.id AND currency = c.currency AND (ends_on IS NULL OR ends_on >= current_date)) l ON true
-         WHERE c.state <> 'closed' GROUP BY c.id ORDER BY active DESC, c.name",
+         WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) GROUP BY c.id ORDER BY active DESC, c.name",
     )
+    .bind(&mine)
     .fetch_all(&app.pool)
     .await?;
     let months = sqlx::query_as(
         "SELECT month::date AS month,
-           (SELECT count(*) FROM memberships.membership WHERE starts_on >= month AND starts_on < month + interval '1 month' AND starts_on <= current_date) AS started,
-           (SELECT count(*) FROM memberships.membership WHERE state = 'ended' AND ends_on >= month AND ends_on < month + interval '1 month') AS ended
+           (SELECT count(*) FROM memberships.membership WHERE starts_on >= month AND starts_on < month + interval '1 month' AND starts_on <= current_date AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS started,
+           (SELECT count(*) FROM memberships.membership WHERE state = 'ended' AND ends_on >= month AND ends_on < month + interval '1 month' AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS ended
          FROM generate_series(date_trunc('month', current_date) - interval '11 months', date_trunc('month', current_date), interval '1 month') month ORDER BY month",
-    ).fetch_all(&app.pool).await?;
+    ).bind(&mine).fetch_all(&app.pool).await?;
     let counts: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT 'owes', count(*) FROM (SELECT a.id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' GROUP BY a.id HAVING sum(l.amount_minor) > 0) x
+        "SELECT 'owes', count(*) FROM (SELECT a.id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE $1::uuid[] IS NULL OR a.club_id = ANY($1) GROUP BY a.id HAVING sum(l.amount_minor) > 0) x
          UNION ALL SELECT 'no_payment_method', count(DISTINCT m.account_id) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id
-           WHERE m.state = 'active' AND p.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = m.account_id AND is_default)
+           WHERE m.state = 'active' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND p.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = m.account_id AND is_default)
              AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0)
-         UNION ALL SELECT 'nobody_covered', count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)
-         UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND p.birth_date > current_date - interval '18 years'
+         UNION ALL SELECT 'nobody_covered', count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)
+         UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND people.at_clubs(p.id, $1) AND p.birth_date > current_date - interval '18 years'
            AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date))
-         UNION ALL SELECT 'endless_freeze', count(DISTINCT person_id) FROM memberships.endless_freeze
-         UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30",
-    ).fetch_all(&app.pool).await?;
+         UNION ALL SELECT 'endless_freeze', count(DISTINCT person_id) FROM memberships.endless_freeze WHERE $1::uuid[] IS NULL OR club_id = ANY($1)
+         UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30 AND ($1::uuid[] IS NULL OR club_id = ANY($1))",
+    ).bind(&mine).fetch_all(&app.pool).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
     Ok(Json(Overview { totals, clubs, months, attention }))
 }
@@ -108,6 +111,8 @@ pub struct AuditEntry {
     pub action: String,
     pub subject_type: String,
     pub subject_id: Uuid,
+    /// The name of the member of staff, role, key or provider it is about.
+    pub subject_name: Option<String>,
     pub person_id: Option<Uuid>,
     pub person_name: Option<String>,
     #[schema(value_type = Option<Object>)]
@@ -134,23 +139,30 @@ pub struct AuditFind {
 /// Who did what, newest first.
 #[utoipa::path(get, path = "/v1/audit-log", operation_id = "readAuditLog", tag = "Audit", params(AuditFind), responses((status = 200, body = AuditPage)))]
 pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<AuditFind>) -> Result<Json<AuditPage>> {
-    caller.need("audit.read")?;
+    // Someone at some clubs sees what was done to people there. The rest reaches every club.
+    let mine = caller.clubs("audit.read")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     if let Some(after) = q.after {
         let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.audit_log WHERE id = $1").bind(after).fetch_optional(&app.pool).await?;
         known.ok_or_else(|| Error::invalid("after", "Start from the first page again."))?;
     }
     let mut entries: Vec<AuditEntry> = sqlx::query_as(
-        "SELECT a.id, a.occurred_at, a.actor, a.action, a.subject_type, a.subject_id, a.person_id,
+        "SELECT a.id, a.occurred_at, a.actor, a.action, a.subject_type, a.subject_id,
+           COALESCE(CASE a.subject_type
+             WHEN 'staff_user' THEN (SELECT name FROM platform.staff_user WHERE id = a.subject_id)
+             WHEN 'role' THEN (SELECT name FROM platform.role WHERE id = a.subject_id)
+             WHEN 'sign_in_provider' THEN (SELECT name FROM platform.sign_in_provider WHERE id = a.subject_id)
+             WHEN 'api_key' THEN (SELECT name FROM platform.api_key WHERE id = a.subject_id) END, a.after->>'name', a.before->>'name') AS subject_name, a.person_id,
            (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS person_name, a.before, a.after
          FROM platform.audit_log a
-         WHERE ($1::uuid IS NULL OR a.person_id = $1)
+         WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
            AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
          ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
     )
     .bind(q.person_id)
     .bind(q.after)
     .bind(limit + 1)
+    .bind(mine)
     .fetch_all(&app.pool)
     .await?;
     let more = entries.len() as i64 > limit;
