@@ -1,0 +1,56 @@
+# 9. Switch
+
+**Goal:** Harbor runs the club when the doors open.
+
+**Who:** the person named on the run sheet. One person decides.
+
+**How long:** about two hours before you open.
+
+## Before you start
+
+Harbor asks five questions, and answers them from its own data:
+
+| | It is open when |
+| --- | --- |
+| **The data agrees** | The last export is in, and rows and money are the same on both sides |
+| **Billing matches** | Two months in a row have no unexplained difference |
+| **Every payer can be charged** | Each person who pays is matched with the payment provider, or excused by name |
+| **Desk staff are trained and signed in** | Everyone on the list is marked as trained and has signed in |
+| **Going back was rehearsed** | A rehearsal went there and back |
+
+Somebody with the right to manage settings can let a club pass without one of them, and has to write why. It stays in the activity log. Think of it as a door with an alarm: it opens, and everyone hears it.
+
+The third question is answered under [Moving payments](payments.md). Passing over it does not let Harbor charge anybody: when you confirm that your present system has stopped, Harbor looks at every payer again, and refuses until each open one is settled or taken on by name.
+
+## Do this
+
+1. Print the [run sheet](run-sheet.md), or take the one under **Switch**, which has your names and times.
+2. Stop changes in your present system, and **turn its next billing run off**.
+3. Press **Stop the regular updates**.
+4. Make the last export. Send it, and say that it is the last one for this club.
+5. Read the five questions. All of them say yes, or somebody has written why not.
+6. Press **Switch**. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
+7. Do the desk checks on the sheet: look three members up, let one in, change a phone number, compare what three people owe.
+8. Open the doors.
+9. Before the next billing day, take the payers out of your present system's billing. Harbor has the list under **Take them off the old billing**. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
+
+![The switch, with its five questions](images/switch.png)
+
+## How to check
+
+The club says **Run by Harbor**. A member's page lets you change a phone number. The first line of the activity log is your switch.
+
+## What goes wrong
+
+| | |
+| --- | --- |
+| **A question says no** | The page says why, and leads you to where it is dealt with |
+| **The last export refuses new rows** | Stop. Find out why. You can switch tomorrow |
+| **You find a mistake at half past six** | One member: correct it in Harbor. Everybody: [go back](going-back.md) |
+| **An export of the old system still arrives** | It changes nothing here. Harbor lists it, so that you see somebody is still working there |
+
+## In the evening
+
+Sit down together and decide to stay or to go back. Going back is easiest on the first evening, because the list of changes is short.
+
+Next: [Close](10-close.md)

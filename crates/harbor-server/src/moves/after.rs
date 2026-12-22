@@ -51,6 +51,10 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
             left.push(format!("The first billing day was {day}, and Harbor has billed nobody."));
         }
     }
+    let open = super::turn::unanswered(db, about).await?;
+    if open > 0 {
+        left.push(format!("Days nobody has billed: {open} still to answer for."));
+    }
     let evidence = if left.is_empty() {
         "Everything is done. Somebody can close the move.".into()
     } else {

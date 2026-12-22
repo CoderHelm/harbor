@@ -262,11 +262,13 @@ function OpenOnes({ club }: { club: Club }) {
   const [query, setQuery] = useSearchParams();
   const [chosen, setChosen] = useState<Map<string, Open>>(new Map());
   const [asking, setAsking] = useState(false);
+  // People who come before their club have a list of their own.
+  const turn = query.get("turn") ?? undefined;
   const only = query.get("problem") ?? "", path = { path: { id: club.id } };
-  const ready = useQuery({ queryKey: ["moving", "ready", club.id], queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/ready", { params: path })) });
+  const ready = useQuery({ queryKey: ["moving", "ready", club.id, turn], queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/ready", { params: { ...path, query: { turn } } })) });
   const q = useInfiniteQuery({
-    queryKey: ["moving", "open", club.id, only], initialPageParam: 0,
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/clubs/{id}/moving/open", { params: { ...path, query: { problem: only || undefined, offset: pageParam, limit: LIMIT } } })),
+    queryKey: ["moving", "open", club.id, only, turn], initialPageParam: 0,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/clubs/{id}/moving/open", { params: { ...path, query: { turn, problem: only || undefined, offset: pageParam, limit: LIMIT } } })),
     getNextPageParam: (last, all) => (last.length === LIMIT ? all.length * LIMIT : undefined),
   });
   const taken = useQuery({ queryKey: ["moving", "exceptions", club.id], queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/exceptions", { params: path })) });
@@ -275,9 +277,9 @@ function OpenOnes({ club }: { club: Club }) {
   const pick = (o: Open, on: boolean) => { const next = new Map(chosen); if (on) next.set(keyOf(o), o); else next.delete(keyOf(o)); setChosen(next); };
   return (
     <>
-      <Section title="By person" aside={chosen.size > 0 && <TextButton onClick={() => setAsking(true)}>Take {many(chosen.size, "one", "of them")} on</TextButton>}>
+      <Section title={turn ? "Of those who move before their club" : "By person"} aside={chosen.size > 0 && <TextButton onClick={() => setAsking(true)}>Take {many(chosen.size, "one", "of them")} on</TextButton>}>
         <Search label="What it is" hint="" value="" onChange={() => undefined}>
-          <select aria-label="What it is" value={only} onChange={(e) => setQuery(e.target.value ? { problem: e.target.value } : {}, { replace: true })}>
+          <select aria-label="What it is" value={only} onChange={(e) => setQuery({ ...(turn && { turn }), ...(e.target.value && { problem: e.target.value }) }, { replace: true })}>
             <option value="">Everything</option>{ready.data?.blockers.map((b) => <option key={b.problem} value={b.problem}>{saying(b.problem)}: {count(b.count)}</option>)}
           </select>
         </Search>
@@ -301,14 +303,14 @@ function OpenOnes({ club }: { club: Club }) {
           ]} />
         </Section>
       )}
-      {asking && <TakeOn club={club} chosen={[...chosen.values()]} onDone={() => { setChosen(new Map()); setAsking(false); }} onClose={() => setAsking(false)} />}
+      {asking && <TakeOn club={club} turn={turn} chosen={[...chosen.values()]} onDone={() => { setChosen(new Map()); setAsking(false); }} onClose={() => setAsking(false)} />}
     </>
   );
 }
 
-function TakeOn({ club, chosen, onDone, onClose }: { club: Club; chosen: Open[]; onDone: () => void; onClose: () => void }) {
+function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: string; chosen: Open[]; onDone: () => void; onClose: () => void }) {
   const [note, setNote] = useState("");
-  const save = useAct(() => ask(api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
+  const save = useAct(() => ask(api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, turn, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
   return (
     <Dialog title={`Take ${many(chosen.length, "one", "of them")} on`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(undefined); }}>

@@ -120,6 +120,11 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
+| `run_by`, `person_here` | Who runs one kind of data at a club, and a member who moved before the club. The only record of who may charge | built |
+| `move`, `move_turn` | A club's move, and each time Harbor took something over or gave it back | built |
+| `move_ask`, `move_reason`, `move_look`, `move_proof`, `move_staff`, `move_pass`, `move_line`, `move_day` | What is asked for, reasons with a name, members compared by eye, billing compared, desk staff, gates passed over, the run sheet, and the daily checks | built |
+| `feed` | A system Harbor follows, how often it delivers and what makes a delivery odd | built |
+| `move_change`, `incoming_change` | A change made in Harbor that the old system has to get, and one from the old system that was not applied | built |
 | `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
 
 ## What the database itself refuses
@@ -133,6 +138,8 @@ These hold even if the program has a bug.
 - A person related to themselves.
 - A price override or a free membership without a reason.
 - The same row from the same old system loaded as two records.
+- A change in Harbor to something the old system runs, and a change by an import to something Harbor runs.
+- A charge or a bill for a payer before somebody confirmed that the old system stopped billing them.
 - Two things in one room at one time, counting the minutes kept free after a session.
 - An instructor in two places at one time, at any club, or teaching while away.
 - One place, one waitlist place or one spot more than there is.

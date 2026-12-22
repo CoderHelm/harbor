@@ -1006,3 +1006,75 @@ async fn a_move_closes_when_the_first_weeks_are_done_or_someone_says_why(pool: P
     let turn = boss.get(&format!("/v1/moves/{north}")).await.body["turns"][0]["id"].as_str().unwrap().to_string();
     assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/turns/{turn}/back"), Some(json!({ "reason": "Too late" }))).await.status, 409);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_example_in_the_guide_goes_as_the_guide_says(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    harbor::moves::demo::fill(&app).await.unwrap();
+    harbor::moves::demo::fill(&app).await.unwrap();
+    let moves = boss.get("/v1/moves").await.body;
+    assert_eq!(moves.as_array().unwrap().len(), 1);
+    let north = format!("/v1/moves/{}", moves[0]["id"].as_str().unwrap());
+    let state = async |step: &str| {
+        let all = boss.get(&north).await.body;
+        all["steps"].as_array().unwrap().iter().find(|s| s["key"] == step).unwrap()["state"].as_str().unwrap().to_string()
+    };
+    assert_eq!((state("match").await, state("trial").await), ("done".into(), "done".into()));
+
+    // The birth date that is none, the agreement that goes with it, and the one that belongs to nobody.
+    let refused = boss.get(&format!("{north}/refused")).await.body;
+    assert_eq!(refused.as_array().unwrap().iter().map(|r| r["rows"].as_i64().unwrap()).sum::<i64>(), 3, "{refused}");
+    for r in refused.as_array().unwrap() {
+        let said = json!({ "about": "refused", "key": r["key"], "reason": "Explained in the guide." });
+        assert_eq!(boss.send("POST", &format!("{north}/reasons"), Some(said)).await.status, 201);
+    }
+    assert_eq!(state("check").await, "done");
+
+    let classes = boss.get(&format!("{north}/classes")).await.body;
+    let booked: Vec<_> = classes["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| (k["name"].as_str().unwrap(), k["runner"].as_str().unwrap(), k["waiting"].as_i64().unwrap()))
+        .collect();
+    assert!(booked.contains(&("Morning Swim", "there", 0)) && booked.contains(&("Yoga", "there", 2)), "{classes}");
+
+    let today = chrono::Utc::now().date_naive();
+    let files = harbor_core::moving::example(today);
+    let compare = async |month: chrono::NaiveDate, file: &str| {
+        let csv = String::from_utf8(files[file].clone()).unwrap();
+        let r = boss.send("POST", &format!("{north}/proofs"), Some(json!({ "month": month, "file_name": file, "csv": csv }))).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        let mut found: Vec<(String, usize)> =
+            r.body["causes"].as_array().unwrap().iter().map(|c| (c["key"].as_str().unwrap().into(), c["payers"].as_array().unwrap().len())).collect();
+        found.sort();
+        found
+    };
+    let expected = |more: &[(&str, usize)]| {
+        let mut all: Vec<(String, usize)> =
+            [("frozen", 1), ("plan:Student:-400", 3), ("unknown", 2)].iter().chain(more).map(|(k, n)| ((*k).into(), *n)).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(compare(today - chrono::Months::new(1), "billed/North, last month.csv").await, expected(&[]));
+    assert_eq!(compare(today, "billed/North, this month.csv").await, expected(&[("owed", 1)]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_folder_handed_over_by_a_program_is_taken_once(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let at = "2030-01-01T10:00:00Z".parse().unwrap();
+    let put = async || harbor::moves::feeds::put(&app, "old", &clubs(&[]), true, at).await;
+    assert!(put().await.is_err(), "nobody follows this system yet");
+    let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
+    assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice)).await.status, 200);
+    for _ in 0..2 {
+        put().await.unwrap();
+        app.run(Job::Follow, None).await.unwrap();
+        assert!(app.files.list("incoming/").await.unwrap().is_empty());
+    }
+    let taken: Vec<(Uuid, bool)> = sqlx::query_as("SELECT id, whole FROM platform.import_batch").fetch_all(&pool).await.unwrap();
+    assert!(matches!(taken.as_slice(), [(_, true)]), "{taken:?}");
+}

@@ -223,6 +223,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))
         .routes(routes!(moves::plan_file))
+        .routes(routes!(moves::example_file))
         .routes(routes!(moves::asks))
         .routes(routes!(moves::save_ask))
         .routes(routes!(moves::add_reason))

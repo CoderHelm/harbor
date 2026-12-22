@@ -55,6 +55,17 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 
+### What a move tells
+
+| Event | Written when |
+| --- | --- |
+| `import.held`, `import.late` | A delivery looks odd and waits for a person, or none came in twice the expected time. The second is written once for each silence |
+| `move.started`, `move.closed` | A club's move begins and ends |
+| `move.gate_passed_over` | A club may switch without one of the five gates |
+| `move.billing_compared` | A month was compared |
+| `move.switched`, `move.rehearsed`, `move.returned` | Harbor runs a club, some people or some classes, practised it, or gave them back |
+| `move.off_billing_confirmed` | Somebody confirmed that the old system bills these payers no more. Harbor may charge from here |
+
 ### What the schedule tells
 
 | Event | Written when |

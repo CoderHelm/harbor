@@ -94,10 +94,13 @@ pub fn read_folder(path: &std::path::Path) -> anyhow::Result<Folder> {
 
 /// A folder in Harbor's own format, made with the mapping.json beside the files when they are not.
 pub fn read_own(path: &std::path::Path) -> anyhow::Result<Folder> {
-    let folder = read_folder(path)?;
+    let mut folder = read_folder(path)?;
     let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok(folder) };
     let recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
-    Ok(bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive()).folder)
+    let own = bring::own(&mut folder);
+    let mut made = bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive()).folder;
+    made.extend(own);
+    Ok(made)
 }
 
 async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
@@ -898,6 +901,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let mut folder = stored_folder(app, batch).await?;
     let mut origin = Origin::default();
     if !folder.contains_key(format::MANIFEST) {
+        let beside = bring::own(&mut folder);
         let (recipe, day): (Option<Value>, chrono::NaiveDate) =
             sqlx::query_as("SELECT recipe, (created_at AT TIME ZONE 'UTC')::date FROM platform.import_batch WHERE id = $1")
                 .bind(batch)
@@ -919,7 +923,10 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             })
         });
         match made.await.map_err(|e| Error::Broken(e.into()))?.map_err(told)? {
-            Ok(Converted { folder: own, places, left }) => (folder, origin) = (own, Origin { places, left }),
+            Ok(Converted { folder: own, places, left }) => {
+                (folder, origin) = (own, Origin { places, left });
+                folder.extend(beside);
+            }
             Err(sketches) => return Ok(Found::Theirs(sketches)),
         }
     }
