@@ -111,6 +111,13 @@ CREATE VIEW people.adult_now AS
 CREATE FUNCTION people.is_adult(who people.person) RETURNS boolean LANGUAGE sql STABLE
   RETURN (SELECT a.adult FROM people.adult_now a WHERE a.person_id = (who).id);
 
+-- Whether staff have stopped this person from signing in. There is one sign-in for every club, so one club is enough.
+CREATE FUNCTION people.kept_out(who uuid) RETURNS boolean LANGUAGE sql STABLE
+  RETURN EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = who AND 'sign_in' = ANY(b.scope) AND b.lifted_at IS NULL
+    AND b.starts_on <= current_date AND (b.ends_on IS NULL OR b.ends_on >= current_date));
+CREATE FUNCTION people.may_sign_in(who people.person) RETURNS boolean LANGUAGE sql STABLE
+  RETURN (who).status = 'active' AND people.is_adult(who) AND NOT people.kept_out((who).id);
+
 -- Ends every sign-in of one person and says how many there were. No token of an ended sign-in works.
 CREATE FUNCTION members.end_sessions(who uuid, why text) RETURNS bigint LANGUAGE sql VOLATILE AS $$
   WITH ended AS (UPDATE members.session SET ended_at = now(), ended_why = why WHERE person_id = who AND ended_at IS NULL RETURNING 1)

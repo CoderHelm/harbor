@@ -52,13 +52,14 @@ pub struct Find {
     pub search: Option<String>,
     pub club_id: Option<Uuid>,
     /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.
+    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
     pub standing: Option<String>,
     pub after: Option<String>,
     pub limit: Option<i64>,
 }
 
-const STANDINGS: &[&str] = &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered"];
+const STANDINGS: &[&str] =
+    &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered", "endless_freeze"];
 
 type Cursor = (String, String, Uuid);
 
@@ -79,7 +80,8 @@ const MATCHES: &str = "
     OR p.id IN (SELECT person_id FROM people.person_contact WHERE value LIKE $1 AND ended_at IS NULL)
     OR ($2::text IS NOT NULL AND p.id IN (SELECT person_id FROM people.person_contact WHERE kind = 'phone' AND value LIKE $2 AND ended_at IS NULL))
     OR p.id IN (SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3)
-    OR p.id::text = $3)
+    OR p.id::text = $3 OR p.id = (SELECT merged_into FROM people.person WHERE id::text = $3))
+  AND p.merged_into IS NULL
   AND ($4::uuid IS NULL OR p.home_club_id = $4)
   AND ($5::text IS NULL
     OR ($5 = 'none' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.person_id = p.id))
@@ -94,6 +96,7 @@ const MATCHES: &str = "
           OR ($5 = 'no_payment_method' AND m.state = 'active' AND pl.billing_cadence <> 'once'
             AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id)
             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
+    OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
 
@@ -318,6 +321,12 @@ pub struct Person {
     pub old_ids: Vec<OldId>,
 }
 
+/// The id a person has now. It is another one when their record was made one with a second record.
+pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
+    let row: Option<(Uuid,)> = sqlx::query_as("SELECT coalesce(merged_into, id) FROM people.person WHERE id = $1").bind(id).fetch_optional(db).await?;
+    row.map(|r| r.0).ok_or_else(|| Error::not_found("person"))
+}
+
 async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
         "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
@@ -334,6 +343,7 @@ async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile>
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("people.read")?;
     let mut db = app.pool.acquire().await?;
+    let id = now(&mut db, id).await?;
     let profile = profile(&mut db, id, false).await?;
     let contacts: Vec<Contact> = sqlx::query_as(
         "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary
@@ -586,6 +596,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    let id = now(tx, id).await?;
     let before = profile(tx, id, true).await?;
     if before.version != expected {
         return Err(Error::stale());
@@ -669,7 +680,7 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    profile(tx, id, false).await?;
+    let id = now(tx, id).await?;
     let actor = caller.actor();
     let author = actor["name"].as_str().unwrap_or_default().to_string();
     let note: Note =

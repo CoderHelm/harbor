@@ -1,0 +1,49 @@
+import { Fragment, type ReactNode } from "react";
+import type { Schemas } from "../../api";
+import { count, date, local, money } from "../../format";
+import { Effect, Facts, Problem, stateWord } from "../../ui";
+import { type Outlook, price } from "./data";
+
+type Payment = NonNullable<Outlook["next_payment"]>;
+
+/** The next sum, and what it is made of when that is more than one plain price. */
+export function NextPayment({ of: p, currency }: { of: Payment; currency: string }) {
+  const plain = p.parts.length === 1 && !p.parts[0]!.days && !p.parts[0]!.company_minor;
+  return (
+    <>
+      {money(p.amount_minor, currency)} on {date(p.on)}
+      {!plain && p.parts.map((x, n) => (
+        <small key={n}>
+          {local(x.text)}{x.days ? `, ${count(x.days)} of ${count(x.of_days!)} days` : ""}: {money(x.amount_minor, currency)}{x.company_minor > 0 && `, the company pays ${money(x.company_minor, currency)}`}
+        </small>
+      ))}
+    </>
+  );
+}
+
+const Lines = ({ children }: { children: ReactNode[] }) => <>{children.map((c, n) => <Fragment key={n}>{n > 0 && <br />}{c}</Fragment>)}</>;
+
+/** Exactly what a change would do, before it is saved. */
+export function WhatChanges({ effect: e }: { effect: Schemas["Effect"] }) {
+  const { before, after, currency } = e;
+  const later = after.moments.filter((m) => m.on >= e.on);
+  const moments = (later.length ? later : after.moments.slice(0, 1)).slice(0, 4);
+  const plan = before?.moments[0]?.plan;
+  const next = after.next_payment, was = before?.next_payment;
+  const moved = was && next && (was.amount_minor !== next.amount_minor || was.on !== next.on);
+  const rows: [string, ReactNode][] = moments.map((m) => {
+    if (m.state === "ended") return after.ends_on ? ["Last day", date(after.ends_on)] : [date(m.on), "Called off. Nothing is owed."];
+    const pays = price(m.pays_minor, currency, m.cadence);
+    return [date(m.on), [m.plan !== plan && m.plan, m.state !== "active" && stateWord(m.state), pays].filter(Boolean).join(", ")];
+  });
+  if (before && after.ends_on !== before.ends_on && !moments.some((m) => m.state === "ended")) rows.push(["Last day", after.ends_on ? date(after.ends_on) : "None. It goes on."]);
+  if (before && after.commitment_ends_on !== before.commitment_ends_on && after.commitment_ends_on) rows.push(["Commitment", `Until ${date(after.commitment_ends_on)}`]);
+  if (e.fee_minor !== 0) rows.push(["Fee", `${money(e.fee_minor, currency)}, once`]);
+  rows.push(["Next payment", next ? <><NextPayment of={next} currency={currency} />{moved && <small>It was {money(was.amount_minor, currency)} on {date(was.on)}.</small>}</> : "None"]);
+  if (e.paid_ahead_minor > 0) rows.push(["Billed too much", <>{money(e.paid_ahead_minor, currency)}, for days billed already<small>It does not come off the next payment and is not given back by itself. Somebody has to give it as credit.</small></>]);
+  if (e.paid_ahead_minor < 0) rows.push(["Billed too little", <>{money(-e.paid_ahead_minor, currency)}, for days billed already<small>It is not added to the next payment. Somebody has to bill it.</small></>]);
+  if (e.lost.length) rows.push(["Lost", <Lines key="lost">{e.lost.map(local)}</Lines>]);
+  if (e.set_aside.length) rows.push(["Will not happen", <Lines key="aside">{e.set_aside.map((s) => `${s.title} on ${date(s.on)}. ${local(s.why)}`)}</Lines>]);
+  if (e.terms.length) rows.push(["Terms", <Lines key="terms">{e.terms.map((t) => (t.ok ? local(t.text) : <Problem key={t.text}>{local(t.text)}</Problem>))}</Lines>]);
+  return <Effect><Facts rows={rows} /></Effect>;
+}

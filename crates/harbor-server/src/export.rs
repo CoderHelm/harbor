@@ -32,10 +32,10 @@ fn query(file: &str) -> &'static str {
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
         "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
         "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, m.billed_through::text,
-            coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line WHERE membership_id = m.id AND ends_on IS NULL), 0)::text AS amount, a.currency::text
+            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while ORDER BY starts_on DESC LIMIT 1), 0)::text AS amount, a.currency::text
             FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id ORDER BY m.id",
         "membership_people" => "SELECT id::text, membership_id::text, person_id::text, role, starts_on::text, ends_on::text FROM memberships.membership_person ORDER BY membership_person.id",
-        "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze ORDER BY membership_freeze.id",
+        "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze WHERE NOT undated ORDER BY membership_freeze.id",
         "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text
             FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id ORDER BY p.id",
         "balances" => "SELECT o.id::text, a.person_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,

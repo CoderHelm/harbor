@@ -1017,6 +1017,29 @@ async fn a_repeat_shows_nothing_of_a_child_whose_right_ended(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_block_on_signing_in_keeps_a_member_out(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let block = json!({ "scope": ["sign_in"], "reason": "SECRET NOTE" });
+    let staff = with_key(&w.app, &["people.read", "people.write"]).await;
+    let made = staff.send("POST", &format!("/v1/people/{}/blocks", w.person("Ada").await), Some(block)).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(w.me(&ada, "GET", "/v1/me", None).await.status, 401);
+    assert_eq!(w.refresh(&ada).await.status, 400);
+    // The app takes new people, and someone who was stopped is not one.
+    let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
+    let code = w.code(&attempt).await.unwrap();
+    let headers = [("cookie", cookie.as_str())];
+    assert_eq!(w.form("/v1/oauth/code", &headers, &[("attempt", &attempt), ("code", &code)]).await.status, 400);
+    let new = [("attempt", attempt.as_str()), ("first_name", "Adele"), ("last_name", "Moss"), ("birth_date", "1980-02-03")];
+    let no = w.form("/v1/oauth/person", &headers, &new).await;
+    assert_eq!((no.status, no.text.contains("SECRET")), (400, false));
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM people.person WHERE first_name = 'Adele'").fetch_one(&w.app.pool).await.unwrap(), 0);
+    sqlx::query("UPDATE people.block SET lifted_at = now(), lifted_by = '{}'").execute(&w.app.pool).await.unwrap();
+    w.sign_in("ada@example.com", &[]).await["access_token"].as_str().unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn staff_sign_a_member_out_everywhere(pool: PgPool) {
     let w = World::new(pool).await;
     let (one, two, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
