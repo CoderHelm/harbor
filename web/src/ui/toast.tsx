@@ -1,0 +1,56 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { IconButton } from "./button";
+import { typing } from "./keys";
+
+type Said = { id: number; text: string; undo?: () => unknown; stays?: boolean };
+let said: Said | undefined;
+let last = 0;
+const hearing = new Set<() => void>();
+const tell = (next?: Said) => { said = next; for (const f of hearing) f(); };
+
+/** Says that something was done, once it was. With `undo` it can be taken back, here or with the undo key. Errors are never said this way: they stand where the thing failed. */
+export const toast = (text: string, undo?: () => unknown) => tell({ id: ++last, text, undo });
+
+/** Is on the page from the start, so a screen reader hears each one. */
+export function Toasts() {
+  const now = useSyncExternalStore((f) => { hearing.add(f); return () => hearing.delete(f); }, () => said);
+  const [held, setHeld] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const id = now?.id, stays = now?.stays, undoable = Boolean(now?.undo);
+  useEffect(() => { setHeld(false); }, [id]);
+  useEffect(() => {
+    if (id === undefined || held || busy || stays) return;
+    const t = setTimeout(() => tell(), undoable ? 10_000 : 6_000);
+    return () => clearTimeout(t);
+  }, [id, held, busy, stays, undoable]);
+  const undo = useCallback(async () => {
+    const from = said;
+    if (!from?.undo || working.current) return;
+    working.current = true;
+    setBusy(true);
+    try {
+      await from.undo();
+      // The undo may have said something itself.
+      if (said === from) tell({ id: ++last, text: "Undone." });
+    } catch (e) {
+      tell({ id: ++last, text: `That could not be undone. ${e instanceof Error ? e.message : ""}`, stays: true });
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (!undoable) return;
+    const press = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typing(e.target)) { e.preventDefault(); void undo(); } };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, [undoable, undo]);
+  return (
+    <div className={now ? "toast" : "toast none"} onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+      <p role="status">{now?.text}</p>
+      {now?.undo && <button type="button" aria-disabled={busy || undefined} onClick={undo}>Undo</button>}
+      {now && <IconButton icon="close" label="Close this message" size={16} onClick={() => tell()} />}
+    </div>
+  );
+}
