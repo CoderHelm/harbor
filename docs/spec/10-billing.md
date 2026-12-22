@@ -40,14 +40,31 @@ The accounts are rows. A club can rename one, give it the number it has in the a
 
 ## Who pays
 
-An account belongs to one person or one company, at one club. A membership has one payer, and a part of it can be shared: a percentage or a fixed amount is billed to another account, and its own payer pays the rest. Each gets an invoice of their own, and the parts always come to the whole.
+An account belongs to one person or one company, at one club. A membership has one payer, and others can pay a part of it in one of two ways:
+
+- **An agreement with a company** pays a percentage of the plan for the people who qualify. It is set on the membership, with a first and a last day, and counts by the day.
+- **A shared bill** is for what an agreement cannot say: another person pays a percentage, or a person or a company pays a fixed amount of each bill. The one that holds on the first day of the bill counts for all of it.
+
+The database refuses both on the same day of a membership. Each payer gets an invoice of their own, and the parts always come to the whole. A fixed amount is taken from the plan and not from extras. The price of leaving early stays with the membership's own payer.
+
+There is one list of companies. What their bills say and where they go is `PUT /v1/companies/{id}/billing`, and what they owe is `GET /v1/billing/companies`.
 
 An account is charged at once, or is sent an invoice with a number of days to pay. What is left on an invoice can be paid in parts, each charged on its day.
+
+## What is owed
+
+What a membership costs is worked out in one place, `harbor_core::membership`, from its prices, freezes, free days, extras and changes. The desk, the preview, the run and the check all ask it. `owed.rs` adds what was billed already.
+
+- A month is billed for its days. A year is billed whole when it begins, and something paid once on its first day. Part of a month is always counted by the day.
+- The plan and each extra have their own billed days in `billed_days`, and the database refuses a day it has already.
+- Something owed once, such as the price of leaving early, has no days. Its record is the invoice line: `once_key` is `once:` and the id of the change that led to it, and no two lines can have the same one.
+- A run looks one month back for days nobody was billed for. Anything older is shown to a person and not billed.
+- Days that were billed stay billed. If a change makes them cost something else afterwards, the check lists the membership with the difference, and a person credits or bills it.
 
 ## The billing run
 
 1. **Look.** Harbor works out the month for every payer and saves the result without billing anyone. The page gives the total, why it is not what it was last month, and the payers somebody should look at first: no way to pay, an expired card, days that were never billed, an amount far above the others.
-2. **Start.** Each payer is billed exactly what was shown. If anything about them changed since, they are set aside with a note and are not billed.
+2. **Start.** Each payer is billed exactly what was shown. A membership that changed since is set aside with a note and is not billed, and the payer's other memberships are.
 3. **Watch or pause.** A pause lets the charges on their way finish and begins no new ones. Going on picks up whoever is left.
 
 A payer's invoice, its ledger lines and how far the membership is billed are saved together. The charge follows with a record of its own. So a run that is cut off anywhere leaves each payer either billed or not, and starting again finishes the work. The tests stop a run at every single step, start it again, and compare what the provider took with what Harbor recorded.
@@ -56,7 +73,7 @@ A payer's invoice, its ledger lines and how far the membership is billed are sav
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 
-**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, not paid, no answer from the provider, paid too much). It counts the days from the memberships and not from what the run worked out. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
+**The check at the end.** Harbor goes through every membership that runs in the month and puts each in one of three lists: billed, excused for a named reason (frozen, free, paid ahead, billed before by another system), or to look at (not billed, not paid, no answer from the provider, paid too much, or costs something else now). It counts the days from the memberships and not from what the run worked out. The run keeps how many are left to look at. `GET /v1/billing/runs/{id}/check`.
 
 Payers who share a membership are billed in one step, so there is never one half of a shared bill.
 
@@ -150,7 +167,7 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 
 ## Not here yet
 
-- What each membership owes is worked out in one place, `owed.rs`, from its prices, freezes and dates. Changes to a membership bill from there once they are built.
+- Money for days that were billed and cost less now is not given back by itself.
 - The import and export files hold balances and stored ways to pay. They do not hold invoices, payments, shared bills, companies, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.
 - Nobody has run a real club's month on it.

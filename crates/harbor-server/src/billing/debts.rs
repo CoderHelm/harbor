@@ -524,14 +524,14 @@ pub async fn write_off(State(app): State<App>, caller: Caller, Path(id): Path<Uu
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Decision {
+pub struct DebtDecision {
     pub approve: bool,
 }
 
 /// Approve or refuse a write off that somebody else asked for.
-#[utoipa::path(post, path = "/v1/billing/write-offs/{id}", operation_id = "decideWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = Decision,
+#[utoipa::path(post, path = "/v1/billing/write-offs/{id}", operation_id = "decideWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = DebtDecision,
     responses((status = 200, body = DebtNow), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Decision>) -> Result<Answer> {
+pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DebtDecision>) -> Result<Answer> {
     caller.need("billing.refund")?;
     let mut change = begin!(app, caller, headers, body, &format!("POST /v1/billing/write-offs/{id}"));
     let tx = &mut change.tx;

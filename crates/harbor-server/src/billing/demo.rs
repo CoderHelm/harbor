@@ -120,23 +120,32 @@ async fn behave(tx: &mut PgConnection, club: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// A company that pays half of what a few of its people pay.
+/// A company that pays a fixed amount toward what a few of its people pay, and what the bills of all companies say.
 async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
     let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.company (id, name, email, address, tax_number) VALUES ($1, 'Lantern and Sons', 'accounts@example.com', '31 Lantern Street' || chr(10) || 'Tidewater 10014', '00-1111111')")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    let account = account_for(tx, club, None, Some(id)).await?;
+    sqlx::query(
+        "INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Lantern and Sons', 'Oona Fell', 'office@lantern.example.com')",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE people.company c SET bill_email = coalesce(contact_email, 'accounts@example.com'), address = x.n || ' Lantern Street' || chr(10) || 'Tidewater 10014', tax_number = '00-11111' || lpad(x.n::text, 2, '0')
+         FROM (SELECT id, row_number() OVER (ORDER BY name) AS n FROM people.company) x WHERE x.id = c.id",
+    )
+    .execute(&mut *tx)
+    .await?;
+    let account = account_for(tx, (club.id, &club.currency), None, Some(id)).await?;
     sqlx::query("UPDATE billing.account SET terms_days = 30, po_number = 'PO 2210' WHERE id = $1").bind(account).execute(&mut *tx).await?;
     let staff: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT m.id FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1 AND m.state = 'active' AND m.ends_on IS NULL AND p.name = 'One Club' ORDER BY m.created_at, m.id LIMIT 6",
+        "SELECT m.id FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1 AND m.state = 'active' AND m.ends_on IS NULL AND p.name = 'One Club'
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_share WHERE membership_id = m.id) ORDER BY m.created_at, m.id LIMIT 6",
     )
     .bind(club.id)
     .fetch_all(&mut *tx)
     .await?;
     for membership in staff {
-        sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on, note) VALUES ($1, $2, $3, 500000, $4, 'Staff benefit')")
+        sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, amount_minor, starts_on, note) VALUES ($1, $2, $3, 4000, $4, 'Staff benefit')")
             .bind(Uuid::now_v7())
             .bind(membership)
             .bind(account)
@@ -172,6 +181,7 @@ fn line(description: &str, amount_minor: i64, ledger_code: &str) -> Line {
         plan_id: None,
         person_id: None,
         period: None,
+        days: None,
         once_key: None,
     }
 }

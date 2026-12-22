@@ -26,7 +26,7 @@ Tables marked **built** exist today. The others are the agreed shape for work on
 | `person_note` | A note staff wrote | built |
 | `login_identity`, `login_invite` | A member's login, and an invitation to take over a profile | |
 | `person_merge` | Two records of one person made one: both as they were, what was chosen, who did it and why | built |
-| `company`, `company_agreement`, `company_employee` | A company, what it agreed to pay, and a person on its list | built |
+| `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Buying is checked today, the others wait for the areas they belong to |
 | `consent` | A yes or no to contact | |
@@ -65,7 +65,7 @@ When versioned products arrive, each existing plan becomes version one of a prod
 
 **How changes work.** A change is a record with a day, a reason and who made it, and it is never edited. What a membership is on any day is worked out from how it started and the changes since, in the order of their days. The tables above it, such as `membership_freeze`, hold what that gives for today, so that lists are quick to read. An undone change stays on record and is left out of the sum. A change that does not fit with the others is refused with the reason. A job in every hour brings each membership to today in its club's time zone. It does one membership in one transaction, so it can stop anywhere, and it makes up for days it missed in their order.
 
-**What is owed.** `memberships::due` says what each live membership owes for the periods that begin in given dates, line by line: the price and its reason, frozen and free days, extras, the company's part, and anything owed once. Part of a period is counted by the day in whole cents, and the parts always add up to the whole.
+**What is owed.** `memberships::due` says what each live membership owes for the periods that begin in given dates, line by line: the price and its reason, frozen and free days, extras, the company's part, and anything owed once. Part of a period is counted by the day in whole cents, and the parts always add up to the whole. A billing run leaves out what was billed already, see [Billing](10-billing.md).
 
 ### Billing
 
@@ -76,10 +76,10 @@ When versioned products arrive, each existing plan becomes version one of a prod
 | `ledger_account`, `ledger_entry` | The chart of accounts, and one line of a balanced transaction | built |
 | `ledger_txn` | What a transaction is for. One thing is posted once | built |
 | `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `accounting_map` | What a club decides about its billing | built |
-| `company`, `split` | A company that pays, and a part of a membership somebody else pays | built |
+| `split` | A part of a membership another person pays, or a fixed amount from anybody | built |
 | `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it | built |
 | `payment`, `refund`, `dispute` | Money taken, given back and argued about | built |
-| `billed_days` | Days a membership was billed for, by Harbor or by the system before it | built |
+| `billed_days` | Days a membership or one of its extras was billed for, by Harbor or by the system before it | built |
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
 | `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |

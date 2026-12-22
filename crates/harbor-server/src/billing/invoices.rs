@@ -62,6 +62,8 @@ pub struct Line {
     pub plan_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
     pub period: Option<(NaiveDate, NaiveDate)>,
+    /// The billed days this line is for.
+    pub days: Option<Uuid>,
     pub once_key: Option<String>,
 }
 
@@ -215,7 +217,7 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
             .fetch_optional(&mut *tx)
             .await?
         }
-        (_, company) => sqlx::query_as("SELECT address, tax_number FROM billing.company WHERE id = $1").bind(company).fetch_optional(&mut *tx).await?,
+        (_, company) => sqlx::query_as("SELECT address, tax_number FROM people.company WHERE id = $1").bind(company).fetch_optional(&mut *tx).await?,
     };
     let (address, tax_number) = address.unwrap_or_default();
     let bill_to = json!({ "name": payer.name, "address": address, "tax_number": tax_number, "po_number": payer.po_number });
@@ -249,8 +251,8 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
     stops::here().await;
     for (n, (l, (net, tax))) in lines.iter().zip(&priced.lines).enumerate() {
         sqlx::query(
-            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, once_key)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "INSERT INTO billing.invoice_line (id, invoice_id, position, description, detail, net_minor, tax_minor, tax_category, ledger_code, membership_id, plan_id, person_id, period_start, period_end, billed_days_id, once_key)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
         )
         .bind(Uuid::now_v7())
         .bind(w.id)
@@ -266,6 +268,7 @@ async fn write(tx: &mut PgConnection, club: &Club, payer: &Payer, w: Written<'_>
         .bind(l.person_id)
         .bind(l.period.map(|p| p.0))
         .bind(l.period.map(|p| p.1))
+        .bind(l.days)
         .bind(&l.once_key)
         .execute(&mut *tx)
         .await?;
@@ -393,6 +396,7 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
             plan_id,
             person_id,
             period: None,
+            days: None,
             once_key: None,
         })
         .collect();
@@ -742,6 +746,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             plan_id: None,
             person_id: None,
             period: None,
+            days: None,
             once_key: None,
         });
     }
