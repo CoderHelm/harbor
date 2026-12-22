@@ -1,12 +1,20 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import api, { ask as plainAsk, Failure, once, type Schemas } from "../../api";
 import { useClub } from "../../club";
+import { local } from "../../format";
 import { toast } from "../../ui";
-import type { Session, Timetable } from "./plan";
+import { sayTime, type Session, type Timetable } from "./plan";
+
+/** What the server says about a day and a time, written the way this device writes them. */
+export const inWords = (text: string) => local(text).replace(/\b([01]\d|2[0-3]):[0-5]\d\b/g, sayTime);
+export const ask: typeof plainAsk = (request) => plainAsk(request).catch((e: unknown) => {
+  if (e instanceof Failure) e.message = inWords(e.message);
+  throw e;
+});
 
 export type Key = ReturnType<typeof once>;
-export type Setup = Schemas["Setup"];
+export type Setup = Schemas["ScheduleSetup"];
 export type Place = Schemas["Place"];
 export type Instructor = Schemas["Instructor"];
 
@@ -16,6 +24,11 @@ export function useOneClub() {
   const one = club ?? clubs[0];
   return { clubs, club: one, id: one?.id ?? "", chosen: id !== "", choose };
 }
+
+const narrow = window.matchMedia("(max-width: 820px)");
+const watch = (changed: () => void) => { narrow.addEventListener("change", changed); return () => narrow.removeEventListener("change", changed); };
+/** A phone shows a week as a list, since seven columns do not fit. */
+export const useNarrow = () => useSyncExternalStore(watch, () => narrow.matches);
 
 const slow = 60_000;
 export const useSetup = () => useQuery({ queryKey: ["schedule", "setup"], queryFn: () => ask(api.GET("/v1/schedule/setup")), staleTime: slow });
@@ -82,7 +95,12 @@ const at = (day: string) => new Date(`${day}T00:00:00Z`);
 export const longDay = (day: string) => long.format(at(day));
 export const dayName = (day: string, short = false) => (short ? weekdayShort : weekdayLong).format(at(day));
 export const shortDay = (day: string) => dayMonth.format(at(day));
-export const daySpan = (from: string, to: string) => dayMonth.formatRange(at(from), at(to));
+export const daySpan = (from: string, to: string) => `${shortDay(from)} to ${shortDay(to)}`;
+/** A moment on the clock of the club, which is not always the clock of this device. */
+export function clubMoment(text: string, zone?: string) {
+  const [day = "", time] = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "short", timeZone: zone }).format(new Date(text)).split(" ");
+  return `${shortDay(day)}, ${sayTime(time!)}`;
+}
 /** Monday is 1. January 4, 1971 was a Monday. */
 export const weekdayName = (n: number, short = false) => dayName(new Date(Date.UTC(1971, 0, 3 + n)).toISOString().slice(0, 10), short);
 /** Weekdays as people say them: Monday to Friday, or Tuesday and Thursday. */

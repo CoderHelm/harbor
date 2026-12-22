@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useDeferredValue, useMemo, useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { type Schemas } from "../../api";
 import { date, many } from "../../format";
 import { Button, Choose, DateField, Dialog, Effect, Failed, Field, Loading, Problem, Tick } from "../../ui";
-import { changeSession, dayName, loose, match, useChange, useLists, useSpan, weekdayName, weekdays, wrong } from "./data";
-import { clash, clockOf, dayOf, minutesOf, type Session, weekday } from "./plan";
+import { ask, changeSession, dayName, inWords, loose, match, useChange, useLists, useSpan, weekdayName, weekdays, wrong } from "./data";
+import { clash, dayOf, minutesOf, type Session, timeOf, weekday } from "./plan";
 
 export type Start = { local: string; space?: string | null; coach?: string };
 type Lists = ReturnType<typeof useLists>;
@@ -41,7 +41,7 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const [weekly, setWeekly] = useState(always ?? false);
   const [activity, setActivity] = useState(offering?.activity_id ?? "");
   const [day, setDay] = useState<string | null>(dayOf(start.local));
-  const [time, setTime] = useState(clockOf(start.local));
+  const [time, setTime] = useState(timeOf(start.local));
   const [length, setLength] = useState("");
   const [places, setPlaces] = useState("");
   const [space, setSpace] = useState(start.space ?? "");
@@ -101,7 +101,7 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
 /** Dates that could not be filled as asked, with the reason beside each. */
 export function Gaps({ gaps }: { gaps: Schemas["Gap"][] }) {
   if (!gaps.length) return null;
-  return <><p className="problem">{many(gaps.length, "date needs", "dates need")} a look</p><ul className="gaps">{gaps.slice(0, 6).map((g) => <li key={g.on_date + g.why}>{dayName(g.on_date, true)}, {date(g.on_date)}: {g.why}</li>)}{gaps.length > 6 && <li>And {gaps.length - 6} more.</li>}</ul></>;
+  return <><p className="problem">{many(gaps.length, "date needs", "dates need")} a look</p><ul className="gaps">{gaps.slice(0, 6).map((g) => <li key={g.on_date + g.why}>{dayName(g.on_date, true)}, {date(g.on_date)}: {inWords(g.why)}</li>)}{gaps.length > 6 && <li>And {gaps.length - 6} more.</li>}</ul></>;
 }
 
 /** Change one class, or it and the ones that follow. */
@@ -109,7 +109,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const lists = useLists(s.club_id);
   const lead = s.staff.find((x) => x.role === "lead") ?? s.staff.find((x) => x.role !== "assistant");
   const [day, setDay] = useState<string | null>(dayOf(s.starts_local));
-  const [time, setTime] = useState(clockOf(s.starts_local));
+  const [time, setTime] = useState(timeOf(s.starts_local));
   const [length, setLength] = useState(String(s.minutes));
   const [places, setPlaces] = useState(String(s.capacity));
   const [space, setSpace] = useState(s.space_id ?? "");
@@ -125,7 +125,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead" }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
   const change = useMemo((): Omit<Schemas["PatternChange"], "dry_run"> => ({
     from: s.on_date,
-    ...(time !== clockOf(s.starts_local) ? { at_time: time } : {}), ...(Number(length) !== s.minutes ? { minutes: Number(length) } : {}), ...(!s.offering_id && Number(places) !== s.capacity ? { capacity: Number(places) } : {}),
+    ...(time !== timeOf(s.starts_local) ? { at_time: time } : {}), ...(Number(length) !== s.minutes ? { minutes: Number(length) } : {}), ...(!s.offering_id && Number(places) !== s.capacity ? { capacity: Number(places) } : {}),
     ...(space !== (s.space_id ?? "") ? { space_id: space } : {}), ...(staff ? { staff } : {}),
     ...(day && pattern && day !== dayOf(s.starts_local) ? { weekdays: [...new Set(pattern.weekdays.map((w) => (w === weekday(s.on_date) ? weekday(day) : w)))].sort() } : {}),
   }), [s, time, length, places, space, staff, day, pattern]);

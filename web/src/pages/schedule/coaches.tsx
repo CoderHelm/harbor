@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, date, many, money, today as todayHere } from "../../format";
 import { Button, Choose, DateField, Dialog, Empty, Failed, LinkButton, List, Loading, Page, Problem, Section, Views } from "../../ui";
 import { Profile } from "./coach";
-import { dayName, type Instructor, longDay, useChange, useInstructors, useOneClub } from "./data";
+import { ask, dayName, type Instructor, longDay, useChange, useInstructors, useOneClub } from "./data";
 import { places } from "./grid";
 import { clockOf, dayOf, monday, shift, span } from "./plan";
 import "../schedule.css";
@@ -66,12 +66,12 @@ export function CoverBoard() {
         <>
           {open.length > 0 && (
             <Section title="Needs cover">
-              <List label="Needs cover" first="Class" rows={open} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}`} columns={[
+              <div className="with-heads"><List label="Needs cover" first="Class" rows={open} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}`} columns={[
                 { name: "Where", cell: (c) => <>{c.space ?? "No room"}<small>{c.club}</small></> },
                 { name: "Cannot teach", cell: (c) => <>{c.asked_by}{c.note && <small>{c.note}</small>}</> },
                 { name: "Free and qualified", cell: (c) => (c.candidates.length ? c.candidates.map((x) => x.name).join(", ") : <Problem>Nobody</Problem>) },
                 { name: "Do", quiet: true, right: true, phone: true, cell: (c) => <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose someone</Button></span> },
-              ]} />
+              ]} /></div>
             </Section>
           )}
           {done.length > 0 && (

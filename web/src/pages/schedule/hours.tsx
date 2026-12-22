@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef } from "react";
-import { places, trouble } from "./grid";
+import { trouble } from "./grid";
 import { type Held, useMove } from "./move";
-import { clock, clockOf, dayOf, endOf, localOf, minutesOf, type Place, type Session, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, endOf, hourOf, localOf, minutesOf, type Place, type Session, type Timetable } from "./plan";
 import { dayName } from "./data";
 
 type Props = {
@@ -47,7 +47,7 @@ export function Hours({ days, timetable: t, rooms, may, open, onOpen, onMove, on
         <thead><tr><th scope="col"><span className="hidden">Hour</span></th>{days.map((d) => <th key={d} scope="col" className={d === today ? "now-day" : undefined}>{dayName(d, true)} <b>{Number(d.slice(8))}</b></th>)}</tr></thead>
         <tbody ref={body}>{hours.map((h) => (
           <tr key={h}>
-            <th scope="row">{clock(h * 60)}</th>
+            <th scope="row">{hourOf(h)}</th>
             {days.map((d) => {
               const key = `${d}T${String(h).padStart(2, "0")}`;
               return (
@@ -73,8 +73,8 @@ const Cell = memo(function Cell({ at, sessions, grip, may, now, open, held, targ
       {sessions?.map((s) => <Block key={s.id} s={s} grip={grip} may={may} past={endOf(s) <= minutesOf(now)} look={held?.session.id === s.id ? "lifted" : held?.clash?.with === s.id ? "clashing" : open === s.id ? "open" : ""} onOpen={onOpen} />)}
       {target && held && (
         <div className="landing" aria-hidden="true">
-          <b>{clock(held.to.start % 1440)} {held.session.name}</b>
-          {held.clash ? <span className="problem">{held.clash.says}. {held.clash.next}</span> : <span>{held.to.minutes} min, free</span>}
+          <b>{held.session.name}</b><span>{clock(held.to.start % 1440)}, {held.to.minutes} min</span>
+          {held.clash ? <span className="problem">{held.clash.says}. {held.clash.next}</span> : <span>Free</span>}
         </div>
       )}
     </td>
@@ -86,9 +86,10 @@ function Block({ s, grip, may, past, look, onOpen }: { s: Session; grip: Grip; m
   return (
     <button type="button" data-session={s.id} className={`block ${s.state} ${past ? "past" : ""} ${look}`} aria-keyshortcuts={may(s) ? "M" : undefined}
       onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
-      <b>{clockOf(s.starts_local)} {s.name}</b>
+      <b>{s.name}</b>
+      <span>{clockOf(s.starts_local)}{s.state === "cancelled" ? "" : `, ${s.state === "planned" ? "planned" : `${s.taken} of ${s.capacity}`}`}</span>
       {wrong ? <span className="problem">{wrong}</span> : <span>{s.staff[0]!.name}</span>}
-      {s.state !== "cancelled" && <span>{s.state === "planned" ? "Planned" : places(s)}</span>}
+      {s.waiting > 0 && <span>{s.waiting} waiting</span>}
     </button>
   );
 }

@@ -27,7 +27,15 @@ const ride = async (get: Get, club: string) => (await get<{ sessions: Session[] 
 const member = async (get: Get, club: string) => `/members/${(await get<{ roster: { person_id: string }[] }>(`/v1/schedule/sessions/${(await ride(get, club)).id}`)).roster[0]!.person_id}/bookings`;
 const press = (name: string | RegExp) => (page: Page) => page.getByRole("button", { name }).first().click();
 
-type Where = string | ((get: Get, club: string) => Promise<string>);
+/** The page is about whoever teaches, so the one who is signed in becomes a coach first. */
+const teaching = async (get: Get, _: string, page: Page) => {
+  const c = (await get<(Row & { version: number; club_ids: string[]; bio: string | null })[]>("/v1/instructors")).find((x) => x.name === "Theo Marchetti")!;
+  await page.request.put(`/v1/instructors/${c.id}`, { headers: { "X-Harbor-Request": "1", "If-Match": `"${c.version}"`, "Idempotency-Key": crypto.randomUUID() }, data: { name: c.name, bio: c.bio, club_ids: c.club_ids, staff_email: "grace@example.com" } });
+  await expect.poll(async () => (await get<{ instructor: Row | null }>("/v1/my-day")).instructor?.name).toBe("Theo Marchetti");
+  return "/my-day";
+};
+
+type Where = string | ((get: Get, club: string, page: Page) => Promise<string>);
 /** Where it is, and what is opened there. */
 const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
   "schedule day": [`/schedule?day=${day(1)}`],
@@ -55,9 +63,25 @@ const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
   "schedule booking rules": ["/schedule-setup/rules"],
   "schedule editing a rule": ["/schedule-setup/rules", press("Popular classes")],
   "schedule levels": ["/schedule-setup/levels"],
-  "schedule my day": ["/my-day"],
+  "schedule my day": [teaching],
   "schedule bookings of a member": [member],
   "schedule time with a coach": [member, press("Book time with a coach")],
+};
+
+/** Words that are split over two lines, and lines that a block of the timetable cuts off. */
+const broken = () => {
+  const seen = new Set<string>();
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange();
+  const hidden = (e: Element | null) => { for (let x = e; x; x = x.parentElement) if (getComputedStyle(x).clipPath !== "none") return true; return false; };
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    for (const { 0: word, index } of node.textContent!.matchAll(/[\p{L}\p{N}:]+/gu)) {
+      range.setStart(node, index); range.setEnd(node, index + word.length);
+      const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+      if (lines.size > 1 && !hidden(node.parentElement)) seen.add(word);
+    }
+  }
+  for (const e of document.querySelectorAll<HTMLElement>(".tt-block > button")) if (e.scrollHeight > e.clientHeight + 1) seen.add(`cut: ${e.innerText.replaceAll("\n", ", ")}`);
+  return [...seen];
 };
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -69,7 +93,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       const get: Get = async (path) => (await page.request.get(path)).json();
       const club = (await get<Row[]>("/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!.id;
       await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
-      await page.goto(typeof where === "string" ? where : await where(get, club));
+      await page.goto(typeof where === "string" ? where : await where(get, club, page));
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
       await open?.(page);
@@ -80,6 +104,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: !open && name !== "schedule class" });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        expect.soft(await page.evaluate(broken), `broken text at ${width}`).toEqual([]);
         if (width === 1024) continue;
         const { violations } = await new AxeBuilder({ page }).analyze();
         expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);

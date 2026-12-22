@@ -1,7 +1,7 @@
 import { type CSSProperties, memo, type ReactNode, useMemo, useRef } from "react";
 import type { Schemas } from "../../api";
 import { type Held, useMove } from "./move";
-import { clock, clockOf, dayOf, endOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, startOf, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, endOf, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, plainClock, type Session, startOf, type Timetable } from "./plan";
 
 /** One column: a day, and when the grid is about rooms or coaches, which one. */
 export type Column = { key: string; head: ReactNode; label: string; day: string; space?: string | null; coach?: string };
@@ -23,7 +23,7 @@ type Props = {
 };
 
 /** How tall a minute is. */
-const TALL = 1.2;
+const TALL = 1.6;
 const px = (minutes: number) => minutes * TALL;
 
 /** Sessions in columns, drawn to scale. They are moved and made longer with the pointer or with the keys. */
@@ -73,13 +73,13 @@ export function Grid({ columns, timetable: t, rooms, may, open, onOpen, onMove, 
     <div className="tt" style={{ "--columns": columns.length, "--tall": `${px((to - from) * 60)}px`, "--hour": `${px(60)}px` } as CSSProperties}>
       <div className="tt-heads" aria-hidden="true"><span />{columns.map((c) => <div key={c.key} className={c.day === today && columns.some((x) => x.day !== c.day) ? "today" : ""}>{c.head}</div>)}</div>
       <div className="tt-body" ref={body}>
-        <div className="tt-hours" aria-hidden="true">{Array.from({ length: to - from }, (_, n) => <span key={n} style={{ top: px(n * 60) }}>{clock((from + n) * 60)}</span>)}</div>
+        <div className="tt-hours" aria-hidden="true">{Array.from({ length: to - from }, (_, n) => <span key={n} style={{ top: px(n * 60) }}>{hourOf(from + n)}</span>)}</div>
         {columns.map((c, n) => (
           <section key={c.key} data-column aria-label={c.label} className="tt-column">
             {onEmpty && <button type="button" className="tt-empty" tabIndex={-1} aria-label={`Add to ${c.label}`} onClick={(e) => {
               if (grip.wasDrag()) return;
               const minutes = Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / TALL / 30) * 30 + from * 60;
-              onEmpty({ local: `${c.day}T${clock(minutes)}`, space: c.space, coach: c.coach });
+              onEmpty({ local: `${c.day}T${plainClock(minutes)}`, space: c.space, coach: c.coach });
             }} />}
             <Blocks sessions={inside[n]!.sessions} holds={inside[n]!.holds} from={from} grip={grip} may={may} lifted={held?.session.id} clashing={held?.clash?.with ?? undefined} open={open} now={t.now_local} rooms={c.space === undefined} onOpen={onOpen} onHold={onHold} />
             {held && target === n && <Ghost held={held} from={from} />}
@@ -124,16 +124,17 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
       ))}
       {sessions.map((s) => {
         const wrong = trouble(s);
-        const short = s.minutes < 40;
         const past = endOf(s) <= minutesOf(now);
-        const who = s.staff[0]?.name ?? "";
+        const last = wrong ? <span className="problem">{wrong}</span> : <span>{rooms ? (s.space ?? "No room") : s.staff[0]!.name}</span>;
+        const at = clockOf(s.starts_local);
         return (
-          <div key={s.id} data-session={s.id} style={box(s)} className={`tt-block ${s.state} ${past ? "past" : ""} ${short ? "short" : ""} ${lifted === s.id ? "lifted" : ""} ${clashing === s.id ? "clashing" : ""} ${open === s.id ? "open" : ""}`}>
+          <div key={s.id} data-session={s.id} style={box(s)} className={`tt-block ${s.state} ${past ? "past" : ""} ${s.minutes < 30 ? "tiny" : s.minutes < 35 ? "short" : ""} ${lifted === s.id ? "lifted" : ""} ${clashing === s.id ? "clashing" : ""} ${open === s.id ? "open" : ""}`}>
             <button type="button" aria-keyshortcuts={may(s) ? "M" : undefined} onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
               <b>{s.name}</b>
-              <span>{clockOf(s.starts_local)}{rooms && s.space && `, ${s.space}`}</span>
-              {wrong ? <span className="problem">{wrong}</span> : <span>{who}</span>}
-              <span className="tt-places">{s.state === "planned" ? "Planned" : places(s)}</span>
+              {/* Only whole lines: as many as the length of the class has room for. */}
+              {wrong && s.minutes < 45 ? last : <span>{at}, {s.state === "planned" ? "planned" : `${s.taken} of ${s.capacity}`}</span>}
+              {s.minutes >= 45 && last}
+              {s.minutes >= 60 && s.waiting > 0 && <span>{s.waiting} waiting</span>}
             </button>
             {may(s) && <i className="tt-edge" onPointerDown={(e) => grip.down(e, s, true)} aria-hidden="true" />}
           </div>

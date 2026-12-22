@@ -55,7 +55,7 @@ pub struct Meets {
 }
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
-pub struct Part {
+pub struct ProgramPart {
     pub id: Uuid,
     pub name: String,
     /// Parts with the same choice name are alternatives, and one of them is picked.
@@ -95,8 +95,8 @@ pub struct Offering {
     pub draw_points: i32,
     /// `planned`, `published` or `cancelled`.
     pub state: String,
-    #[schema(value_type = Vec<Part>)]
-    pub parts: sqlx::types::Json<Vec<Part>>,
+    #[schema(value_type = Vec<ProgramPart>)]
+    pub parts: sqlx::types::Json<Vec<ProgramPart>>,
     #[schema(value_type = Vec<Meets>)]
     pub meets: sqlx::types::Json<Vec<Meets>>,
     pub sessions: i64,
@@ -734,7 +734,7 @@ fn picked(o: &Offering, parts: &[Uuid]) -> Result<()> {
             return Err(Error::invalid("part_ids", format!("Choose one for {choice}.")));
         }
     }
-    let plain: Vec<&Part> = o.parts.iter().filter(|p| p.choice.is_none()).collect();
+    let plain: Vec<&ProgramPart> = o.parts.iter().filter(|p| p.choice.is_none()).collect();
     if !plain.is_empty() && !plain.iter().any(|p| parts.contains(&p.id)) {
         return Err(Error::invalid("part_ids", "Choose at least one part."));
     }
