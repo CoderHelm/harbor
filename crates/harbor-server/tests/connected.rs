@@ -74,9 +74,9 @@ async fn a_club_chooses_what_is_passed_on(pool: PgPool) {
     assert_eq!(before.status, 200, "{}", before.body);
     assert!(before.body["areas"].as_array().unwrap().iter().all(|a| a["state"] == "followed"), "{}", before.body);
 
-    let refused = f.save(0, &["payments"]).await;
+    let refused = f.save(0, &["documents"]).await;
     assert_eq!(refused.status, 422);
-    assert!(refused.body["detail"].as_str().unwrap().contains("charged by both"), "{}", refused.body);
+    assert!(refused.body["detail"].as_str().unwrap().contains("move with the switch"), "{}", refused.body);
 
     let about = |area| About { club: f.club, area, person: None, activity: None };
     let mut db = f.pool.acquire().await.unwrap();
@@ -386,7 +386,10 @@ async fn a_payer_has_one_request_about_money_at_a_time(pool: PgPool) {
     assert!(open.by_hand.is_some(), "a person has to look");
     assert_eq!(kind(freeze(&f, "M1", f.ada, 14).await), (409, "still_checking".into()));
     let said = json!({ "done": false, "note": "It is not there" });
-    let settled_by_hand = f.boss.send("POST", &format!("/v1/requests/{}/settle", first.id), Some(said)).await;
+    let path = format!("/v1/requests/{}/settle", first.id);
+    assert_eq!(f.boss.send("POST", &path, Some(said.clone())).await.status, 403, "a key says nothing about money");
+    let person = common::someone(&f.app, &["desk.use"]).await;
+    let settled_by_hand = person.send("POST", &path, Some(said)).await;
     assert_eq!(settled_by_hand.status, 200, "{}", settled_by_hand.body);
     assert_ne!(freeze(&f, "M1", f.ada, 14).await.unwrap().id, first.id);
 }

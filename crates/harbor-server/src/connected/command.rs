@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, TimeDelta, Utc};
-use harbor_core::acting::{Act, Came, Ended, Find, Kind, Made, Sight};
+use harbor_core::acting::{Act, Came, Ended, Find, Kind, Made, Sight, Still};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -20,6 +20,8 @@ use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
+/// Days in which a bank can return a debit for no reason, and some more for the news to arrive.
+const RETURNS_WITHIN: i32 = 70;
 /// How long whoever asked waits before they hear that it is being checked.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// After this long without an answer nobody is working on it any more.
@@ -58,6 +60,8 @@ pub struct Command {
     pub tries: i32,
     pub looked: i32,
     pub by_hand: Option<String>,
+    /// What the other system shows of it while it has no end there, as in `Still`.
+    pub still: Option<String>,
     pub reason: Option<String>,
     pub words: Option<String>,
     /// It is done there, and could not be written here yet.
@@ -66,7 +70,7 @@ pub struct Command {
 
 const COLUMNS: &str =
     "id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, here, actor, member_id, asked_at, sent_at, decided_at,
-  tries, looked, by_hand, reason, words, copy_problem IS NOT NULL AS behind";
+  tries, looked, by_hand, still, reason, words, copy_problem IS NOT NULL AS behind";
 
 impl Command {
     pub fn is_open(&self) -> bool {
@@ -234,26 +238,29 @@ async fn send(app: &App, id: Uuid) -> Result<()> {
             tracing::warn!(command = %id, why, "nothing was done in the other system");
             decide(app, id, not_done()).await
         }
+        Ended::Said(Came::Open(still, why)) => not_known(app, &link, &command, Some((still, &why))).await,
         Ended::Said(Came::Unclear(why)) | Ended::NotKnown(why) => {
             tracing::warn!(command = %id, why, "nobody knows yet what came of it");
-            not_known(app, &link, &command).await
+            not_known(app, &link, &command, None).await
         }
     }
 }
 
-async fn not_known(app: &App, link: &Link, command: &Command) -> Result<()> {
+async fn not_known(app: &App, link: &Link, command: &Command, open: Option<(Still, &str)>) -> Result<()> {
     let (wait, by_hand) = match link.connector.about().can(command.act.kind()) {
+        _ if open.is_some() => (LOOKS[5], open.map(|o| o.1)),
         Some(Find::After(_) | Find::WhenThere(_)) => (LOOKS[0], None),
         Some(Find::ByHand(what)) => (LOOKS[5], Some(what)),
         None => (LOOKS[5], Some(LOOK_THERE)),
     };
     let mut tx = app.pool.begin().await?;
     let now = sqlx::query(
-        "UPDATE platform.command SET state = 'not_known', look_at = now() + make_interval(secs => $2), by_hand = $3 WHERE id = $1 AND state = 'sent'",
+        "UPDATE platform.command SET state = 'not_known', look_at = now() + make_interval(secs => $2), by_hand = $3, still = $4 WHERE id = $1 AND state = 'sent'",
     )
     .bind(command.id)
     .bind(wait as f64)
     .bind(by_hand)
+    .bind(open.map(|o| o.0.text()))
     .execute(&mut *tx)
     .await?;
     if now.rows_affected() == 1 {
@@ -293,6 +300,7 @@ async fn noted(tx: &mut PgConnection, command: &Command, how: &str, words: Optio
         Kind::Book | Kind::CancelBooking | Kind::ShowUp => "booking",
         Kind::AddPerson | Kind::ChangePerson => "person",
         Kind::Join | Kind::Freeze | Kind::EndFreeze | Kind::CancelMembership => "membership",
+        Kind::Pay => "payment",
     };
     let mut after = json!({ "club_id": command.club_id, "request_id": command.id });
     for (name, value) in [("reason", &command.asked["reason"]), ("with_id", &command.asked["session_id"])] {
@@ -300,8 +308,8 @@ async fn noted(tx: &mut PgConnection, command: &Command, how: &str, words: Optio
             after[name] = value.clone();
         }
     }
-    if let Act::Join { price_minor, currency, .. } = &command.act.0 {
-        after["amount_minor"] = json!(price_minor);
+    if let Act::Join { price_minor: amount, currency, .. } | Act::Pay { amount_minor: amount, currency, .. } = &command.act.0 {
+        after["amount_minor"] = json!(amount);
         after["currency"] = json!(currency);
     }
     if let Some(words) = words {
@@ -382,6 +390,9 @@ async fn again(tx: &mut PgConnection, before: &Command) -> Result<()> {
 
 /// Goes on with everything that is due: what was never sent, what stopped halfway, what nobody knows, and what was held.
 pub async fn due(app: &App) -> Result<()> {
+    if let Err(e) = super::debits::again(app).await {
+        tracing::error!(error = %e, "the other system could not be asked about payments");
+    }
     let ids: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, state FROM platform.command c WHERE (state IN ('sent', 'not_known') AND look_at <= now())
            OR (state = 'saved' AND coalesce(look_at, asked_at + interval '10 seconds') <= now())
@@ -465,9 +476,21 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
                 return later(app, id, left + 1, None).await;
             }
             if command.act.kind().is_money() {
+                // By now no bank can return it any more, and their own record does not have it.
+                sqlx::query(
+                    "UPDATE platform.command SET still = NULL WHERE id = $1 AND (still <> 'on_its_way' OR sent_at < now() - make_interval(days => $2))",
+                )
+                .bind(id)
+                .bind(RETURNS_WITHIN)
+                .execute(&app.pool)
+                .await?;
                 return later(app, id, LOOKS[5], Some("Harbor does not find it in the other system. Look there, and say whether it was done.")).await;
             }
             decide(app, id, not_done()).await
+        }
+        Ended::Said(Sight::Open(still, why)) => {
+            sqlx::query("UPDATE platform.command SET still = $2 WHERE id = $1 AND state = 'not_known'").bind(id).bind(still.text()).execute(&app.pool).await?;
+            later(app, id, LOOKS[5], Some(&why)).await
         }
         Ended::Said(Sight::Unclear(why)) | Ended::NotReached(why) | Ended::NotKnown(why) => {
             tracing::warn!(command = %id, why, "looking for it settled nothing");
@@ -649,15 +672,27 @@ pub struct SettleRequest {
     pub note: String,
 }
 
-/// Say how a request ended after looking in the other system.
+/// Say how a request ended after looking in the other system. For one about money it takes a person who signed in within
+/// the last 10 minutes, and nobody can say it while a bank is still at it.
 #[utoipa::path(post, path = "/v1/requests/{id}/settle", operation_id = "settleRequest", tag = "Working in front", params(("id" = Uuid, Path)), request_body = SettleRequest,
     responses((status = 200, body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleRequest>) -> Result<Answer> {
-    let club = read(&mut *app.pool.acquire().await?, id).await?.club_id;
+    let before = read(&mut *app.pool.acquire().await?, id).await?;
+    let club = before.club_id;
     caller.need_of("desk.use", club, "request")?;
+    let money = before.act.kind().is_money();
+    if money {
+        caller.person()?;
+        caller.just_proved()?;
+    }
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Write down what you saw there."));
+    }
+    // What the other system shows right now comes first.
+    if money && before.state == "not_known" {
+        sqlx::query("UPDATE platform.command SET look_at = now() WHERE id = $1 AND state = 'not_known'").bind(id).execute(&app.pool).await?;
+        look(&app, id).await?;
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/requests/{id}/settle"));
     let tx = &mut change.tx;
@@ -665,6 +700,20 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let command = locked(tx, id).await?;
     if command.state != "not_known" {
         return Err(Error::conflict("Harbor knows how this ended, or is still waiting for the answer."));
+    }
+    match command.still.as_deref() {
+        Some("on_its_way") => {
+            return Err(Error::because(
+                409,
+                "still_checking",
+                "It is there, and the bank has not said yet how it ended. Harbor looks again every hour and ends this by itself.",
+            ));
+        }
+        Some("too_often") if !body.done => {
+            return Err(Error::conflict("It is there, more than once. Give back what is too much, and then say that it was done."));
+        }
+        Some("taken_back") if body.done => return Err(Error::conflict("It was taken back there, so it is not done.")),
+        _ => {}
     }
     // Until then it can still arrive, and "it is not there" would be wrong a moment later.
     let late = match link(tx, club).await?.and_then(|l| l.connector.about().can(command.act.kind())) {

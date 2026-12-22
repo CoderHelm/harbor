@@ -4,8 +4,8 @@
 CREATE TABLE platform.connected (
   club_id        uuid PRIMARY KEY REFERENCES platform.club (id),
   connection_id  uuid NOT NULL REFERENCES platform.app_connection (id),
-  -- what Harbor passes on. Payments are left out until a double charge is ruled out
-  areas          text[] NOT NULL DEFAULT '{}' CHECK (areas <@ ARRAY['people', 'memberships', 'classes', 'access']),
+  -- what Harbor passes on. The program allows payments only for the invented system so far
+  areas          text[] NOT NULL DEFAULT '{}' CHECK (areas <@ ARRAY['people', 'memberships', 'classes', 'access', 'payments']),
   -- the longest a door waits for the other system
   door_ms        int NOT NULL DEFAULT 1200 CHECK (door_ms BETWEEN 200 AND 3000),
   -- an answer asked ahead is used at the door for this long
@@ -30,7 +30,7 @@ CREATE TABLE platform.connected (
 CREATE TABLE platform.command (
   id           uuid PRIMARY KEY,
   club_id      uuid NOT NULL REFERENCES platform.club (id),
-  area         text NOT NULL CHECK (area IN ('people', 'memberships', 'classes', 'access')),
+  area         text NOT NULL CHECK (area IN ('people', 'memberships', 'classes', 'access', 'payments')),
   kind         text NOT NULL,
   person_id    uuid REFERENCES people.person (id),
   activity_id  uuid REFERENCES bookings.activity (id),
@@ -59,6 +59,8 @@ CREATE TABLE platform.command (
   looked       int NOT NULL DEFAULT 0,
   -- what a person has to look at there
   by_hand      text,
+  -- it is there, and has no end there yet
+  still        text CHECK (still IN ('on_its_way', 'too_often', 'taken_back')),
   settled_by   jsonb,
   note         text,
   made         jsonb,
@@ -79,7 +81,7 @@ CREATE TABLE platform.command (
   CHECK (NOT here OR sent_at IS NULL),
   -- nothing about money waits for later, and none is carried over a switch
   CHECK (payer_id IS NULL OR (state <> 'held' AND NOT here)),
-  CHECK ((payer_id IS NOT NULL) = (kind IN ('join', 'freeze', 'end_freeze', 'cancel_membership'))),
+  CHECK ((payer_id IS NOT NULL) = (kind IN ('join', 'freeze', 'end_freeze', 'cancel_membership', 'pay'))),
   CHECK (settled_by IS NULL OR coalesce(note, '') <> '')
 );
 CREATE UNIQUE INDEX command_one_open ON platform.command (about) WHERE state IN ('held', 'saved', 'sent', 'not_known');
@@ -234,6 +236,8 @@ CREATE TABLE platform.last_charge (
   reason      text NOT NULL CHECK (reason <> ''),
   said_by     jsonb NOT NULL,
   said_at     timestamptz NOT NULL DEFAULT now(),
+  -- when the other system was last asked again
+  asked_at    timestamptz,
   ended_at    timestamptz
 );
 CREATE INDEX last_charge_live ON platform.last_charge (account_id) WHERE ended_at IS NULL;
@@ -258,3 +262,41 @@ CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS b
     ELSE coalesce((SELECT runner = 'here' AND charge_from IS NOT NULL AND charge_from <= now() FROM platform.run_by WHERE club_id = club AND area = 'payments'), true)
   END AND NOT EXISTS (SELECT 1 FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id WHERE l.open AND a.person_id = person AND a.club_id = club)
 $$;
+
+-- Whether money in the hand can be written down only here. A debt that the other system bills has to be paid there, or it
+-- is charged again. A bill that Harbor made itself, such as for the shop or a gift card, takes money as always.
+CREATE FUNCTION platform.may_take(account uuid, amount bigint, bill uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT (platform.may_charge(a.club_id, a.person_id) AND NOT platform.last_charge_open(a.id))
+    OR CASE
+      WHEN bill IS NOT NULL THEN amount <= coalesce((SELECT open_minor FROM billing.invoice_standing WHERE id = bill AND account_id = a.id), 0)
+      -- Without a bill it pays first what came over from there.
+      ELSE amount <= b.open_minor AND b.open_minor >= (SELECT coalesce(sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable') END
+  FROM billing.account a CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0)::bigint AS open_minor FROM billing.invoice_standing WHERE account_id = a.id AND open_minor > 0) b
+  WHERE a.id = account
+$$;
+
+-- Whatever bills a period, charges a stored way to pay or writes down money in the hand goes through these two tables.
+-- This replaces the rule that cash is always taken: written down only here, the other system would charge for it again.
+CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payer uuid; r jsonb := to_jsonb(NEW);
+BEGIN
+  IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL) THEN
+    RETURN NEW;
+  END IF;
+  IF TG_TABLE_NAME = 'invoice' AND platform.import_open(NEW.club_id) THEN
+    RAISE EXCEPTION 'an import into this club is not finished' USING ERRCODE = 'HB015';
+  END IF;
+  PERFORM platform.steady();
+  IF TG_TABLE_NAME = 'payment' AND r ->> 'how' NOT IN ('card', 'bank') THEN
+    IF NOT platform.may_take(NEW.account_id, (r ->> 'amount_minor')::bigint, (r ->> 'invoice_id')::uuid) THEN
+      RAISE EXCEPTION 'the other system bills this payer' USING ERRCODE = 'HB020',
+        DETAIL = CASE WHEN platform.last_charge_open(NEW.account_id) THEN 'open' ELSE 'there' END;
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
+  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
+  END IF;
+  RETURN NEW;
+END $$;

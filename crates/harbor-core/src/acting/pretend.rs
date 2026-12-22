@@ -25,7 +25,6 @@ pub struct System {
     pub bookings: BTreeMap<String, Booking>,
     pub memberships: BTreeMap<String, Membership>,
     pub visits: Vec<Visit>,
-    /// Taken there by its own staff or its own monthly run. No connector takes one yet.
     pub payments: Vec<Payment>,
     /// What each plan costs, in the smallest unit.
     pub prices: BTreeMap<String, i64>,
@@ -38,6 +37,9 @@ pub struct Person {
     pub details: Details,
     pub card: Option<String>,
     pub blocked: bool,
+    pub owes_minor: i64,
+    /// Pays by bank debit, which has no end until the bank says so.
+    pub by_bank: bool,
     /// The note a program left with it.
     pub mark: Option<String>,
 }
@@ -74,11 +76,19 @@ pub struct Visit {
     pub at: DateTime<Utc>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Payment {
+    pub id: String,
     pub person: String,
     pub amount_minor: i64,
     pub at: DateTime<Utc>,
+    /// `staff`, `run` for its own monthly one, or `program`.
+    pub by: String,
+    /// The note of the program that asked.
+    pub note: Option<String>,
+    /// `collected`, `on_its_way` or `returned`.
+    pub state: String,
 }
 
 type Said = Result<Value, (u16, &'static str, &'static str)>;
@@ -103,6 +113,19 @@ impl System {
 
     fn in_state(&self, session: &str, state: &str) -> usize {
         self.bookings.values().filter(|b| b.session == session && b.state == state).count()
+    }
+
+    fn pay(&mut self, person: &str, amount_minor: i64, (by, note): (&str, Option<String>), now: DateTime<Utc>) -> String {
+        let id = self.id("payment");
+        let mut state = "collected";
+        if let Some(payer) = self.people.get_mut(person) {
+            payer.owes_minor = (payer.owes_minor - amount_minor).max(0);
+            if payer.by_bank && by != "staff" {
+                state = "on_its_way";
+            }
+        }
+        self.payments.push(Payment { id: id.clone(), person: person.into(), amount_minor, at: now, by: by.into(), note, state: state.into() });
+        id
     }
 
     fn handle(&mut self, path: &str, body: &Value, now: DateTime<Utc>) -> Said {
@@ -206,11 +229,39 @@ impl System {
             }
             "/visits/list" => Ok(json!(self.visits.iter().filter(|v| v.person == text("person")).collect::<Vec<_>>())),
             "/payments/new" => {
-                self.people.get(&text("person")).ok_or(GONE)?;
-                let amount_minor = body["amount_minor"].as_i64().filter(|a| *a > 0).ok_or((400, "bad_request", "The amount is missing."))?;
-                let id = self.id("payment");
-                self.payments.push(Payment { person: text("person"), amount_minor, at: now });
+                let owes = self.people.get(&text("person")).ok_or(GONE)?.owes_minor;
+                let amount = body["amount_minor"].as_i64().filter(|a| *a > 0).ok_or((400, "bad_request", "The amount is missing."))?;
+                let note = Some(text("note")).filter(|n| !n.is_empty());
+                if note.is_some() && amount > owes {
+                    return Err(no("owes", "They owe less than this now."));
+                }
+                let id = self.pay(&text("person"), amount, (if note.is_some() { "program" } else { "staff" }, note), now);
                 Ok(json!({ "id": id }))
+            }
+            // Its own monthly run: everybody who owes something, once.
+            "/payments/run" => {
+                let due: Vec<(String, i64)> = self.people.iter().filter(|(_, p)| p.owes_minor > 0).map(|(id, p)| (id.clone(), p.owes_minor)).collect();
+                for (person, owes) in &due {
+                    self.pay(person, *owes, ("run", None), now);
+                }
+                Ok(json!({ "charged": due.len() }))
+            }
+            // What the bank said in the end about a debit.
+            "/payments/end" => {
+                let (id, returned) = (text("id"), body["returned"] == true);
+                let found = self.payments.iter_mut().find(|p| p.id == id && p.state == "on_its_way").ok_or(GONE)?;
+                found.state = if returned { "returned" } else { "collected" }.into();
+                let (person, amount) = (found.person.clone(), found.amount_minor);
+                if let Some(payer) = self.people.get_mut(&person).filter(|_| returned) {
+                    payer.owes_minor += amount;
+                }
+                self.changes += 1;
+                Ok(json!({}))
+            }
+            "/payments/list" => {
+                let (person, note) = (text("person"), text("note"));
+                let rows = self.payments.iter().filter(|p| p.person == person || (!note.is_empty() && p.note.as_ref() == Some(&note)));
+                Ok(rows.map(|p| json!({ "id": p.id, "state": p.state })).collect())
             }
             "/people/new" => {
                 let details: Details = serde_json::from_value(body["details"].clone()).unwrap_or_default();
@@ -303,6 +354,7 @@ const CAN: &[Can] = &[
     Can { kind: Kind::Freeze, find: LOOK },
     Can { kind: Kind::EndFreeze, find: LOOK },
     Can { kind: Kind::CancelMembership, find: LOOK },
+    Can { kind: Kind::Pay, find: LOOK },
 ];
 
 const STRANGE: &str = "The answer was not one that Harbor knows.";
@@ -326,8 +378,23 @@ fn reason(why: &str) -> Reason {
         "blocked" => Reason::Blocked,
         "cancelled" => Reason::AlreadyCancelled,
         "too_late" => Reason::TooLate,
-        "price" => Reason::ChangedMeanwhile,
+        "price" | "owes" => Reason::ChangedMeanwhile,
         _ => Reason::RefusedThere,
+    }
+}
+
+/// What the payments with the note of one request say. Two of them are never a yes: somebody has to give one back.
+fn paid(reply: &Reply) -> Sight {
+    let Some(Ok(Value::Array(rows))) = read(reply) else { return Sight::Unclear(STRANGE.into()) };
+    match rows.as_slice() {
+        [] => Sight::NotThere,
+        [one] => match one["state"].as_str() {
+            Some("collected") => Sight::There(Made { id: one["id"].as_str().map(Into::into), ..Made::default() }),
+            Some("on_its_way") => Sight::Open(Still::OnItsWay, "The bank has not collected this yet, and can still return it.".into()),
+            Some("returned") => Sight::Open(Still::TakenBack, "The bank returned this. Say that it was not done, and tell the payer.".into()),
+            _ => Sight::Unclear(STRANGE.into()),
+        },
+        many => Sight::Open(Still::TooOften, format!("This payment is there {} times. Give back what is too much.", many.len())),
     }
 }
 
@@ -341,6 +408,7 @@ impl Connector for Pretend {
             knows_codes: true,
             knows_entry: true,
             gives_codes: true,
+            knows_charges: true,
             asking_is_a_visit: false,
             unknown: &[],
         }
@@ -361,11 +429,22 @@ impl Connector for Pretend {
                 Act::Freeze { membership, from, until, .. } => ("/memberships/change", json!({ "id": membership, "freeze": { "from": from, "until": until } })),
                 Act::EndFreeze { membership, on, .. } => ("/memberships/change", json!({ "id": membership, "thaw": on })),
                 Act::CancelMembership { membership, last_day, .. } => ("/memberships/change", json!({ "id": membership, "last_day": last_day })),
+                Act::Pay { person, amount_minor, .. } => ("/payments/new", json!({ "person": person, "amount_minor": amount_minor, "note": place.mark })),
             };
             return Step::Send(Call::json(path, &body, true));
         };
         if matches!(reply.status, 401 | 403 | 429) {
             return Step::Say(Came::NotTaken("The other system did not accept Harbor's key.".into()));
+        }
+        // A yes to one payment does not say that there is only one, or that a bank has collected it.
+        if let (Act::Pay { .. }, Some(Ok(_))) = (act, read(reply)) {
+            let Some(list) = heard.get(1) else { return Step::Send(Call::json("/payments/list", &json!({ "note": place.mark }), false)) };
+            return Step::Say(match paid(list) {
+                Sight::There(made) => Came::Done(made),
+                Sight::Open(still, why) => Came::Open(still, why),
+                Sight::NotThere => Came::Unclear(STRANGE.into()),
+                Sight::Unclear(why) => Came::Unclear(why),
+            });
         }
         Step::Say(match read(reply) {
             Some(Ok(said)) => Came::Done(Made {
@@ -391,16 +470,20 @@ impl Connector for Pretend {
                 Act::Freeze { membership, .. } | Act::EndFreeze { membership, .. } | Act::CancelMembership { membership, .. } => {
                     ("/memberships/list", json!({ "id": membership }))
                 }
+                Act::Pay { .. } => ("/payments/list", json!({ "note": place.mark })),
             };
             return Step::Send(Call::json(path, &body, false));
         };
+        if let Act::Pay { .. } = act {
+            return Step::Say(paid(reply));
+        }
         let Some(Ok(Value::Array(rows))) = read(reply) else { return Step::Say(Sight::Unclear(STRANGE.into())) };
         let found = rows.iter().find(|row| match act {
             Act::Book { .. } => row["state"] != "cancelled",
             Act::CancelBooking { booking, .. } => row["id"] == json!(booking) && row["state"] == "cancelled",
             Act::ShowUp { booking, came, .. } => row["id"] == json!(booking) && row["state"] == if *came { "came" } else { "missed" },
             Act::WriteVisit { place, at, .. } => row["place"] == json!(place) && row["at"] == json!(at),
-            Act::AddPerson { .. } | Act::Join { .. } => true,
+            Act::AddPerson { .. } | Act::Join { .. } | Act::Pay { .. } => true,
             Act::ChangePerson { details, .. } => {
                 json!(details).as_object().is_some_and(|new| new.iter().all(|(name, value)| value.is_null() || row["details"][name] == *value))
             }
@@ -421,6 +504,7 @@ impl Connector for Pretend {
                 Ask::WhoHas { text } => ("/codes/who", json!({ "text": text })),
                 Ask::MayEnter { person, place } => ("/entry", json!({ "person": person, "place": place })),
                 Ask::CodeFor { person } => ("/codes/new", json!({ "person": person })),
+                Ask::LastCharge { person } => ("/payments/list", json!({ "person": person })),
             };
             return Step::Send(Call::json(path, &body, false));
         };
@@ -434,6 +518,7 @@ impl Connector for Pretend {
                 drawn: Drawn::Qr,
                 good_until: said["good_until"].as_str().and_then(|t| t.parse().ok()),
             }),
+            (Ask::LastCharge { .. }, Some(Ok(Value::Array(rows)))) => Some(Word::LastCharge { ended: rows.iter().all(|r| r["state"] != "on_its_way") }),
             _ => None,
         };
         Step::Say(word.unwrap_or_else(|| Word::Unclear(STRANGE.into())))
@@ -465,6 +550,10 @@ mod tests {
             for (id, card, blocked) in [("ada", Some("0042"), false), ("ben", None, false), ("cy", None, false), ("dee", None, true)] {
                 s.people.insert(id.into(), Person { card: card.map(Into::into), blocked, ..Default::default() });
             }
+            for (id, by_bank) in [("ada", false), ("cy", true)] {
+                s.people.entry(id.into()).and_modify(|p| (p.owes_minor, p.by_bank) = (12_000, by_bank));
+            }
+            s.payments.push(Payment { person: "cy".into(), amount_minor: 500, state: "on_its_way".into(), by: "run".into(), ..Default::default() });
             let days = ("2026-03-01".parse().unwrap(), "2026-03-31".parse().unwrap());
             s.memberships = [("m-ada".to_string(), covered("ada", None)), ("m-ben".to_string(), covered("ben", Some(days)))].into();
             let class = |places, line| Session { places, line, starts_at: now() + Duration::hours(5) };
@@ -477,6 +566,7 @@ mod tests {
             let day = |d: &str| d.parse().unwrap();
             let book = |person: &str, session: &str, or_wait| Act::Book { person: person.into(), session: session.into(), or_wait };
             let join = |price_minor| Act::Join { person: "cy".into(), plan: "gold".into(), starts_on: day("2026-03-02"), price_minor, currency: "USD".into() };
+            let pay = |amount_minor| Act::Pay { person: "ada".into(), amount_minor, currency: "USD".into() };
             let details = Details { email: Some("ada@example.com".into()), ..Default::default() };
             vec![
                 Case::done("a place", book("ada", "ride", false)),
@@ -499,13 +589,18 @@ mod tests {
                 ),
                 Case::done("the end of a freeze", Act::EndFreeze { membership: "m-ben".into(), person: "ben".into(), on: day("2026-03-10") }),
                 Case::done("the end", Act::CancelMembership { membership: "m-ada".into(), person: "ada".into(), last_day: day("2026-06-30") }),
+                Case::done("a payment", pay(12_000)),
+                Case::refused("more than they owe", pay(12_001), Reason::ChangedMeanwhile),
             ]
         }
 
         fn asks(&self) -> Vec<(Ask, Word)> {
             let enter = |person: &str| Ask::MayEnter { person: person.into(), place: "door".into() };
             let says = |allowed, words: &str| Word::Enter { allowed, words: words.into() };
+            let last = |person: &str| Ask::LastCharge { person: person.into() };
             vec![
+                (last("ada"), Word::LastCharge { ended: true }),
+                (last("cy"), Word::LastCharge { ended: false }),
                 (Ask::WhoHas { text: "0042".into() }, Word::Person(Some("ada".into()))),
                 (Ask::WhoHas { text: "9999".into() }, Word::Person(None)),
                 (enter("ada"), says(true, "Welcome.")),
@@ -536,5 +631,43 @@ mod tests {
             read(&other.answer(&call, now() + Duration::seconds(after))).unwrap().unwrap()["person"].clone()
         };
         assert_eq!([who(0), who(59), who(60), who(-1)], [json!("ada"), json!("ada"), Value::Null, Value::Null]);
+    }
+
+    fn pays(other: &mut dyn Other, person: &str, next: &mut dyn FnMut(&mut dyn Other, &Call) -> Reply) -> Came {
+        let act = Act::Pay { person: person.into(), amount_minor: 5_000, currency: "USD".into() };
+        let settings = Settings::new();
+        let mut heard = Vec::new();
+        loop {
+            match Pretend.act(Place { settings: &settings, mark: "harbor-1" }, &act, &heard) {
+                Step::Say(came) => return came,
+                Step::Send(call) => heard.push(next(other, &call)),
+            }
+        }
+    }
+
+    #[test]
+    fn a_payment_that_is_there_twice_or_with_a_bank_is_not_a_yes() {
+        let mut once = |other: &mut dyn Other, call: &Call| other.answer(call, now());
+        let mut other = Club.fresh();
+        assert!(matches!(pays(&mut *other, "cy", &mut once), Came::Open(Still::OnItsWay, _)));
+        let mut twice = |other: &mut dyn Other, call: &Call| {
+            if call.changes {
+                other.answer(call, now());
+            }
+            other.answer(call, now())
+        };
+        assert!(matches!(pays(&mut *Club.fresh(), "ada", &mut twice), Came::Open(Still::TooOften, why) if why.contains("2 times")));
+    }
+
+    #[test]
+    fn its_own_run_charges_what_is_still_owed_and_a_returned_debit_is_owed_again() {
+        let mut other = Club.fresh();
+        let mut say = |path: &str, body: Value| read(&other.answer(&Call::json(path, &body, true), now())).unwrap();
+        say("/payments/new", json!({ "person": "ada", "amount_minor": 12_000, "note": "harbor-1" })).unwrap();
+        assert_eq!(say("/payments/run", json!({})).unwrap()["charged"], 1, "Ada has paid, and Cy has not");
+        assert_eq!(say("/payments/run", json!({})).unwrap()["charged"], 0);
+        let cys = say("/payments/list", json!({ "person": "cy" })).unwrap();
+        say("/payments/end", json!({ "id": cys[1]["id"], "returned": true })).unwrap();
+        assert_eq!(say("/payments/run", json!({})).unwrap()["charged"], 1);
     }
 }

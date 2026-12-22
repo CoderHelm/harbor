@@ -138,8 +138,16 @@ fn always_not(area: &str) -> Option<&'static str> {
     }
 }
 
+/// Payments go only to the invented system, until another one is shown to charge a debt once with a test payer.
+fn pays(about: &About) -> bool {
+    about.code == harbor_core::acting::pretend::CODE && about.can(Kind::Pay).is_some()
+}
+
 /// Why this cannot be passed on to that system, when it cannot.
 fn why_not(area: &str, about: &About) -> Option<&'static str> {
+    if area == "payments" && pays(about) {
+        return None;
+    }
     if let Some(never) = always_not(area) {
         return Some(never);
     }
@@ -288,7 +296,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     if !matches!(d.without_answer.as_str(), "copy" | "desk") {
         return bad("without_answer", "Choose copy or desk.");
     }
-    if let Some(unknown) = body.areas.iter().find(|a| !PASSED_ON.contains(&a.as_str())) {
+    if let Some(unknown) = body.areas.iter().find(|a| !PASSED_ON.contains(&a.as_str()) && *a != "payments") {
         return bad("areas", always_not(unknown).unwrap_or("Harbor does not know this kind of data."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/clubs/{club}/front"));
@@ -357,4 +365,18 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     event(tx, &actor, "front.changed", ("club", club), after.version, json!({ "club_id": club, "areas": on(&after) })).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use harbor_core::acting::{Connector, pretend::Pretend};
+
+    #[test]
+    fn payments_go_to_no_real_system() {
+        let invented = Pretend.about();
+        assert_eq!(why_not("payments", &invented), None);
+        let real = About { code: "another", ..invented };
+        assert!(why_not("payments", &real).is_some_and(|why| why.contains("charged by both")));
+    }
 }

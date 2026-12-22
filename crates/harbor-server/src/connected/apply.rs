@@ -13,6 +13,8 @@ pub async fn done(db: &mut PgConnection, command: &Command, made: &Made) -> Resu
     let written = match command.kind.as_str() {
         // A visit is in Harbor's own entry log from the start.
         "write_visit" => Ok(()),
+        // What somebody owes there comes with the next update, which counts everything.
+        "pay" => Ok(()),
         "book" | "cancel_booking" | "show_up" => classes::done(db, command, made).await,
         "add_person" | "change_person" => people::done(db, command, made).await,
         "cancel_membership" => members::done(db, command).await,

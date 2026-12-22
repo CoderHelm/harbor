@@ -55,6 +55,16 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
         "HB012" => Some(there(&area)),
         "HB013" => Some(Error::conflict(format!("{} at this club are run by Harbor now, so an import cannot change them.", area_name(&area)))),
         "HB014" => Some(Error::conflict("Your current system may still bill this payer. Confirm first, under Move data, that it no longer does.")),
+        "HB020" if area == "open" => Some(Error::because(
+            409,
+            "not_possible_there",
+            "Their last payment in the previous system has not ended yet, so this could be paid twice. Say first, under Move data, how it ended.",
+        )),
+        "HB020" => Some(Error::because(
+            409,
+            "not_possible_there",
+            "Take this payment in your current system. It bills this person, and would charge the same amount again.",
+        )),
         "HB016" => {
             let some = if area == "1" { "One request is" } else { "Some requests are" };
             Some(Error::conflict(format!("{some} still being checked in the current system. Nothing was switched. Wait until none is open.")))

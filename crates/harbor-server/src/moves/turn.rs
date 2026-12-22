@@ -20,7 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::connected::{quiet, rehearsal};
+use crate::connected::{debits, quiet, rehearsal};
 use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
 use crate::schedule::lock_schedule;
@@ -409,7 +409,31 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
     if held {
         quiet::end(app, club).await?;
     }
-    ended
+    ended?;
+    // The switch has happened. What this leaves open is asked of a person.
+    if let Err(e) = last_charges(app, club, id).await {
+        tracing::error!(error = %e, "the other system could not be asked about payments");
+    }
+    Ok(())
+}
+
+/// Fills the list of last payments there as far as the other system can say. Whoever is left is asked of a person.
+async fn last_charges(app: &App, club: Uuid, id: Uuid) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let row: Option<Turn> =
+        sqlx::query_as(crate::db::fixed(format!("{TURN} WHERE t.id = $1 AND t.state = 'switched' AND NOT t.rehearsal AND t.what <> 'classes'")))
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?;
+    let Some(now) = row else { return Ok(()) };
+    let about: MoveRow = sqlx::query_as(crate::db::fixed(format!("{} WHERE id = (SELECT move_id FROM platform.move_turn WHERE id = $1)", super::MOVE)))
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+    let unsaid = off_payers(&mut db, &about, &now).await?.into_iter().filter(|p| p.last_charge == "not_said");
+    let payers: Vec<(Uuid, Vec<Uuid>)> = unsaid.filter_map(|p| Some((p.person_id?, p.accounts))).collect();
+    drop(db);
+    debits::ask(app, club, id, &payers).await
 }
 
 async fn change_hands(app: &App, id: Uuid) -> Result<()> {
@@ -636,17 +660,22 @@ pub struct OffPayer {
     /// The day on which it will have ended there. Harbor bills them from the day after.
     pub until: Option<NaiveDate>,
     pub reason: Option<String>,
+    /// Harbor bills them nothing yet, because their last payment there is open or nobody has said how it ended.
+    pub held: bool,
+    /// What has fallen due for them so far and is billed nowhere. It is counted only for those who are held.
+    pub held_minor: i64,
+    pub currency: String,
     #[serde(skip)]
     pub accounts: Vec<Uuid>,
 }
 
 async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<Vec<OffPayer>> {
-    Ok(sqlx::query_as(
+    let mut all: Vec<OffPayer> = sqlx::query_as(
         "WITH ours AS (
            SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans,
              coalesce(array_agg(DISTINCT w.account_id) FILTER (WHERE w.account_id IS NOT NULL), '{}') AS accounts, bool_or(w.collect = 'charge') AS charged
            FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)
+           WHERE ((m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)) OR platform.last_charge_open(w.account_id))
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
                -- Somebody who came earlier may pay a part for a member who comes only now.
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL)
@@ -658,21 +687,40 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
            WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND w.payer IN (SELECT payer FROM ours)
              AND platform.runner(b.id, 'payments', w.person_id) = 'there'
            GROUP BY 1)
+         SELECT x.*, x.last_charge IN ('open', 'not_said') AS held, 0::bigint AS held_minor, (SELECT currency::text FROM platform.club WHERE id = $2) AS currency FROM (
          SELECT o.payer AS id, o.person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = o.person_id LIMIT 1) AS old_id,
-           o.name, o.plans, e.stays, o.accounts, p.kind AS pays_by, l.until, l.reason,
-           CASE WHEN l.open THEN 'open' WHEN l.open IS NOT NULL THEN 'settled' WHEN o.charged AND p.kind IS DISTINCT FROM 'card' THEN 'not_said' ELSE 'not_asked' END AS last_charge
+           o.name, o.plans, e.stays, o.accounts, o.sorted_by, p.kind AS pays_by, l.until, l.reason,
+           CASE WHEN l.open THEN 'open' WHEN l.open IS NOT NULL THEN 'settled' WHEN o.charged AND NOT $5 AND p.kind IS DISTINCT FROM 'card' THEN 'not_said' ELSE 'not_asked' END AS last_charge
          FROM ours o LEFT JOIN elsewhere e ON e.payer = o.payer
          LEFT JOIN LATERAL (SELECT kind FROM billing.payment_method WHERE account_id = ANY(o.accounts) AND ended_at IS NULL ORDER BY kind LIMIT 1) p ON true
          LEFT JOIN LATERAL (SELECT bool_or(x.open) AS open, max(x.until) AS until, (array_agg(x.reason ORDER BY x.said_at DESC))[1] AS reason
-           FROM platform.last_charge_now x WHERE x.account_id = ANY(o.accounts)) l ON true
-         ORDER BY o.sorted_by, o.payer",
+           FROM platform.last_charge_now x WHERE x.account_id = ANY(o.accounts)) l ON true) x
+         ORDER BY x.sorted_by, x.id",
     )
     .bind(turn.id)
     .bind(about.club_id)
     .bind(&about.source)
     .bind(&turn.what)
-    .fetch_all(db)
-    .await?)
+    // Whoever joined in Harbor after the confirmation never paid there.
+    .bind(turn.confirmed_at.is_some())
+    .fetch_all(&mut *db)
+    .await?;
+    let held: Vec<Uuid> = all.iter().filter(|p| p.held).map(|p| p.id).collect();
+    if held.is_empty() {
+        return Ok(all);
+    }
+    let club = about.club()?;
+    let theirs: Vec<Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT membership_id FROM platform.who_pays($1) WHERE payer = ANY($2)").bind(club).bind(&held).fetch_all(&mut *db).await?;
+    let owed = joins::owed_now(db, club, &theirs).await?;
+    let mut due: HashMap<Uuid, i64> = HashMap::new();
+    for part in joins::parts(db, club, &owed).await? {
+        *due.entry(part.payer).or_default() += part.minor;
+    }
+    for payer in all.iter_mut().filter(|p| p.held) {
+        payer.held_minor = due.get(&payer.id).copied().unwrap_or(0).max(0);
+    }
+    Ok(all)
 }
 
 /// Everyone the previous system must stop billing, as a spreadsheet for whoever does it there.
@@ -786,8 +834,12 @@ pub async fn last_charge(
         };
         say_last(tx, at, payer, (body.settled, body.until, why), &actor).await?;
         let what = if body.settled { "last_charge.settled" } else { "last_charge.open" };
-        let after = json!({ "club_id": club, "reason": why, "until": body.until, "part_of": at, "count": which.len() });
+        let after = json!({ "club_id": club, "reason": why, "until": body.until, "part_of": at });
         audit(tx, &actor, what, (if payer.person_id.is_some() { "person" } else { "company" }, payer.id), payer.person_id, None, Some(after)).await?;
+    }
+    if which.len() > 1 {
+        let after = json!({ "club_id": club, "reason": why, "until": body.until, "part_of": at, "count": which.len() });
+        audit(tx, &actor, "last_charge.said", ("move", id), None, None, Some(after)).await?;
     }
     let answer = Answer::new(StatusCode::OK, 1, &off_payers(tx, &about, &now).await?)?;
     change.finish(&app, answer).await

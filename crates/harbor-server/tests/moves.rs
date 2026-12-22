@@ -1395,8 +1395,9 @@ async fn a_payer_at_two_clubs_moves_only_with_the_club_that_is_moving(pool: PgPo
     assert!(may_charge(&pool, n, ada).await && !may_charge(&pool, s, ada).await);
     assert!(charge(&pool, "invoice", n, ada).await.is_ok());
     assert_eq!((charge(&pool, "invoice", s, ada).await, charge(&pool, "card", s, ada).await), (Err("HB014".into()), Err("HB014".into())));
-    // Money in the hand is taken everywhere.
-    assert!(charge(&pool, "cash", s, ada).await.is_ok());
+    // Written down only here, South would charge her for it again.
+    assert_eq!(charge(&pool, "cash", s, ada).await, Err("HB020".into()));
+    assert!(charge(&pool, "cash", n, ada).await.is_ok());
     // South still follows, for her as well.
     let next = load(&app, &both("75.00")).await;
     assert_eq!((sums(&next).1, sums(&next).3), (1, 0), "{:?}", next.counts);
@@ -2939,11 +2940,30 @@ async fn nobody_is_billed_while_their_last_payment_there_is_open(pool: PgPool) {
     assert_eq!(yes.status, 200, "{}", yes.body);
     assert!(may_charge(&pool, club, ada).await && !may_charge(&pool, club, fay).await, "the others do not wait for Fay");
     assert_eq!(states().await["Fay Lund"], "open");
+    let held = async || {
+        let list = boss.get(&format!("{path}/payers")).await.body;
+        let rows = list.as_array().unwrap().iter().filter(|p| p["held"] == true);
+        rows.map(|p| (p["name"].as_str().unwrap().to_string(), p["held_minor"].as_i64().unwrap())).collect::<Vec<_>>()
+    };
+    let waiting = held().await;
+    assert!(waiting.len() == 1 && waiting[0].0 == "Fay Lund" && waiting[0].1 > 0, "nobody is forgotten: {waiting:?}");
+    let needs = async || boss.get("/v1/overview").await.body["attention"].as_array().unwrap().contains(&json!({ "code": "not_billed_yet", "count": 1 }));
+    assert!(needs().await);
+    assert_eq!(boss.get("/v1/people?standing=not_billed_yet").await.body["count"], 1);
+    let flags = boss.get(&format!("/v1/people/{fay}")).await.body["flags"].clone();
+    assert!(flags.as_array().unwrap().iter().any(|f| f["code"] == "not_billed_yet"), "{flags}");
     bill_month(&app, club, month(0)).await;
     let billed = async || bills(&pool).await.into_iter().map(|b| b.0).collect::<Vec<_>>();
     assert!(!billed().await.contains(&"Fay".to_string()));
 
     let say = async |body: Value| boss.send("PUT", &format!("{path}/last-charges"), Some(body)).await;
+    let everybody = json!({ "payers": [fay], "settled": true, "reason": "Report 13" });
+    let key = common::with_key(&app, ALL).await;
+    assert_eq!(key.send("PUT", &format!("{path}/last-charges"), Some(everybody.clone())).await.status, 403, "a person says it");
+    let long_ago = "UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'";
+    sqlx::query(long_ago).execute(&pool).await.unwrap();
+    assert_eq!(say(everybody).await.body["type"], "prove_again");
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&pool).await.unwrap();
     let tomorrow = day() + chrono::Days::new(1);
     assert_eq!(say(json!({ "payers": [fay], "settled": true, "reason": " " })).await.status, 422);
     assert_eq!(say(json!({ "payers": [fay], "settled": true, "until": tomorrow, "reason": "x" })).await.status, 422);
@@ -2959,6 +2979,7 @@ async fn nobody_is_billed_while_their_last_payment_there_is_open(pool: PgPool) {
 
     assert_eq!(say(json!({ "payers": [fay], "settled": true, "reason": "Paid at the desk there" })).await.status, 200);
     assert!(may_charge(&pool, club, fay).await);
+    assert!(held().await.is_empty() && !needs().await);
     bill_month(&app, club, month(0)).await;
     assert_eq!(billed().await.iter().filter(|n| *n == "Fay").count(), 1);
     let said: i64 =

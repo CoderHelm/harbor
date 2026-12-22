@@ -26,6 +26,7 @@ use super::{debts, harbor, matching, stops};
 use crate::app::{App, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
+use crate::connected::{command::SentRequest, pay, reply};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -87,7 +88,10 @@ pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
 
 /// Whether Harbor may take money from a payer at this moment.
 pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT platform.may_charge(club_id, person_id) AND NOT platform.last_charge_open(id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
+    Ok(sqlx::query_scalar("SELECT platform.may_charge(club_id, person_id) AND NOT platform.last_charge_open(id) FROM billing.account WHERE id = $1")
+        .bind(account)
+        .fetch_one(db)
+        .await?)
 }
 
 /// Asks. Here the answer is recorded before this returns. On AWS the question goes to the
@@ -1144,7 +1148,7 @@ pub struct NewPayment {
 /// Take a payment. One on file is charged, and the answer says how that went. On a hosted
 /// install the answer can take a few seconds: read the payment again while it is `sent`.
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
-    responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Payment), (status = 202, body = SentRequest, description = "The club's current system takes it"), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPayment>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
@@ -1152,11 +1156,19 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, "POST /v1/payments").await? {
         crate::change::Begin::New(change) => change,
+        crate::change::Begin::Repeat(answer) if answer.status == StatusCode::ACCEPTED => return reply::again(&app, answer).await,
         crate::change::Begin::Repeat(answer) => return fresh(&app, answer).await,
     };
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
+    // Money in the hand cannot be passed on. The database refuses it for a debt that the other system bills.
+    if body.how == "stored"
+        && let Some(link) = pay::passed_on(tx, &payer).await?
+    {
+        let asked = pay::ask(tx, &link, &payer, &body, &caller.actor()).await?;
+        return reply::finish(&app, change, &[asked]).await;
+    }
     let club = settings::club(tx, payer.club_id).await?;
     if let Some(invoice) = body.invoice_id {
         let ours: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE id = $1 AND account_id = $2 AND kind = 'invoice'")

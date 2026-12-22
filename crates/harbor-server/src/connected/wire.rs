@@ -41,7 +41,17 @@ async fn run<T>(app: &App, link: &Link, mark: Uuid, next: impl Fn(Place<'_>, &[R
 }
 
 async fn answer(pool: &PgPool, club: Uuid, call: &Call) -> Result<Result<Reply, Lost>> {
-    let said = invented(pool, club, |system| system.send(call, Utc::now())).await?;
+    let said = invented(pool, club, |system| {
+        let slow = if let Some(Fault::Slow(seconds)) = system.next.front() { *seconds } else { 0 };
+        (slow, system.send(call, Utc::now()))
+    });
+    let said = match said.await? {
+        Some((slow, said)) => {
+            tokio::time::sleep(std::time::Duration::from_secs(slow.into())).await;
+            Some(said)
+        }
+        None => None,
+    };
     Ok(said.unwrap_or_else(|| Err(Lost { left: false, words: NO_WAY.into() })))
 }
 

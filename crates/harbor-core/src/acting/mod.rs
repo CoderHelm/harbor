@@ -79,6 +79,13 @@ pub enum Act {
         person: String,
         last_day: NaiveDate,
     },
+    /// Charges what somebody has on file there, for what they owe there. That system knows the debt, so it takes the
+    /// money. Asked for more than they owe by now, it refuses.
+    Pay {
+        person: String,
+        amount_minor: i64,
+        currency: String,
+    },
 }
 
 /// What is left out stays as it is there.
@@ -105,6 +112,7 @@ pub enum Kind {
     Freeze,
     EndFreeze,
     CancelMembership,
+    Pay,
 }
 
 impl Act {
@@ -120,6 +128,7 @@ impl Act {
             Self::Freeze { .. } => Kind::Freeze,
             Self::EndFreeze { .. } => Kind::EndFreeze,
             Self::CancelMembership { .. } => Kind::CancelMembership,
+            Self::Pay { .. } => Kind::Pay,
         }
     }
 }
@@ -128,7 +137,7 @@ impl Kind {
     /// It decides what somebody pays. Then a payer has one at a time, it is never held back for later, and only a person
     /// says that it was not done, however sure Harbor is.
     pub fn is_money(self) -> bool {
-        matches!(self, Self::Join | Self::Freeze | Self::EndFreeze | Self::CancelMembership)
+        matches!(self, Self::Join | Self::Freeze | Self::EndFreeze | Self::CancelMembership | Self::Pay)
     }
 
     pub fn text(self) -> &'static str {
@@ -143,6 +152,7 @@ impl Kind {
             Self::Freeze => "freeze",
             Self::EndFreeze => "end_freeze",
             Self::CancelMembership => "cancel_membership",
+            Self::Pay => "pay",
         }
     }
 }
@@ -161,6 +171,10 @@ pub enum Ask {
     },
     /// The code this person shows at the door.
     CodeFor {
+        person: String,
+    },
+    /// Whether everything this person was charged there has ended, or a bank may still collect or return some of it.
+    LastCharge {
         person: String,
     },
 }
@@ -208,6 +222,8 @@ pub struct About {
     pub knows_entry: bool,
     /// It can say which code somebody shows.
     pub gives_codes: bool,
+    /// It can say whether what somebody was charged has ended.
+    pub knows_charges: bool,
     /// Asking whether somebody may come in may write a visit there. True when that is not known. Then Harbor asks only
     /// when somebody stands at the door, and does not write the visit a second time.
     pub asking_is_a_visit: bool,
@@ -315,6 +331,27 @@ pub struct No {
     pub words: String,
 }
 
+/// Why something that is there has no end yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Still {
+    /// A bank has yet to collect it, or can still return it. Nobody can say how it ends before the bank does.
+    OnItsWay,
+    /// It is there more than once. Somebody has to give one back.
+    TooOften,
+    /// It was taken back there, so it is not done. A person tells whoever asked.
+    TakenBack,
+}
+
+impl Still {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::OnItsWay => "on_its_way",
+            Self::TooOften => "too_often",
+            Self::TakenBack => "taken_back",
+        }
+    }
+}
+
 /// What came of an act.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Came {
@@ -322,6 +359,8 @@ pub enum Came {
     Refused(No),
     /// It was turned away before anybody looked at it, such as for a wrong key. Nothing changed there.
     NotTaken(String),
+    /// It is there, and its end is not. Says what to look at.
+    Open(Still, String),
     /// The reply does not say. Nobody knows whether it was done.
     Unclear(String),
 }
@@ -331,6 +370,8 @@ pub enum Came {
 pub enum Sight {
     There(Made),
     NotThere,
+    /// As in [`Came::Open`].
+    Open(Still, String),
     /// Looking did not settle it.
     Unclear(String),
 }
@@ -355,6 +396,9 @@ pub enum Word {
         text: String,
         drawn: Drawn,
         good_until: Option<DateTime<Utc>>,
+    },
+    LastCharge {
+        ended: bool,
     },
     Unclear(String),
 }

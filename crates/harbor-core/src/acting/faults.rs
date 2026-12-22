@@ -30,6 +30,8 @@ impl<O: Other + ?Sized> Other for Box<O> {
 pub enum Fault {
     /// Nothing answers at the address.
     Down,
+    /// Whoever carries the call waits this many seconds for the answer, and it comes.
+    Slow(u32),
     /// It never arrives, and the caller cannot tell.
     LostOnTheWay,
     /// It is done, and the answer never comes back.
@@ -74,7 +76,7 @@ impl<O: Other> Faulty<O> {
         let silence = || Lost { left: true, words: "No answer came in time.".into() };
         let page = |status| Reply { status, body: "<html><body>Something went wrong</body></html>".into() };
         match self.next.pop_front() {
-            None => Ok(self.other.answer(call, now)),
+            None | Some(Fault::Slow(_)) => Ok(self.other.answer(call, now)),
             Some(Fault::Down) => Err(Lost { left: false, words: "Nothing answers at that address.".into() }),
             Some(Fault::LostOnTheWay) => Err(silence()),
             Some(Fault::AnswerLost) => {

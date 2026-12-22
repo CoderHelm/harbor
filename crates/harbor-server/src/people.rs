@@ -55,14 +55,27 @@ pub struct Find {
     pub search: Option<String>,
     pub club_id: Option<Uuid>,
     /// `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
+    /// what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`,
+    /// `not_billed_yet` for whose last payment in the previous system is still open.
     pub standing: Option<String>,
     pub after: Option<String>,
     pub limit: Option<i64>,
 }
 
-const STANDINGS: &[&str] =
-    &["active", "frozen", "pending", "ended", "none", "owes", "ending_soon", "no_payment_method", "no_guardian", "nobody_covered", "endless_freeze"];
+const STANDINGS: &[&str] = &[
+    "active",
+    "frozen",
+    "pending",
+    "ended",
+    "none",
+    "owes",
+    "ending_soon",
+    "no_payment_method",
+    "no_guardian",
+    "nobody_covered",
+    "endless_freeze",
+    "not_billed_yet",
+];
 
 type Cursor = (String, String, Uuid);
 
@@ -101,6 +114,7 @@ const MATCHES: &str = "
             AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND is_default)
             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0))))
     OR ($5 = 'endless_freeze' AND p.id IN (SELECT person_id FROM memberships.endless_freeze))
+    OR ($5 = 'not_billed_yet' AND p.id IN (SELECT a.person_id FROM platform.last_charge_now l JOIN billing.account a ON a.id = l.account_id WHERE l.open))
     OR ($5 IN ('active', 'frozen', 'pending', 'ended') AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
         WHERE mp.person_id = p.id AND m.state = $5)))";
 
@@ -271,6 +285,8 @@ pub struct Account {
     pub pays_with_expires_on: Option<NaiveDate>,
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
+    /// Harbor bills nothing here yet, because the last payment in the previous system is still open.
+    pub not_billed_yet: bool,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -439,7 +455,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         "SELECT a.id, c.name AS club, a.currency::text AS currency,
            coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::bigint AS owes_minor,
            pm.label AS pays_with, pm.expires_on AS pays_with_expires_on,
-           CASE WHEN pm.label IS NOT NULL THEN 'chosen' WHEN EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL) THEN 'none_chosen' ELSE 'none_stored' END AS way_to_pay
+           CASE WHEN pm.label IS NOT NULL THEN 'chosen' WHEN EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL) THEN 'none_chosen' ELSE 'none_stored' END AS way_to_pay, platform.last_charge_open(a.id) AS not_billed_yet
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id
          LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id AND is_default) pm ON true
          WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
@@ -478,6 +494,9 @@ fn flags(who: &Profile, memberships: &[Membership], accounts: &[Account], ties: 
     for a in accounts.iter().filter(|a| a.owes_minor > 0) {
         let amount = harbor_core::money::format(a.owes_minor, &a.currency);
         add("stop", "owes", format!("Owes {amount} {} at {}.", a.currency, a.club));
+    }
+    for a in accounts.iter().filter(|a| a.not_billed_yet) {
+        add("warn", "not_billed_yet", format!("Not billed at {} yet. Their last payment in the previous system is still open.", a.club));
     }
     if !who.adult && !ties.iter().any(|t| !t.holds && t.rights.iter().any(|r| r == "sign_for")) {
         add("warn", "no_guardian", "A child with nobody recorded who can sign for them.".into());

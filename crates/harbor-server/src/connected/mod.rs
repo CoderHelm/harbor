@@ -4,9 +4,11 @@
 pub mod apply;
 pub mod classes;
 pub mod command;
+pub mod debits;
 pub mod door;
 pub mod members;
 pub mod pass;
+pub mod pay;
 pub mod people;
 pub mod quiet;
 pub mod rehearsal;

@@ -60,7 +60,7 @@ Staff have a list of everything whose end nobody knows, and of every refusal tha
 | Classes | The current system gives the place, also the last one | Bookings and the waitlist in its order are here already |
 | Memberships and people | Done there by its rules and prices, then read back | Ids here never change |
 | Dues | The current system bills and charges. Harbor never does | [Payer by payer](12-side-by-side.md), each proven to have stopped there |
-| Payments at the desk or online | **Off.** See [payments](#payments) | |
+| Payments | **Off for every real system.** Then the current system takes them. See [payments](#payments) | Harbor takes them once the last one there has ended |
 | Messages | Harbor is silent about what the other system did | It starts to send with the switch |
 
 ## Classes
@@ -136,22 +136,27 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 
 ## Payments
 
-Off, and the screen says so. These are open, and each could charge somebody twice:
+The other system takes them, by its own payment call and from what the payer has on file there. One system knows the debt, so one system collects it. Harbor never does, and its page of payments shows none of them: what is owed changes with the next update.
+
+**It is off for every real system.** Harbor says so and refuses to turn it on, until a connector has shown each of these with a test payer. It works with the pretend system today, and the tests below run against that.
 
 | What can happen | What has to be true first |
 | --- | --- |
-| Harbor takes a payment, and the other system charges the same debt before it hears of it | The connector can show that the debt is in no batch, retry or payment link, and can hold it |
-| The answer to writing a payment there is lost | The payment can be found there by Harbor's reference. A plain yes or no is not enough |
-| It is written there as a payment, and that system charges a card for it | Proven with one test payer |
-| A bank takes a payment back | The system that took it writes it to both |
+| The other system's own run charges the same debt | Its payment call lowers what is owed at once, and refuses more than is owed |
+| The answer to the call is lost | The payment can be found there by Harbor's reference. A plain yes or no is not enough |
+| It is written there twice | The same search shows both |
+| A bank takes a payment back | The search says whether a bank is still at it |
 
-These hold from the first day it is built:
+`POST /v1/payments` with `how: "stored"` is the same route as in a club that Harbor bills. While payments are passed on, it answers 202 with the request:
 
-- A payer has one payment on its way at a time, as with [every request about money](#one-path-for-an-action).
-- Cash over the counter is taken in between only after somebody has read that a payment may still be on its way.
-- A payment that cannot be sent now is refused, and never kept for later.
+- **A payer has one payment on its way at a time,** whatever the amount, the card or whoever asks.
+- **A bank debit stays `checking` until the bank has said how it ended.** Harbor looks again by itself. When it comes back, a person ends the request and tells the payer.
+- **Twice there is never a yes.** It goes on the staff list with the payer's name, for somebody to give one back.
+- **Not found is not a no.** Only a person who signed in within the last 10 minutes says how a request about money ended, with a note, and never a key. Harbor looks there once more before it believes them. While a bank is still at it, nobody can say it.
+- **A payment that cannot be sent now is refused,** and never kept for later. While one is open, the club cannot switch.
+- **Giving money back** is done there.
 
-When it is built, the other system takes the payments by its own payment call, because then one system knows the debt. Harbor as the taker stays off until a connector can show the first row. There is one taker for each club, never two. A lost answer about writing a payment never touches the card again.
+**Cash, checks and transfers are refused in Harbor for every payer that the other system bills,** also where nothing is passed on. Written down only here, the other system would charge for them again. A deposit for such a payer stays on the list. What Harbor billed itself, such as the shop or a gift card, takes money as always.
 
 ## Rehearsal
 
@@ -184,11 +189,13 @@ Going back is one press until Harbor has billed or taken any money. `money_since
 
 ### The last payment there
 
-A bank can take a debit back for days, so one that is still open in the other system and a bill from Harbor could both be collected. No connector can say yet how a payment there ended. So Harbor asks, for every switch and not only a connected one:
+A bank can take a debit back for days, so one that is still open in the other system and a bill from Harbor could both be collected. A connector that can find out fills the list by itself after the switch, and asks again every hour what is open. No connector to a real system can yet. So Harbor asks, for every switch and not only a connected one:
 
 - **`GET /v1/moves/{id}/turns/{turn}/payers` lists every payer.** `last_charge` is `not_said` for everybody who pays there automatically and not surely by card. Harbor does not know when they were charged last, so it leaves nobody out for that.
 - **A person says how it ended,** with how they know: it has ended, or it will have on a day. `PUT .../last-charges` does it for one payer or many, and `settled` in the confirmation for everybody who is left.
 - **Until then Harbor bills that payer nothing.** The others do not wait. After the day that was named, the next bill has what was held back.
+- **Nobody is forgotten.** The same list says who is `held` and what has fallen due for them so far, every day until the last one is settled. They are also under what needs attention, as people who are not billed yet.
+- **Only a person who signed in within the last 10 minutes can say it,** never a key.
 - **It can be taken back,** such as when the bank returns the debit after all.
 
 Somebody who pays by card is only asked about when a person adds them.
@@ -200,10 +207,15 @@ The last column is the test that proves it. A row without one is not proven yet.
 | Question | Answer | Test |
 | --- | --- | --- |
 | One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
-| A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time` for memberships. Payments are not built |
+| A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time`, `a_payment_whose_answer_is_lost_is_found_and_never_asked_for_again`, `a_payment_that_never_arrived_waits_for_a_person` |
+| Its own run charges what was just paid? | It took the payment itself, so nothing is owed | `a_debt_is_paid_there_once_and_its_own_run_charges_nobody_again` |
+| One payment there twice? | It is no yes. A person gives one back | `a_payment_that_is_there_twice_is_on_the_list_with_the_payer` |
+| A bank that returns a debit? | It is open until the bank has said how it ended | `a_bank_debit_is_open_until_the_bank_has_said_how_it_ended`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
+| Cash taken here and charged there? | Harbor refuses it while the other system bills | `money_in_the_hand_is_refused_wherever_the_other_system_bills`, `money_that_harbor_cannot_write_there_is_refused` |
+| Somebody says too early that nothing was taken? | A person says it, never a key, and Harbor looks there first | `harbor_looks_there_before_it_believes_that_nothing_was_taken`, `a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person` |
 | Money carried over a switch? | It is never held, and a switch waits until its end is known | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer` |
-| A debit still open there, and a bill from Harbor? | Harbor bills nobody whose last payment there is open, or of whom nobody has said it | `nobody_is_billed_while_their_last_payment_there_is_open` |
-| A payment missed? | Whoever is charged by neither side is listed with the days and the amount | |
+| A debit still open there, and a bill from Harbor? | Harbor bills nobody whose last payment there is open, or of whom nobody has said it | `nobody_is_billed_while_their_last_payment_there_is_open`, `the_other_system_fills_the_list_of_last_payments` |
+| A payment missed? | Whoever is charged by neither side is listed with the days and the amount, and whoever is held with what has fallen due | `nobody_is_billed_while_their_last_payment_there_is_open` |
 | A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | `a_booking_whose_answer_is_lost_is_one_booking`, `the_other_system_gives_the_last_place` |
 | A person or a membership made twice? | One request, one id in both systems. What the other system named without telling Harbor comes only with its update | `a_new_person_is_one_person_in_both_systems`, `a_new_person_whose_answer_is_lost_is_found_and_not_made_again`, `a_freeze_and_a_last_day_are_asked_for_there` |
 | A price nobody was shown? | The price goes along with the request, and another one there is a refusal | `a_membership_is_sold_there_at_the_price_that_was_shown` |
@@ -235,10 +247,12 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Route | What it does |
 | --- | --- |
 | `POST /clubs/{id}/known` | Says that the club moves from the pretend system. The club needs a move. After it, `PUT /v1/clubs/{id}/front` of Harbor chooses what is passed on |
-| `PUT /clubs/{id}/system` | What the system knows: `people`, `sessions`, `bookings`, `memberships`, `prices`. All can be left out |
-| `GET /clubs/{id}/system` | Everything in it now, with visits and payments |
-| `PUT /clubs/{id}/next` | A list, one for each of the next calls: `"down"`, `"lost_on_the_way"`, `"answer_lost"`, `"twice"`, `{"late": 8}`, `"nonsense"`, `"bad_gateway"`, `"bad_gateway_after"`, `"wrong_key"` |
+| `PUT /clubs/{id}/system` | What the system knows: `people`, `sessions`, `bookings`, `memberships`, `prices`, `payments`. All can be left out. A person has `owes_minor`, and `by_bank` when they pay by bank debit |
+| `GET /clubs/{id}/system` | Everything in it now, with visits and payments. A payment has `person`, `amount_minor`, `at`, `by` (`staff`, `run` or `program`), the `note` with Harbor's reference, and `state` (`collected`, `on_its_way`, `returned`) |
+| `PUT /clubs/{id}/next` | A list, one for each of the next calls: `"down"`, `"lost_on_the_way"`, `"answer_lost"`, `"twice"`, `{"late": 8}`, `{"slow": 3}`, `"nonsense"`, `"bad_gateway"`, `"bad_gateway_after"`, `"wrong_key"` |
 | `POST /clubs/{id}/staff/payments/new` | Its own staff take a payment: `person`, `amount_minor`. `bookings/new` and the others work the same way |
+| `POST /clubs/{id}/staff/payments/run` | Its own run charges everybody who owes something |
+| `POST /clubs/{id}/staff/payments/end` | The bank has said how a debit ended: the payment's `id`, and `returned` when it came back |
 
 ## What is built
 
@@ -250,7 +264,7 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Codes made by the phone | Doors take them, with and without a network. The route that gives a phone its pass is not built yet |
 | Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving somebody up, choosing a spot, letting somebody in against the rules and waiving a late cancel are done in the other system, and Harbor says so |
 | Memberships and people | Adding and changing a person, a freeze and its end, a last day and a sale at the usual price, for staff. Contacts, notes and everything else about a person are changed in the other system |
-| Payments | Not built, and off |
+| Payments | A payment from what is on file, with the pretend system. Off for every real one. Giving back is not built |
 | Rehearsal | Built for bookings. Doors and prices are not compared |
-| The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. How the last payment of each payer ended is asked of a person, and not of the other system |
+| The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. How the last payment of each payer ended is asked of a person, and of the pretend system |
 | The page for it | Not built. The routes are there |
