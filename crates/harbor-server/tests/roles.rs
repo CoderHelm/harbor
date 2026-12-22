@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+mod routes;
 mod town;
 
 use std::collections::{BTreeSet, HashMap};
@@ -8,185 +9,13 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
+use routes::Asks::{Both, Either, May, Nothing, SignedIn};
+use routes::Where::Its;
+use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use town::{Town, at, id};
 use uuid::Uuid;
-
-const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
-
-/// What a route asks of its caller.
-#[derive(PartialEq)]
-enum Asks {
-    /// Works for anyone, signed in or not.
-    Nothing,
-    /// Anyone who is signed in, about themselves.
-    SignedIn,
-    /// Any role at all.
-    AnyRole,
-    /// This permission.
-    May(&'static str),
-    /// Each of these.
-    Both(&'static str, &'static str),
-    /// One of these is enough.
-    Either(&'static str, &'static str),
-}
-use Asks::{AnyRole, Both, Either, May, Nothing, SignedIn};
-
-/// Every route, what it asks for, and a body it can read or the query of a GET. A new route has to be added here.
-fn routes() -> Vec<(&'static str, Asks, Value)> {
-    let none = || json!({});
-    let role = || json!({ "name": "X", "permissions": ["people.read"] });
-    let query = |q: &str| Value::from(q);
-    vec![
-        ("health", Nothing, none()),
-        ("signInOptions", Nothing, none()),
-        ("signInWithLink", Nothing, json!({ "token": "x" })),
-        ("beginSignIn", Nothing, json!({ "purpose": "sign_in", "address": "https://harbor.example.com" })),
-        ("finishSignIn", Nothing, json!({ "state": "x" })),
-        ("signOut", Nothing, none()),
-        ("readSession", SignedIn, none()),
-        ("readProfile", SignedIn, none()),
-        ("lockSession", SignedIn, none()),
-        ("endSession", SignedIn, none()),
-        ("listClubs", AnyRole, none()),
-        ("readOverview", May("people.read"), none()),
-        ("listPlans", May("people.read"), none()),
-        ("findPeople", May("people.read"), none()),
-        ("readPerson", May("people.read"), none()),
-        ("addPerson", May("people.write"), json!({ "first_name": "A", "last_name": "B" })),
-        ("changePerson", May("people.write"), none()),
-        ("addNote", May("people.write"), json!({ "body": "Hello" })),
-        ("listImports", May("imports.run"), none()),
-        ("newImport", May("imports.run"), json!({ "files": [] })),
-        ("importTemplate", May("imports.run"), none()),
-        ("readImport", May("imports.run"), none()),
-        ("checkImport", May("imports.run"), none()),
-        ("loadImport", May("imports.run"), none()),
-        ("readMapping", May("imports.run"), none()),
-        ("saveMapping", May("imports.run"), json!({ "source": "x", "tables": [] })),
-        ("tryMapping", May("imports.run"), json!({ "source": "x", "tables": [] })),
-        ("mappingFile", May("imports.run"), none()),
-        ("importProblems", May("imports.run"), none()),
-        ("importProblemsFile", May("imports.run"), none()),
-        ("startExport", May("export.read"), none()),
-        ("readExport", May("export.read"), none()),
-        ("downloadExport", May("export.read"), none()),
-        ("readAuditLog", May("audit.read"), none()),
-        ("readUpdates", May("settings.manage"), none()),
-        ("startUpdate", May("settings.manage"), json!({ "version": "x" })),
-        ("readSignInSettings", May("settings.manage"), none()),
-        ("saveSignInSettings", May("settings.manage"), json!({ "idle_minutes": 30, "session_hours": 12 })),
-        ("listProviders", May("settings.manage"), none()),
-        (
-            "addProvider",
-            May("settings.manage"),
-            json!({ "kind": "x", "name": "x", "issuer": "x", "client_id": "x", "client_secret": "x", "address": "x", "domains": [] }),
-        ),
-        ("changeProvider", May("settings.manage"), none()),
-        ("removeProvider", May("settings.manage"), none()),
-        ("switchProviderOn", May("settings.manage"), none()),
-        ("switchProviderOff", May("settings.manage"), none()),
-        ("addGroupRule", Both("settings.manage", "staff.manage"), json!({ "group_value": "x", "role_id": NOBODY })),
-        ("removeGroupRule", Both("settings.manage", "staff.manage"), none()),
-        ("listStaff", May("staff.manage"), none()),
-        ("inviteStaff", May("staff.manage"), json!({ "name": "X", "email": "x@example.com", "way": "nowhere" })),
-        ("changeStaff", May("staff.manage"), none()),
-        ("endStaffSessions", May("staff.manage"), none()),
-        ("resetSecondStep", May("staff.manage"), none()),
-        ("listRoles", May("staff.manage"), none()),
-        ("addRole", May("staff.manage"), role()),
-        ("changeRole", May("staff.manage"), role()),
-        ("removeRole", May("staff.manage"), none()),
-        ("listKeys", May("settings.manage"), none()),
-        ("makeKey", May("settings.manage"), role()),
-        ("revokeKey", May("settings.manage"), none()),
-        ("addActivity", May("schedule.write"), json!({ "group_id": NOBODY, "kind": "x", "name": "x", "minutes": 30, "capacity": 30 })),
-        ("changeActivity", May("schedule.write"), json!({ "group_id": NOBODY, "kind": "x", "name": "x", "minutes": 30, "capacity": 30 })),
-        ("setActivityClub", May("schedule.write"), json!({ "club_id": NOBODY, "offered": true })),
-        ("addActivityGroup", May("schedule.write"), json!({ "name": "x" })),
-        ("changeActivityGroup", May("schedule.write"), json!({ "name": "x" })),
-        (
-            "bookAppointment",
-            May("bookings.write"),
-            json!({ "activity_id": NOBODY, "club_id": NOBODY, "instructor_id": NOBODY, "person_id": NOBODY, "starts_local": "x" }),
-        ),
-        ("listOpenings", May("schedule.read"), query(&format!("activity_id={NOBODY}&club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
-        (
-            "addBookingRule",
-            May("schedule.write"),
-            json!({ "name": "x", "who": "x", "opens_days": 30, "closes_minutes": 30, "cancel_minutes": 30, "waitlist_cutoff_minutes": 30, "late_cancel": "x", "no_show": "x" }),
-        ),
-        (
-            "changeBookingRule",
-            May("schedule.write"),
-            json!({ "name": "x", "who": "x", "opens_days": 30, "closes_minutes": 30, "cancel_minutes": 30, "waitlist_cutoff_minutes": 30, "late_cancel": "x", "no_show": "x" }),
-        ),
-        ("addBooking", May("bookings.write"), json!({ "session_id": NOBODY, "person_id": NOBODY })),
-        ("checkBooking", May("schedule.read"), query(&format!("session_id={NOBODY}&person_id={NOBODY}"))),
-        ("cancelBooking", May("bookings.write"), none()),
-        ("promoteBooking", May("bookings.write"), none()),
-        ("chooseSpot", May("bookings.write"), json!({ "spot_id": NOBODY })),
-        ("listCover", May("schedule.read"), none()),
-        ("takeCover", Either("schedule.own", "schedule.read"), json!({ "instructor_id": NOBODY })),
-        ("withdrawCover", May("schedule.write"), none()),
-        ("cancelEnrollment", May("bookings.write"), none()),
-        ("setScore", May("bookings.write"), json!({ "home": 30, "away": 30 })),
-        ("endInstructorAway", May("schedule.write"), none()),
-        ("endInstructorQualification", May("schedule.write"), none()),
-        ("listInstructors", May("schedule.read"), none()),
-        ("addInstructor", May("schedule.write"), json!({ "name": "x", "club_ids": [] })),
-        ("listInstructorExceptions", May("schedule.read"), none()),
-        ("readInstructor", May("schedule.read"), none()),
-        ("changeInstructor", May("schedule.write"), json!({ "name": "x", "club_ids": [] })),
-        ("addInstructorAway", May("schedule.write"), json!({ "first_day": "2030-01-07", "last_day": "2030-01-07" })),
-        ("setInstructorHours", May("schedule.write"), json!({ "hours": [] })),
-        ("readInstructorPhoto", May("schedule.read"), none()),
-        ("setInstructorPhoto", May("schedule.write"), none()),
-        ("addInstructorQualification", May("schedule.write"), json!({ "qualification_id": NOBODY })),
-        ("addPayRate", May("schedule.write"), json!({ "basis": "x", "amount_minor": 30, "currency": "x", "starts_on": "2030-01-07" })),
-        ("addLevel", May("schedule.write"), json!({ "group_id": NOBODY, "name": "x" })),
-        ("readMyDay", Either("schedule.own", "schedule.read"), none()),
-        ("readPayroll", May("schedule.write"), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
-        ("readPayrollFile", May("schedule.write"), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
-        ("listPersonBookings", May("schedule.read"), none()),
-        ("addProgram", May("schedule.write"), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
-        ("readProgram", May("schedule.read"), none()),
-        ("changeProgram", May("schedule.write"), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
-        ("enroll", May("bookings.write"), json!({ "person_id": NOBODY })),
-        ("addGame", May("schedule.write"), json!({ "home_team_id": NOBODY, "away_team_id": NOBODY, "starts_local": "x" })),
-        ("passLevel", May("bookings.write"), json!({ "person_id": NOBODY, "level_id": NOBODY })),
-        ("addProgramPart", May("schedule.write"), json!({ "name": "x" })),
-        ("addTeam", May("bookings.write"), json!({ "name": "x" })),
-        ("addQualificationKind", May("schedule.write"), json!({ "name": "x" })),
-        ("listRentals", May("schedule.read"), none()),
-        ("askRental", May("bookings.write"), json!({ "space_id": NOBODY, "person_id": NOBODY, "purpose": "x", "starts_local": "x", "minutes": 30 })),
-        ("answerRental", May("schedule.write"), json!({ "state": "x" })),
-        ("readSchedule", May("schedule.read"), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
-        ("addHold", May("schedule.write"), json!({ "space_id": NOBODY, "kind": "x", "title": "x", "starts_local": "x", "minutes": 30 })),
-        ("removeHold", May("schedule.write"), none()),
-        ("listPatterns", May("schedule.read"), query(&format!("club_id={NOBODY}"))),
-        ("addPattern", May("schedule.write"), json!({ "activity_id": NOBODY, "club_id": NOBODY, "weekdays": [], "at_time": "x", "starts_on": "2030-01-07" })),
-        ("changePattern", May("schedule.write"), json!({ "from": "2030-01-07" })),
-        ("endPattern", May("schedule.write"), json!({ "last_day": "2030-01-07", "reason": "x" })),
-        ("publishSchedule", May("schedule.write"), json!({ "club_id": NOBODY, "from": "2030-01-07", "to": "2030-01-07" })),
-        ("addSession", May("schedule.write"), json!({ "activity_id": NOBODY, "club_id": NOBODY, "starts_local": "x" })),
-        ("readScheduledSession", Either("schedule.own", "schedule.read"), none()),
-        ("changeSession", May("schedule.write"), none()),
-        ("markAttendance", Either("schedule.own", "bookings.write"), json!({ "marks": [] })),
-        ("cancelSession", May("schedule.write"), json!({ "reason": "x" })),
-        ("askCover", May("schedule.write"), json!({ "instructor_id": NOBODY })),
-        ("readScheduleSetup", May("schedule.read"), none()),
-        ("listSeasons", May("schedule.read"), query(&format!("club_id={NOBODY}"))),
-        ("addSeason", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x", "starts_on": "2030-01-07", "ends_on": "2030-01-07" })),
-        ("changeSeason", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x", "starts_on": "2030-01-07", "ends_on": "2030-01-07" })),
-        ("rollSeason", May("schedule.write"), json!({ "name": "x", "starts_on": "2030-01-07" })),
-        ("addSpace", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
-        ("changeSpace", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
-        ("answerTeamInvite", May("bookings.write"), json!({ "state": "x" })),
-        ("inviteToTeam", May("bookings.write"), json!({ "person_id": NOBODY })),
-    ]
-}
 
 /// Every route there is: its method, path and name.
 fn spec() -> Vec<(String, String, String)> {
@@ -212,14 +41,24 @@ async fn someone(app: &App, name: &str, permissions: &[&str]) -> Browser {
 async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     let app = app(pool);
     Browser::staff(&app, "ada@example.com", &[]).await;
-    let (table, spec) = (routes(), spec());
+    let (table, spec) = (routes::all(), spec());
     let known: BTreeSet<&str> = table.iter().map(|r| r.0).collect();
     let there: BTreeSet<&str> = spec.iter().map(|r| r.2.as_str()).collect();
-    assert_eq!(there, known, "a route is missing from the table in this test, or gone");
+    assert_eq!(known.len(), table.len(), "a route has two lines in tests/routes");
+    let forgotten: Vec<_> = there.difference(&known).collect();
+    assert!(forgotten.is_empty(), "say in tests/routes what these ask of their caller, as docs/routes.md describes: {forgotten:?}");
+    let gone: Vec<_> = known.difference(&there).collect();
+    assert!(gone.is_empty(), "these are in tests/routes and nowhere else: {gone:?}");
 
-    // Two people for each permission: one with everything but it, one with it and little else.
+    let club = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')")
+        .bind(club)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    // Three people for each permission: with everything but it, with it and little else, and with that at one club.
     let needs = |a: &Asks| match a {
-        May(p) => vec![*p],
+        May(p, _) => vec![*p],
         Both(p, q) | Either(p, q) => vec![*p, *q],
         _ => vec![],
     };
@@ -229,7 +68,10 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| *x != p).collect();
         let with: BTreeSet<&str> = [p, "staff.manage", "people.read"].into();
         let with: Vec<&str> = with.into_iter().collect();
-        people.insert(p, (someone(&app, &format!("no {p}"), &without).await, someone(&app, &format!("with {p}"), &with).await));
+        let role = format!("with {p}");
+        let (without, with) = (someone(&app, &format!("no {p}"), &without).await, someone(&app, &role, &with).await);
+        let at_one = Browser::staff(&app, &format!("one-{p}@example.com"), &[(&role, Some(vec![club]))]).await;
+        people.insert(p, (without, with, at_one));
     }
     for (_, asks, _) in &table {
         if let Either(p, q) = asks
@@ -272,11 +114,50 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             let r = ask(&people[p].1).await;
             assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
         }
+        // The same permission at one club only. What names a club names another one here.
+        for p in needs(asks) {
+            let r = ask(&people[p].2).await;
+            let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
+            let passes = matches!(asks, May(_, Its) | Either(..));
+            assert_eq!(refused, !passes, "{name} with {p} at one club: {} {}", r.status, r.body);
+        }
     }
-    // The one route that is not in the description: a file sent straight to a local server.
+    // The one route for staff that is not in the description: a file sent straight to a local server.
     let upload = format!("/v1/imports/{NOBODY}/files/0");
     assert_eq!(guest.send("PUT", &upload, None, None).await.status, 401);
     assert_eq!(people["imports.run"].0.send("PUT", &upload, None, None).await.status, 403);
+}
+
+/// What is served beside the description has no line in `routes`, so it is named here with why.
+const BESIDE: [&str; 3] = [
+    // A file for a local server. The test above asks for it as well.
+    "/v1/imports/{id}/files/{n}",
+    // The description itself, which is public.
+    "/v1/openapi.json",
+    // Everything that does not exist.
+    "/v1/{*rest}",
+];
+
+#[test]
+fn no_route_is_served_beside_the_description() {
+    let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+    let mut found = BTreeSet::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                for call in [".route(", ".route_service(", ".nest_service("] {
+                    for after in source.split(call).skip(1) {
+                        found.insert(after.trim_start().split(',').next().unwrap().trim_matches('"').to_string());
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(found, BESIDE.map(String::from).into(), "add a route with routes!, so that it is described and checked. docs/routes.md says how");
 }
 
 struct Clubs {

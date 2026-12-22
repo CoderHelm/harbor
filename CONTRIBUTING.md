@@ -34,6 +34,7 @@ cargo test --workspace
 The database tests need `DATABASE_URL`, such as `postgres://harbor:harbor@127.0.0.1:54330/harbor` from `./dev`. The browser tests need it too. After changing a route, run `cargo run -- openapi > web/openapi.json` and `npm run api` in `web`.
 
 - A bug fix comes with a test that fails without it.
+- A new route names its permission and its club, and has a line in `tests/routes`. [Adding a route](docs/routes.md) says how.
 - A database change is a new file in `crates/harbor-server/migrations`. Files that have been released are never edited.
 - A change to a screen comes with screenshots in light and dark.
 - Contributions are accepted under the Apache 2.0 license, as its section 5 describes.
