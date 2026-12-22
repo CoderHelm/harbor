@@ -1,9 +1,7 @@
 //! Paying by a link is one more way for the same money to be taken twice: docs/spec/10-billing.md.
 #![allow(clippy::unwrap_used)]
 
-#[allow(dead_code)]
 mod adyen_help;
-#[allow(dead_code)]
 mod billing_help;
 mod common;
 

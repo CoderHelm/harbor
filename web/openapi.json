@@ -8725,6 +8725,177 @@
         }
       }
     },
+    "/v1/moves/{id}/parts": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Parts of bills that the previous system left out. Each stays open until it is billed or somebody lets it go.",
+        "operationId": "listOpenParts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OpenPart"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/parts/{part}/bill": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Bill a part that the previous system left out. It is billed once.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "billOpenPart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "part",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillOpenPart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/parts/{part}/waive": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Let a part go that nobody has billed. Your name and the reason stay with it.",
+        "operationId": "waiveOpenPart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "part",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Why"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenPart"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/moves/{id}/payers": {
       "get": {
         "tags": [
@@ -9908,6 +10079,86 @@
         ],
         "summary": "Everyone the previous system must stop billing, as a spreadsheet for whoever does it there.",
         "operationId": "payersToTakeOffFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/shares": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Bills that several pay together, which the current system has to know before this goes back to it.",
+        "operationId": "listSharedBills",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedBills"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/shares.csv": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The same as a spreadsheet, for whoever types them in there.",
+        "operationId": "sharedBillsFile",
         "parameters": [
           {
             "name": "id",
@@ -13175,7 +13426,7 @@
         "tags": [
           "Schedule"
         ],
-        "summary": "Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them.",
+        "summary": "Publish planned sessions, or with `dry_run` see which they are.",
         "operationId": "publishSchedule",
         "requestBody": {
           "content": {
@@ -15128,257 +15379,6 @@
           }
         }
       }
-    },
-    "/v1/moves/{id}/parts": {
-      "get": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Parts of bills that the previous system left out. Each stays open until it is billed or somebody lets it go.",
-        "operationId": "listOpenParts",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/OpenPart"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/moves/{id}/parts/{part}/bill": {
-      "post": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Bill a part that the previous system left out. It is billed once.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "billOpenPart",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "part",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BillOpenPart"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Invoice"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/moves/{id}/parts/{part}/waive": {
-      "post": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Let a part go that nobody has billed. Your name and the reason stay with it.",
-        "operationId": "waiveOpenPart",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "part",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Why"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OpenPart"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/moves/{id}/turns/{turn}/shares": {
-      "get": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "Bills that several pay together, which the current system has to know before this goes back to it.",
-        "operationId": "listSharedBills",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "turn",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SharedBills"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/moves/{id}/turns/{turn}/shares.csv": {
-      "get": {
-        "tags": [
-          "Moving data"
-        ],
-        "summary": "The same as a spreadsheet, for whoever types them in there.",
-        "operationId": "sharedBillsFile",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "turn",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/csv": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -16403,6 +16403,49 @@
           }
         }
       },
+      "BillOpenPart": {
+        "type": "object",
+        "required": [
+          "not_billed_elsewhere"
+        ],
+        "properties": {
+          "not_billed_elsewhere": {
+            "type": "boolean",
+            "description": "Yes, the previous system has not billed this part and will not."
+          }
+        }
+      },
+      "BillPart": {
+        "type": "object",
+        "description": "What one payer pays of a bill.",
+        "required": [
+          "id",
+          "payer",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person or the company."
+          },
+          "payer": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
+          }
+        }
+      },
       "BilledHere": {
         "type": "object",
         "description": "Days of a membership Harbor billed to one payer. With several payers there is a row for each.",
@@ -16613,33 +16656,33 @@
                 "format": "date",
                 "description": "The first day of the month to bill next."
               },
-              "runs": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RunRow"
-                }
-              },
               "nobody_charges": {
                 "oneOf": [
                   {
-                    "type": "null"
-                  },
-                  {
                     "$ref": "#/components/schemas/NobodyCharges",
                     "description": "Set when nobody charges the members of this club, as far as Harbor knows."
+                  },
+                  {
+                    "type": "null"
                   }
                 ]
               },
               "returns": {
                 "oneOf": [
                   {
-                    "type": "null"
-                  },
-                  {
                     "$ref": "#/components/schemas/ReturnRate",
                     "description": "Set when bank debits come back too often, or nearly."
+                  },
+                  {
+                    "type": "null"
                   }
                 ]
+              },
+              "runs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RunRow"
+                }
               }
             }
           }
@@ -18417,6 +18460,13 @@
             ],
             "format": "date"
           },
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last payment did not work, such as `no_money`, `closed` or `disputed`."
+          },
           "club": {
             "type": "string"
           },
@@ -18475,7 +18525,7 @@
           },
           "needs_person": {
             "type": "boolean",
-            "description": "Whether the steps have come to one that needs a person."
+            "description": "Whether the steps have come to one that needs a person, or a payment waits for one."
           },
           "next_action": {
             "type": [
@@ -18531,6 +18581,13 @@
             "type": "integer",
             "format": "int32"
           },
+          "to_say": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the payer can be told about it."
+          },
           "tries": {
             "type": "integer",
             "format": "int64"
@@ -18544,13 +18601,6 @@
               "object",
               "null"
             ]
-          },
-          "to_say": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "What the payer can be told about it."
           }
         }
       },
@@ -19556,8 +19606,7 @@
           "next",
           "happened_at",
           "held",
-          "to_say",
-          "how"
+          "to_say"
         ],
         "properties": {
           "account_id": {
@@ -19604,9 +19653,6 @@
           "held": {
             "type": "boolean",
             "description": "Whether charging by itself is held back until somebody decides."
-          },
-          "how": {
-            "type": "string"
           },
           "kind": {
             "type": "string",
@@ -20267,6 +20313,24 @@
           "something_else": {
             "type": "boolean",
             "description": "It is for something else than billed days. When neither is said, Harbor asks before it corrects any."
+          }
+        }
+      },
+      "GoBack": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "shares": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
           }
         }
       },
@@ -26269,6 +26333,94 @@
           }
         }
       },
+      "OpenPart": {
+        "type": "object",
+        "description": "The part of a bill that one payer still owes, because the previous system billed only somebody else's part.",
+        "required": [
+          "id",
+          "membership_id",
+          "plan",
+          "account_id",
+          "payer",
+          "from",
+          "to",
+          "amount_minor",
+          "currency",
+          "because",
+          "state"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "because": {
+            "type": "string",
+            "description": "What the answer rested on that somebody else's part was billed there."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was let go."
+          },
+          "settled_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`open`, `billed` or `waived`."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "OldInvoice": {
         "type": "object",
         "description": "A bill the old system made.",
@@ -32219,63 +32371,6 @@
                     "type": "string"
                   },
                   "settings": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "A payment provider account. A club can have one for cards and another for bank debits.",
-            "required": [
-              "provider"
-            ],
-            "properties": {
-              "provider": {
-                "type": "object",
-                "description": "A payment provider account. A club can have one for cards and another for bank debits.",
-                "required": [
-                  "provider",
-                  "key_name",
-                  "settings",
-                  "on"
-                ],
-                "properties": {
-                  "id": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "uuid",
-                    "description": "The account to change. A new one is added when left out."
-                  },
-                  "key_name": {
-                    "type": "string"
-                  },
-                  "kinds": {
-                    "type": [
-                      "array",
-                      "null"
-                    ],
-                    "items": {
-                      "type": "string"
-                    },
-                    "description": "`card`, `bank` or both, which is what it is when left out."
-                  },
-                  "name": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "on": {
-                    "type": "boolean"
-                  },
-                  "provider": {
-                    "type": "string"
-                  },
-                  "settings": {
                     "type": "object",
                     "additionalProperties": {
                       "type": "string"
@@ -32376,6 +32471,102 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "SharedBill": {
+        "type": "object",
+        "description": "What one of several payers pays of one membership.",
+        "required": [
+          "membership_id",
+          "plan",
+          "payer_id",
+          "payer",
+          "pays",
+          "amount_minor",
+          "whole_minor",
+          "currency"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Their part of the plan for one whole period, at the price of today, on the first day of a part that begins later."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "old_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their number in the current system."
+          },
+          "payer": {
+            "type": "string"
+          },
+          "payer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person or the company."
+          },
+          "pays": {
+            "type": "string",
+            "description": "Such as `33 percent`, `13.33 USD` or `the rest`."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day they pay it."
+          },
+          "whole_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SharedBills": {
+        "type": "object",
+        "description": "The shared bills of a switch, and a mark that is another one as soon as anything on the list is.",
+        "required": [
+          "mark",
+          "shares"
+        ],
+        "properties": {
+          "mark": {
+            "type": "string"
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedBill"
+            }
           }
         }
       },
@@ -34098,9 +34289,9 @@
           "from",
           "to",
           "amount_minor",
+          "parts",
           "currency",
-          "gap",
-          "parts"
+          "gap"
         ],
         "properties": {
           "amount_minor": {
@@ -34123,6 +34314,13 @@
           "membership_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillPart"
+            },
+            "description": "Everyone who pays a part of it. The parts come to the whole."
           },
           "payer": {
             "type": "string"
@@ -34153,13 +34351,6 @@
           "to": {
             "type": "string",
             "format": "date"
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BillPart"
-            },
-            "description": "Everyone who pays a part of it. The parts come to the whole."
           }
         }
       },
@@ -35148,6 +35339,17 @@
               "format": "uuid"
             }
           },
+          "only": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "When several pay one bill and it billed only some of them: their ids. The parts of the others stay open until each is billed or let go. For one membership at a time."
+          },
           "reason": {
             "type": "string",
             "description": "What this answer rests on, such as the number of a report."
@@ -35159,17 +35361,6 @@
             ],
             "format": "date",
             "description": "The last day the previous system billed. Left out when it did not bill these days and Harbor should."
-          },
-          "only": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "When several pay one bill and it billed only some of them: their ids. The parts of the others stay open until each is billed or let go. For one membership at a time."
           }
         }
       },
@@ -35232,251 +35423,6 @@
           "version": {
             "type": "string",
             "description": "Sent back to say that the payer agreed to these words and no others."
-          }
-        }
-      },
-      "BillOpenPart": {
-        "type": "object",
-        "required": [
-          "not_billed_elsewhere"
-        ],
-        "properties": {
-          "not_billed_elsewhere": {
-            "type": "boolean",
-            "description": "Yes, the previous system has not billed this part and will not."
-          }
-        }
-      },
-      "BillPart": {
-        "type": "object",
-        "description": "What one payer pays of a bill.",
-        "required": [
-          "id",
-          "payer",
-          "amount_minor"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The person or the company."
-          },
-          "payer": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Nothing for a company."
-          }
-        }
-      },
-      "GoBack": {
-        "type": "object",
-        "required": [
-          "reason"
-        ],
-        "properties": {
-          "reason": {
-            "type": "string"
-          },
-          "shares": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
-          }
-        }
-      },
-      "OpenPart": {
-        "type": "object",
-        "description": "The part of a bill that one payer still owes, because the previous system billed only somebody else's part.",
-        "required": [
-          "id",
-          "membership_id",
-          "plan",
-          "account_id",
-          "payer",
-          "from",
-          "to",
-          "amount_minor",
-          "currency",
-          "because",
-          "state"
-        ],
-        "properties": {
-          "account_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "because": {
-            "type": "string",
-            "description": "What the answer rested on that somebody else's part was billed there."
-          },
-          "currency": {
-            "type": "string"
-          },
-          "from": {
-            "type": "string",
-            "format": "date"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "invoice_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "membership_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "payer": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Nothing for a company."
-          },
-          "plan": {
-            "type": "string"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it was let go."
-          },
-          "settled_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "description": "`open`, `billed` or `waived`."
-          },
-          "to": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
-      "SharedBill": {
-        "type": "object",
-        "description": "What one of several payers pays of one membership.",
-        "required": [
-          "membership_id",
-          "plan",
-          "payer_id",
-          "payer",
-          "pays",
-          "amount_minor",
-          "whole_minor",
-          "currency"
-        ],
-        "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Their part of the plan for one whole period, at the price of today, on the first day of a part that begins later."
-          },
-          "currency": {
-            "type": "string"
-          },
-          "from": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date"
-          },
-          "membership_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "old_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Their number in the current system."
-          },
-          "payer": {
-            "type": "string"
-          },
-          "payer_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The person or the company."
-          },
-          "pays": {
-            "type": "string",
-            "description": "Such as `33 percent`, `13.33 USD` or `the rest`."
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Nothing for a company."
-          },
-          "plan": {
-            "type": "string"
-          },
-          "to": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date",
-            "description": "The last day they pay it."
-          },
-          "whole_minor": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "SharedBills": {
-        "type": "object",
-        "description": "The shared bills of a switch, and a mark that is another one as soon as anything on the list is.",
-        "required": [
-          "mark",
-          "shares"
-        ],
-        "properties": {
-          "mark": {
-            "type": "string"
-          },
-          "shares": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SharedBill"
-            }
           }
         }
       }

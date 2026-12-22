@@ -1,7 +1,6 @@
 //! The same money is never taken twice and never given back twice: docs/spec/10-billing.md.
 #![allow(clippy::unwrap_used)]
 
-#[allow(dead_code)]
 mod adyen_help;
 mod billing_help;
 mod common;
