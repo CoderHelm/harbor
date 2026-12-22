@@ -61,7 +61,7 @@ async fn a_link_to_sign_never_leaves_by_a_way_nobody_approved(pool: PgPool) {
         .unwrap();
     // To write messages is not to decide where they go.
     let writer = with_key(&p.app, &["messages.send"]).await;
-    let own = json!({ "name": "Mine", "kind": "webhook", "channel": "email", "url": "https://example.com/mail" });
+    let own = json!({ "name": "Mine", "kind": "webhook", "channel": "email", "url": "https://mail.invalid/mail" });
     assert_eq!(writer.send("POST", "/v1/message-adapters", Some(own.clone())).await.status, 403);
     let ways = writer.get("/v1/message-adapters").await.body;
     let outbox = format!("/v1/message-adapters/{}", id(&ways[0]));
