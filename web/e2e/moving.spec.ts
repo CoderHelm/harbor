@@ -210,7 +210,9 @@ test("the sheet has names, and desk staff are listed", async () => {
 
 const rename = async (name: string, to: string) => {
   await page.goto(`/members?search=${encodeURIComponent(name)}`);
-  await page.getByRole("link", { name }).first().click();
+  // Another invented member, Chidi Ito, has this name in theirs, and Harbor runs that club already.
+  await page.getByRole("link", { name, exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByRole("dialog").getByLabel("Goes by").fill(to);
   await page.getByRole("dialog").getByRole("button", { name: "Save changes" }).click();
