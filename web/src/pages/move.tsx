@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, Fragment, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, once, type Schemas, sure } from "../api";
 import { ago, count, many, money, size } from "../format";
+import { may, useSession } from "../session";
 import { Match } from "./match";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
 import "./move.css";
@@ -31,14 +32,16 @@ async function send(files: File[], onPart: (done: number) => void) {
 }
 
 export function MoveData() {
-  const imports = useQuery({ queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : false) });
+  const session = useSession().data;
+  const [bring, take] = [may(session, ["imports.run"]), may(session, ["export.read"])];
+  const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : false) });
   return (
     <Page title="Move data" about="Bring your data in from another system, or take all of it out.">
       <div className="both">
-        <Bring />
-        <TakeOut />
+        {bring && <Bring />}
+        {take && <TakeOut />}
       </div>
-      <Section title="Earlier imports">
+      {bring && <Section title="Earlier imports">
         {imports.error ? <Failed error={imports.error} again={() => imports.refetch()} /> : !imports.data ? <Loading rows={3} /> : !imports.data.length ? <p className="quiet">None yet.</p> : (
           <List
             label="Earlier imports" rows={imports.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => i.name} sub={(i) => i.source && `From ${i.source}`}
@@ -49,7 +52,7 @@ export function MoveData() {
             ]}
           />
         )}
-      </Section>
+      </Section>}
     </Page>
   );
 }
@@ -92,7 +95,7 @@ function Bring() {
 
 function TakeOut() {
   const [id, setId] = useState<string>();
-  const start = useMutation({ mutationFn: () => ask(api.POST("/v1/exports", { headers: once() })), onSuccess: (e) => setId(e.id) });
+  const start = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/exports", { headers: key })); }, onSuccess: (e) => setId(e.id) });
   const q = useQuery({ queryKey: ["export", id], enabled: Boolean(id), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id: id! } } })), refetchInterval: (x) => (x.state.data?.state === "writing" ? 1500 : false) });
   const writing = start.isPending || (id !== undefined && (!q.data || q.data.state === "writing") && !q.error);
   return (

@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { Link, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../api";
 import { age, date, local, money, month, phone } from "../format";
+import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
 import { MemberPayments } from "./billing/account";
 import { BlockDialog, Blocked } from "./memberships/blocks";
@@ -19,6 +20,7 @@ const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 export function Member() {
   const { id = "", "*": view = "" } = useParams();
   const [doing, setDoing] = useState<"edit" | "block">();
+  const session = useSession().data;
   const q = useQuery({ queryKey: ["person", id], queryFn: () => ask(api.GET("/v1/people/{id}", { params: { path: { id } } })) });
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such person" action={<LinkButton to="/members">Go to members</LinkButton>} /></Page>;
   if (q.error) return <Page title="Member"><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -28,15 +30,21 @@ export function Member() {
   const live = p.memberships.find((m) => m.state !== "ended" && m.people.some((c) => c.person_id === p.id));
   const since = p.joined_on && `since ${month(p.joined_on, true)}`;
   const about = p.status === "closed" ? "This record is closed." : [live ? `${live.plan} member` : "No membership", since && (live ? since : `known ${since}`)].filter(Boolean).join(live ? " " : ", ");
+  const writes = may(session, ["people.write"]), sees = may(session, ["memberships.read"]);
+  const more = [
+    ...(may(session, ["memberships.write"]) ? [{ name: "Sell a membership", to: `/members/join?person=${id}` }] : []),
+    ...(everywhere(session, "people.write") ? [{ name: "Make two records one", line: true, to: `/members/${id}/merge` }] : []),
+    ...(writes ? [{ name: "Block", do: () => setDoing("block") }] : []),
+  ];
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
-    <Page title={name} initials={name} about={about} actions={<><Menu words="More" items={[{ name: "Sell a membership", to: `/members/join?person=${id}` }, { name: "Make two records one", line: true, to: `/members/${id}/merge` }, { name: "Block", do: () => setDoing("block") }]} /><Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button></>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, { to: `/members/${id}/bookings`, name: "Bookings" }, { to: `/members/${id}/payments`, name: "Payments" }, { to: `/members/${id}/history`, name: "History" }]} />
+    <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button>}</>}>
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
-          <Memberships person={p.id} />
+          {sees && <Memberships person={p.id} />}
         </Columns>
       )}
       {doing === "edit" && <Edit person={p} onClose={() => setDoing(undefined)} />}
@@ -72,10 +80,11 @@ function rightsOf(p: Person) {
 
 function Beside({ person: p }: { person: Person }) {
   const [writing, setWriting] = useState(false);
+  const writes = may(useSession().data, ["people.write"]);
   // Everyone in the household, and whoever may do something for them.
   const family = new Map(p.household.filter((h) => h.person_id !== p.id).map((h) => [h.person_id, { name: `${h.first_name} ${h.last_name}`, age: h.birth_date ? age(h.birth_date) : undefined }]));
   for (const r of p.relationships) if (!family.has(r.person_id)) family.set(r.person_id, { name: `${r.first_name} ${r.last_name}`, age: undefined });
-  const may = rightsOf(p);
+  const rights = rightsOf(p);
   return (
     <>
       <Aside title="Contact">
@@ -97,7 +106,7 @@ function Beside({ person: p }: { person: Person }) {
           <li>{p.home_club ?? "No home club"}</li>
         </ul>
       </Aside>
-      {family.size > 0 && <Aside title="Household"><ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}</li>)}</ul>{may.map((m) => <small key={m} className="may">{m}</small>)}</Aside>}
+      {family.size > 0 && <Aside title="Household"><ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}</li>)}</ul>{rights.map((m) => <small key={m} className="may">{m}</small>)}</Aside>}
       {p.accounts.length > 0 && (
         <Aside title="Pays with">
           <ul>
@@ -114,7 +123,7 @@ function Beside({ person: p }: { person: Person }) {
       {p.old_ids.length > 0 && <Aside title="Numbers"><ul>{p.old_ids.map((o) => <li key={o.system + o.value}>{o.value}<small>{o.system === "card" ? "Card" : o.system}</small></li>)}</ul></Aside>}
       <Aside title="Notes">
         <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
-        <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>
+        {writes && <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>}
       </Aside>
       {writing && <Note person={p} onClose={() => setWriting(false)} />}
     </>

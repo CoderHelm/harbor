@@ -79,7 +79,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let person = people::now(tx, id).await?;
+    let person = people::known_at(tx, id, &caller.clubs("people.write")?).await?;
     if let Some(club) = body.club_id {
         let known: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM platform.club WHERE id = $1").bind(club).fetch_optional(&mut **tx).await?;
         known.ok_or_else(|| Error::invalid("club_id", "There is no such club."))?;
@@ -119,7 +119,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 #[utoipa::path(post, path = "/v1/blocks/{id}/lift", operation_id = "liftBlock", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Block), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("people.write")?;
+    let clubs = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/blocks/{id}/lift {expected}")).await? {
         Begin::New(change) => change,
@@ -132,8 +132,11 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
             .fetch_optional(&mut **tx)
             .await?;
     let (person, club, version, lifted) = row.ok_or_else(|| Error::not_found("block"))?;
-    if let Some(club) = club {
-        caller.need_at("people.write", club)?;
+    people::known_at(tx, person, &clubs).await.map_err(|e| if matches!(e, Error::Told(_)) { Error::not_found("block") } else { e })?;
+    // It is on the page of someone they see, so here they learn why not.
+    match club {
+        Some(club) => caller.need_at("people.write", club)?,
+        None => caller.need("people.write")?,
     }
     if lifted {
         return Err(Error::conflict("This block was lifted already."));

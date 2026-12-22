@@ -1,6 +1,6 @@
 # Install Harbor in your AWS account
 
-> There is no release yet, so there is nothing to install from here until the first one is out. Installing, signing in, removing Harbor and bringing it back have been proven on a real AWS account. Updating has not been tried there yet. [What works today](status.md) has the latest.
+> There is no release yet, so there is nothing to install from here until the first one is out. Installing, removing Harbor and bringing it back have been proven on a real AWS account. Updating, and signing in as it is now, have not been tried there yet. [What works today](status.md) has the latest.
 
 Everything Harbor makes is in one CloudFormation stack in your own account, named `harbor-<name>`. It takes 10 to 25 minutes, most of it waiting for the database and CloudFront. You need to be an administrator of the account.
 
@@ -41,7 +41,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Hostname`, `DomainCertificateArn` | Your own address. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
 | `AutoUpdate` | `on` lets Harbor update itself in the hour you choose |
 
-More staff are added in the Cognito console for now, in the user pool named after the install.
+More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
 ## Taking payments
 

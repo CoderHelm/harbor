@@ -1,0 +1,49 @@
+//! What every route asks of its caller, a file for each area. docs/routes.md says how to add one.
+
+mod back_office;
+mod billing;
+mod memberships;
+mod schedule;
+
+use serde_json::Value;
+
+/// An id that nothing has.
+pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+#[derive(PartialEq)]
+pub enum Asks {
+    /// Works for anyone, signed in or not.
+    Nothing,
+    /// Anyone who is signed in, about themselves.
+    SignedIn,
+    /// Any role at all.
+    AnyRole,
+    /// This permission, at the clubs it is about.
+    May(&'static str, Where),
+    /// Each of these, at every club.
+    Both(&'static str, &'static str),
+    /// One of these is enough, at the club of the record.
+    Any(&'static [&'static str]),
+}
+
+/// Which clubs the permission has to cover.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Where {
+    /// Every club, as it reaches all of them.
+    Every,
+    /// The club named in the body or the query.
+    Named,
+    /// The club of the record in the path, or the caller's own clubs in a list.
+    Its,
+}
+
+/// The operation, what it asks for, and a body it can read or the query of a GET.
+pub type Route = (&'static str, Asks, Value);
+
+pub fn all() -> Vec<Route> {
+    [back_office::routes(), billing::routes(), memberships::routes(), schedule::routes()].into_iter().flatten().collect()
+}
+
+fn none() -> Value {
+    Value::Object(Default::default())
+}

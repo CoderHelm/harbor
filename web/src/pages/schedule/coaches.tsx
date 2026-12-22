@@ -4,11 +4,13 @@ import { Link } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, date, many, money, today as todayHere } from "../../format";
+import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, LinkButton, List, Loading, Page, Problem, Section, Views } from "../../ui";
 import { Profile } from "./coach";
 import { ask, dayName, type Instructor, longDay, useChange, useInstructors, useOneClub } from "./data";
 import { places } from "./grid";
 import { clockOf, dayOf, monday, shift, span } from "./plan";
+import { SessionPanel } from "./session";
 import "../schedule.css";
 
 type Cover = Schemas["Cover"];
@@ -18,8 +20,9 @@ function useCovers() {
   return useQuery({ queryKey: ["schedule", "covers", id], queryFn: () => ask(api.GET("/v1/cover", { params: { query: { club_id: id || undefined } } })) });
 }
 function Tabs() {
+  const writes = useMay("schedule.write");
   const open = useCovers().data?.filter((c) => c.state === "open").length;
-  return <Views label="Coaches" items={[{ to: "/coaches", name: "Everyone", end: true }, { to: "/coaches/cover", name: "Cover", count: open || undefined }, { to: "/coaches/pay", name: "Hours and pay" }]} />;
+  return <Views label="Coaches" items={[{ to: "/coaches", name: "Everyone", end: true }, { to: "/coaches/cover", name: "Cover", count: open || undefined }, ...(writes ? [{ to: "/coaches/pay", name: "Hours and pay" }] : [])]} />;
 }
 
 const expiry = (i: Instructor, today: string) => {
@@ -34,13 +37,14 @@ export function Coaches() {
   const today = useMemo(todayHere, []);
   const [adding, setAdding] = useState(false);
   const [left, setLeft] = useState(false);
+  const writes = useMay("schedule.write");
   const all = (q.data ?? []).filter((i) => !id || i.club_ids.includes(id));
   const rows = all.filter((i) => left || i.state === "active");
   const gone = all.filter((i) => i.state !== "active").length;
   return (
-    <Page title="Coaches" about={q.data && all.length > 0 && `${many(all.length - gone, "person teaches", "people teach")}${club ? ` at ${club.name}` : ""}.`} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a coach</Button>}>
+    <Page title="Coaches" about={q.data && all.length > 0 && `${many(all.length - gone, "person teaches", "people teach")}${club ? ` at ${club.name}` : ""}.`} actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Add a coach</Button>}>
       <Tabs />
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nobody teaches yet" action={<Button onClick={() => setAdding(true)}>Add a coach</Button>}>Add the people who teach and what they may teach. Then they can be put on classes.</Empty> : (
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nobody teaches yet" action={writes && <Button onClick={() => setAdding(true)}>Add a coach</Button>}>Add the people who teach and what they may teach. Then they can be put on classes.</Empty> : (
         <List label="Coaches" rows={rows} id={(i) => i.id} to={(i) => `/coaches/${i.id}`} name={(i) => i.name} sub={(i) => (i.state === "left" ? "No longer teaches" : i.bio?.split(". ")[0]?.replace(/\.$/, ""))} columns={[
           { name: "May teach", cell: (i) => { const said = expiry(i, today); return <>{i.qualifications.map((h) => h.name).join(", ") || <span className="quiet">Nothing recorded</span>}{said && <small><Problem>{said}</Problem></small>}</>; } },
           { name: "Next seven days", right: true, phone: true, cell: (i) => (i.next_week ? many(i.next_week, "class", "classes") : "None") },
@@ -56,6 +60,7 @@ export function Coaches() {
 export function CoverBoard() {
   const q = useCovers();
   const [giving, setGiving] = useState<Cover>();
+  const writes = useMay("schedule.write");
   const back = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/withdraw", { params: { path: { id: c.id } }, headers: key })), (c) => `${c.asked_by} teaches ${c.name} after all.`);
   const open = q.data?.filter((c) => c.state === "open") ?? [], done = q.data?.filter((c) => c.state !== "open") ?? [];
   return (
@@ -70,7 +75,7 @@ export function CoverBoard() {
                 { name: "Where", cell: (c) => <>{c.space ?? "No room"}<small>{c.club}</small></> },
                 { name: "Cannot teach", cell: (c) => <>{c.asked_by}{c.note && <small>{c.note}</small>}</> },
                 { name: "Free and qualified", cell: (c) => (c.candidates.length ? c.candidates.map((x) => x.name).join(", ") : <Problem>Nobody</Problem>) },
-                { name: "Do", quiet: true, right: true, phone: true, cell: (c) => <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose someone</Button></span> },
+                { name: "Do", quiet: true, right: true, phone: true, cell: (c) => writes && <span className="row-actions"><Button small onClick={() => back.mutate(c)}>Not needed</Button><Button small onClick={() => setGiving(c)}>Choose someone</Button></span> },
               ]} /></div>
             </Section>
           )}
@@ -144,12 +149,14 @@ export function Payroll() {
 export function MyDay() {
   const today = useMemo(todayHere, []);
   const [day, setDay] = useState<string>();
+  const [open, setOpen] = useState<string>();
+  const looks = useMay("schedule.read");
   const q = useQuery({ queryKey: ["schedule", "my-day", day], queryFn: () => ask(api.GET("/v1/my-day", { params: { query: { date: day } } })), placeholderData: (before) => before });
   const take = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/take", { params: { path: { id: c.id } }, headers: key, body: { instructor_id: q.data!.instructor!.id } })), (c) => `You teach ${c.name}.`);
   if (q.error) return <Page title="My day"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="My day"><Loading rows={5} /></Page>;
   const d = q.data, at = day ?? d.date;
-  if (!d.instructor) return <Page title="My day"><Empty title="This page is for coaches" action={<LinkButton to="/coaches">Go to coaches</LinkButton>}>Your sign in is not linked to a coach. Someone who runs the schedule can add your email to your coach page.</Empty></Page>;
+  if (!d.instructor) return <Page title="My day"><Empty title="This page is for coaches" action={looks && <LinkButton to="/coaches">Go to coaches</LinkButton>}>Your sign in is not linked to a coach. Someone who runs the schedule can add your email to your coach page.</Empty></Page>;
   const live = d.sessions.filter((s) => s.state !== "cancelled");
   return (
     <Page title={at === today ? "Your day" : longDay(at)} about={live.length ? `${many(live.length, "class", "classes")}, ${many(live.reduce((n, s) => n + s.taken, 0), "person", "people")}.` : "Nothing to teach."}>
@@ -157,7 +164,7 @@ export function MyDay() {
         <li key={x}><button type="button" aria-current={x === at ? "date" : undefined} onClick={() => setDay(x)}><span><span className="long">{dayName(x)}</span><span className="short" aria-hidden="true">{dayName(x, true)}</span></span><b>{Number(x.slice(8))}</b>{d.busy_days.includes(x) && <span className="hidden">, you teach</span>}</button></li>
       ))}</ol></nav>
       {d.sessions.length > 0 && (
-        <div className="section"><List label="Your classes" first="Class" rows={d.sessions} id={(s) => s.id} name={(s) => `${clockOf(s.starts_local)} ${s.name}`} sub={(s) => `${s.minutes} min, ${s.space ?? "no room"}`} to={(s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}`} columns={[{ name: "Booked", phone: true, right: true, cell: (s) => (s.state === "cancelled" ? "Cancelled" : places(s)) }]} /></div>
+        <div className="section"><List label="Your classes" first="Class" rows={d.sessions} id={(s) => s.id} name={(s) => `${clockOf(s.starts_local)} ${s.name}`} sub={(s) => `${s.minutes} min, ${s.space ?? "no room"}`} to={looks ? (s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}` : undefined} open={(s) => setOpen(s.id)} columns={[{ name: "Booked", phone: true, right: true, cell: (s) => (s.state === "cancelled" ? "Cancelled" : places(s)) }]} /></div>
       )}
       {d.covers.length > 0 && (
         <Section title="Classes you could take over">
@@ -165,7 +172,8 @@ export function MyDay() {
           <List label="Classes you could take over" first="Class" rows={d.covers} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}, for ${c.asked_by}`} columns={[{ name: "Do", quiet: true, right: true, phone: true, cell: (c) => <Button small busy={take.isPending} onClick={() => take.mutate(c)}>Take it</Button> }]} />
         </Section>
       )}
-      <p className="day-links"><Link className="link" to={`/coaches/${d.instructor.id}`}>Your page</Link></p>
+      {looks && <p className="day-links"><Link className="link" to={`/coaches/${d.instructor.id}`}>Your page</Link></p>}
+      {open && <SessionPanel key={open} id={open} own onClose={() => setOpen(undefined)} />}
     </Page>
   );
 }
