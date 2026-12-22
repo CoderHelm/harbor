@@ -154,6 +154,8 @@ test("two months of billing are compared, by cause", async () => {
   await say("Students keep the price of last year until August.", "Explain");
   await expect(page.getByText(/Explained by .*Students keep/)).toBeVisible();
   await view("Steps");
+  await expect(page.getByRole("row", { name: /Keep current/ })).toContainText(/The newest data is from [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\./);
+  await expect(page.getByRole("row", { name: /1\. Collect/ })).toContainText(/[A-Z][a-z]{2} \d{1,2}(, \d{4})? to ([A-Z][a-z]{2} )?\d{1,2}/);
   await fine("steps");
 });
 
@@ -163,8 +165,10 @@ test("classes say who runs them, and Harbor takes one type over", async () => {
   await fine("classes");
   await page.getByRole("button", { name: "Take these over" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Take over now" }).click();
-  await expect(page.getByRole("row", { name: /^Morning Swim/ })).toContainText("Harbor", { timeout: 20_000 });
-  await expect(page.getByRole("row", { name: /^Yoga/ })).toContainText("Your current system");
+  const kinds = page.getByRole("table", { name: "Types of class" });
+  await expect(kinds.getByRole("row", { name: /^Morning Swim/ })).toContainText("Harbor", { timeout: 20_000 });
+  await expect(kinds.getByRole("row", { name: /^Yoga/ })).toContainText("Your current system");
+  await expect(page.getByRole("table", { name: "Taken over so far" }).getByRole("row", { name: /^Morning Swim/ })).toHaveCount(1);
 });
 
 test("moving one member shows everyone who has to come along", async () => {

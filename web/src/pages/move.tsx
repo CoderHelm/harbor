@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { type DragEvent, Fragment, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../api";
-import { ago, count, many, money, size } from "../format";
+import { ago, count, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { Match } from "./match";
@@ -145,7 +145,7 @@ export function Import() {
           </>}
         >
           <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}</p>
-          {i.held_why.map((w) => <p key={w}><Problem>{w}</Problem></p>)}
+          {i.held_why.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}
           {ending && <label className="tick"><input type="checkbox" checked={last} onChange={(e) => setLast(e.target.checked)} />This is the last import for {ending.name} before the switch</label>}
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
         </Now>

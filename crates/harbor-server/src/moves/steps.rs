@@ -299,13 +299,10 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         .collect();
 
     let switched = matches!(about.state.as_str(), "switched" | "closed");
-    let mut switch = found(
-        switched,
-        about
-            .switched_at
-            .filter(|_| switched)
-            .map_or("Your current system is still in charge.".into(), |t| format!("Harbor runs this club since {}.", t.format("%Y-%m-%d %H:%M UTC"))),
-    );
+    let mut switch = match about.switched_at.filter(|_| switched) {
+        Some(at) => found(true, format!("Harbor runs this club since {}.", super::clock(&mut *db, about.club_id, at).await?)),
+        None => found(switched, "Your current system is still in charge."),
+    };
     if !switched {
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
@@ -365,10 +362,13 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
         "SELECT state, held_why <> '{}' FROM platform.import_batch WHERE feed_id = $1 AND state NOT IN ('receiving', 'checking', 'loading') ORDER BY created_at DESC LIMIT 3",
     )
     .bind(feed.id)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     let good = runs.iter().filter(|r| r.0 == "done").count();
-    let old = feed.data_from.map_or("Nothing came yet.".into(), |t| format!("The newest data is from {}.", t.format("%Y-%m-%d %H:%M UTC")));
+    let old = match feed.data_from {
+        Some(at) => format!("The newest data is from {}.", super::clock(db, about.club_id, at).await?),
+        None => "Nothing came yet.".into(),
+    };
     let mut out = found(
         good == 3 && !feed.late && !feed.full_late && feed.stopped_at.is_none() && explained,
         format!("{good} of the last three deliveries went through. {old}"),

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask } from "../../api";
-import { date, local } from "../../format";
+import { date, local, span } from "../../format";
 import { Aside, Columns, Facts, LinkButton, List, Now, Problem, Section, TextButton } from "../../ui";
 import { type Move, stateWords, useDo, viewOf } from "./use";
 import { Why } from "./why";
@@ -14,6 +14,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
   const next = m.steps.find((s) => s.key === m.next);
   const at = m.steps.findIndex((s) => s.key === m.next);
   const planned = (key: string) => m.dates.find((d) => d.key === key);
+  const begins = m.dates[0]?.from.slice(0, 4) ?? "";
   const words = { done: "Done", doing: "Next", waiting: "Later" } as Record<string, string>;
   return (
     <>
@@ -40,7 +41,7 @@ export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
             label="The ten steps" first="Step" rows={m.steps} id={(s) => s.key} name={(s) => `${m.steps.indexOf(s) + 1}. ${s.title}`} to={(s) => viewOf(m.id, s.key)} sub={(s) => local(s.evidence)}
             columns={[
               { name: "Who", cell: (s) => s.who },
-              { name: "When", cell: (s) => { const p = planned(s.key); return p && (p.from === p.to ? date(p.from) : `${date(p.from)} to ${date(p.to)}`); } },
+              { name: "When", cell: (s) => { const p = planned(s.key); return p && span(p.from, p.to, begins); } },
               { name: "Status", phone: true, right: true, cell: (s) => (s.in_the_way.length && s.state !== "waiting" ? <Problem>{words[s.state]}</Problem> : words[s.state] ?? s.state) },
             ]}
           />

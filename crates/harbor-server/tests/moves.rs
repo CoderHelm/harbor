@@ -397,7 +397,7 @@ async fn a_card_is_not_taken_from_somebody_harbor_charges_by_giving_it_to_anothe
 async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;
-    start(&boss, "Tidewater North").await;
+    let north = start(&boss, "Tidewater North").await;
     let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
     assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice.clone())).await.status, 200);
     assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice)).await.status, 428);
@@ -434,7 +434,11 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     // An older export that took longer to arrive must not undo a newer one.
     let old = send("3", clubs(&[]), json!({ "taken_at": "2030-01-01T10:01:00Z" })).await;
     assert_eq!(old["state"], "ready", "{old}");
-    assert!(old["held_why"][0].as_str().unwrap().contains("newer or equal"), "{old}");
+    // Both by the clock of the club, which is five hours behind.
+    assert!(old["held_why"][0].as_str().unwrap().starts_with("This export was made at 2030-01-01 05:01, and a newer or equal"), "{old}");
+    let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
+    let current = steps.as_array().unwrap().iter().find(|s| s["key"] == "current").unwrap();
+    assert!(current["evidence"].as_str().unwrap().ends_with("The newest data is from 2030-01-01 05:05."), "{current}");
     let mut short = clubs(&[("people", "fay,Fay,Lund,1985-07-08,N\n", "")]);
     for gone in ["memberships", "membership_people", "payment_methods"] {
         short.remove(&format!("{gone}.csv"));

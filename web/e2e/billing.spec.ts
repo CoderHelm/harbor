@@ -6,7 +6,7 @@ const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwri
   session: [async ({ browser }, use) => {
     const page = await browser.newPage();
     await page.goto(link());
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
     await use(await page.context().storageState());
     await page.close();
   }, { scope: "worker" }],
@@ -15,7 +15,11 @@ const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwri
 
 type Run = { id: string; club_id: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; due_minor: number; in_flight: boolean };
-const get = async <T>(page: Page, path: string) => (await (await page.request.get(path)).json()) as T;
+const get = async <T>(page: Page, path: string) => {
+  const answer = await page.request.get(path);
+  if (!answer.ok()) throw new Error(`${path} was answered ${answer.status()}: ${await answer.text()}`);
+  return (await answer.json()) as T;
+};
 const runs = (page: Page) => get<Run[]>(page, "/v1/billing/runs");
 const debts = async (page: Page) => (await get<{ debts: Debt[] }>(page, "/v1/billing/debts?limit=100")).debts;
 const billed = async (page: Page) => (await runs(page)).find((r) => r.state === "done")!;

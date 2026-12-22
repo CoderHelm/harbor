@@ -405,6 +405,35 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     end(&main).await;
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn billing_can_be_set_up_in_a_copy_and_never_with_a_real_provider(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 1);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let of_a = a.place(&main).await;
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club ORDER BY name LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let settings = format!("/v1/clubs/{club}/billing");
+    let read = a.get(&settings).await.body;
+    let offered: Vec<_> = read["provider_kinds"].as_array().unwrap().iter().map(|k| k["code"].as_str().unwrap()).collect();
+    assert_eq!(offered, ["demo"]);
+
+    a.extra = vec![("idempotency-key".into(), "pretend".into())];
+    let pretend = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
+    let taken = a.send("POST", &settings, pretend).await;
+    assert_eq!(taken.status, 200, "{}", taken.body);
+    a.extra = vec![("idempotency-key".into(), "real".into())];
+    let real = json!({ "provider": { "provider": "stripe", "key_name": "ours", "settings": {}, "on": true } });
+    let refused = a.send("POST", &settings, real).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    assert!(refused.body["detail"].as_str().unwrap().contains("only the pretend provider"), "{}", refused.body);
+    let add = "INSERT INTO billing.provider_account (id, club_id, provider, key_name, settings, state) VALUES ($1, $2, 'stripe', 'ours', '{}', 'on')";
+    let error = sqlx::query(add).bind(Uuid::now_v7()).bind(club).execute(&of_a.pool).await.unwrap_err().to_string();
+    assert!(error.contains("cannot be changed in the demo"), "{error}");
+    end(&main).await;
+}
+
 /// Tables that say who comes in and what they may do.
 const DOORS: [&str; 10] = [
     "role",
@@ -459,8 +488,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             continue;
         }
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
-        // The move in a copy is there to be tried.
-        if path.starts_with("/v1/moves/") {
+        // The move of a club and what it decides about its billing are there to be tried.
+        if path.starts_with("/v1/moves/") || path.starts_with("/v1/clubs/") {
             continue;
         }
         // Things that are there, so that only the demo itself can be what refuses.
