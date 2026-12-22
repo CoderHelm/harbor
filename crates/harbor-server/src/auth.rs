@@ -35,6 +35,7 @@ pub const PERMISSIONS: &[&str] = &[
     "billing.read",
     "billing.write",
     "billing.refund",
+    "schedule.own",
     "schedule.read",
     "schedule.write",
     "bookings.write",
@@ -136,7 +137,12 @@ impl Caller {
         if self.access().holds(permission, None) { Ok(()) } else { Err(self.refused(permission)) }
     }
 
-    /// The same, for something that belongs to one club.
+    /// Any of these, at some club at least. A first look, before it is known which club it is about.
+    pub fn need_any(&self, permissions: &[&str]) -> Result<()> {
+        if permissions.iter().any(|p| self.access().held.contains_key(*p)) { Ok(()) } else { Err(self.refused(permissions.first().unwrap_or(&""))) }
+    }
+
+    /// The same as `need`, for something that belongs to one club.
     pub fn need_at(&self, permission: &str, club: Uuid) -> Result<()> {
         if self.access().holds(permission, Some(&[club])) { Ok(()) } else { Err(self.refused(permission)) }
     }

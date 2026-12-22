@@ -18,7 +18,7 @@ use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::signin::{self, Install};
-use crate::{events, export, imports, keys, mapping, overview, people, plans, providers, staff, updates, web};
+use crate::{events, export, imports, keys, mapping, overview, people, plans, providers, schedule, staff, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -51,6 +51,7 @@ pub enum Job {
     Load(Uuid),
     Export(Uuid),
     Tidy,
+    Schedule,
 }
 
 impl App {
@@ -109,9 +110,20 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
-            Job::Tidy => tidy(self).await?,
+            Job::Tidy => {
+                tidy(self).await?;
+                self.keep_schedule(deadline).await?;
+            }
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
+        Ok(())
+    }
+
+    async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
+        if !schedule::upkeep(self, deadline).await? {
+            self.queue(Job::Schedule).await?;
+        }
         Ok(())
     }
 }
@@ -205,6 +217,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .merge(schedule::routes())
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {

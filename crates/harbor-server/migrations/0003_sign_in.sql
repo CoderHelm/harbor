@@ -37,6 +37,7 @@ INSERT INTO platform.role (name, about, everything, permissions) VALUES
    '{people.read,memberships.read,billing.read,billing.write,billing.refund,documents.read,content.read,audit.read}'),
   ('Schedule manager', 'Builds the timetable and looks after bookings.', false,
    '{people.read,schedule.read,schedule.write,bookings.write,content.read,messages.send}'),
+  ('Coach', 'Sees the classes they teach and who is booked, checks people in and takes cover.', false, '{schedule.own}'),
   ('Content editor', 'Writes plans, prices, policies and pages, for someone else to approve.', false, '{content.read,content.write}'),
   ('Content approver', 'Approves and publishes what editors write.', false, '{content.read,content.publish}'),
   ('Read only', 'Sees members, memberships, balances and the timetable, and changes nothing.', false,

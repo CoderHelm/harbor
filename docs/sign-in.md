@@ -86,7 +86,7 @@ Someone from an allowed domain whom nobody invited can sign in and sees a page t
 
 ## Roles
 
-A role is a list of things someone can do. It is given for every club or for the ones you name, to a person by name or to a directory group. Nine are there to begin with, and all but Administrator can be changed.
+A role is a list of things someone can do. It is given for every club or for the ones you name, to a person by name or to a directory group. Ten are there to begin with, and all but Administrator can be changed. A **Coach** sees only their own day: the classes they teach, who is booked in them, and cover they can take. Link the person to their coach page under **Coaches, Edit details**.
 
 - Nobody can give more than they have, to themselves or to anyone else.
 - There is always at least one administrator who was made one by name. A group does not count, because someone outside Harbor decides who is in it.

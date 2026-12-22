@@ -4,6 +4,15 @@ import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Import, MoveData } from "./pages/move";
 import { Plans } from "./pages/plans";
+import { Classes } from "./pages/schedule/classes";
+import { Closures } from "./pages/schedule/closures";
+import { Coach } from "./pages/schedule/coach";
+import { Coaches, CoverBoard, MyDay, Payroll } from "./pages/schedule/coaches";
+import { Program } from "./pages/schedule/program";
+import { Programs } from "./pages/schedule/programs";
+import { Rooms } from "./pages/schedule/rooms";
+import { ScheduleSetup } from "./pages/schedule/setup";
+import { Weekly } from "./pages/schedule/weekly";
 import { Keys, NewKey } from "./pages/settings/keys";
 import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
@@ -30,6 +39,14 @@ export type Place = {
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
 export const places: Place[] = [
   { area: "Today", name: "Today", to: "/", page: Today, needs: ["people.read"], also: "overview home start" },
+  { area: "Today", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], also: "coach teach own classes" },
+  { area: "Schedule", name: "Classes", to: "/schedule", page: Classes, needs: ["schedule.read"], also: "timetable calendar week check in" },
+  { area: "Schedule", name: "Weekly plan", to: "/weekly", page: Weekly, needs: ["schedule.write"], also: "pattern repeat series" },
+  { area: "Schedule", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
+  { area: "Schedule", name: "Courts and pools", to: "/rooms", page: Rooms, needs: ["schedule.read"], also: "rooms studios spaces" },
+  { area: "Schedule", name: "Coaches", to: "/coaches", page: Coaches, needs: ["schedule.read"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
+  { area: "Schedule", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests" },
+  { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { ":id/*": Member }, also: "people find" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, needs: ["people.read"], also: "prices memberships" },
   { area: "Settings", name: "Users", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite" },

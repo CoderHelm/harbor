@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, NavLink } from "react-router";
+import { Link, NavLink, useLocation } from "react-router";
 import { Failure } from "../api";
 import { clock } from "../format";
 import { Button } from "./button";
@@ -27,7 +27,12 @@ export function lettersOf(name: string) {
 
 /** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
 export function Views({ label, items }: { label: string; items: { to: string; name: string; count?: ReactNode; on?: boolean; end?: boolean }[] }) {
-  const bar = useRef<HTMLElement>(null);
+  const bar = useRef<HTMLElement>(null), { pathname } = useLocation();
+  // On a phone the open tab may be out of sight in the line that scrolls.
+  useEffect(() => {
+    const tab = bar.current?.querySelector("[aria-current]");
+    if (tab) bar.current!.scrollLeft += Math.max(0, tab.getBoundingClientRect().right - bar.current!.getBoundingClientRect().right);
+  }, [pathname]);
   return (
     <nav
       className="views" aria-label={label} ref={bar}

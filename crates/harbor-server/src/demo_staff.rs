@@ -21,6 +21,7 @@ const STAFF: &[Person] = &[
     ("Petra Novak", "petra.novak", Some(170), &[("Content approver", None), ("Read only", None)]),
     ("Sam Okafor", "sam.okafor", None, &[("Member services", Some(&[1]))]),
     ("Lena Brandt", "lena.brandt", Some(5), &[]),
+    ("Priya Santoro", "priya.santoro", Some(9), &[("Coach", None)]),
 ];
 
 /// Loads them once. Staff who are already there are left alone.
@@ -55,6 +56,10 @@ pub async fn load(pool: &PgPool) -> Result<()> {
                 .await?;
         }
     }
+    // The coach signs in as the one who teaches in the demo's timetable.
+    sqlx::query("UPDATE bookings.instructor i SET staff_user_id = u.id FROM platform.staff_user u WHERE i.staff_user_id IS NULL AND i.name = u.name AND u.email = 'priya.santoro@tidewater.example.com'")
+        .execute(&mut *tx)
+        .await?;
     let (there,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.api_key WHERE name = 'Website')").fetch_one(&mut *tx).await?;
     if !there {
         let by = json!({ "kind": "command", "name": "Command line" });

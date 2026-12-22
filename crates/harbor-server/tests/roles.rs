@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+mod town;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -9,6 +10,7 @@ use harbor::app::App;
 use harbor::{auth, imports};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use town::{Town, at, id};
 use uuid::Uuid;
 
 const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
@@ -26,13 +28,16 @@ enum Asks {
     May(&'static str),
     /// Each of these.
     Both(&'static str, &'static str),
+    /// One of these is enough.
+    Either(&'static str, &'static str),
 }
-use Asks::{AnyRole, Both, May, Nothing, SignedIn};
+use Asks::{AnyRole, Both, Either, May, Nothing, SignedIn};
 
-/// Every route, what it asks for, and a body it can read. A new route has to be added here.
+/// Every route, what it asks for, and a body it can read or the query of a GET. A new route has to be added here.
 fn routes() -> Vec<(&'static str, Asks, Value)> {
     let none = || json!({});
     let role = || json!({ "name": "X", "permissions": ["people.read"] });
+    let query = |q: &str| Value::from(q);
     vec![
         ("health", Nothing, none()),
         ("signInOptions", Nothing, none()),
@@ -96,6 +101,90 @@ fn routes() -> Vec<(&'static str, Asks, Value)> {
         ("listKeys", May("settings.manage"), none()),
         ("makeKey", May("settings.manage"), role()),
         ("revokeKey", May("settings.manage"), none()),
+        ("addActivity", May("schedule.write"), json!({ "group_id": NOBODY, "kind": "x", "name": "x", "minutes": 30, "capacity": 30 })),
+        ("changeActivity", May("schedule.write"), json!({ "group_id": NOBODY, "kind": "x", "name": "x", "minutes": 30, "capacity": 30 })),
+        ("setActivityClub", May("schedule.write"), json!({ "club_id": NOBODY, "offered": true })),
+        ("addActivityGroup", May("schedule.write"), json!({ "name": "x" })),
+        ("changeActivityGroup", May("schedule.write"), json!({ "name": "x" })),
+        (
+            "bookAppointment",
+            May("bookings.write"),
+            json!({ "activity_id": NOBODY, "club_id": NOBODY, "instructor_id": NOBODY, "person_id": NOBODY, "starts_local": "x" }),
+        ),
+        ("listOpenings", May("schedule.read"), query(&format!("activity_id={NOBODY}&club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
+        (
+            "addBookingRule",
+            May("schedule.write"),
+            json!({ "name": "x", "who": "x", "opens_days": 30, "closes_minutes": 30, "cancel_minutes": 30, "waitlist_cutoff_minutes": 30, "late_cancel": "x", "no_show": "x" }),
+        ),
+        (
+            "changeBookingRule",
+            May("schedule.write"),
+            json!({ "name": "x", "who": "x", "opens_days": 30, "closes_minutes": 30, "cancel_minutes": 30, "waitlist_cutoff_minutes": 30, "late_cancel": "x", "no_show": "x" }),
+        ),
+        ("addBooking", May("bookings.write"), json!({ "session_id": NOBODY, "person_id": NOBODY })),
+        ("checkBooking", May("schedule.read"), query(&format!("session_id={NOBODY}&person_id={NOBODY}"))),
+        ("cancelBooking", May("bookings.write"), none()),
+        ("promoteBooking", May("bookings.write"), none()),
+        ("chooseSpot", May("bookings.write"), json!({ "spot_id": NOBODY })),
+        ("listCover", May("schedule.read"), none()),
+        ("takeCover", Either("schedule.own", "schedule.read"), json!({ "instructor_id": NOBODY })),
+        ("withdrawCover", May("schedule.write"), none()),
+        ("cancelEnrollment", May("bookings.write"), none()),
+        ("setScore", May("bookings.write"), json!({ "home": 30, "away": 30 })),
+        ("endInstructorAway", May("schedule.write"), none()),
+        ("endInstructorQualification", May("schedule.write"), none()),
+        ("listInstructors", May("schedule.read"), none()),
+        ("addInstructor", May("schedule.write"), json!({ "name": "x", "club_ids": [] })),
+        ("listInstructorExceptions", May("schedule.read"), none()),
+        ("readInstructor", May("schedule.read"), none()),
+        ("changeInstructor", May("schedule.write"), json!({ "name": "x", "club_ids": [] })),
+        ("addInstructorAway", May("schedule.write"), json!({ "first_day": "2030-01-07", "last_day": "2030-01-07" })),
+        ("setInstructorHours", May("schedule.write"), json!({ "hours": [] })),
+        ("readInstructorPhoto", May("schedule.read"), none()),
+        ("setInstructorPhoto", May("schedule.write"), none()),
+        ("addInstructorQualification", May("schedule.write"), json!({ "qualification_id": NOBODY })),
+        ("addPayRate", May("schedule.write"), json!({ "basis": "x", "amount_minor": 30, "currency": "x", "starts_on": "2030-01-07" })),
+        ("addLevel", May("schedule.write"), json!({ "group_id": NOBODY, "name": "x" })),
+        ("readMyDay", Either("schedule.own", "schedule.read"), none()),
+        ("readPayroll", May("schedule.write"), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
+        ("readPayrollFile", May("schedule.write"), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
+        ("listPersonBookings", May("schedule.read"), none()),
+        ("addProgram", May("schedule.write"), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
+        ("readProgram", May("schedule.read"), none()),
+        ("changeProgram", May("schedule.write"), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
+        ("enroll", May("bookings.write"), json!({ "person_id": NOBODY })),
+        ("addGame", May("schedule.write"), json!({ "home_team_id": NOBODY, "away_team_id": NOBODY, "starts_local": "x" })),
+        ("passLevel", May("bookings.write"), json!({ "person_id": NOBODY, "level_id": NOBODY })),
+        ("addProgramPart", May("schedule.write"), json!({ "name": "x" })),
+        ("addTeam", May("bookings.write"), json!({ "name": "x" })),
+        ("addQualificationKind", May("schedule.write"), json!({ "name": "x" })),
+        ("listRentals", May("schedule.read"), none()),
+        ("askRental", May("bookings.write"), json!({ "space_id": NOBODY, "person_id": NOBODY, "purpose": "x", "starts_local": "x", "minutes": 30 })),
+        ("answerRental", May("schedule.write"), json!({ "state": "x" })),
+        ("readSchedule", May("schedule.read"), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
+        ("addHold", May("schedule.write"), json!({ "space_id": NOBODY, "kind": "x", "title": "x", "starts_local": "x", "minutes": 30 })),
+        ("removeHold", May("schedule.write"), none()),
+        ("listPatterns", May("schedule.read"), query(&format!("club_id={NOBODY}"))),
+        ("addPattern", May("schedule.write"), json!({ "activity_id": NOBODY, "club_id": NOBODY, "weekdays": [], "at_time": "x", "starts_on": "2030-01-07" })),
+        ("changePattern", May("schedule.write"), json!({ "from": "2030-01-07" })),
+        ("endPattern", May("schedule.write"), json!({ "last_day": "2030-01-07", "reason": "x" })),
+        ("publishSchedule", May("schedule.write"), json!({ "club_id": NOBODY, "from": "2030-01-07", "to": "2030-01-07" })),
+        ("addSession", May("schedule.write"), json!({ "activity_id": NOBODY, "club_id": NOBODY, "starts_local": "x" })),
+        ("readScheduledSession", Either("schedule.own", "schedule.read"), none()),
+        ("changeSession", May("schedule.write"), none()),
+        ("markAttendance", Either("schedule.own", "bookings.write"), json!({ "marks": [] })),
+        ("cancelSession", May("schedule.write"), json!({ "reason": "x" })),
+        ("askCover", May("schedule.write"), json!({ "instructor_id": NOBODY })),
+        ("readScheduleSetup", May("schedule.read"), none()),
+        ("listSeasons", May("schedule.read"), query(&format!("club_id={NOBODY}"))),
+        ("addSeason", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x", "starts_on": "2030-01-07", "ends_on": "2030-01-07" })),
+        ("changeSeason", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x", "starts_on": "2030-01-07", "ends_on": "2030-01-07" })),
+        ("rollSeason", May("schedule.write"), json!({ "name": "x", "starts_on": "2030-01-07" })),
+        ("addSpace", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
+        ("changeSpace", May("schedule.write"), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
+        ("answerTeamInvite", May("bookings.write"), json!({ "state": "x" })),
+        ("inviteToTeam", May("bookings.write"), json!({ "person_id": NOBODY })),
     ]
 }
 
@@ -131,20 +220,30 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     // Two people for each permission: one with everything but it, one with it and little else.
     let needs = |a: &Asks| match a {
         May(p) => vec![*p],
-        Both(p, q) => vec![*p, *q],
+        Both(p, q) | Either(p, q) => vec![*p, *q],
         _ => vec![],
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
-    let mut people = HashMap::new();
+    let (mut people, mut neither) = (HashMap::new(), HashMap::new());
     for p in needed {
         let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| *x != p).collect();
         let with: BTreeSet<&str> = [p, "staff.manage", "people.read"].into();
         let with: Vec<&str> = with.into_iter().collect();
         people.insert(p, (someone(&app, &format!("no {p}"), &without).await, someone(&app, &format!("with {p}"), &with).await));
     }
+    for (_, asks, _) in &table {
+        if let Either(p, q) = asks
+            && !neither.contains_key(&(*p, *q))
+        {
+            let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| x != p && x != q).collect();
+            let name = format!("neither {p} nor {q}");
+            neither.insert((*p, *q), someone(&app, &name, &without).await);
+        }
+    }
     let guest = Browser::new(&app);
     for (name, asks, body) in &table {
         let (method, path, _) = spec.iter().find(|r| r.2 == *name).unwrap();
+        let path = &body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
         let ask = async |b: &Browser| b.send(method, path, Some(1), (method != "GET").then(|| body.clone())).await;
         let r = ask(&guest).await;
         if *asks == Nothing {
@@ -160,11 +259,16 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("no_role")), "{name} without a role");
-        for p in needs(asks) {
-            let r = ask(&people[p].0).await;
-            assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without {p}");
+        let without: Vec<&Browser> = match asks {
+            Either(p, q) => vec![&neither[&(*p, *q)]],
+            _ => needs(asks).into_iter().map(|p| &people[p].0).collect(),
+        };
+        for b in without {
+            let r = ask(b).await;
+            assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
         }
-        if let Some(p) = needs(asks).first() {
+        let with = needs(asks);
+        for p in if matches!(asks, Either(..)) { &with[..] } else { &with[..with.len().min(1)] } {
             let r = ask(&people[p].1).await;
             assert!(![401, 403].contains(&r.status.as_u16()), "{name} with {p}: {} {}", r.status, r.body);
         }
@@ -463,4 +567,84 @@ async fn a_session_a_key_and_anything_else_never_pass_for_each_other(pool: PgPoo
     ] {
         assert_eq!(Client::new(&app).with(header, &value).get("/v1/people").await.status, 401, "{header}");
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_coach_sees_only_what_is_theirs(pool: PgPool) {
+    let t = Town::new(pool).await;
+    Browser::staff(&t.app, "ada@example.com", &[]).await;
+    let maya = Browser::staff(&t.app, "maya@example.com", &[("Coach", None)]).await;
+    let nobody = maya.get("/v1/my-day").await;
+    assert_eq!((nobody.status.as_u16(), &nobody.body["instructor"]), (200, &Value::Null));
+    sqlx::query("UPDATE bookings.instructor SET staff_user_id = (SELECT id FROM platform.staff_user WHERE email = 'maya@example.com') WHERE id = $1::uuid")
+        .bind(&t.coaches[0])
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    let mine = t.add(&at(1, "09:00"), json!({ "staff": [{ "instructor_id": t.coaches[0] }] })).await;
+    let theirs = t.add(&at(1, "09:00"), json!({ "staff": [{ "instructor_id": t.coaches[1] }] })).await;
+    let person = t.members(1).await[0];
+    let place = t.made("/v1/bookings", json!({ "session_id": id(&mine), "person_id": person })).await;
+
+    let path = |s: &Value| format!("/v1/schedule/sessions/{}", id(s));
+    let day = maya.get(&format!("/v1/my-day?date={}", &at(1, "")[..10])).await.body;
+    assert_eq!((day["sessions"].as_array().unwrap().len(), &day["sessions"][0]["id"]), (1, &mine["id"]));
+    assert_eq!(maya.get(&path(&mine)).await.body["roster"].as_array().unwrap().len(), 1);
+    let marks = json!({ "marks": [{ "booking_id": place["id"], "state": "attended" }] });
+    let here = maya.post(&format!("{}/attendance", path(&mine)), marks.clone()).await;
+    assert_eq!(here.status, 200, "{}", here.body);
+
+    // Nothing of anybody else, and nothing but looking and checking in.
+    assert_eq!(maya.get(&path(&theirs)).await.status, 403);
+    assert_eq!(maya.post(&format!("{}/attendance", path(&theirs)), marks).await.status, 403);
+    for path in [
+        format!("/v1/my-day?instructor_id={}", t.coaches[1]),
+        format!("/v1/schedule?club_id={}&from={}&to={}", t.club, &at(0, "")[..10], &at(6, "")[..10]),
+        "/v1/instructors".into(),
+        format!("/v1/instructors/{}", t.coaches[0]),
+        format!("/v1/payroll?club_id={}&from={}&to={}", t.club, &at(0, "")[..10], &at(6, "")[..10]),
+        "/v1/people".into(),
+        format!("/v1/people/{person}"),
+        format!("/v1/people/{person}/bookings"),
+    ] {
+        assert_eq!(maya.get(&path).await.status, 403, "{path}");
+    }
+    assert_eq!(maya.post(&format!("{}/cancel", path(&mine)), json!({ "reason": "Ill" })).await.status, 403);
+    assert_eq!(maya.post("/v1/bookings", json!({ "session_id": id(&mine), "person_id": person })).await.status, 403);
+
+    // Cover is theirs to take, and not to give to somebody else.
+    let free = t.add(&at(2, "09:00"), json!({ "staff": [{ "instructor_id": t.coaches[1] }] })).await;
+    let cover = t.made(&format!("{}/cover", path(&free)), json!({ "instructor_id": t.coaches[1] })).await;
+    let take = format!("/v1/cover/{}/take", id(&cover));
+    assert_eq!(maya.post(&take, json!({ "instructor_id": t.coaches[2] })).await.status, 403);
+    assert_eq!(maya.get(&path(&free)).await.status, 403);
+    let taken = maya.post(&take, json!({ "instructor_id": t.coaches[0] })).await;
+    assert_eq!(taken.status, 200, "{}", taken.body);
+    assert_eq!(maya.get(&path(&free)).await.status, 200);
+
+    // Someone who left teaches nothing.
+    sqlx::query("UPDATE bookings.instructor SET state = 'left' WHERE id = $1::uuid").bind(&t.coaches[0]).execute(&t.app.pool).await.unwrap();
+    assert_eq!(maya.get(&path(&mine)).await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_manager_of_one_club_changes_the_schedule_there(pool: PgPool) {
+    let t = Town::new(pool).await;
+    Browser::staff(&t.app, "ada@example.com", &[]).await;
+    let grace = Browser::staff(&t.app, "grace@example.com", &[("Schedule manager", Some(vec![t.club]))]).await;
+    let ask = |club: Uuid| json!({ "activity_id": t.class, "club_id": club, "starts_local": at(3, "09:00"), "publish": true });
+    let made = grace.post("/v1/schedule/sessions", ask(t.club)).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(grace.post("/v1/schedule/sessions", ask(t.other)).await.status, 403);
+    let away = t.made("/v1/schedule/sessions", ask(t.other)).await;
+    let cancel = |s: &Value| format!("/v1/schedule/sessions/{}/cancel", id(s));
+    assert_eq!(grace.post(&cancel(&away), json!({ "reason": "Ill" })).await.status, 403);
+    assert_eq!(grace.post(&cancel(&made.body), json!({ "reason": "Ill" })).await.status, 200);
+
+    // What other clubs share is not theirs to change: a coach who teaches at both, and what every club offers.
+    let coach = t.get(&format!("/v1/instructors/{}", t.coaches[0])).await;
+    let body = json!({ "name": "New name", "club_ids": [t.club] });
+    assert_eq!(grace.send("PUT", &format!("/v1/instructors/{}", t.coaches[0]), coach["version"].as_i64(), Some(body)).await.status, 403);
+    let class = json!({ "group_id": t.group, "kind": "class", "name": "Row", "minutes": 60, "capacity": 5, "club_id": t.club });
+    assert_eq!(grace.send("PUT", &format!("/v1/activities/{}", t.class), Some(1), Some(class)).await.status, 403);
 }

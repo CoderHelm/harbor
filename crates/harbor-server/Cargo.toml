@@ -58,6 +58,7 @@ uuid = { version = "1.29.3", features = ["v7", "serde"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+futures-util = "0.3.31"
 http-body-util = "0.1.5"
 jsonwebtoken = { version = "12.0.0", features = ["use_pem"] }
 tempfile = "3.27.0"

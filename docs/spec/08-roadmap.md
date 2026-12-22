@@ -15,9 +15,7 @@ Work is ordered so that data can arrive first. Everything after that can then be
 | **7. Documents and messages** | Templates, signatures, forms, message adapters | A guardian signs a waiver on a phone with no staff help |
 | **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
 
-Of milestone 2, sign-in with your own directory, roles by club and API keys in the screens are built, with tests on every route. They have not been tried with a real directory. Settings for clubs, and webhooks, are not built.
-
-Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Milestones ship when their "done when" is true, so there are no dates here.
+Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a fee or a program is noted but not charged. Of milestone 2, sign-in with your own directory, roles by club and API keys in the screens are built, with tests on every route. They have not been tried with a real directory. Settings for clubs, and webhooks, are not built. Milestones ship when their "done when" is true, so there are no dates here.
 
 ## How to help
 

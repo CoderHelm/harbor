@@ -148,3 +148,33 @@ test("a locked screen opens with a new sign in and an account shows its sessions
   await again.goto(link());
   await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`a coach sees their own day and nothing else, ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.goto(link("priya.santoro@tidewater.example.com", "Priya Santoro"));
+    // Whoever may only teach comes in on their own day.
+    await expect(page).toHaveURL(/\/my-day$/);
+    await expect(page.getByRole("navigation", { name: "Areas" }).getByRole("link")).toHaveCount(1);
+    const days = page.getByRole("navigation", { name: "Days" });
+    await days.getByRole("button", { name: /, you teach$/ }).last().click();
+    const classes = page.getByRole("table", { name: "Your classes" });
+    await expect(classes).toBeVisible();
+    await expect(page.getByRole("link", { name: "Your page" })).toHaveCount(0);
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/the-day-of-a-coach-${width}-${colorScheme}.png`, fullPage: true });
+    }
+    await works(page, "the day of a coach");
+    await classes.getByRole("button").first().click();
+    const panel = page.getByRole("complementary").filter({ has: page.getByRole("heading", { name: /booked$/ }) });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("button", { name: /Cancel class|Book someone|Ask for cover/ })).toHaveCount(0);
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/a-class-of-a-coach-${width}-${colorScheme}.png` });
+    }
+    await page.goto("/members");
+    await expect(page.getByRole("button", { name: "Add a member" })).toHaveCount(0);
+  });
+}
