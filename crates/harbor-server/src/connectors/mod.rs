@@ -4,6 +4,7 @@
 pub(crate) mod read;
 pub(crate) mod wire;
 
+use std::collections::BTreeMap;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 
@@ -125,6 +126,7 @@ pub struct AppConnection {
     pub name: String,
     /// What was typed in besides the key.
     #[sqlx(json)]
+    #[schema(value_type = BTreeMap<String, String>)]
     pub settings: Settings,
     /// What the last trial found. Nothing of it was kept.
     #[sqlx(json(nullable))]
@@ -318,6 +320,7 @@ pub struct ConnectApp {
     pub connector: String,
     /// What the connector asks for besides the key.
     #[serde(default)]
+    #[schema(value_type = BTreeMap<String, String>)]
     pub settings: Settings,
     /// Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is.
     #[serde(default, serialize_with = "unsaid", deserialize_with = "hidden")]

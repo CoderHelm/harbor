@@ -5560,8 +5560,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.",
-        "description": "It counts for every club that comes from the same system.",
+        "summary": "Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.\nIt counts for every club that comes from the same system.",
         "operationId": "sayNobodyShares",
         "parameters": [
           {
@@ -14824,11 +14823,11 @@
           "compared_with": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ComparedImport",
                 "description": "Nothing as long as no complete import was loaded."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -15049,8 +15048,8 @@
           "refused": {
             "type": "integer",
             "format": "int64",
-            "minimum": 0,
-            "description": "How many of them the import would refuse."
+            "description": "How many of them the import would refuse.",
+            "minimum": 0
           },
           "rows": {
             "type": "integer",
@@ -15230,15 +15229,6 @@
             "description": "A letter to the current provider with what is still wanted."
           }
         }
-      },
-      "AsksFor": {
-        "type": "string",
-        "enum": [
-          "name",
-          "currency",
-          "country",
-          "time_zone"
-        ]
       },
       "Assign": {
         "type": "object",
@@ -17294,7 +17284,7 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/AsksFor"
+            "$ref": "#/components/schemas/ConnectorAsksFor"
           },
           "label": {
             "type": "string"
@@ -17302,7 +17292,17 @@
           "name": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
+      },
+      "ConnectorAsksFor": {
+        "type": "string",
+        "enum": [
+          "name",
+          "currency",
+          "country",
+          "time_zone"
+        ]
       },
       "ConnectorLacks": {
         "type": "object",
@@ -17318,7 +17318,8 @@
           "why": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ConnectorReport": {
         "type": "object",
@@ -17336,7 +17337,8 @@
           "name": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Contact": {
         "type": "object",
@@ -33360,6 +33362,7 @@
       },
       "WhoShares": {
         "type": "object",
+        "description": "What the files say about bills that several people or companies share.",
         "required": [
           "said",
           "against"

@@ -95,10 +95,10 @@ fn refused(to: &Connection, e: &tokio_postgres::Error) -> Failure {
         }
         return Failure::Broke { at: "Signing in".into() };
     };
-    match db.code() {
-        &SqlState::INVALID_PASSWORD => Failure::Password,
-        &SqlState::INVALID_AUTHORIZATION_SPECIFICATION => Failure::NotLetIn(to.user.clone()),
-        &SqlState::INVALID_CATALOG_NAME => Failure::NoSuchDatabase(to.database.clone()),
+    match *db.code() {
+        SqlState::INVALID_PASSWORD => Failure::Password,
+        SqlState::INVALID_AUTHORIZATION_SPECIFICATION => Failure::NotLetIn(to.user.clone()),
+        SqlState::INVALID_CATALOG_NAME => Failure::NoSuchDatabase(to.database.clone()),
         _ => said("Signing in", e),
     }
 }
@@ -108,9 +108,9 @@ fn said(at: &str, e: &tokio_postgres::Error) -> Failure {
     let Some(db) = e.as_db_error() else { return Failure::Broke { at } };
     // Its detail could hold a row, so only the sentence is passed on.
     let said = db.message().to_string();
-    match db.code() {
-        &SqlState::INSUFFICIENT_PRIVILEGE => Failure::NoRight { at, said },
-        &SqlState::UNDEFINED_COLUMN | &SqlState::UNDEFINED_TABLE | &SqlState::INVALID_SCHEMA_NAME => Failure::Lost { at, said },
+    match *db.code() {
+        SqlState::INSUFFICIENT_PRIVILEGE => Failure::NoRight { at, said },
+        SqlState::UNDEFINED_COLUMN | SqlState::UNDEFINED_TABLE | SqlState::INVALID_SCHEMA_NAME => Failure::Lost { at, said },
         _ => Failure::Said { at, said },
     }
 }
