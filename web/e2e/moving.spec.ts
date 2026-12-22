@@ -164,6 +164,14 @@ test("classes say who runs them, and Harbor takes one type over", async () => {
   await page.getByRole("checkbox", { name: "Morning Swim" }).check();
   await fine("classes");
   await page.getByRole("button", { name: "Take these over" }).click();
+  // The first look at the classes after the press may still come before Harbor has them.
+  const classes = `**/v1/moves/${move.split("/").pop()}/classes`;
+  let asked = 0, early = "";
+  await page.route(classes, async (route) => {
+    if (asked++ > 0) return route.continue();
+    await route.fulfill({ status: 200, contentType: "application/json", body: early });
+  });
+  early = await (await page.request.get(classes.replace("**", ""))).text();
   await page.getByRole("dialog").getByRole("button", { name: "Take over now" }).click();
   const kinds = page.getByRole("table", { name: "Types of class" });
   await expect(kinds.getByRole("row", { name: /^Morning Swim/ })).toContainText("Harbor", { timeout: 20_000 });
