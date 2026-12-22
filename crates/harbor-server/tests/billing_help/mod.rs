@@ -256,14 +256,29 @@ impl World {
 
     pub async fn notice(&self, about: About, id: &str) -> StatusCode {
         let body = serde_json::to_vec(&Notice { id: id.into(), kind: "test".into(), about }).unwrap();
-        let signature = sign_demo_notice(&body);
+        let signature = self.sign(&body).await;
         self.raw_notice(body, &signature).await
     }
 
+    /// The oldest provider account of the club, and the key it signs with.
+    pub async fn provider(&self) -> (Uuid, String) {
+        sqlx::query_as("SELECT id, pretend_key FROM billing.provider_account WHERE club_id = $1 ORDER BY id LIMIT 1")
+            .bind(self.club)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    pub async fn sign(&self, body: &[u8]) -> String {
+        sign_demo_notice(&self.provider().await.1, body)
+    }
+
     pub async fn raw_notice(&self, body: Vec<u8>, signature: &str) -> StatusCode {
+        self.notice_to(self.provider().await.0, body, signature).await
+    }
+
+    pub async fn notice_to(&self, provider: Uuid, body: Vec<u8>, signature: &str) -> StatusCode {
         use tower::ServiceExt;
-        let provider: Uuid =
-            sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1").bind(self.club).fetch_one(&self.pool).await.unwrap();
         let r = axum::http::Request::post(format!("/v1/payments/notices/{provider}"))
             .header("x-demo-signature", signature)
             .body(axum::body::Body::from(body))
