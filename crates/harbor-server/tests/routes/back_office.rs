@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::Asks::{AnyRole, Both, May, Nothing, SignedIn};
 use super::Where::{Every, Its, Named};
-use super::{NOBODY, Route, none};
+use super::{NOBODY, Route, none, person};
 
 pub fn routes() -> Vec<Route> {
     let role = || json!({ "name": "X", "permissions": ["people.read"] });
@@ -45,33 +45,33 @@ pub fn routes() -> Vec<Route> {
         ("readExport", May("export.read", Every), none()),
         ("downloadExport", May("export.read", Every), none()),
         ("readAuditLog", May("audit.read", Its), none()),
-        ("readUpdates", May("settings.manage", Every), none()),
-        ("startUpdate", May("settings.manage", Every), json!({ "version": "x" })),
+        ("readUpdates", person(May("settings.manage", Every)), none()),
+        ("startUpdate", person(May("settings.manage", Every)), json!({ "version": "x" })),
         ("readSignInSettings", May("settings.manage", Every), none()),
-        ("saveSignInSettings", May("settings.manage", Every), json!({ "idle_minutes": 30, "session_hours": 12 })),
+        ("saveSignInSettings", person(May("settings.manage", Every)), json!({ "idle_minutes": 30, "session_hours": 12 })),
         ("listProviders", May("settings.manage", Every), none()),
         (
             "addProvider",
-            May("settings.manage", Every),
+            person(May("settings.manage", Every)),
             json!({ "kind": "x", "name": "x", "issuer": "x", "client_id": "x", "client_secret": "x", "address": "x", "domains": [] }),
         ),
-        ("changeProvider", May("settings.manage", Every), none()),
-        ("removeProvider", May("settings.manage", Every), none()),
-        ("switchProviderOn", May("settings.manage", Every), none()),
-        ("switchProviderOff", May("settings.manage", Every), none()),
-        ("addGroupRule", Both("settings.manage", "staff.manage"), json!({ "group_value": "x", "role_id": NOBODY })),
-        ("removeGroupRule", Both("settings.manage", "staff.manage"), none()),
+        ("changeProvider", person(May("settings.manage", Every)), none()),
+        ("removeProvider", person(May("settings.manage", Every)), none()),
+        ("switchProviderOn", person(May("settings.manage", Every)), none()),
+        ("switchProviderOff", person(May("settings.manage", Every)), none()),
+        ("addGroupRule", person(Both("settings.manage", "staff.manage")), json!({ "group_value": "x", "role_id": NOBODY })),
+        ("removeGroupRule", person(Both("settings.manage", "staff.manage")), none()),
         ("listStaff", May("staff.manage", Its), none()),
-        ("inviteStaff", May("staff.manage", Its), json!({ "name": "X", "email": "x@example.com", "way": "nowhere" })),
-        ("changeStaff", May("staff.manage", Its), none()),
-        ("endStaffSessions", May("staff.manage", Its), none()),
-        ("resetSecondStep", May("staff.manage", Its), none()),
+        ("inviteStaff", person(May("staff.manage", Its)), json!({ "name": "X", "email": "x@example.com", "way": "nowhere" })),
+        ("changeStaff", person(May("staff.manage", Its)), none()),
+        ("endStaffSessions", person(May("staff.manage", Its)), none()),
+        ("resetSecondStep", person(May("staff.manage", Its)), none()),
         ("listRoles", May("staff.manage", Its), none()),
-        ("addRole", May("staff.manage", Every), role()),
-        ("changeRole", May("staff.manage", Every), role()),
-        ("removeRole", May("staff.manage", Every), none()),
+        ("addRole", person(May("staff.manage", Every)), role()),
+        ("changeRole", person(May("staff.manage", Every)), role()),
+        ("removeRole", person(May("staff.manage", Every)), none()),
         ("listKeys", May("settings.manage", Every), none()),
-        ("makeKey", May("settings.manage", Every), role()),
-        ("revokeKey", May("settings.manage", Every), none()),
+        ("makeKey", person(May("settings.manage", Every)), role()),
+        ("revokeKey", person(May("settings.manage", Every)), none()),
     ]
 }

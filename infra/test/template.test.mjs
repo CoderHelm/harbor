@@ -80,6 +80,7 @@ test("on a server with many teams a function reaches a team's files only by beco
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
     assert.ok(own.some((s) => s.Action === "sts:AssumeRole"), id);
   }
+  assert.ok(!only("HoldsMany", "MakesDatabases").includes("Teller") && t.Resources.Teller.Condition === "IsForAClub");
   const { TeamFilesRole: files, TeamDoor: door } = t.Resources;
   assert.ok(files.Properties.Policies[0].PolicyDocument.Statement[0].Resource.every((r) => kinds.test(text(r).replace("/jobs/", "/imports/"))));
   assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
@@ -244,6 +245,28 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
 });
 
+test("a demo has nothing that could reach a payment provider", () => {
+  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsForAClub").map(([id]) => id);
+  for (const id of ["PaymentKeys", "Payments", "PaymentsHolding", "PaymentsPolicy", "PaymentsStuck", "Teller", "TellerFeed", "TellerLog", "TellerRole"]) assert.ok(only.includes(id), id);
+  // Whatever names one of them stands behind the same condition, or the demo could not be made.
+  const loose = (value) => {
+    if (Array.isArray(value)) return value.flatMap(loose);
+    if (!value || typeof value !== "object") return [];
+    if (value["Fn::If"]?.[0] === "IsForAClub") return loose(value["Fn::If"][2]);
+    const named = value.Ref ?? value["Fn::GetAtt"]?.[0];
+    return [...(only.includes(named) ? [named] : []), ...Object.values(value).flatMap(loose)];
+  };
+  for (const [id, r] of Object.entries(t.Resources)) {
+    if (r.Condition === "IsForAClub") continue;
+    assert.deepEqual(loose(r.Properties), [], id);
+    assert.ok(![r.DependsOn].flat().some((d) => only.includes(d)), id);
+  }
+  // The copies keep the books of the pretend provider, and they go with the copy.
+  const may = (role) => JSON.stringify(t.Resources[role].Properties.Policies.filter((p) => p["Fn::If"]?.[0] === "IsDemo"));
+  for (const role of ["ApiRole", "WorkerRole"]) assert.ok(may(role).includes("/payments/demo/*"), role);
+  assert.ok(text(statements(t.Resources.KeeperRole)).includes("/payments/demo/*"));
+});
+
 test("a zone in the account is enough for an address, and an own certificate still works", () => {
   const { Certificate, Record, RecordV6, Edge } = t.Resources;
   assert.equal(Certificate.Condition, "MakesCertificate");
@@ -263,4 +286,13 @@ test("the demo is told the address the edge saw, never one a visitor sent", () =
 
 test("a version that is not a release is refused", () => {
   assert.throws(() => build({ version: "latest", program: "x" }), /not a version/);
+});
+
+test("only the payments function reads the payment keys, and it cannot reach the database", () => {
+  const readers = of("AWS::IAM::Role").filter(([id, role]) => id !== "DeployRole" && statements(role).some((s) => text(s.Resource).includes("PaymentKeys"))).map(([id]) => id);
+  assert.deepEqual(readers, ["TellerRole"]);
+  assert.equal(t.Resources.Teller.Properties.VpcConfig, undefined);
+  assert.ok(!text(statements(t.Resources.TellerRole)).includes("rds-db"));
+  assert.ok(!text(statements(t.Resources.DeployRole)).includes("secretsmanager:GetSecretValue"));
+  assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
 });

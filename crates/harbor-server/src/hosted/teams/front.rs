@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::address::Host;
 use super::making::New;
 use super::{Found, Teams, person};
-use crate::app::{App, dress, routes};
+use crate::app::{App, dress, on, routes};
 use crate::auth::{self, SAME_SITE_HEADER, hash, secret};
 use crate::error::{Error, Result};
 use crate::hosted::front::{Address, cookie_named, from};
@@ -39,6 +39,7 @@ pub const OPEN: &[&str] = &[
     "activity-groups",
     "appointments",
     "audit-log",
+    "billing",
     "blocks",
     "booking-rules",
     "bookings",
@@ -59,6 +60,7 @@ pub const OPEN: &[&str] = &[
     "instructor-away",
     "instructor-qualifications",
     "instructors",
+    "invoices",
     "keys",
     "levels",
     "membership-changes",
@@ -67,6 +69,7 @@ pub const OPEN: &[&str] = &[
     "my-day",
     "openapi.json",
     "overview",
+    "payments",
     "payroll",
     "payroll.csv",
     "people",
@@ -172,7 +175,7 @@ async fn pass_on(front: &Front, host: &str, request: Request) -> Result<Response
     async move {
         let app = teams.app(team).await?;
         // The answer is always one, because a router turns every failure into an answer.
-        let answer = front.routes.clone().with_state(app.clone()).oneshot(request).await.unwrap_or_else(|never| match never {});
+        let answer = on(front.routes.clone(), app.clone()).oneshot(request).await.unwrap_or_else(|never| match never {});
         if answer.status().is_success() {
             teams.used(id).await?;
             if people_may_change && let Err(e) = teams.note_people(&app).await {

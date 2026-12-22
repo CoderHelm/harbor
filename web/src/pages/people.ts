@@ -8,7 +8,7 @@ export const howMany = (n: number) => (n >= MOST ? `${count(MOST)}+` : count(n))
 
 const problems: Record<string, (n: number) => string> = {
   owes: (n) => (n === 1 ? "person owes money" : "people owe money"),
-  no_payment_method: (n) => (n === 1 ? "person has no way to pay stored" : "people have no way to pay stored"),
+  no_payment_method: (n) => (n === 1 ? "person has no way to pay chosen" : "people have no way to pay chosen"),
   nobody_covered: (n) => (n === 1 ? "person pays for a membership without anyone on it" : "people pay for a membership without anyone on it"),
   no_guardian: (n) => (n === 1 ? "child has nobody who can sign for them" : "children have nobody who can sign for them"),
   endless_freeze: (n) => (n === 1 ? "person has a freeze with no last day" : "people have a freeze with no last day"),

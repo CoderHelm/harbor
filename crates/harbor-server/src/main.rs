@@ -95,7 +95,7 @@ enum Command {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write, billing.refund
         #[arg(required = true)]
         permissions: Vec<String>,
     },
@@ -211,6 +211,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            harbor::billing::runs::carry_on(&app).await?;
             app.ask(uuid::Uuid::now_v7(), Question::Ready).await?;
             // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
             let clock = app.clone();

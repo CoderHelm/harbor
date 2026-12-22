@@ -37,7 +37,7 @@ fn query(file: &str) -> &'static str {
         "membership_people" => "SELECT id::text, membership_id::text, person_id::text, role, starts_on::text, ends_on::text FROM memberships.membership_person ORDER BY membership_person.id",
         "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze WHERE NOT undated ORDER BY membership_freeze.id",
         "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text
-            FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id ORDER BY p.id",
+            FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE p.ended_at IS NULL ORDER BY p.id",
         "balances" => "SELECT o.id::text, a.person_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,
             a.currency::text, o.as_of::text FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id ORDER BY o.id",
         "notes" => "SELECT id::text, person_id::text, body, author, to_char(written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS written_at FROM people.person_note ORDER BY person_note.id",

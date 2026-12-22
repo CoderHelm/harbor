@@ -47,6 +47,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Update | A team is changed whole or not at all, and one that fails stops the release | `an_update_that_breaks_leaves_every_team_whole` |
 | Support | Only while an administrator lets it in, to read, and every visit is in the team's activity | `support_comes_in_only_when_let_in_and_can_change_nothing` |
 | Whoever runs the server | A command that shows names, versions, sizes and last use | `a_closed_team_is_closed_and_can_be_opened_again` |
+| Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server | `no_payment_provider_can_be_switched_on_for_a_team`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
 | An install for one organization | Has none of these routes | `an_install_for_one_team_has_none_of_it` |
 
 ## Doors that are not here yet

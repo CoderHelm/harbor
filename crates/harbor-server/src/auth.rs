@@ -111,8 +111,21 @@ impl Access {
 /// one: members of the club and what they carry have a type of their own.
 #[derive(Debug, Clone)]
 pub enum Caller {
-    Staff { id: Uuid, name: String, email: String, session: Uuid, proved_at: DateTime<Utc>, access: Arc<Access> },
-    Key { id: Uuid, name: String, access: Arc<Access> },
+    Staff {
+        id: Uuid,
+        name: String,
+        email: String,
+        session: Uuid,
+        proved_at: DateTime<Utc>,
+        access: Arc<Access>,
+    },
+    /// `made_by` is the person who made the key.
+    Key {
+        id: Uuid,
+        name: String,
+        made_by: Option<Value>,
+        access: Arc<Access>,
+    },
 }
 
 impl Caller {
@@ -192,7 +205,20 @@ impl Caller {
         }
     }
 
-    /// For the most serious actions: they proved who they are a moment ago. A key has nothing to prove.
+    /// For what a program may never do with money, such as starting a billing run: somebody who proved who they are a moment ago.
+    pub fn proved_person(&self) -> Result<()> {
+        self.person()?;
+        self.just_proved()
+    }
+
+    /// The permission to give money away within the club's limit: a refund, a credit note or credit. Staff who take payments
+    /// may do it, and a key only when it was given that by itself.
+    pub fn gives_back(&self) -> &'static str {
+        if matches!(self, Caller::Key { .. }) { "billing.refund" } else { "billing.write" }
+    }
+
+    /// For the most serious actions: they proved who they are a moment ago. A key has nothing to prove, so where one must
+    /// never do it, ask `proved_person`.
     pub fn just_proved(&self) -> Result<()> {
         match self {
             Caller::Staff { proved_at, .. } if *proved_at < Utc::now() - PROOF_LASTS => {
@@ -205,7 +231,10 @@ impl Caller {
     pub fn actor(&self) -> Value {
         match self {
             Caller::Staff { id, name, .. } => json!({ "kind": "staff", "id": id, "name": name }),
-            Caller::Key { id, name, .. } => json!({ "kind": "key", "id": id, "name": name }),
+            Caller::Key { id, name, made_by, .. } => {
+                let by = made_by.as_ref().map(|b| json!({ "id": b["id"], "name": b["name"] }));
+                json!({ "kind": "key", "id": id, "name": name, "made_by": by })
+            }
         }
     }
 
@@ -214,6 +243,11 @@ impl Caller {
             Caller::Staff { id, .. } | Caller::Key { id, .. } => *id,
         }
     }
+}
+
+/// Who stands behind what was done: the person, or whoever made the key that did it.
+pub fn behind(actor: &Value) -> &Value {
+    if actor["kind"] == "key" { &actor["made_by"]["id"] } else { &actor["id"] }
 }
 
 pub fn secret() -> String {
@@ -275,6 +309,7 @@ struct KeyRow {
     name: String,
     permissions: Vec<String>,
     clubs: Option<Vec<Uuid>>,
+    made_by: Option<Value>,
     /// Whether it is time to write down that it was used.
     note: bool,
 }
@@ -282,19 +317,19 @@ struct KeyRow {
 pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result<Caller> {
     if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
         let row: Option<KeyRow> = sqlx::query_as(
-            "SELECT id, name, permissions, clubs, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' AS note FROM platform.api_key
+            "SELECT id, name, permissions, clubs, made_by, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' AS note FROM platform.api_key
              WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
         )
         .bind(hash(key))
         .fetch_optional(&app.pool)
         .await?;
-        let KeyRow { id, name, permissions, clubs, note } = row.ok_or_else(Error::signed_out)?;
+        let KeyRow { id, name, permissions, clubs, made_by, note } = row.ok_or_else(Error::signed_out)?;
         if note {
             sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
         }
         let mut access = Access::default();
         access.role(false, &permissions, clubs.as_deref());
-        return Ok(Caller::Key { id, name, access: access.into() });
+        return Ok(Caller::Key { id, name, made_by, access: access.into() });
     }
     let token = Cookie::Session.read(app, headers).ok_or_else(Error::signed_out)?;
     same_site(method, headers)?;

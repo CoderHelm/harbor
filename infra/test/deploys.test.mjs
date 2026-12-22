@@ -193,6 +193,8 @@ test("the service role can make each kind of thing a new stack holds, and change
       "AWS::EC2::SecurityGroupEgress": { make: [["ec2:AuthorizeSecurityGroupEgress", ...group], ["ec2:AuthorizeSecurityGroupEgress", at("ec2", "security-group-rule/*")]] }, "AWS::EC2::SecurityGroupIngress": { make: [["ec2:AuthorizeSecurityGroupIngress", ...group], ["ec2:AuthorizeSecurityGroupIngress", at("ec2", "security-group-rule/*")]] },
       "AWS::EC2::SubnetRouteTableAssociation": { make: [["ec2:AssociateRouteTable", ec2("subnet"), tag(n)], ["ec2:AssociateRouteTable", ec2("route-table"), tag(n)]] },
       "AWS::Events::EventBus": { make: [["events:CreateEventBus", at("events", `event-bus/${n}`)]] }, "AWS::Events::Rule": { make: [["events:PutRule", at("events", `rule/${n}-tidy`)], ["events:PutTargets", at("events", `rule/${n}-tidy`)]] },
+      // Only in a club's own install, which neither of these is.
+      "AWS::SecretsManager::Secret": { elsewhere: true },
       // These are only on a server with many teams.
       "AWS::SES::EmailIdentity": { many: true, make: [["ses:CreateEmailIdentity", at("ses", `identity/${host}`)]] }, "AWS::Logs::MetricFilter": { many: true, make: [["logs:PutMetricFilter", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:DescribeMetricFilters"]] },
       "AWS::CloudFront::CachePolicy": { many: true, make: [["cloudfront:CreateCachePolicy"], ["cloudfront:GetCachePolicy"]] },
@@ -215,7 +217,7 @@ test("the service role can make each kind of thing a new stack holds, and change
     for (const type of types) {
       const call = calls(s.name, s.id)[type];
       assert.ok(call, `${type} is new. Add what makes it here, and to infra/lib/deploys.mjs when the service role may not.`);
-      if (call.many && s.stage !== "hosted") continue;
+      if (call.elsewhere || (call.many && s.stage !== "hosted")) continue;
       for (const ask of call.make) assert.ok(first.can(...ask), `${s.name}, being made: ${ask[0]} ${ask[1] ?? ""}`);
       for (const ask of [...(call.change ?? []), ...(call.first ? [] : call.make)]) assert.ok(s.can(...ask), `${s.name}: ${ask[0]} ${ask[1] ?? ""}`);
     }

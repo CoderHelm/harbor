@@ -39,9 +39,10 @@ export function WhatChanges({ effect: e }: { effect: Schemas["Effect"] }) {
   if (before && after.ends_on !== before.ends_on && !moments.some((m) => m.state === "ended")) rows.push(["Last day", after.ends_on ? date(after.ends_on) : "None. It goes on."]);
   if (before && after.commitment_ends_on !== before.commitment_ends_on && after.commitment_ends_on) rows.push(["Commitment", `Until ${date(after.commitment_ends_on)}`]);
   if (e.fee_minor !== 0) rows.push(["Fee", `${money(e.fee_minor, currency)}, once`]);
+  if (e.paid_ahead_minor > 0) rows.push([next ? "Less on the next bill" : "Given back as credit", `${money(e.paid_ahead_minor, currency)}, for days billed already`]);
+  if (e.paid_ahead_minor < 0) rows.push(["More on the next bill", `${money(-e.paid_ahead_minor, currency)}, for days billed already`]);
+  if (e.paid_elsewhere_minor) rows.push([e.paid_elsewhere_minor > 0 ? "To give back by hand" : "To take by hand", `${money(Math.abs(e.paid_elsewhere_minor), currency)}, for days that another system billed`]);
   rows.push(["Next payment", next ? <><NextPayment of={next} currency={currency} />{moved && <small>It was {money(was.amount_minor, currency)} on {date(was.on)}.</small>}</> : "None"]);
-  if (e.paid_ahead_minor > 0) rows.push(["Billed too much", <>{money(e.paid_ahead_minor, currency)}, for days billed already<small>It does not come off the next payment and is not given back by itself. Somebody has to give it as credit.</small></>]);
-  if (e.paid_ahead_minor < 0) rows.push(["Billed too little", <>{money(-e.paid_ahead_minor, currency)}, for days billed already<small>It is not added to the next payment. Somebody has to bill it.</small></>]);
   if (e.lost.length) rows.push(["Lost", <Lines key="lost">{e.lost.map(local)}</Lines>]);
   if (e.set_aside.length) rows.push(["Will not happen", <Lines key="aside">{e.set_aside.map((s) => `${s.title} on ${date(s.on)}. ${local(s.why)}`)}</Lines>]);
   if (e.terms.length) rows.push(["Terms", <Lines key="terms">{e.terms.map((t) => (t.ok ? local(t.text) : <Problem key={t.text}>{local(t.text)}</Problem>))}</Lines>]);

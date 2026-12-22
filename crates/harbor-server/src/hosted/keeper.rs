@@ -41,6 +41,9 @@ BEGIN
   -- Signing in writes down when somebody was last here.
   CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR DELETE OR UPDATE OF name, email, disabled_at, invited_to ON platform.staff_user
     FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo();
+  -- Only the provider that takes no real money.
+  CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE ON billing.provider_account
+    FOR EACH ROW WHEN (NEW.provider <> 'demo') EXECUTE FUNCTION platform.closed_in_the_demo();
 END $$;";
 
 /// When there is something to do again.

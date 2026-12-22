@@ -48,6 +48,12 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 
 More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
+## Taking payments
+
+> **No payment provider has been tried with a real account yet.** Try it with a test account of the provider first.
+
+The stack makes an empty secret whose name begins with `harbor-<name>-payments`. Put the provider's keys in it by hand, in AWS Secrets Manager. The update role cannot read it. What to write in it, and how to switch a provider on for a club, is in [Billing](spec/10-billing.md#switching-a-provider-on).
+
 ## Afterwards
 
 - [What it costs](costs.md)

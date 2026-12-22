@@ -1,6 +1,15 @@
 import type { ComponentType } from "react";
 import { HOSTED } from "./hosting";
 import { Activity } from "./pages/activity";
+import { PretendPage, Stored } from "./pages/billing/account";
+import { InvoicePage, Invoices } from "./pages/billing/invoices";
+import { Matching, PayoutPage } from "./pages/billing/matching";
+import { Owed } from "./pages/billing/owed";
+import { Payments } from "./pages/billing/payments";
+import { RunPage } from "./pages/billing/run";
+import { SharePage } from "./pages/billing/share";
+import { Runs } from "./pages/billing/runs";
+import { Setup } from "./pages/billing/setup";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Coming } from "./pages/memberships/coming";
@@ -57,6 +66,12 @@ export const places: Place[] = [
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
+  { area: "Billing", name: "Runs", to: "/billing", page: Runs, needs: ["billing.read"], inner: { ":id": RunPage, "share/:id": SharePage, "stored/:id": Stored, "pretend/:id": PretendPage }, also: "bill month charge" },
+  { area: "Billing", name: "Owed", to: "/owed", page: Owed, needs: ["billing.read"], also: "debt late failed payments declined" },
+  { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, needs: ["billing.read"], inner: { ":id": InvoicePage }, also: "bills credit notes" },
+  { area: "Billing", name: "Payments", to: "/payments", page: Payments, needs: ["billing.read"], also: "charges refunds money" },
+  { area: "Billing", name: "Matching", to: "/matching", page: Matching, needs: ["billing.read"], inner: { ":id": PayoutPage }, also: "bank payouts deposits checks cash" },
+  { area: "Billing", name: "Setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, needs: ["people.read"], also: "prices memberships" },
   { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
   { area: "Settings", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },

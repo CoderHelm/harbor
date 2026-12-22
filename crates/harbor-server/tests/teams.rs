@@ -949,3 +949,26 @@ async fn an_install_for_one_team_has_none_of_it(pool: PgPool) {
     let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM platform.team_database").fetch_one(&app.pool).await.unwrap();
     assert_eq!(n, 0);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    let club = json!({ "name": "Tidewater North", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" });
+    let club = a.at("tidewater").post("/v1/clubs", club).await;
+    assert_eq!(club.status, 201, "{}", club.body);
+    let billing = format!("/v1/clubs/{}/billing", club.body["id"].as_str().unwrap());
+    for provider in ["stripe", "demo"] {
+        a.extra = vec![("idempotency-key".into(), format!("try-{provider}")), ("if-match".into(), "\"1\"".into())];
+        let r = a.post(&billing, json!({ "provider": { "provider": provider, "key_name": "", "settings": {}, "on": true } })).await;
+        assert_eq!(r.status, 403, "{}", r.body);
+    }
+    a.extra.clear();
+    let shown = a.get(&billing).await;
+    assert_eq!((shown.status.as_u16(), &shown.body["provider_kinds"]), (200, &json!([])), "{}", shown.body);
+    assert_eq!(a.post(&format!("/v1/payments/notices/{NOBODY}"), json!({})).await.status, 404);
+    // Not even one that somebody puts in the database: nothing is asked of a provider.
+    let app = s.app("tidewater").await;
+    assert!(app.files.put("payments/asks/x.json", vec![]).await.is_err());
+    s.end().await;
+}
