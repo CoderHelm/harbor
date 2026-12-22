@@ -23,7 +23,9 @@ Look for an export or report of each of these. One file can hold several of them
 
 ## 1. Send
 
-Open **Move data** and drop the files. They are read, and nothing is saved.
+Open **Settings**, then **Move data**, and drop the files. They are read, and nothing is saved.
+
+![The Move data page: a place to drop files, a button to take everything out, and earlier imports](images/move-data-light.webp)
 
 ## 2. Match
 
@@ -52,6 +54,8 @@ Press **Load**. You can close the page while it works. If the load is cut off, i
 ## 5. Prove
 
 When it is done, Harbor compares what it holds with your files, row by row, and adds up the money by club and currency on both sides.
+
+![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-light.webp)
 
 If anything is missing, this page says exactly what.
 

@@ -20,7 +20,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
 - **Plans, memberships and balances**, as they were brought in, with who pays and who is covered.
-- **The back office** for all of that: overview, members, plans, moving data, activity and updates. Light, dark and on a phone.
+- **The back office** for all of that: today, members, plans, moving data, activity and updates. Light, dark and on a phone.
 - **The API** behind it, with keys and permissions, an audit log, and events on AWS.
 - **Installing, updating and removing** as one CloudFormation stack.
 

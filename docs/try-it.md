@@ -29,8 +29,8 @@ Stop Harbor with `Ctrl C`. Run `./dev` again and what you changed is still there
 
 - Press `Ctrl K` or `Cmd K` and type part of a name.
 - Open a child, and look at who may book, pay and sign for them.
-- Change a birth date, then open **Activity** to see who changed what.
-- Under **Move data**, choose **Make a copy** and look inside the zip.
+- Change a birth date, then open **Settings**, then **Activity**, to see who changed what.
+- Under **Settings**, **Move data**, choose **Make a copy** and look inside the zip.
 
 ## Try a move with mistakes in it
 

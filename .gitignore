@@ -2,6 +2,7 @@
 node_modules
 /web/dist
 /web/test-results
+/web/shots
 /web/playwright-report
 /site/dist
 /site/test-results

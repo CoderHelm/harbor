@@ -2,7 +2,8 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
-import { Button, Failed, Mark } from "../ui";
+import { Button, Failed, Logo } from "../ui";
+import "./sign-in.css";
 
 const text64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const random = () => text64(crypto.getRandomValues(new Uint8Array(32)));
@@ -69,13 +70,12 @@ export function SignIn() {
   const directory = options.data?.authorize_url && options.data.client_id;
   return (
     <div className="sign-in">
-      <Picture />
+      <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
-        <div className="brand"><Mark size={36} /><span>Harbor</span></div>
         <h1>{working ? "Signing you in" : "Sign in"}</h1>
         {error !== undefined && <Failed error={error} />}
         {options.error && <Failed error={options.error} again={() => options.refetch()} />}
-        {working ? <p role="status" className="working"><span className="spinner" aria-hidden="true" />One moment.</p> : directory ? (
+        {working ? <p role="status" className="quiet">One moment.</p> : directory ? (
           <>
             <p>Use your staff account. If this is your first time, the password is in the email you were sent.</p>
             <Button kind="main" onClick={() => toDirectory(options.data!.authorize_url!, options.data!.client_id!)}>Continue</Button>
@@ -87,23 +87,6 @@ export function SignIn() {
           </>
         )}
       </main>
-    </div>
-  );
-}
-
-/** Two breakwaters, a light and calm water. */
-function Picture() {
-  return (
-    <div className="picture" aria-hidden="true">
-      <svg viewBox="0 0 600 800" preserveAspectRatio="xMidYMax slice">
-        <circle cx="300" cy="404" r="250" className="glow a" /><circle cx="300" cy="404" r="160" className="glow b" /><circle cx="300" cy="404" r="80" className="glow c" />
-        <rect y="500" width="600" height="300" className="water" />
-        <path d="M300 500 210 800h180z" className="shine" />
-        {[540, 584, 640, 712].map((y, n) => <path key={y} d={`M${-40 + n * 24} ${y}q40 -10 80 0t80 0 80 0 80 0 80 0 80 0 80 0 80 0`} className="wave" />)}
-        <path d="M0 520V430q120 0 176 34 34 20 34 56z" className="stone" /><path d="M600 520V430q-120 0-176 34-34 20-34 56z" className="stone" />
-        <path d="M400 470h36l-7-86h-22zM402 384h32v-20h-32zM398 364h40l-20-18z" className="tower" /><circle cx="418" cy="374" r="5" className="lamp" />
-        <circle cx="300" cy="404" r="26" className="sun" />
-      </svg>
     </div>
   );
 }
