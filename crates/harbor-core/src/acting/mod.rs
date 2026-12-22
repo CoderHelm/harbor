@@ -1,0 +1,392 @@
+//! What Harbor does in another system while that system still decides.
+//!
+//! None of the systems looked at so far documents a way to have a repeated request recognised. So what got no answer is
+//! looked up, and never sent again. For each thing it can do, a connector says how to look and from when "not there" counts.
+//!
+//! A connector has no network, no clock and no key. It says which call to make next, reads the reply and says what it
+//! means. Whoever runs it makes the call and adds the key. So one connector works on a laptop, on AWS and in a test.
+
+pub mod faults;
+pub mod pretend;
+pub mod trial;
+
+use std::future::Future;
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One change in the other system. Every id in it is the other system's own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
+pub enum Act {
+    Book {
+        person: String,
+        session: String,
+        /// Take a place in line when the class is full.
+        or_wait: bool,
+    },
+    CancelBooking {
+        booking: String,
+        person: String,
+        session: String,
+    },
+    ShowUp {
+        booking: String,
+        person: String,
+        session: String,
+        came: bool,
+    },
+    /// Somebody came in, and Harbor has already opened the door.
+    WriteVisit {
+        person: String,
+        place: String,
+        at: DateTime<Utc>,
+    },
+    AddPerson {
+        details: Details,
+    },
+    ChangePerson {
+        person: String,
+        details: Details,
+    },
+    Join {
+        person: String,
+        plan: String,
+        starts_on: NaiveDate,
+        /// What the member was shown. Another price there is a refusal.
+        price_minor: i64,
+        currency: String,
+    },
+    Freeze {
+        membership: String,
+        from: NaiveDate,
+        until: NaiveDate,
+    },
+    EndFreeze {
+        membership: String,
+        on: NaiveDate,
+    },
+    CancelMembership {
+        membership: String,
+        last_day: NaiveDate,
+    },
+}
+
+/// What is left out stays as it is there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Details {
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub birth_date: Option<NaiveDate>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Book,
+    CancelBooking,
+    ShowUp,
+    WriteVisit,
+    AddPerson,
+    ChangePerson,
+    Join,
+    Freeze,
+    EndFreeze,
+    CancelMembership,
+}
+
+impl Act {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Book { .. } => Kind::Book,
+            Self::CancelBooking { .. } => Kind::CancelBooking,
+            Self::ShowUp { .. } => Kind::ShowUp,
+            Self::WriteVisit { .. } => Kind::WriteVisit,
+            Self::AddPerson { .. } => Kind::AddPerson,
+            Self::ChangePerson { .. } => Kind::ChangePerson,
+            Self::Join { .. } => Kind::Join,
+            Self::Freeze { .. } => Kind::Freeze,
+            Self::EndFreeze { .. } => Kind::EndFreeze,
+            Self::CancelMembership { .. } => Kind::CancelMembership,
+        }
+    }
+}
+
+impl Kind {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Book => "book",
+            Self::CancelBooking => "cancel_booking",
+            Self::ShowUp => "show_up",
+            Self::WriteVisit => "write_visit",
+            Self::AddPerson => "add_person",
+            Self::ChangePerson => "change_person",
+            Self::Join => "join",
+            Self::Freeze => "freeze",
+            Self::EndFreeze => "end_freeze",
+            Self::CancelMembership => "cancel_membership",
+        }
+    }
+}
+
+/// A question. It is asked again freely, and no answer is never a no.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case")]
+pub enum Ask {
+    /// Whose code or card this is.
+    WhoHas {
+        text: String,
+    },
+    MayEnter {
+        person: String,
+        place: String,
+    },
+    /// The code this person shows at the door.
+    CodeFor {
+        person: String,
+    },
+}
+
+/// How the key goes along. The connector itself never sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyIn {
+    /// `Authorization: Basic`, with the name and the password as they were typed: `name:password`.
+    Basic,
+    /// `Authorization: Bearer`.
+    Bearer,
+    Header(&'static str),
+}
+
+/// Whether Harbor can find out how something ended when the answer was lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Find {
+    /// "Not there" counts only this many seconds after it was sent. Before that it may still be on its way.
+    After(u32),
+    /// It cannot be looked up, and a person has to. Says what to look at.
+    ByHand(&'static str),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Can {
+    pub kind: Kind,
+    pub find: Find,
+}
+
+#[derive(Clone, Debug)]
+pub struct About {
+    /// The same code as the connector's reading half.
+    pub code: &'static str,
+    pub name: &'static str,
+    pub key: KeyIn,
+    pub can: &'static [Can],
+    /// It can say whose code something is.
+    pub knows_codes: bool,
+    /// It can say whether somebody may come in.
+    pub knows_entry: bool,
+    /// It can say which code somebody shows.
+    pub gives_codes: bool,
+    /// Asking whether somebody may come in may write a visit there. True when that is not known. Then Harbor asks only
+    /// when somebody stands at the door, and does not write the visit a second time.
+    pub asking_is_a_visit: bool,
+    /// What nobody could find out about this system, in sentences. Staff see it.
+    pub unknown: &'static [&'static str],
+}
+
+impl About {
+    pub fn can(&self, kind: Kind) -> Option<Find> {
+        self.can.iter().find(|c| c.kind == kind).map(|c| c.find)
+    }
+}
+
+/// What a connector knows besides the act.
+#[derive(Clone, Copy, Debug)]
+pub struct Place<'a> {
+    /// What the club filled in, such as the number of its site there. Never a key.
+    pub settings: &'a Value,
+    /// Harbor's own name for this command, for systems that keep a note with what is made.
+    pub mark: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Call {
+    pub method: String,
+    /// What follows the address the club gave. It starts with `/`, so a call cannot go anywhere else.
+    pub path: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    /// It may change something there. Without an answer to such a call nobody knows what happened.
+    pub changes: bool,
+}
+
+impl Call {
+    pub fn json(path: impl Into<String>, body: &Value, changes: bool) -> Self {
+        Self {
+            method: "POST".into(),
+            path: path.into(),
+            headers: vec![("content-type".into(), "application/json".into()), ("accept".into(), "application/json".into())],
+            body: body.to_string(),
+            changes,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub status: u16,
+    pub body: String,
+}
+
+/// No reply came.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lost {
+    /// False only when it is certain that nothing left, such as when no connection could be made.
+    pub left: bool,
+    pub words: String,
+}
+
+pub enum Step<T> {
+    Send(Call),
+    Say(T),
+}
+
+/// What was made or changed there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Made {
+    /// Its id there, to read it back by.
+    pub id: Option<String>,
+    /// For a booking: a place in line and not in the class.
+    pub waiting: bool,
+    /// The place in line, when it is said.
+    pub in_line: Option<i32>,
+}
+
+/// Why something was refused. Programs go by it, so a reason is never renamed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    ClassFull,
+    AlreadyBooked,
+    BookingNotOpen,
+    BookingClosed,
+    PlanNeeded,
+    LimitReached,
+    Overlaps,
+    Blocked,
+    Owes,
+    Unsigned,
+    AlreadyCancelled,
+    TooLate,
+    /// It is no longer what the caller was shown, such as another price.
+    ChangedMeanwhile,
+    NotPossibleThere,
+    /// Any reason that fits none of the others. The words say it.
+    RefusedThere,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct No {
+    pub reason: Reason,
+    /// In plain words for the person who asked.
+    pub words: String,
+}
+
+/// What came of an act.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Came {
+    Done(Made),
+    Refused(No),
+    /// It was turned away before anybody looked at it, such as for a wrong key. Nothing changed there.
+    NotTaken(String),
+    /// The reply does not say. Nobody knows whether it was done.
+    Unclear(String),
+}
+
+/// What looking for it found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sight {
+    There(Made),
+    NotThere,
+    /// Looking did not settle it.
+    Unclear(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drawn {
+    Qr,
+    Code128,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Word {
+    /// Nobody there has it when empty.
+    Person(Option<String>),
+    Enter {
+        allowed: bool,
+        words: String,
+    },
+    Code {
+        text: String,
+        drawn: Drawn,
+        good_until: Option<DateTime<Utc>>,
+    },
+    Unclear(String),
+}
+
+/// The half of a connector that acts. `heard` are the replies so far, so a connector that needs two calls looks at how many
+/// there are.
+pub trait Connector: Send + Sync {
+    fn about(&self) -> About;
+    fn act(&self, place: Place<'_>, act: &Act, heard: &[Reply]) -> Step<Came>;
+    /// Looks for what an act would have made. It never changes anything there.
+    fn find(&self, place: Place<'_>, act: &Act, asked_at: DateTime<Utc>, heard: &[Reply]) -> Step<Sight>;
+    fn ask(&self, place: Place<'_>, ask: &Ask, heard: &[Reply]) -> Step<Word>;
+}
+
+/// The connectors that come with Harbor. The program that runs Harbor may add others.
+pub fn ours() -> Vec<Box<dyn Connector>> {
+    vec![Box::new(pretend::Pretend)]
+}
+
+/// How a talk ended.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ended<T> {
+    Said(T),
+    /// Nothing that could change anything was sent.
+    NotReached(String),
+    /// Something that may change things was sent, and nobody knows what came of it.
+    NotKnown(String),
+}
+
+/// A connector that asks for more calls than this is going in circles.
+const MOST_CALLS: usize = 8;
+
+/// Makes one call after the other until the connector has its answer.
+pub async fn talk<T, F, S, R>(mut next: F, mut send: S) -> Ended<T>
+where
+    F: FnMut(&[Reply]) -> Step<T>,
+    S: FnMut(Call) -> R,
+    R: Future<Output = Result<Reply, Lost>>,
+{
+    let mut heard = Vec::new();
+    let mut may_have_changed = false;
+    let end = |changed: bool, words: String| if changed { Ended::NotKnown(words) } else { Ended::NotReached(words) };
+    loop {
+        let call = match next(&heard) {
+            Step::Say(answer) => return Ended::Said(answer),
+            Step::Send(call) => call,
+        };
+        if heard.len() == MOST_CALLS || !call.path.starts_with('/') {
+            return end(may_have_changed, "The connector asked for a call it may not make.".into());
+        }
+        let changes = call.changes;
+        match send(call).await {
+            Ok(reply) => heard.push(reply),
+            Err(lost) => return end(may_have_changed || (changes && lost.left), lost.words),
+        }
+        may_have_changed |= changes;
+    }
+}

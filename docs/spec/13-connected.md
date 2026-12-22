@@ -147,7 +147,7 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 
 | Part | State |
 | --- | --- |
-| The interface, the pretend system and the shared tests | Being built |
+| The interface, the pretend system and the shared tests | Built |
 | Who decides, commands and the one path | Being built |
 | Entry | Being built |
 | Classes | Not built |

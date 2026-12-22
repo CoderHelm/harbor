@@ -1,0 +1,520 @@
+//! A made up club system, and the connector that acts in it. It is what Harbor shows and tests with where there is no
+//! other system, and the example to start a connector from.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::faults::Other;
+use super::*;
+
+/// How long a code it gives is good for.
+const CODE_SECONDS: i64 = 60;
+/// How long a request may still be on its way there after the caller gave up.
+pub const LATE_SECONDS: u32 = 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct System {
+    pub people: BTreeMap<String, Person>,
+    pub sessions: BTreeMap<String, Session>,
+    pub bookings: BTreeMap<String, Booking>,
+    pub memberships: BTreeMap<String, Membership>,
+    pub visits: Vec<Visit>,
+    /// What each plan costs, in the smallest unit.
+    pub prices: BTreeMap<String, i64>,
+    changes: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub details: Details,
+    pub card: Option<String>,
+    pub blocked: bool,
+    /// The note a program left with it.
+    pub mark: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Session {
+    pub places: usize,
+    pub line: usize,
+    pub starts_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Booking {
+    pub person: String,
+    pub session: String,
+    /// `booked`, `waiting`, `cancelled`, `came` or `missed`.
+    pub state: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Membership {
+    pub person: String,
+    pub plan: String,
+    pub starts_on: NaiveDate,
+    pub ends_on: Option<NaiveDate>,
+    pub frozen: Option<(NaiveDate, NaiveDate)>,
+    pub mark: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Visit {
+    pub person: String,
+    pub place: String,
+    pub at: DateTime<Utc>,
+}
+
+type Said = Result<Value, (u16, &'static str, &'static str)>;
+
+fn no(why: &'static str, words: &'static str) -> (u16, &'static str, &'static str) {
+    (409, why, words)
+}
+
+const GONE: (u16, &str, &str) = (404, "not_found", "It is not here.");
+
+impl System {
+    fn id(&mut self, of: &str) -> String {
+        self.changes += 1;
+        format!("{of}-{}", self.changes)
+    }
+
+    fn covered(&self, person: &str, day: NaiveDate) -> bool {
+        self.memberships.values().any(|m| {
+            m.person == person && m.starts_on <= day && m.ends_on.is_none_or(|e| e >= day) && !m.frozen.is_some_and(|(from, until)| from <= day && day <= until)
+        })
+    }
+
+    fn in_state(&self, session: &str, state: &str) -> usize {
+        self.bookings.values().filter(|b| b.session == session && b.state == state).count()
+    }
+
+    fn handle(&mut self, path: &str, body: &Value, now: DateTime<Utc>) -> Said {
+        let text = |name: &str| body[name].as_str().unwrap_or_default().to_string();
+        let day = |name: &str| text(name).parse::<NaiveDate>().map_err(|_| (400, "bad_request", "A day is missing."));
+        let today = now.date_naive();
+        match path {
+            "/codes/who" => {
+                let said = text("text");
+                let by_card = self.people.iter().find(|(_, p)| p.card.as_deref() == Some(&said)).map(|(id, _)| id.clone());
+                let by_code = said
+                    .strip_prefix("PT")
+                    .and_then(|rest| rest.split_once('.'))
+                    .filter(|(at, _)| at.parse::<i64>().is_ok_and(|at| (0..CODE_SECONDS).contains(&(now.timestamp() - at))));
+                let person = by_card.or_else(|| by_code.map(|(_, id)| id.to_string()).filter(|id| self.people.contains_key(id)));
+                Ok(json!({ "person": person }))
+            }
+            "/codes/new" => {
+                let person = text("person");
+                self.people.get(&person).ok_or(GONE)?;
+                Ok(json!({ "text": format!("PT{}.{person}", now.timestamp()), "good_until": now + Duration::seconds(CODE_SECONDS) }))
+            }
+            "/entry" => {
+                let person = text("person");
+                let known = self.people.get(&person).ok_or(GONE)?;
+                let (allowed, words) = match () {
+                    () if known.blocked => (false, "Please ask at the desk."),
+                    () if !self.covered(&person, today) => (false, "No membership for today."),
+                    () => (true, "Welcome."),
+                };
+                Ok(json!({ "allowed": allowed, "words": words }))
+            }
+            "/bookings/new" => {
+                let (person, session) = (text("person"), text("session"));
+                let known = self.people.get(&person).ok_or(GONE)?;
+                let class = self.sessions.get(&session).ok_or(GONE)?.clone();
+                if known.blocked {
+                    return Err(no("blocked", "They cannot book."));
+                }
+                if self.bookings.values().any(|b| b.person == person && b.session == session && b.state != "cancelled") {
+                    return Err(no("double", "They have a place already."));
+                }
+                if class.starts_at <= now {
+                    return Err(no("started", "The class has started."));
+                }
+                if !self.covered(&person, class.starts_at.date_naive()) {
+                    return Err(no("no_plan", "No membership covers this class."));
+                }
+                let state = if self.in_state(&session, "booked") < class.places {
+                    "booked"
+                } else if body["or_wait"] == true && self.in_state(&session, "waiting") < class.line {
+                    "waiting"
+                } else {
+                    return Err(no("full", "The class is full."));
+                };
+                let id = self.id("booking");
+                self.bookings.insert(id.clone(), Booking { person, session: session.clone(), state: state.into() });
+                Ok(json!({ "id": id, "state": state, "in_line": (state == "waiting").then(|| self.in_state(&session, "waiting")) }))
+            }
+            "/bookings/cancel" => {
+                let id = text("id");
+                let found = self.bookings.get(&id).ok_or(GONE)?.clone();
+                if found.state == "cancelled" {
+                    return Err(no("cancelled", "It was cancelled before."));
+                }
+                if self.sessions.get(&found.session).is_some_and(|s| s.starts_at <= now) {
+                    return Err(no("too_late", "The class has started."));
+                }
+                self.changes += 1;
+                self.bookings.entry(id).and_modify(|b| b.state = "cancelled".into());
+                // The next in line gets the place, as in every such system.
+                if found.state == "booked" {
+                    let next = self.bookings.iter_mut().find(|(_, b)| b.session == found.session && b.state == "waiting");
+                    if let Some((_, next)) = next {
+                        next.state = "booked".into();
+                    }
+                }
+                Ok(json!({ "state": "cancelled" }))
+            }
+            "/bookings/came" => {
+                let state = if body["came"] == true { "came" } else { "missed" };
+                let found = self.bookings.get_mut(&text("id")).ok_or(GONE)?;
+                if found.state == "cancelled" {
+                    return Err(no("cancelled", "It was cancelled before."));
+                }
+                found.state = state.into();
+                self.changes += 1;
+                Ok(json!({ "state": state }))
+            }
+            "/bookings/list" => {
+                let (person, session) = (text("person"), text("session"));
+                let rows = self.bookings.iter().filter(|(_, b)| b.person == person && b.session == session);
+                Ok(rows.map(|(id, b)| json!({ "id": id, "state": b.state })).collect())
+            }
+            "/visits/new" => {
+                let at = text("at").parse().map_err(|_| (400, "bad_request", "The time is missing."))?;
+                self.people.get(&text("person")).ok_or(GONE)?;
+                self.changes += 1;
+                self.visits.push(Visit { person: text("person"), place: text("place"), at });
+                Ok(json!({}))
+            }
+            "/visits/list" => Ok(json!(self.visits.iter().filter(|v| v.person == text("person")).collect::<Vec<_>>())),
+            "/people/new" => {
+                let details: Details = serde_json::from_value(body["details"].clone()).unwrap_or_default();
+                let id = self.id("person");
+                self.people.insert(id.clone(), Person { details, mark: Some(text("note")), ..Default::default() });
+                Ok(json!({ "id": id }))
+            }
+            "/people/change" => {
+                let new: Details = serde_json::from_value(body["details"].clone()).unwrap_or_default();
+                let old = &mut self.people.get_mut(&text("person")).ok_or(GONE)?.details;
+                old.first_name = new.first_name.or(old.first_name.take());
+                old.last_name = new.last_name.or(old.last_name.take());
+                old.birth_date = new.birth_date.or(old.birth_date);
+                old.email = new.email.or(old.email.take());
+                old.phone = new.phone.or(old.phone.take());
+                self.changes += 1;
+                Ok(json!({}))
+            }
+            "/people/list" => {
+                let (id, note) = (text("person"), text("note"));
+                let rows = self.people.iter().filter(|(p, v)| **p == id || (!note.is_empty() && v.mark.as_ref() == Some(&note)));
+                Ok(rows.map(|(id, p)| json!({ "id": id, "details": p.details })).collect())
+            }
+            "/memberships/new" => {
+                let (person, plan) = (text("person"), text("plan"));
+                self.people.get(&person).ok_or(GONE)?;
+                if self.prices.get(&plan).ok_or(GONE)? != &body["price"].as_i64().unwrap_or(-1) {
+                    return Err(no("price", "The price is another one now."));
+                }
+                let made = Membership { person, plan, starts_on: day("starts_on")?, ends_on: None, frozen: None, mark: Some(text("note")) };
+                let id = self.id("membership");
+                self.memberships.insert(id.clone(), made);
+                Ok(json!({ "id": id }))
+            }
+            "/memberships/change" => {
+                let freeze = body["freeze"].as_object().map(|_| {
+                    let one = |name: &str| body["freeze"][name].as_str().and_then(|d| d.parse::<NaiveDate>().ok());
+                    one("from").zip(one("until"))
+                });
+                let found = self.memberships.get_mut(&text("id")).ok_or(GONE)?;
+                if found.ends_on.is_some_and(|d| d < today) {
+                    return Err(no("ended", "It has ended."));
+                }
+                match (freeze, body["last_day"].as_str(), body["thaw"].as_str()) {
+                    (Some(Some(_)), ..) if found.frozen.is_some() => return Err(no("frozen", "It is frozen already.")),
+                    (Some(Some(days)), ..) => found.frozen = Some(days),
+                    (_, Some(last), _) => found.ends_on = last.parse().ok(),
+                    (_, _, Some(_)) => found.frozen = None,
+                    _ => return Err((400, "bad_request", "Nothing to change.")),
+                }
+                self.changes += 1;
+                Ok(json!({}))
+            }
+            "/memberships/list" => {
+                let (id, note) = (text("id"), text("note"));
+                let rows = self.memberships.iter().filter(|(m, v)| **m == id || (!note.is_empty() && v.mark.as_ref() == Some(&note)));
+                Ok(rows.map(|(id, m)| json!({ "id": id, "ends_on": m.ends_on, "frozen": m.frozen })).collect())
+            }
+            _ => Err(GONE),
+        }
+    }
+}
+
+impl Other for System {
+    fn answer(&mut self, call: &Call, now: DateTime<Utc>) -> Reply {
+        let body = serde_json::from_str(&call.body).unwrap_or(Value::Null);
+        match self.handle(&call.path, &body, now) {
+            Ok(said) => Reply { status: 200, body: json!({ "ok": said }).to_string() },
+            Err((status, why, words)) => Reply { status, body: json!({ "why": why, "words": words }).to_string() },
+        }
+    }
+
+    fn changes(&self) -> u64 {
+        self.changes
+    }
+}
+
+/// The connector.
+pub struct Pretend;
+
+const LOOK: Find = Find::After(LATE_SECONDS);
+const CAN: &[Can] = &[
+    Can { kind: Kind::Book, find: LOOK },
+    Can { kind: Kind::CancelBooking, find: LOOK },
+    Can { kind: Kind::ShowUp, find: LOOK },
+    Can { kind: Kind::WriteVisit, find: LOOK },
+    Can { kind: Kind::AddPerson, find: LOOK },
+    Can { kind: Kind::ChangePerson, find: LOOK },
+    Can { kind: Kind::Join, find: LOOK },
+    Can { kind: Kind::Freeze, find: LOOK },
+    Can { kind: Kind::EndFreeze, find: LOOK },
+    Can { kind: Kind::CancelMembership, find: LOOK },
+];
+
+const STRANGE: &str = "The answer was not one that Harbor knows.";
+
+/// The answer, if it is one this system gives.
+fn read(reply: &Reply) -> Option<Result<Value, (String, String)>> {
+    let body: Value = serde_json::from_str(&reply.body).ok()?;
+    match reply.status {
+        200 => body.get("ok").cloned().map(Ok),
+        404 | 409 => Some(Err((body["why"].as_str()?.into(), body["words"].as_str()?.into()))),
+        _ => None,
+    }
+}
+
+fn reason(why: &str) -> Reason {
+    match why {
+        "full" => Reason::ClassFull,
+        "double" => Reason::AlreadyBooked,
+        "started" => Reason::BookingClosed,
+        "no_plan" => Reason::PlanNeeded,
+        "blocked" => Reason::Blocked,
+        "cancelled" => Reason::AlreadyCancelled,
+        "too_late" => Reason::TooLate,
+        "price" => Reason::ChangedMeanwhile,
+        _ => Reason::RefusedThere,
+    }
+}
+
+impl Connector for Pretend {
+    fn about(&self) -> About {
+        About {
+            code: "pretend",
+            name: "Pretend",
+            key: KeyIn::Bearer,
+            can: CAN,
+            knows_codes: true,
+            knows_entry: true,
+            gives_codes: true,
+            asking_is_a_visit: false,
+            unknown: &[],
+        }
+    }
+
+    fn act(&self, place: Place<'_>, act: &Act, heard: &[Reply]) -> Step<Came> {
+        let Some(reply) = heard.first() else {
+            let (path, body) = match act {
+                Act::Book { person, session, or_wait } => ("/bookings/new", json!({ "person": person, "session": session, "or_wait": or_wait })),
+                Act::CancelBooking { booking, .. } => ("/bookings/cancel", json!({ "id": booking })),
+                Act::ShowUp { booking, came, .. } => ("/bookings/came", json!({ "id": booking, "came": came })),
+                Act::WriteVisit { person, place, at } => ("/visits/new", json!({ "person": person, "place": place, "at": at })),
+                Act::AddPerson { details } => ("/people/new", json!({ "details": details, "note": place.mark })),
+                Act::ChangePerson { person, details } => ("/people/change", json!({ "person": person, "details": details })),
+                Act::Join { person, plan, starts_on, price_minor, .. } => {
+                    ("/memberships/new", json!({ "person": person, "plan": plan, "starts_on": starts_on, "price": price_minor, "note": place.mark }))
+                }
+                Act::Freeze { membership, from, until } => ("/memberships/change", json!({ "id": membership, "freeze": { "from": from, "until": until } })),
+                Act::EndFreeze { membership, on } => ("/memberships/change", json!({ "id": membership, "thaw": on })),
+                Act::CancelMembership { membership, last_day } => ("/memberships/change", json!({ "id": membership, "last_day": last_day })),
+            };
+            return Step::Send(Call::json(path, &body, true));
+        };
+        if matches!(reply.status, 401 | 403 | 429) {
+            return Step::Say(Came::NotTaken("The other system did not accept Harbor's key.".into()));
+        }
+        Step::Say(match read(reply) {
+            Some(Ok(said)) => Came::Done(Made {
+                id: said["id"].as_str().map(Into::into),
+                waiting: said["state"] == "waiting",
+                in_line: said["in_line"].as_i64().and_then(|n| i32::try_from(n).ok()),
+            }),
+            Some(Err((why, words))) => Came::Refused(No { reason: reason(&why), words }),
+            None => Came::Unclear(STRANGE.into()),
+        })
+    }
+
+    fn find(&self, place: Place<'_>, act: &Act, _: DateTime<Utc>, heard: &[Reply]) -> Step<Sight> {
+        let Some(reply) = heard.first() else {
+            let (path, body) = match act {
+                Act::Book { person, session, .. } | Act::CancelBooking { person, session, .. } | Act::ShowUp { person, session, .. } => {
+                    ("/bookings/list", json!({ "person": person, "session": session }))
+                }
+                Act::WriteVisit { person, .. } => ("/visits/list", json!({ "person": person })),
+                Act::AddPerson { .. } => ("/people/list", json!({ "note": place.mark })),
+                Act::ChangePerson { person, .. } => ("/people/list", json!({ "person": person })),
+                Act::Join { .. } => ("/memberships/list", json!({ "note": place.mark })),
+                Act::Freeze { membership, .. } | Act::EndFreeze { membership, .. } | Act::CancelMembership { membership, .. } => {
+                    ("/memberships/list", json!({ "id": membership }))
+                }
+            };
+            return Step::Send(Call::json(path, &body, false));
+        };
+        let Some(Ok(Value::Array(rows))) = read(reply) else { return Step::Say(Sight::Unclear(STRANGE.into())) };
+        let found = rows.iter().find(|row| match act {
+            Act::Book { .. } => row["state"] != "cancelled",
+            Act::CancelBooking { booking, .. } => row["id"] == json!(booking) && row["state"] == "cancelled",
+            Act::ShowUp { booking, came, .. } => row["id"] == json!(booking) && row["state"] == if *came { "came" } else { "missed" },
+            Act::WriteVisit { place, at, .. } => row["place"] == json!(place) && row["at"] == json!(at),
+            Act::AddPerson { .. } | Act::Join { .. } => true,
+            Act::ChangePerson { details, .. } => {
+                json!(details).as_object().is_some_and(|new| new.iter().all(|(name, value)| value.is_null() || row["details"][name] == *value))
+            }
+            Act::Freeze { from, until, .. } => row["frozen"] == json!([from, until]),
+            Act::EndFreeze { .. } => row["frozen"].is_null(),
+            Act::CancelMembership { last_day, .. } => row["ends_on"] == json!(last_day),
+        });
+        Step::Say(
+            found.map_or(Sight::NotThere, |row| {
+                Sight::There(Made { id: row["id"].as_str().map(Into::into), waiting: row["state"] == "waiting", in_line: None })
+            }),
+        )
+    }
+
+    fn ask(&self, _: Place<'_>, ask: &Ask, heard: &[Reply]) -> Step<Word> {
+        let Some(reply) = heard.first() else {
+            let (path, body) = match ask {
+                Ask::WhoHas { text } => ("/codes/who", json!({ "text": text })),
+                Ask::MayEnter { person, place } => ("/entry", json!({ "person": person, "place": place })),
+                Ask::CodeFor { person } => ("/codes/new", json!({ "person": person })),
+            };
+            return Step::Send(Call::json(path, &body, false));
+        };
+        let word = match (ask, read(reply)) {
+            (Ask::WhoHas { .. }, Some(Ok(said))) if said.get("person").is_some() => Some(Word::Person(said["person"].as_str().map(Into::into))),
+            (Ask::MayEnter { .. }, Some(Ok(said))) => {
+                said["allowed"].as_bool().map(|allowed| Word::Enter { allowed, words: said["words"].as_str().unwrap_or_default().into() })
+            }
+            (Ask::CodeFor { .. }, Some(Ok(said))) => said["text"].as_str().map(|text| Word::Code {
+                text: text.into(),
+                drawn: Drawn::Qr,
+                good_until: said["good_until"].as_str().and_then(|t| t.parse().ok()),
+            }),
+            _ => None,
+        };
+        Step::Say(word.unwrap_or_else(|| Word::Unclear(STRANGE.into())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::trial::{self, Case, Stand};
+    use super::*;
+
+    struct Club;
+
+    fn now() -> DateTime<Utc> {
+        "2026-03-02T09:00:00Z".parse().unwrap()
+    }
+
+    impl Stand for Club {
+        fn fresh(&self) -> Box<dyn Other> {
+            let mut s = System { prices: [("gold".to_string(), 12_000)].into(), ..Default::default() };
+            let covered = |person: &str, frozen| Membership {
+                person: person.into(),
+                plan: "gold".into(),
+                starts_on: "2026-01-01".parse().unwrap(),
+                ends_on: None,
+                frozen,
+                mark: None,
+            };
+            for (id, card, blocked) in [("ada", Some("0042"), false), ("ben", None, false), ("cy", None, false), ("dee", None, true)] {
+                s.people.insert(id.into(), Person { card: card.map(Into::into), blocked, ..Default::default() });
+            }
+            let days = ("2026-03-01".parse().unwrap(), "2026-03-31".parse().unwrap());
+            s.memberships = [("m-ada".to_string(), covered("ada", None)), ("m-ben".to_string(), covered("ben", Some(days)))].into();
+            let class = |places, line| Session { places, line, starts_at: now() + Duration::hours(5) };
+            s.sessions = [("ride".to_string(), class(5, 0)), ("small".to_string(), class(0, 3)), ("full".to_string(), class(0, 0))].into();
+            s.bookings.insert("b-ada".into(), Booking { person: "ada".into(), session: "swim".into(), state: "booked".into() });
+            Box::new(s)
+        }
+
+        fn cases(&self) -> Vec<Case> {
+            let day = |d: &str| d.parse().unwrap();
+            let book = |person: &str, session: &str, or_wait| Act::Book { person: person.into(), session: session.into(), or_wait };
+            let join = |price_minor| Act::Join { person: "cy".into(), plan: "gold".into(), starts_on: day("2026-03-02"), price_minor, currency: "USD".into() };
+            let details = Details { email: Some("ada@example.com".into()), ..Default::default() };
+            vec![
+                Case::done("a place", book("ada", "ride", false)),
+                Case::done("a place in line", book("ada", "small", true)),
+                Case::refused("a full class", book("ada", "full", true), Reason::ClassFull),
+                Case::refused("no plan", book("cy", "ride", false), Reason::PlanNeeded),
+                Case::refused("a blocked member", book("dee", "ride", false), Reason::Blocked),
+                Case::done("a place given back", Act::CancelBooking { booking: "b-ada".into(), person: "ada".into(), session: "swim".into() }),
+                Case::done("somebody came", Act::ShowUp { booking: "b-ada".into(), person: "ada".into(), session: "swim".into(), came: true }),
+                Case::done("a visit", Act::WriteVisit { person: "ada".into(), place: "door".into(), at: now() }),
+                Case::done("a new person", Act::AddPerson { details: details.clone() }),
+                Case::done("a new address", Act::ChangePerson { person: "ada".into(), details }),
+                Case::done("a new member", join(12_000)),
+                Case::refused("another price", join(9_000), Reason::ChangedMeanwhile),
+                Case::done("a freeze", Act::Freeze { membership: "m-ada".into(), from: day("2026-04-01"), until: day("2026-04-30") }),
+                Case::refused(
+                    "a second freeze",
+                    Act::Freeze { membership: "m-ben".into(), from: day("2026-04-01"), until: day("2026-04-30") },
+                    Reason::RefusedThere,
+                ),
+                Case::done("the end of a freeze", Act::EndFreeze { membership: "m-ben".into(), on: day("2026-03-10") }),
+                Case::done("the end", Act::CancelMembership { membership: "m-ada".into(), last_day: day("2026-06-30") }),
+            ]
+        }
+
+        fn asks(&self) -> Vec<(Ask, Word)> {
+            let enter = |person: &str| Ask::MayEnter { person: person.into(), place: "door".into() };
+            let says = |allowed, words: &str| Word::Enter { allowed, words: words.into() };
+            vec![
+                (Ask::WhoHas { text: "0042".into() }, Word::Person(Some("ada".into()))),
+                (Ask::WhoHas { text: "9999".into() }, Word::Person(None)),
+                (enter("ada"), says(true, "Welcome.")),
+                (enter("ben"), says(false, "No membership for today.")),
+                (enter("dee"), says(false, "Please ask at the desk.")),
+                (
+                    Ask::CodeFor { person: "ada".into() },
+                    Word::Code { text: "PT1772442000.ada".into(), drawn: Drawn::Qr, good_until: Some(now() + Duration::seconds(CODE_SECONDS)) },
+                ),
+            ]
+        }
+
+        fn now(&self) -> DateTime<Utc> {
+            now()
+        }
+    }
+
+    #[test]
+    fn it_passes_what_every_connector_has_to_pass() {
+        trial::passes(&Pretend, &Club);
+    }
+
+    #[test]
+    fn a_code_ends_after_a_minute() {
+        let mut other = Club.fresh();
+        let mut who = |after: i64| {
+            let call = Call::json("/codes/who", &json!({ "text": "PT1772442000.ada" }), false);
+            read(&other.answer(&call, now() + Duration::seconds(after))).unwrap().unwrap()["person"].clone()
+        };
+        assert_eq!([who(0), who(59), who(60), who(-1)], [json!("ada"), json!("ada"), Value::Null, Value::Null]);
+    }
+}
