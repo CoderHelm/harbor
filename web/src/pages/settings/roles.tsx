@@ -144,7 +144,7 @@ export function Check() {
           <Matrix plain label={`What ${who.name} can do`} every={roles.data.permissions} head={<><th scope="col">{who.name}</th><th scope="col">Because of</th></>}
             cells={(p) => {
               const reasons = why(who, roles.data.roles, p, club || undefined);
-              return [reasons.length > 0, <>{reasons.map((r) => <span key={`${r.role}-${r.group}`} className="block">{r.role}, {clubNames(r.at, all)}{r.group && ", from a directory group"}</span>)}</>];
+              return [reasons.length > 0, <>{reasons.map((r) => <span key={`${r.role}-${r.group}`} className="block">{r.role}, {r.at ? clubNames(r.at, all) : "all clubs"}{r.group && ", from a directory group"}</span>)}</>];
             }} />
         )}
       </>

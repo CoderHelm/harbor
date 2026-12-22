@@ -15,7 +15,7 @@ export function NoRole({ session }: { session: Session }) {
   const client = useQueryClient();
   return (
     <div className="sign-in">
-      <div className="bar"><div className="wide"><Logo /></div></div>
+      <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
         <h1>You have no role yet</h1>
         <p>You are signed in as {session.email || session.name}. Ask an administrator to give you a role, then check again.</p>

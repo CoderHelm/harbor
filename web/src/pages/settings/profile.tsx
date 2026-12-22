@@ -32,9 +32,9 @@ export function Profile() {
           )}
         </Section>
         <Section title="Where you are signed in">
-          <div>
-            <List label="Where you are signed in" first="Device" rows={p.sessions} id={(s) => s.id} name={(s) => s.device} sub={(s) => [s.here && "This one", s.locked && "Locked"].filter(Boolean).join(", ")}
-              columns={[{ name: "Since", cell: (s) => moment(s.started_at) }, { name: "Last used", cell: (s) => when(s.last_seen_at) }, { name: "Sign out", quiet: true, right: true, phone: true, cell: (s) => !s.here && <TextButton disabled={end.isPending} aria-label={`Sign out ${s.device}`} onClick={() => end.mutate(s.id)}>Sign out</TextButton> }]} />
+          <div className="tidy under">
+            <List label="Where you are signed in" first="Device" rows={p.sessions} id={(s) => s.id} name={(s) => s.device} sub={(s) => `Since ${moment(s.started_at)}${s.locked ? ", locked" : ""}`}
+              columns={[{ name: "Last used", cell: (s) => when(s.last_seen_at) }, { name: "Sign out", quiet: true, right: true, phone: true, cell: (s) => s.here ? <span className="quiet">This one</span> : <TextButton disabled={end.isPending} aria-label={`Sign out ${s.device}`} onClick={() => end.mutate(s.id)}>Sign out</TextButton> }]} />
           </div>
           {end.error && <Failed error={end.error} />}
         </Section>

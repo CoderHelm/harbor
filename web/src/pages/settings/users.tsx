@@ -18,7 +18,7 @@ const first = (s: Staff) => s.name.split(" ")[0];
 export function Users() {
   const [query] = useSearchParams();
   const { club } = useClub();
-  const [staff, roles, clubs] = [useStaff(), useRoles(), useClubs()];
+  const [staff, roles, clubs, options] = [useStaff(), useRoles(), useClubs(), useOptions()];
   const here = staff.data?.filter((s) => !club || !held(s).length || held(s).some((g) => !g.clubs || g.clubs.includes(club.id)));
   const count = (state: string) => here?.filter((s) => s.state === state).length ?? 0;
   const show = query.get("show") ?? "active";
@@ -31,16 +31,16 @@ export function Users() {
         <>
           <Views label="Users by state" items={views.filter(([state]) => state === "active" || state === show || count(state)).map(([state, name]) => ({ to: state === "active" ? "?" : `?show=${state}`, name, count: count(state), on: state === show }))} />
           {!rows.length ? <Empty title="Nobody here" /> : (
-            <List
+            <div className="tidy people"><List
               label="Users" rows={rows} id={(s) => s.id} to={(s) => `/settings/staff/${s.id}`} name={(s) => s.name} sub={(s) => <>{s.email}{s.problem && <span className="problem block">{s.problem}</span>}</>}
               columns={[
                 { name: "Role", phone: true, cell: (s) => roleNames(s, roles.data.roles) },
                 { name: "Clubs", cell: (s) => held(s).length > 0 && shortClubs(at(s), clubs.data) },
-                { name: "Signs in with", cell: (s) => (s.state === "invited" ? <span className="quiet">Invited {when(s.added_at)}</span> : signsInWith(s) || <span className="quiet">A link</span>) },
+                { name: "Signs in with", cell: (s) => (s.state === "invited" ? <span className="quiet">Invited {when(s.added_at)}</span> : signsInWith(s) || <span className="quiet">{options.data?.links ? "One time link" : "Nothing yet"}</span>) },
                 { name: "Last seen", cell: (s) => <time dateTime={s.last_seen_at ?? undefined} title={s.last_seen_at ? moment(s.last_seen_at) : undefined}>{when(s.last_seen_at)}</time> },
                 { name: "Edit", quiet: true, right: true, cell: () => <span className="link">Edit</span> },
               ]}
-            />
+            /></div>
           )}
         </>
       )}
@@ -106,7 +106,7 @@ const states: Record<string, string> = { active: "Active", invited: "Invited, an
 
 function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: string[]; clubs: Club[] }) {
   const client = useQueryClient();
-  const session = useSession();
+  const [session, options] = [useSession(), useOptions()];
   const [grants, setGrants] = useState<Grant[]>(who.roles);
   const [checked, setChecked] = useState(false);
   const [asking, setAsking] = useState<"off" | "step">();
@@ -144,7 +144,7 @@ function One({ who, roles, every, clubs }: { who: Staff; roles: Role[]; every: s
         <Section title="Access">
           <Facts rows={[
             ["State", states[who.state] ?? who.state],
-            ["Signs in with", <Beside key="with" action={password && !off && !me && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="block">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email}</small></span>) : "Nothing yet"}</Beside>],
+            ["Signs in with", <Beside key="with" action={password && !off && !me && <TextButton onClick={() => { step.reset(); setAsking("step"); }}>Reset two step</TextButton>}>{who.ways.length ? who.ways.map((w) => <span key={`${w.provider_id}-${w.email}`} className="block">{w.provider_id ? w.name : "Password and authenticator app"}<small>{w.email}</small></span>) : options.data?.links ? "One time link" : "Nothing yet"}</Beside>],
             ["Last seen", when(who.last_seen_at)],
             ["Signed in now", <Beside key="now" action={who.open_sessions > 0 && <TextButton disabled={out.isPending} onClick={() => out.mutate()}>Sign out everywhere</TextButton>}>{who.open_sessions ? `On ${many(who.open_sessions, "device")}` : "Nowhere"}</Beside>],
           ]} />

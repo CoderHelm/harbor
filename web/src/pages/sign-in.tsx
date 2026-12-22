@@ -100,7 +100,7 @@ export function SignIn() {
   };
   return (
     <div className="sign-in">
-      <div className="bar"><div className="wide"><Logo /></div></div>
+      <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
         <h1>{closing ? "You are signed in" : working ? "Signing you in" : error !== undefined ? "That did not work" : "Sign in"}</h1>
         {error !== undefined && <Failed error={error} />}

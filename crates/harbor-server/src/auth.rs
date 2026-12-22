@@ -256,16 +256,26 @@ pub fn same_site(method: &Method, headers: &HeaderMap) -> Result<()> {
     Ok(())
 }
 
+#[derive(FromRow)]
+struct KeyRow {
+    id: Uuid,
+    name: String,
+    permissions: Vec<String>,
+    clubs: Option<Vec<Uuid>>,
+    /// Whether it is time to write down that it was used.
+    note: bool,
+}
+
 pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result<Caller> {
     if let Some(key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
-        let row: Option<(Uuid, String, Vec<String>, Option<Vec<Uuid>>, bool)> = sqlx::query_as(
-            "SELECT id, name, permissions, clubs, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' FROM platform.api_key
+        let row: Option<KeyRow> = sqlx::query_as(
+            "SELECT id, name, permissions, clubs, last_used_at IS NULL OR last_used_at < now() - interval '1 minute' AS note FROM platform.api_key
              WHERE key_hash = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())",
         )
         .bind(hash(key))
         .fetch_optional(&app.pool)
         .await?;
-        let (id, name, permissions, clubs, note) = row.ok_or_else(Error::signed_out)?;
+        let KeyRow { id, name, permissions, clubs, note } = row.ok_or_else(Error::signed_out)?;
         if note {
             sqlx::query("UPDATE platform.api_key SET last_used_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
         }

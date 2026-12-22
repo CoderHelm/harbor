@@ -40,7 +40,7 @@ export function Keys() {
     <Page title="API keys" about="Each key lets one program work with Harbor, and do only what you choose." actions={<LinkButton kind="main" to="/settings/keys/new">Add a key</LinkButton>}>
       {keys.error ? <Failed error={keys.error} again={() => keys.refetch()} /> : !keys.data ? <Loading rows={5} /> : (
         <>
-          <div className="section">{working.length ? list("Keys that work", working) : <Empty title="No keys yet" />}</div>
+          <div className="section tidy">{working.length ? list("Keys that work", working) : <Empty title="No keys yet" />}</div>
           {old.length > 0 && <Section title="No longer working">{list("Keys that no longer work", old, true)}</Section>}
         </>
       )}

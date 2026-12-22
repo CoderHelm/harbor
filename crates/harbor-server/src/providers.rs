@@ -88,7 +88,7 @@ async fn one(db: &mut PgConnection, id: Uuid) -> Result<Provider> {
 }
 
 /// Reads the answers that have come in since.
-async fn settle(app: &App) -> Result<()> {
+pub async fn settle(app: &App) -> Result<()> {
     let waiting: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
         "SELECT id, asked, updated_at < now() - interval '2 minutes' FROM platform.sign_in_provider WHERE asked IS NOT NULL AND removed_at IS NULL",
     )
@@ -423,7 +423,7 @@ async fn switch(app: App, caller: Caller, id: Uuid, headers: HeaderMap, action: 
     let sql = match action {
         "provider.on" => {
             if was.row.on_at.is_some() {
-                return Ok(Answer::new(StatusCode::OK, was.row.version, &was)?);
+                return Answer::new(StatusCode::OK, was.row.version, &was);
             }
             if was.row.state != "tried" {
                 return Err(Error::conflict("Try it first. It can be switched on once it has signed you in."));

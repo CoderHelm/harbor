@@ -28,7 +28,7 @@ test("someone is invited, gets a role at one club, and is turned off", async ({ 
   await page.getByLabel("Work email").fill(`iris.${unique}@tidewater.example.com`);
   await page.getByRole("button", { name: "Add a role" }).click();
   await page.getByRole("combobox", { name: "Role" }).selectOption({ label: "Front desk" });
-  await page.getByLabel("All clubs").uncheck();
+  await page.getByRole("checkbox", { name: "All clubs" }).uncheck();
   await page.getByRole("button", { name: "Send the invitation" }).click();
   await expect(page.getByText("Choose at least one club.")).toBeVisible();
   await page.getByRole("group", { name: "Clubs" }).getByRole("checkbox").nth(1).check();

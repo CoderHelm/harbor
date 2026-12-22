@@ -22,6 +22,7 @@ use crate::auth::{self, Caller, Cookie, PROOF_LASTS, Someone, hash, secret};
 use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result};
+use crate::providers;
 
 /// When the directory is asked again about someone who is signed in, and when an old answer no longer counts.
 const ASK_AFTER: Duration = Duration::minutes(40);
@@ -184,6 +185,7 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
             }
             caller.person()?;
             caller.just_proved()?;
+            providers::settle(&app).await?;
             Some(here(&mut db, &app, &headers).await?.id)
         }
     };

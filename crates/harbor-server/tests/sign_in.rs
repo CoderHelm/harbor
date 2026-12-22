@@ -587,7 +587,7 @@ async fn every_change_is_in_the_activity_list(pool: PgPool) {
     assert_eq!(settings.status, 200);
     let version: i32 = sqlx::query_scalar("SELECT version FROM platform.sign_in_provider").fetch_one(&app.pool).await.unwrap();
 
-    let steps: Vec<(&str, String, Option<i64>, Option<Value>, &str)> = vec![
+    let steps = [
         ("PUT", coach.clone(), Some(1), Some(more), "role.changed"),
         ("DELETE", coach, None, None, "role.removed"),
         ("PATCH", path.clone(), Some(1), Some(json!({ "roles": [{ "role_id": club, "clubs": null }] })), "staff.changed"),
