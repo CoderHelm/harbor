@@ -253,6 +253,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/clubs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The billing of every club, each with its newest run and what waits there. */
+        get: operations["listBillingClubs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/companies": {
         parameters: {
             query?: never;
@@ -3954,6 +3971,30 @@ export interface components {
             name: string;
             state: string;
             time_zone: string;
+        };
+        /** @description The billing of one club in a line. */
+        ClubBilling: components["schemas"]["Waits"] & {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: date */
+            last_payout_on?: string | null;
+            /**
+             * Format: int64
+             * @description Card and bank payments that no payout has held after a week.
+             */
+            late: number;
+            /** @description What the club has not set up yet: `provider` or `address`. */
+            missing: string[];
+            run?: components["schemas"]["RunRow"] | null;
+            /**
+             * Format: int64
+             * @description Cash, checks and wires that are in no deposit, and what they come to.
+             */
+            to_deposit: number;
+            /** Format: int64 */
+            to_deposit_minor: number;
         };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
@@ -8983,6 +9024,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBillingClubs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubBilling"][];
                 };
             };
         };

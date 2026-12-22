@@ -1,15 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, date, money, month } from "../../format";
-import { Button, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
-import { OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
+import { count, date, many, money, month } from "../../format";
+import { Button, type Column, Failed, LinkButton, List, Loading, Now, Page, Problem, Section } from "../../ui";
+import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
 
+/** With all clubs chosen: the newest run of each, and the first thing that waits there. */
+const newest = () => ({
+  about: `The newest run of each club.`,
+  short: (c: ClubLine) => c.run && <>{month(c.run.period_start, true)}, {(runWord[c.run.state] ?? c.run.state).toLowerCase()}{waiting(c).slice(1).filter((w) => w.n > 0).slice(0, 1).map((w) => <span key={w.say}><br />{w.say}</span>)}</>,
+  columns: [
+    { name: "Newest run", cell: ({ run }) => (run ? <>{month(run.period_start, true)}<small>{runWord[run.state] ?? run.state}</small></> : <span className="quiet">None yet</span>) },
+    { name: "Waits for somebody", cell: (c) => { const [first, ...rest] = waiting(c).slice(1).filter((w) => w.n > 0); return first ? <>{first.say}{rest.length > 0 && <small>and {many(rest.length, "more thing")}</small>}</> : <span className="quiet">Nothing</span>; } },
+    { name: "Payers", right: true, cell: ({ run }) => run && count(run.payers) },
+    { name: "Total", right: true, phone: true, cell: ({ run }) => run && money(run.total_minor, run.currency) },
+  ] satisfies Column<ClubLine>[],
+});
+
 /** The runs of a club, and what waits for somebody. */
-export const Runs = () => <OneClub title="Billing runs">{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export const Runs = () => <OneClub title="Billing runs" every={newest}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const go = useNavigate(), can = useCan(club.id);
@@ -34,7 +46,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
       <Section title="Needs attention"><Waiting overview={b} /></Section>
       <Section title="Runs">
         {!b.runs.length ? <p className="quiet">None yet. Working a month out bills nobody.</p> : (
-          <List label="Runs" first="Month" rows={b.runs} id={(r) => r.id} to={(r) => `/billing/${r.id}`} name={(r) => month(r.period_start, true)} sub={(r) => (r.kind === "compare" ? "Only to compare" : r.started_by ? `Started by ${r.started_by}` : null)} columns={[
+          <List headed label="Runs" first="Month" rows={b.runs} id={(r) => r.id} to={(r) => `/billing/${r.id}`} name={(r) => month(r.period_start, true)} sub={(r) => (r.kind === "compare" ? "Only to compare" : r.started_by ? `Started by ${r.started_by}` : null)} columns={[
             { name: "Status", cell: (r) => <>{runWord[r.state] ?? r.state}{r.left_over ? <small><Problem>{count(r.left_over)} to look at</Problem></small> : null}</> },
             { name: "Finished", cell: (r) => r.finished_at && date(r.finished_at.slice(0, 10)) },
             { name: "Payers", right: true, cell: (r) => count(r.payers) },
@@ -46,7 +58,8 @@ function Those({ club }: { club: Schemas["Club"] }) {
   );
 }
 
-function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
+/** What waits at a club. Who owes comes first, because the steps for it go on without anybody. */
+function waiting(b: Schemas["Waits"] & { currency: string }) {
   const n = (many: number, one: string, more: string) => `${count(many)} ${many === 1 ? one : more}`;
   const all: { say: string; to: string; more?: string; n: number }[] = [
     { n: b.debts, say: n(b.debts, "payer owes money", "payers owe money"), more: money(b.debts_minor, b.currency), to: "/owed" },
@@ -56,7 +69,11 @@ function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
     { n: b.look, say: n(b.look, "payment to look at", "payments to look at"), to: "/payments?state=look" },
     { n: b.unmatched, say: n(b.unmatched, "line in a payout that does not match", "lines in payouts that do not match"), to: "/matching" },
   ];
-  const rows = all.filter((r) => r.n > 0);
+  return all;
+}
+
+function Waiting({ overview: b }: { overview: Schemas["BillingOverview"] }) {
+  const rows = waiting(b).filter((r) => r.n > 0);
   if (!rows.length) return <p className="quiet">Nothing right now.</p>;
   return <List label="Needs attention" rows={rows} id={(r) => r.to} name={(r) => r.say} to={(r) => r.to} columns={[{ name: "Amount", right: true, phone: true, cell: (r) => r.more ?? <span className="link" aria-hidden="true">View</span> }]} />;
 }

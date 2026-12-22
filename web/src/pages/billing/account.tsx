@@ -36,7 +36,9 @@ export function Owes({ person, account: b, many: several, label, children }: { p
   const q = useQuery({ queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })) });
   const a = q.data?.find((x) => x.id === b.id), can = useCan(a?.club_id ?? "");
   const charges = a ? unpaid(a) : [], oldest = charges.at(-1);
-  const what = oldest && (charges.length > 1 ? `${charges.length} charges since ${date(oldest.on)}, the first ${lower(named(oldest))}.` : `${named(oldest)}, ${date(oldest.on)}.`);
+  // The ledger has the day something was written down. Since when it is owed only the debt knows, and of an amount brought over from another system nobody does.
+  const from = a?.debt?.opened_on, one = charges.length === 1;
+  const what = oldest && [one ? named(oldest) : `${charges.length} charges, the first ${lower(named(oldest))}`, from ? `owed since ${date(from)}.` : `${oldest.kind === "opening" ? "on" : "of"} ${date(oldest.on)}.`].join(from ? ", " : " ");
   return (
     <>
       <Now label={label} problem title={`Owes ${money(b.owes_minor, b.currency)}${several ? ` at ${b.club}` : ""}`} action={a && can("billing.write") && <Button kind="blue" onClick={() => setPaying(true)}>Take payment</Button>}>

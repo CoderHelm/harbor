@@ -8,22 +8,22 @@ const hearing = new Set<() => void>();
 const listen = (f: () => void) => { hearing.add(f); return () => { hearing.delete(f); }; };
 const tell = () => { for (const f of hearing) f(); };
 /** The club of an open page that can only show one, while all clubs are chosen. */
-let only = "", leave: (() => void) | undefined;
+let only = "", leave: ((id: string) => void) | undefined;
 
-function choose(id: string) {
+export function choose(id: string) {
   const last = id || localStorage.getItem(KEY);
   if (last) localStorage.setItem(LAST, last);
   if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY);
   tell();
 }
 /** On a page that shows one club, another one is only for such pages. The rest go on with all clubs. */
-const turnTo = (id: string) => { const go = id === only ? undefined : leave; if (localStorage.getItem(KEY)) choose(id); else { localStorage.setItem(LAST, id); tell(); } go?.(); };
+const turnTo = (id: string) => { const go = id === only ? undefined : leave; if (localStorage.getItem(KEY)) choose(id); else { localStorage.setItem(LAST, id); tell(); } go?.(id); };
 
 /** For a page that can only show one club: the bar says its name for as long as the page is open. A page about one thing of that club says with `other` where another club leads. */
-export function useOnly(id: string, other?: () => void) {
+export function useOnly(id: string, other?: (id: string) => void) {
   const go = useRef(other);
   go.current = other;
-  useEffect(() => { only = id; leave = () => go.current?.(); tell(); return () => { only = ""; leave = undefined; tell(); }; }, [id]);
+  useEffect(() => { only = id; leave = (to) => go.current?.(to); tell(); return () => { only = ""; leave = undefined; tell(); }; }, [id]);
 }
 /** The club the bar names, and what choosing another one there does. */
 export function useShown() {

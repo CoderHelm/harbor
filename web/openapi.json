@@ -837,6 +837,29 @@
         }
       }
     },
+    "/v1/billing/clubs": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "The billing of every club, each with its newest run and what waits there.",
+        "operationId": "listBillingClubs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClubBilling"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/companies": {
       "get": {
         "tags": [
@@ -12672,6 +12695,77 @@
             "type": "string"
           }
         }
+      },
+      "ClubBilling": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Waits"
+          },
+          {
+            "type": "object",
+            "required": [
+              "club_id",
+              "club",
+              "currency",
+              "late",
+              "to_deposit",
+              "to_deposit_minor",
+              "missing"
+            ],
+            "properties": {
+              "club": {
+                "type": "string"
+              },
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "currency": {
+                "type": "string"
+              },
+              "last_payout_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "late": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Card and bank payments that no payout has held after a week."
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What the club has not set up yet: `provider` or `address`."
+              },
+              "run": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RunRow",
+                    "description": "The newest billing run."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_deposit": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Cash, checks and wires that are in no deposit, and what they come to."
+              },
+              "to_deposit_minor": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        ],
+        "description": "The billing of one club in a line."
       },
       "ClubDifference": {
         "type": "object",

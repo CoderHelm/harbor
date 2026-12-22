@@ -160,7 +160,7 @@ dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
   .person { gap: 16px; } .person .initials { width: 64px; height: 64px; font-size: 1.25rem; } .person > div:not(.actions) { flex: 1 0 calc(100% - 80px); }
   .views { margin-inline: -20px; padding-inline: 20px; } .views a { padding-top: 10px; padding-bottom: 8px; }
   .columns { grid-template-columns: minmax(0, 1fr); gap: 0; } .section, .now { margin-bottom: 36px; } .section > header { flex-wrap: wrap; gap: 4px 24px; }
-  .facts > div { grid-template-columns: 120px minmax(0, 1fr); } .now { flex-wrap: wrap; padding: 18px; } .now .actions, .now .button { width: 100%; }
+  .facts > div { grid-template-columns: 120px minmax(0, 1fr); } .now { flex-wrap: wrap; padding: 18px; } .now .actions { width: 100%; } .now .actions > .button { flex: 1; }
   .button.small, .link { min-height: 40px; } tbody :is(.button.small, button.link) { margin-block: -9px; } .loading.low span { height: 51px; } .links { align-items: center; } .search > input[type] { width: auto; min-width: 0; flex: 1; } .search .filter { display: inline-flex; min-height: 44px; border-radius: 22px; } .search .filter[aria-expanded="true"] { border-color: var(--ink); } .filters { display: none; flex: 1 0 100%; } .filters[data-open] { display: flex; } .search select { flex: 1; } .results { flex: 1 0 100%; margin: 0; }
   .top > .actions .button { flex: 1 0 auto; } .top > .actions > :not(.button, .menu-of) { flex: 1 0 100%; } .top > .actions > .menu-of { flex: 0 0 auto; }
   /* A row is its name, and at the right the one thing most needed */

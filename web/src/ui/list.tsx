@@ -14,10 +14,11 @@ export type Column<T> = {
  * Plain rows. The first column is what people know a thing by: a bold line, and a quiet second one.
  * Press a row to open it. With the keyboard, j and k or the arrows go through the rows and Enter opens.
  */
-export function List<T>({ label, rows, id, name, sub, to, open, current, first = "Name", columns, more, old }: {
+export function List<T>({ label, rows, id, name, sub, to, open, current, first = "Name", columns, more, old, headed, short }: {
   label: string; rows: T[]; id: (row: T) => string; name: (row: T) => ReactNode; sub?: (row: T) => ReactNode;
   /** Opens a page, or something beside the list. */ to?: (row: T) => string; open?: (row: T) => void; /** The one that is open beside the list. */ current?: string;
   first?: string; columns: Column<T>[]; more?: { busy: boolean; load: () => void }; /** Dimmed while newer ones are on their way. */ old?: boolean;
+  /** Shows the names of the columns right under the heading of a section. */ headed?: boolean; /** What a phone must not leave out, such as Refused: under the name, only there. */ short?: (row: T) => ReactNode;
 }) {
   const table = useRef<HTMLTableElement>(null);
   const step = (by: number) => {
@@ -33,12 +34,12 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
   const at = (c: Column<T>) => [c.right && "right", c.phone && "phone"].filter(Boolean).join(" ") || undefined;
   return (
     <>
-      <table className={old ? "list old" : "list"} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
+      <table className={["list", old && "old", headed && "headed"].filter(Boolean).join(" ")} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>
         <thead><tr><th scope="col">{first}</th>{columns.map((c) => <th key={c.name} scope="col" className={at(c)}>{c.quiet ? <span className="hidden">{c.name}</span> : c.name}</th>)}</tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={id(r)} aria-current={current === id(r) || undefined}>
-              <th scope="row">{to ? <Link to={to(r)} className="opens">{name(r)}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{name(r)}</button> : name(r)}{sub && <small>{sub(r)}</small>}</th>
+              <th scope="row">{to ? <Link to={to(r)} className="opens">{name(r)}</Link> : open ? <button type="button" className="opens" onClick={() => open(r)}>{name(r)}</button> : name(r)}{sub && <small>{sub(r)}</small>}{short?.(r) && <small className="only-small">{short(r)}</small>}</th>
               {columns.map((c) => <td key={c.name} className={at(c)}>{c.cell(r)}</td>)}
             </tr>
           ))}

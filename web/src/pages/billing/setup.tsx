@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
-import { ago, date, many, money, today } from "../../format";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
-import { OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
+import { ago, count, date, many, money, today } from "../../format";
+import { Area, Button, Choose, type Column, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { type ClubLine, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
 type All = Schemas["BillingSettings"];
 type Part = Schemas["SettingsPart"];
@@ -15,7 +15,19 @@ const kinds: Record<string, string> = { asset: "What the club holds", liability:
 const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(ppm / 10_000)}%`;
 
 /** How a club bills. Each part is changed on its own. */
-export const Setup = () => <OneClub title="Billing setup">{(club) => <Those key={club.id} club={club} />}</OneClub>;
+const lacks: Record<string, string> = { provider: "a payment provider", address: "an address for invoices" };
+/** With all clubs chosen: what each still needs. */
+const ready = (clubs: ClubLine[]) => {
+  const not = clubs.filter((c) => c.missing.length).length;
+  return {
+    about: not ? `${count(not)} of ${many(clubs.length, "club")} ${not === 1 ? "is" : "are"} not ready to bill.` : `All ${many(clubs.length, "club")} are ready to bill.`,
+    columns: [
+      ...(new Set(clubs.map((c) => c.currency)).size > 1 ? [{ name: "Currency", cell: (c: ClubLine) => c.currency }] : []),
+      { name: "Status", phone: true, cell: (c) => (c.missing.length ? `Needs ${c.missing.map((m) => lacks[m] ?? m).join(" and ")}` : "Ready") },
+    ] satisfies Column<ClubLine>[],
+  };
+};
+export const Setup = () => <OneClub title="Billing setup" every={ready}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const { "*": view = "" } = useParams();
@@ -85,7 +97,7 @@ function Providers({ all }: Shown) {
       {all.providers.map((p) => (
         <Section key={p.id} title={p.name ?? nameOf(p.provider)} aside={sets && <TextButton onClick={() => setEditing(p)}>Change</TextButton>}>
           <Facts rows={[
-            ["Status", p.state === "on" ? "On" : "Off"], ["Provider", nameOf(p.provider)], ["Takes", p.kinds.map((k) => ({ card: "Cards", bank: "Bank debits" })[k] ?? k).join(" and ")], ["Name of the keys", p.key_name],
+            ["Status", p.state === "on" ? "On" : "Off"], ["Provider", nameOf(p.provider)], ["Takes", p.kinds.map((k) => ({ card: "Cards", bank: "Bank debits" })[k] ?? k).join(" and ").replace(" Bank", " bank")], ["Name of the keys", p.key_name],
             ["Last notice", p.last_notice_at ? ago(p.last_notice_at) : p.provider === "demo" ? null : <Problem>None yet</Problem>], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
           ]} />
         </Section>
@@ -125,7 +137,7 @@ function Steps({ all }: Shown) {
   const [editing, setEditing] = useState(false), sets = useCan(all.club_id)("settings.manage");
   return (
     <Section title="Steps" aside={sets && <TextButton onClick={() => setEditing(true)}>Change</TextButton>}>
-      <Facts rows={all.steps.map((s) => [s.after_days ? `After ${many(s.after_days, "day")}` : "At once", <>{steps[s.action]}{s.message && <small>{s.message}</small>}</>])} />
+      <Facts rows={all.steps.map((s) => [s.after_days ? `After ${many(s.after_days, "day")}` : "At once", <>{steps[s.action]}{s.message && <small className="first-big">{s.message.replace(/_/g, " ")}</small>}</>])} />
       <p className="quiet part">Each step is taken once. A promise to pay holds them back, and paying ends them.</p>
       {editing && <EditSteps all={all} onClose={() => setEditing(false)} />}
     </Section>
@@ -220,7 +232,7 @@ function Journal({ club }: { club: Schemas["Club"] }) {
       {q.error ? <Failed error={q.error} /> : !q.data ? <Loading rows={6} /> : !q.data.length ? <p className="quiet">Nothing was booked on these days.</p> : (
         <>
           <p><a className="button plain" href={`/v1/billing/journal.csv?${new URLSearchParams(query)}`} download>Download as CSV</a></p>
-          <List label="Journal" first="Account" rows={q.data} id={(r) => r.entry_date + r.code} name={(r) => r.name} sub={(r) => r.export_code} columns={[{ name: "Day", cell: (r) => date(r.entry_date) }, { name: "Debit", right: true, phone: true, cell: (r) => (r.debit_minor ? money(r.debit_minor, r.currency) : null) }, { name: "Credit", right: true, cell: (r) => (r.credit_minor ? money(r.credit_minor, r.currency) : null) }]} />
+          <List label="Journal" first="Account" rows={q.data} id={(r) => r.entry_date + r.code} name={(r) => r.name} sub={(r) => r.export_code} short={(r) => <>{date(r.entry_date)}{r.credit_minor > 0 && <>, credit {money(r.credit_minor, r.currency)}</>}</>} columns={[{ name: "Day", cell: (r) => date(r.entry_date) }, { name: "Debit", right: true, phone: true, cell: (r) => (r.debit_minor ? money(r.debit_minor, r.currency) : null) }, { name: "Credit", right: true, cell: (r) => (r.credit_minor ? money(r.credit_minor, r.currency) : null) }]} />
         </>
       )}
     </Section>
