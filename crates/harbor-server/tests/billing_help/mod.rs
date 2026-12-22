@@ -1,0 +1,343 @@
+//! A club with members to bill, and ways to look at what became of the money.
+#![allow(dead_code, clippy::unwrap_used)]
+
+use axum::http::StatusCode;
+use chrono::{Datelike, Days, Months, NaiveDate};
+use harbor::app::App;
+use harbor::billing::provider::{About, Notice, Outcome, sign_demo_notice};
+use harbor::imports::run_folder;
+use harbor_core::membership::What;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::common::{Client, Reply, actor, folder, with_key};
+
+pub const EVERYTHING: &[&str] = &["billing.read", "billing.write", "billing.refund", "settings.manage", "people.read"];
+
+/// The first and last day of this month where the test club is.
+pub fn month() -> (NaiveDate, NaiveDate) {
+    let today = harbor::billing::settings::today("America/New_York");
+    let first = today.with_day(1).unwrap();
+    (first, first + Months::new(1) - chrono::Days::new(1))
+}
+
+/// The n-th day of this month.
+pub fn on(n: u64) -> NaiveDate {
+    month().0 + Days::new(n - 1)
+}
+
+pub async fn membership(w: &World, n: usize) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap()
+}
+
+/// Writes a change down for any day, also one that has passed.
+pub async fn change(w: &World, n: usize, on: NaiveDate, what: What) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
+         SELECT $1, $2, 1 + count(*), $3, $4, $5, 'Asked at the desk', 'scheduled', $6 FROM memberships.membership_change WHERE membership_id = $2",
+    )
+    .bind(id)
+    .bind(membership(w, n).await)
+    .bind(what.kind())
+    .bind(on)
+    .bind(serde_json::to_value(&what).unwrap())
+    .bind(actor())
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    id
+}
+
+pub fn days_in_month() -> i64 {
+    (month().1 - month().0).num_days() + 1
+}
+
+pub struct World {
+    pub app: App,
+    pub pool: PgPool,
+    pub desk: Client,
+    pub club: Uuid,
+    /// An account for each token, in order.
+    pub accounts: Vec<Uuid>,
+}
+
+/// One club, and a member who pays 129.00 a month for each token. An empty token is no way to pay.
+pub async fn world(app: App, tokens: &[&str]) -> World {
+    club(app, "a", tokens).await
+}
+
+/// `name` keeps clubs in one database apart.
+pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
+    let (first, _) = month();
+    let before = first - chrono::Days::new(1);
+    let joined = first - Months::new(5);
+    let mut people = String::from("id,first_name,last_name,birth_date\n");
+    let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
+    let mut covered = String::from("id,membership_id,person_id\n");
+    let mut methods = String::from("id,payer_person_id,club_id,provider,token_ref,kind,label,is_default\n");
+    for (n, token) in tokens.iter().enumerate() {
+        let id = format!("{name}{n}");
+        people += &format!("P{id},Ada{n},Moss{name},1980-02-03\n");
+        memberships += &format!("M{id},L{name},C{name},P{id},active,{joined},{before},129.00,USD\n");
+        covered += &format!("MP{id},M{id},P{id}\n");
+        if !token.is_empty() {
+            methods += &format!("T{id},P{id},C{name},demo,tok_{token}_{id},card,Visa ending 4242,true\n");
+        }
+    }
+    let files = folder(&[
+        ("clubs", &format!("id,name,time_zone,currency,country\nC{name},Tidewater {name},America/New_York,USD,US\n")),
+        ("people", &people),
+        ("plans", &format!("id,name,billing_cadence\nL{name},One Club,monthly\n")),
+        ("memberships", &memberships),
+        ("membership_people", &covered),
+        ("payment_methods", &methods),
+    ]);
+    let done = run_folder(&app, &files, name, false, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    let pool = app.pool.clone();
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = $1").bind(format!("Tidewater {name}")).fetch_one(&pool).await.unwrap();
+    let accounts: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE a.club_id = $1 ORDER BY length(p.first_name), p.first_name",
+    )
+    .bind(club)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(accounts.len(), tokens.len());
+    let desk = with_key(&app, EVERYTHING).await;
+    let world = World { app, pool, desk, club, accounts };
+    world.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
+    world
+}
+
+impl World {
+    pub async fn set(&self, part: Value) {
+        let r = self.ask("POST", &format!("/v1/clubs/{}/billing", self.club), part).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+
+    /// Sends a change under a key of its own.
+    pub async fn ask(&self, method: &str, path: &str, body: Value) -> Reply {
+        send(&self.desk, method, path, body, None).await
+    }
+
+    /// The same, for something that has to work.
+    pub async fn done(&self, method: &str, path: &str, body: Value) -> Value {
+        let r = self.ask(method, path, body).await;
+        assert!(r.status.is_success(), "{method} {path}: {} {}", r.status, r.body);
+        r.body
+    }
+
+    pub async fn get(&self, path: &str) -> Value {
+        let r = self.desk.get(path).await;
+        assert!(r.status.is_success(), "{path}: {} {}", r.status, r.body);
+        r.body
+    }
+
+    /// Works a month out and says it may be billed, without billing it.
+    pub async fn started(&self) -> Uuid {
+        let id = self.looked(false).await;
+        self.say_start(id).await;
+        id
+    }
+
+    /// Works this month out.
+    pub async fn looked(&self, compare: bool) -> Uuid {
+        self.looked_at(month().0, compare).await
+    }
+
+    pub async fn looked_at(&self, month: NaiveDate, compare: bool) -> Uuid {
+        let run = self.done("POST", "/v1/billing/runs", json!({ "club_id": self.club, "month": month, "compare": compare })).await;
+        let id = run["id"].as_str().unwrap().parse().unwrap();
+        harbor::billing::runs::preview(&self.app, id).await.unwrap();
+        id
+    }
+
+    pub async fn say_start(&self, id: Uuid) {
+        let n = sqlx::query(
+            "UPDATE billing.run SET state = 'running', started_by = $2, started_at = now(), version = version + 1 WHERE id = $1 AND state = 'ready'",
+        )
+        .bind(id)
+        .bind(actor())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(n.rows_affected(), 1, "the preview was ready");
+    }
+
+    /// Bills the month from the preview to the end.
+    pub async fn billed(&self) -> Uuid {
+        let id = self.started().await;
+        assert!(harbor::billing::runs::bill(&self.app, id, None).await.unwrap());
+        id
+    }
+
+    pub async fn number(&self, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql).bind(self.club).fetch_one(&self.pool).await.unwrap()
+    }
+
+    pub async fn owes(&self, n: usize) -> i64 {
+        harbor::billing::ledger::owes(&mut self.pool.acquire().await.unwrap(), self.accounts[n]).await.unwrap()
+    }
+
+    pub async fn credit(&self, n: usize) -> i64 {
+        harbor::billing::ledger::credit(&mut self.pool.acquire().await.unwrap(), self.accounts[n]).await.unwrap()
+    }
+
+    pub async fn text(&self, sql: &'static str) -> Vec<String> {
+        sqlx::query_scalar(sql).bind(self.club).fetch_all(&self.pool).await.unwrap()
+    }
+
+    /// What the provider really took from and gave back to this club's members, by its own books.
+    pub async fn provider_took(&self) -> i64 {
+        let ours: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.payment WHERE club_id = $1").bind(self.club).fetch_all(&self.pool).await.unwrap();
+        let back: Vec<Uuid> = sqlx::query_scalar("SELECT r.id FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1")
+            .bind(self.club)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap();
+        let mut sum = 0;
+        for (folder, ids, sign) in [("charges", ours, 1), ("refunds", back, -1)] {
+            for id in ids {
+                if let Some(bytes) = self.app.files.get(&format!("payments/demo/{folder}/{id}.json")).await.unwrap() {
+                    let kept: Value = serde_json::from_slice(&bytes).unwrap();
+                    if kept["state"] == "paid" {
+                        sum += sign * kept["amount_minor"].as_i64().unwrap();
+                    }
+                }
+            }
+        }
+        sum
+    }
+
+    /// What has to be true whatever happened: the ledger is even, and says the provider holds what it took.
+    pub async fn sound(&self) {
+        assert_eq!(self.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1").await, 0, "the ledger is even");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM (SELECT txn_id FROM billing.ledger_line WHERE club_id = $1 GROUP BY txn_id, currency HAVING sum(amount_minor) <> 0) x"
+            )
+            .await,
+            0,
+            "every transaction is even"
+        );
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1 AND d.billed_by = 'harbor'
+                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
+            )
+            .await,
+            0,
+            "the parts of all payers come to the whole, once"
+        );
+        assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
+        // Invoice numbers run from one without a hole.
+        assert_eq!(
+            self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,
+            0,
+            "no number is missing"
+        );
+    }
+
+    /// Memberships a finished run says nothing about.
+    async fn unnamed(&self) -> i64 {
+        let runs: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM billing.run WHERE club_id = $1 AND state = 'done'").bind(self.club).fetch_all(&self.pool).await.unwrap();
+        let mut unnamed = 0;
+        for run in runs {
+            let c = harbor::billing::check::check(&mut self.pool.acquire().await.unwrap(), run).await.unwrap();
+            let named: i64 = c.billed.iter().chain(&c.excused).map(|t| t.count).sum::<i64>() + c.listed.len() as i64;
+            unnamed += (c.memberships - named).abs();
+        }
+        unnamed
+    }
+
+    pub async fn notice(&self, about: About, id: &str) -> StatusCode {
+        let body = serde_json::to_vec(&Notice { id: id.into(), kind: "test".into(), about }).unwrap();
+        let signature = sign_demo_notice(&body);
+        self.raw_notice(body, &signature).await
+    }
+
+    pub async fn raw_notice(&self, body: Vec<u8>, signature: &str) -> StatusCode {
+        use tower::ServiceExt;
+        let provider: Uuid =
+            sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1").bind(self.club).fetch_one(&self.pool).await.unwrap();
+        let r = axum::http::Request::post(format!("/v1/payments/notices/{provider}"))
+            .header("x-demo-signature", signature)
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+    }
+
+    /// The payment an account made last, as (id, state, the provider's reference).
+    pub async fn last(&self, n: usize) -> (Uuid, String, Option<String>) {
+        sqlx::query_as("SELECT id, state, provider_ref FROM billing.payment WHERE account_id = $1 ORDER BY id DESC LIMIT 1")
+            .bind(self.accounts[n])
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+pub fn paid(id: Uuid, amount_minor: i64) -> About {
+    let provider_ref = format!("demo_{}", id.simple());
+    About::Charge { reference: Some(id), provider_ref: provider_ref.clone(), outcome: Outcome::Paid { provider_ref, amount_minor, currency: "USD".into() } }
+}
+
+pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
+    About::Dispute {
+        payment_ref: format!("demo_{}", id.simple()),
+        provider_ref: format!("dp_{}", id.simple()),
+        amount_minor,
+        state: state.into(),
+        reason: Some("not recognized".into()),
+    }
+}
+
+/// A class on a day, and a place in it that cost a fee.
+pub async fn missed(w: &World, n: usize, day: NaiveDate, fee: Option<i64>) -> Uuid {
+    let (group, class, session, booking) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO bookings.activity_group (id, name) VALUES ($1, $1::text)").bind(group).execute(&w.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.activity (id, group_id, kind, name, minutes, capacity, rule_id)
+         SELECT $1, $2, (SELECT min(code) FROM bookings.activity_kind), 'Row', 45, 10, id FROM bookings.booking_rule WHERE is_default",
+    )
+    .bind(class)
+    .bind(group)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.session (id, activity_id, club_id, starts_at, ends_at, on_date, capacity, state)
+         VALUES ($1, $2, $3, ($4::date + time '12:00') AT TIME ZONE 'America/New_York', ($4::date + time '12:45') AT TIME ZONE 'America/New_York', $4, 10, 'published')",
+    )
+    .bind(session)
+    .bind(class)
+    .bind(w.club)
+    .bind(day)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.booking (id, session_id, person_id, state, late, penalty, fee_minor, cancelled_at)
+         SELECT $1, $2, person_id, 'cancelled', true, CASE WHEN $4::bigint IS NULL THEN 'lose_session' ELSE 'fee' END, $4, now() FROM billing.account WHERE id = $3",
+    )
+    .bind(booking)
+    .bind(session)
+    .bind(w.accounts[n])
+    .bind(fee)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    booking
+}
+
+pub async fn send(client: &Client, method: &str, path: &str, body: Value, version: Option<i64>) -> Reply {
+    let mut c = Client { app: client.app.clone(), headers: client.headers.clone() }.with("idempotency-key", &Uuid::now_v7().to_string());
+    if let Some(v) = version {
+        c = c.with("if-match", &format!("\"{v}\""));
+    }
+    c.send(method, path, Some(body)).await
+}

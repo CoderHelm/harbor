@@ -1,7 +1,9 @@
 //! What every route asks of its caller, a file for each area. docs/routes.md says how to add one.
 
 mod back_office;
+mod billing;
 mod memberships;
+mod moves;
 mod schedule;
 
 use serde_json::Value;
@@ -40,7 +42,7 @@ pub enum Where {
 pub type Route = (&'static str, Asks, Value);
 
 pub fn all() -> Vec<Route> {
-    [back_office::routes(), memberships::routes(), schedule::routes()].into_iter().flatten().collect()
+    [back_office::routes(), billing::routes(), memberships::routes(), moves::routes(), schedule::routes()].into_iter().flatten().collect()
 }
 
 fn none() -> Value {

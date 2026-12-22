@@ -25,13 +25,25 @@ It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Stan
 
 Alarms, logs and stored files are billed by [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) and [S3](https://aws.amazon.com/s3/pricing/) by how much there is.
 
+## Only while you read another system
+
+A club that moves in may need [one address](moving/connect.md#an-address-of-your-own) that its current provider lets in. Somebody turns it on in the move, and it is off otherwise.
+
+| Part | Price |
+| --- | --- |
+| A NAT gateway | [$0.045 an hour](https://aws.amazon.com/vpc/pricing/), so $32.85 for 730 hours |
+| Its public address | $0.005 an hour, so $3.65 |
+| What it reads | $0.045 for each GB |
+
+That is **$36.50 a month** and a little for the data. Harbor removes it two weeks after nothing uses it.
+
 ## What costs almost nothing until you are busy
 
 Functions, the gateway, queues and events are billed for each request: see [Lambda](https://aws.amazon.com/lambda/pricing/), [API Gateway](https://aws.amazon.com/api-gateway/pricing/), [SQS](https://aws.amazon.com/sqs/pricing/), [EventBridge](https://aws.amazon.com/eventbridge/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/). Staff sign-in uses Amazon Cognito, which is [free for the first 10,000 people a month](https://aws.amazon.com/cognito/pricing/).
 
 ## What Harbor leaves out on purpose
 
-There is no NAT gateway and no load balancer, two things that charge by the hour whether or not anybody comes. The functions that hold your data have no route to the internet, so they do not need one.
+There is no load balancer, and no NAT gateway unless you ask for one as above. Both charge by the hour whether or not anybody comes. The functions that hold your data have no route to the internet, so they do not need one.
 
 ## Keep an eye on it
 

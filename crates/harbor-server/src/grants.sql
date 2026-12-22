@@ -2,9 +2,11 @@
 -- changes tables, and it can never edit the ledger or the audit log.
 GRANT USAGE ON SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA platform, people, catalog, memberships, billing, bookings TO harbor_app;
-GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.outbox_event, platform.import_problem TO harbor_app;
+GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.sign_in_attempt, platform.role_grant, platform.group_rule, platform.role, platform.outbox_event, platform.import_problem, platform.connection TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 REVOKE UPDATE ON billing.ledger_entry, platform.audit_log FROM harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
+-- An import that has them otherwise writes the parts of a membership anew.
+GRANT DELETE ON billing.split TO harbor_app;
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;

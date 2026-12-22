@@ -66,6 +66,11 @@ jobs:
       - run: cargo clippy --locked --all-targets --features aws -- -D warnings
       - run: cargo test --locked --features aws --no-fail-fast
         if: ${{ !cancelled() }}
+      - name: Reading a MariaDB
+        if: ${{ !cancelled() }}
+        run: |
+          sh crates/harbor-server/tests/connect/mariadb.sh
+          cargo test --locked --features aws --test connect -- --ignored
       - name: The written format and the API description are current
         if: ${{ !cancelled() }}
         run: |

@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
+use harbor_core::shares::{self, Part, Payer, Pays, Prices};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, Row as _};
@@ -22,11 +23,17 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
 use crate::hosted;
+use crate::moves::choose::Chosen;
+use crate::moves::classes;
+use crate::moves::handback::{Merge, Open, entered};
+use crate::moves::owner::{Reach, Stand, ids, keep_incoming, reach};
+use crate::moves::{self, feeds};
+use crate::schedule::outside::Ref;
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
@@ -89,15 +96,17 @@ pub fn read_folder(path: &std::path::Path) -> anyhow::Result<Folder> {
 /// A folder in Harbor's own format, made with the mapping.json beside the files when they are not.
 /// With it comes what is worth knowing about rows that are not in it as they were.
 pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)> {
-    let folder = read_folder(path)?;
+    let mut folder = read_folder(path)?;
     let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok((folder, Vec::new())) };
     let recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
-    let made = bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive());
+    let own = bring::own(&mut folder);
+    let mut made = bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive());
+    made.folder.extend(own);
     let told = made.left.iter().chain(&made.differing).map(|((file, line), why)| format!("{file} line {line}: warning: {why}")).collect();
     Ok((made.folder, told))
 }
 
-async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
+pub(crate) async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
     let files: Vec<(String, String)> =
         sqlx::query_as("SELECT name, object_key FROM platform.import_file WHERE batch_id = $1 ORDER BY name").bind(batch).fetch_all(&app.pool).await?;
     let most = if app.place.is_some() { hosted::UNPACKED_BYTES } else { MAX_BYTES };
@@ -118,10 +127,15 @@ async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
 
 // ------------------------------------------------------- what is here already
 
-fn table(file: &str) -> &'static str {
+pub(crate) fn table(file: &str) -> &'static str {
     match file {
         "clubs" => "platform.club",
         "people" => "people.person",
+        "companies" => "people.company",
+        // What pays a part is a split, an agreement with a company, or the membership itself when its own payer has the rest.
+        "membership_payers" => {
+            "(SELECT id, version FROM billing.split UNION ALL SELECT id, 1 FROM memberships.membership_share UNION ALL SELECT id, 1 FROM memberships.membership)"
+        }
         "old_ids" => "people.person_external_ref",
         "contacts" => "people.person_contact",
         "households" => "people.household",
@@ -134,8 +148,21 @@ fn table(file: &str) -> &'static str {
         "payment_methods" => "billing.payment_method",
         "balances" => "billing.opening_balance",
         "notes" => "people.person_note",
+        "class_types" => "bookings.activity",
+        "rooms" => "bookings.space",
+        "coaches" => "bookings.instructor",
+        "class_series" => "bookings.pattern",
+        "class_sessions" => "bookings.session",
+        "class_bookings" => "bookings.booking",
         other => unreachable!("{other} is not in the format"),
     }
+}
+
+/// Says that this transaction writes what another system sent. The database then lets it change
+/// only what that system still runs.
+pub(crate) async fn follow(db: &mut PgConnection) -> Result<()> {
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(db).await?;
+    Ok(())
 }
 
 /// Old ids that rows can point at, and what they are here.
@@ -147,18 +174,49 @@ impl Links {
         let targets: HashSet<&'static str> =
             FILES.iter().flat_map(|f| f.columns).filter_map(|c| if let Kind::Ref(to) = c.kind { Some(to) } else { None }).collect();
         for file in targets {
-            let rows: Vec<(String, Uuid)> = if source == HARBOR_SOURCE {
-                sqlx::query_as(fixed(format!("SELECT id::text, id FROM {}", table(file)))).fetch_all(&mut *db).await?
-            } else {
-                sqlx::query_as("SELECT source_key, target_id FROM platform.import_record WHERE source = $1 AND file = $2")
+            let mut rows: Vec<(String, Uuid)> = Vec::new();
+            if source == HARBOR_SOURCE {
+                rows = sqlx::query_as(fixed(format!("SELECT id::text, id FROM {}", table(file)))).fetch_all(&mut *db).await?;
+            }
+            // Classes get new ids here, so an export of another Harbor is followed by its records like any other.
+            if source != HARBOR_SOURCE || classes::kind(file).is_some() {
+                let loaded: Vec<(String, Uuid)> = sqlx::query_as("SELECT source_key, target_id FROM platform.import_record WHERE source = $1 AND file = $2")
                     .bind(source)
                     .bind(file)
                     .fetch_all(&mut *db)
-                    .await?
-            };
+                    .await?;
+                rows.extend(loaded);
+            }
             out.insert(file, rows.into_iter().collect());
         }
+        let removed: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT id::text, id FROM billing.payment_method WHERE ended_at IS NOT NULL AND $1 = $2
+             UNION ALL SELECT r.source_key, p.id FROM platform.import_record r JOIN billing.payment_method p ON p.id = r.target_id
+             WHERE r.source = $1 AND r.file = 'payment_methods' AND p.ended_at IS NOT NULL AND $1 <> $2",
+        )
+        .bind(source)
+        .bind(HARBOR_SOURCE)
+        .fetch_all(&mut *db)
+        .await?;
+        out.insert(check::REMOVED, removed.into_iter().collect());
+        let shared: Vec<(String, Uuid)> = sqlx::query_as(
+            "WITH m AS (SELECT membership_id AS id FROM billing.split WHERE ends_on IS NULL OR ends_on >= current_date
+               UNION SELECT membership_id FROM memberships.membership_share WHERE ends_on IS NULL OR ends_on >= current_date)
+             SELECT id::text, id FROM m WHERE $1 = $2
+             UNION ALL SELECT r.source_key, m.id FROM platform.import_record r JOIN m ON m.id = r.target_id WHERE r.source = $1 AND r.file = 'memberships' AND $1 <> $2",
+        )
+        .bind(source)
+        .bind(HARBOR_SOURCE)
+        .fetch_all(&mut *db)
+        .await?;
+        out.insert(shares::SHARED, shared.into_iter().collect());
         Ok(Self(out))
+    }
+
+    fn add(&mut self, file: &str, key: String, id: Uuid) {
+        if let Some(m) = self.0.get_mut(file) {
+            m.insert(key, id);
+        }
     }
 
     fn known(&self) -> Known {
@@ -171,22 +229,31 @@ struct Here {
     fingerprint: Option<String>,
     /// Changed in Harbor since it was loaded, or never loaded from this source.
     edited: bool,
+    /// The last complete export no longer had it.
+    gone: bool,
     /// Harbor holds more about it now than a file can say, so a file never replaces it.
     settled: bool,
 }
 
 async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lock: bool) -> Result<HashMap<String, Here>> {
     let table = table(file);
-    let lock = if lock { "FOR UPDATE OF t" } else { "" };
-    let sql = if source == HARBOR_SOURCE {
+    // Rows of several tables together cannot be held, and the load holds the source anyway.
+    let lock = if lock && file != "membership_payers" { "FOR UPDATE OF t" } else { "" };
+    let sql = if source == HARBOR_SOURCE && classes::kind(file).is_some() {
         format!(
-            "SELECT t.id::text AS key, t.id, r.fingerprint, r.target_version, t.version FROM {table} t
+            "SELECT k.key, t.id, r.fingerprint, r.target_version, t.version, r.gone_at IS NOT NULL AS gone FROM unnest($3::text[]) k(key)
+             LEFT JOIN platform.import_record r ON r.source = $1 AND r.file = $2 AND r.source_key = k.key
+             JOIN {table} t ON t.id::text = coalesce(r.target_id::text, k.key) {lock}"
+        )
+    } else if source == HARBOR_SOURCE {
+        format!(
+            "SELECT t.id::text AS key, t.id, r.fingerprint, r.target_version, t.version, r.gone_at IS NOT NULL AS gone FROM {table} t
              LEFT JOIN platform.import_record r ON r.source = $1 AND r.file = $2 AND r.source_key = t.id::text
              WHERE t.id = ANY(SELECT unnest($3::text[])::uuid) {lock}"
         )
     } else {
         format!(
-            "SELECT r.source_key AS key, t.id, r.fingerprint, r.target_version, t.version FROM platform.import_record r
+            "SELECT r.source_key AS key, t.id, r.fingerprint, r.target_version, t.version, r.gone_at IS NOT NULL AS gone FROM platform.import_record r
              JOIN {table} t ON t.id = r.target_id WHERE r.source = $1 AND r.file = $2 AND r.source_key = ANY($3::text[]) {lock}"
         )
     };
@@ -195,7 +262,8 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
         .iter()
         .map(|r| {
             let loaded: Option<i32> = r.get("target_version");
-            let here = Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), settled: false };
+            let here =
+                Here { target: r.get("id"), fingerprint: r.get("fingerprint"), edited: loaded != Some(r.get("version")), gone: r.get("gone"), settled: false };
             (r.get("key"), here)
         })
         .collect())
@@ -210,11 +278,16 @@ enum Fate {
     Kept,
 }
 
-fn fate(here: Option<&Here>, fingerprint: &str, overwrite: bool) -> Fate {
+fn fate(source: &str, file: &str, here: Option<&Here>, fingerprint: &str, overwrite: bool) -> Fate {
+    let class = source != HARBOR_SOURCE && classes::kind(file).is_some();
     match here {
         None => Fate::New,
+        Some(_) if classes::once(file) => Fate::Same,
+        // It was taken back when it went missing, and here it is again.
+        Some(h) if class && h.gone => Fate::Changed,
         Some(h) if h.fingerprint.as_deref() == Some(fingerprint) => Fate::Same,
-        Some(h) if h.settled || (h.edited && !overwrite) => Fate::Kept,
+        // Nobody can edit a class here while another system runs it.
+        Some(h) if h.settled || (h.edited && !overwrite && !class) => Fate::Kept,
         Some(_) => Fate::Changed,
     }
 }
@@ -232,6 +305,12 @@ pub struct Counts {
     pub refused: i64,
     /// Loaded before and not in this file. Nothing is done about them.
     pub missing: i64,
+    /// Harbor runs these now, or the club waits for its last import. Left alone.
+    #[serde(default)]
+    pub held: i64,
+    /// Not about anyone who was chosen.
+    #[serde(default)]
+    pub left: i64,
 }
 
 impl Counts {
@@ -245,16 +324,25 @@ impl Counts {
     }
 }
 
-/// People who were made one from two records, and memberships with changes of their own. For the
-/// people and freezes of a membership, that membership counts.
-async fn settle(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
+/// People who were made one from two records, ways to pay that were removed, and memberships with
+/// changes of their own. For the people and freezes of a membership, that membership counts.
+async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
-        "memberships" => "SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)",
+        // What Harbor billed stays with whom it billed, as long as those days can still be corrected.
+        "memberships" => {
+            "SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)
+             UNION SELECT membership_id FROM billing.days_to_settle WHERE membership_id = ANY($1)"
+        }
         "membership_people" => {
             "SELECT p.id FROM memberships.membership_person p JOIN memberships.membership_start s USING (membership_id) WHERE p.id = ANY($1)"
         }
         "freezes" => "SELECT f.id FROM memberships.membership_freeze f JOIN memberships.membership_start s USING (membership_id) WHERE f.id = ANY($1)",
+        "membership_payers" => {
+            "SELECT x.id FROM (SELECT id, membership_id FROM billing.split UNION ALL SELECT id, membership_id FROM memberships.membership_share) x
+             JOIN memberships.membership_start s USING (membership_id) WHERE x.id = ANY($1)"
+        }
+        "payment_methods" => "SELECT id FROM billing.payment_method WHERE id = ANY($1) AND ended_at IS NOT NULL",
         _ => return Ok(()),
     };
     let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
@@ -264,20 +352,124 @@ async fn settle(db: &mut PgConnection, file: &str, here: &mut HashMap<String, He
     Ok(())
 }
 
+/// What a load has to respect besides the files.
+struct Around {
+    stands: Stands,
+    open: Open,
+    whole: bool,
+}
+
+/// What a load has to leave alone. The parts of a bill go with their membership, and what belongs to a
+/// company goes with the clubs it pays at, because no person says who runs it.
+pub struct Stands {
+    reach: Reach,
+    /// Clubs whose payments are not this source's to write.
+    clubs: HashMap<String, Stand>,
+    /// Memberships at those clubs. Who pays for them is not this source's to change either.
+    memberships: HashMap<String, Stand>,
+    /// Companies that pay at a club Harbor runs.
+    companies: HashSet<String>,
+}
+
+impl Stands {
+    async fn read(db: &mut PgConnection, checked: &Checked, last_for: Option<Uuid>, chosen: Option<&Chosen>) -> Result<Self> {
+        let reach = reach(db, checked, last_for, chosen).await?;
+        let runs: Vec<(Uuid, bool, bool)> = sqlx::query_as(
+            "SELECT r.club_id, r.runner = 'here' OR EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = r.club_id AND o.state IN ('preparing', 'switched') AND o.source <> $2),
+               EXISTS (SELECT 1 FROM platform.move m WHERE m.club_id = r.club_id AND m.state = 'preparing' AND m.frozen_at IS NOT NULL AND m.id IS DISTINCT FROM $1)
+             FROM platform.run_by r WHERE r.activity_id IS NULL AND r.area = 'payments'",
+        )
+        .bind(last_for)
+        .bind(&checked.source)
+        .fetch_all(&mut *db)
+        .await?;
+        let runs: HashMap<Uuid, Stand> = runs
+            .into_iter()
+            .filter(|(_, here, frozen)| *here || *frozen)
+            .map(|(club, here, _)| (club, if here { Stand::Here } else { Stand::Frozen }))
+            .collect();
+        let (mut clubs, mut memberships, mut companies) = (HashMap::new(), HashMap::new(), HashSet::new());
+        if !runs.is_empty() {
+            clubs = keys(db, checked, "clubs").await?.into_iter().filter_map(|(k, id)| Some((k, *runs.get(&id)?))).collect();
+            // Where a membership is now goes before where the files put it.
+            let known = keys(db, checked, "memberships").await?;
+            let now: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT id, club_id FROM memberships.membership WHERE id = ANY($1) AND club_id = ANY($2)")
+                .bind(known.values().copied().collect::<Vec<_>>())
+                .bind(runs.keys().copied().collect::<Vec<_>>())
+                .fetch_all(&mut *db)
+                .await?;
+            let now: HashMap<Uuid, Uuid> = now.into_iter().collect();
+            memberships = rows_of(checked, "memberships")
+                .iter()
+                .filter_map(|r| {
+                    let held = known.get(&r.id).and_then(|m| now.get(m)).and_then(|c| runs.get(c));
+                    Some((r.id.clone(), *held.or_else(|| clubs.get(r.text("club_id")?))?))
+                })
+                .collect();
+            let here: Vec<Uuid> = runs.iter().filter(|r| *r.1 == Stand::Here).map(|r| *r.0).collect();
+            let paying: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT company_id FROM billing.account WHERE company_id IS NOT NULL AND club_id = ANY($1)")
+                .bind(here)
+                .fetch_all(&mut *db)
+                .await?;
+            companies = keys(db, checked, "companies").await?.into_iter().filter(|(_, id)| paying.contains(id)).map(|(k, _)| k).collect();
+        }
+        Ok(Self { reach, clubs, memberships, companies })
+    }
+
+    /// Whether this source says who pays for a membership.
+    fn payers(&self, membership: &str) -> Stand {
+        match self.reach.of("memberships", membership) {
+            Stand::Take => self.memberships.get(membership).copied().unwrap_or(Stand::Take),
+            stand => stand,
+        }
+    }
+
+    fn of(&self, file: &str, row: &Row) -> Stand {
+        let club = || row.text("club_id").and_then(|c| self.clubs.get(c)).copied().unwrap_or(Stand::Take);
+        match file {
+            "membership_payers" => self.payers(row.text("membership_id").unwrap_or_default()),
+            "companies" if self.companies.contains(&row.id) => Stand::Here,
+            "companies" => Stand::Take,
+            "payment_methods" if row.text("payer_company_id").is_some() => club(),
+            "balances" if row.text("company_id").is_some() => club(),
+            _ => self.reach.of(file, &row.id),
+        }
+    }
+}
+
+/// What the keys of a file are here.
+async fn keys(db: &mut PgConnection, checked: &Checked, file: &str) -> Result<HashMap<String, Uuid>> {
+    if checked.source != HARBOR_SOURCE {
+        return ids(db, &checked.source, file).await;
+    }
+    Ok(rows_of(checked, file).iter().filter_map(|r| Some((r.id.clone(), r.id.parse().ok()?))).collect())
+}
+
+fn rows_of<'a>(checked: &'a Checked, file: &str) -> &'a [Row] {
+    checked.files.iter().find(|f| f.spec.name == file).map(|f| f.rows.as_slice()).unwrap_or_default()
+}
+
 /// What a load would do. Writes nothing.
-async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool) -> Result<Vec<Counts>> {
+async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, around: &Around) -> Result<Vec<Counts>> {
     let mut out = Vec::new();
     for file in &checked.files {
         let mut counts = Counts { file: file.spec.name.into(), rows: file.total as i64, refused: (file.total - file.rows.len()) as i64, ..Default::default() };
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
-            settle(db, file.spec.name, &mut here).await?;
+            mark_settled(db, file.spec.name, &mut here).await?;
             for row in chunk {
-                counts.add(fate(here.get(&row.id), &row.fingerprint(), overwrite));
+                let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
+                match around.stands.of(file.spec.name, row) {
+                    Stand::NotChosen => counts.left += 1,
+                    Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
+                    _ => counts.add(what),
+                }
             }
         }
-        counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
+        if around.whole {
+            counts.missing = missing(db, checked, file.spec.name, &file.rows).await?;
+        }
         out.push(counts);
     }
     Ok(out)
@@ -300,11 +492,28 @@ async fn missing(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[R
     Ok(n)
 }
 
+/// Marks what a complete export no longer has, and what is in it again. The records stay as they are.
+async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &[Row]) -> Result<()> {
+    let keys: Vec<&str> =
+        rows.iter().map(|r| r.id.as_str()).chain(checked.problems.iter().filter(|p| p.file == file).filter_map(|p| p.old_id.as_deref())).collect();
+    sqlx::query(
+        "UPDATE platform.import_record r SET gone_at = CASE WHEN k.key IS NULL THEN now() END
+         FROM platform.import_record x LEFT JOIN (SELECT DISTINCT unnest($3::text[]) AS key) k ON k.key = x.source_key
+         WHERE r.source = $1 AND r.file = $2 AND x.source = r.source AND x.file = r.file AND x.source_key = r.source_key AND (r.gone_at IS NULL) = (k.key IS NULL)",
+    )
+    .bind(&checked.source)
+    .bind(file)
+    .bind(keys)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 // -------------------------------------------------------------------- writing
 
 /// The statements that write a chunk of one file. Each takes the rows as JSON.
 /// The last one returns the id and version of every row written.
-fn statements(file: &str) -> &'static [&'static str] {
+pub(crate) fn statements(file: &str) -> &'static [&'static str] {
     match file {
         "clubs" => &["INSERT INTO platform.club AS t (id, name, time_zone, currency, country)
             SELECT id, name, time_zone, currency, country FROM jsonb_to_recordset($1) r(id uuid, name text, time_zone text, currency text, country text)
@@ -316,6 +525,11 @@ fn statements(file: &str) -> &'static [&'static str] {
             ON CONFLICT (id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, preferred_name = excluded.preferred_name,
               birth_date = excluded.birth_date, category = excluded.category, home_club_id = excluded.home_club_id, status = excluded.status, joined_on = excluded.joined_on,
               version = t.version + 1, updated_at = now() RETURNING id, version"],
+        "companies" => &["INSERT INTO people.company AS t (id, name, tax_number, address, contact_name, contact_email, bill_email)
+            SELECT id, name, tax_number, address, contact_name, contact_email, bill_email
+            FROM jsonb_to_recordset($1) r(id uuid, name text, tax_number text, address text, contact_name text, contact_email text, bill_email text)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, tax_number = excluded.tax_number, address = excluded.address, contact_name = excluded.contact_name,
+              contact_email = excluded.contact_email, bill_email = excluded.bill_email, version = t.version + 1, updated_at = now() RETURNING id, version"],
         "old_ids" => &["INSERT INTO people.person_external_ref AS t (id, person_id, system, value)
             SELECT id, person_id, system, value FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, system text, value text)
             ON CONFLICT (id) DO UPDATE SET person_id = excluded.person_id, system = excluded.system, value = excluded.value,
@@ -363,12 +577,41 @@ fn statements(file: &str) -> &'static [&'static str] {
              FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date)
              JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, plan_id = excluded.plan_id, club_id = excluded.club_id, state = excluded.state, starts_on = excluded.starts_on,
-               ends_on = excluded.ends_on, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, next_on = NULL, version = t.version + 1, updated_at = now()",
+               ends_on = excluded.ends_on, void_from = CASE WHEN excluded.state = 'ended' THEN t.void_from END, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, next_on = NULL, version = t.version + 1, updated_at = now()",
             "DELETE FROM memberships.membership_price_line l USING jsonb_to_recordset($1) r(id uuid) WHERE l.membership_id = r.id AND l.reason <> 'imported'",
             "INSERT INTO memberships.membership_price_line AS t (id, membership_id, amount_minor, currency, reason, starts_on)
              SELECT gen_random_uuid(), id, amount, currency, 'imported', starts_on FROM jsonb_to_recordset($1) r(id uuid, amount bigint, currency text, starts_on date)
              ON CONFLICT (membership_id) WHERE reason = 'imported' DO UPDATE SET amount_minor = excluded.amount_minor, currency = excluded.currency, starts_on = excluded.starts_on, ends_on = NULL",
             "SELECT m.id, m.version FROM memberships.membership m JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = m.id",
+        ],
+        "membership_payers" => &[
+            "UPDATE memberships.membership m SET next_on = least(m.next_on, current_date) FROM jsonb_to_recordset($1) r(membership_id uuid) WHERE m.id = r.membership_id",
+            "INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect)
+             SELECT gen_random_uuid(), x.* FROM (SELECT DISTINCT r.person_id, r.company_id, m.club_id, a.currency, CASE WHEN r.company_id IS NULL THEN 'charge' ELSE 'invoice' END
+               FROM jsonb_to_recordset($1) r(membership_id uuid, person_id uuid, company_id uuid) JOIN memberships.membership m ON m.id = r.membership_id
+               JOIN billing.account a ON a.id = m.account_id) x ON CONFLICT DO NOTHING",
+            "INSERT INTO people.company_agreement (id, company_id, name, who_qualifies, basis_points, starts_on)
+             SELECT gen_random_uuid(), r.company_id, 'Moved in, ' || trim_scale(r.percent / 10000.0) || ' percent', 'Only the memberships that were moved in with it', r.percent / 100,
+               min(coalesce(r.starts_on, m.starts_on))
+             FROM jsonb_to_recordset($1) r(membership_id uuid, company_id uuid, percent int, starts_on date, agreed boolean) JOIN memberships.membership m ON m.id = r.membership_id
+             WHERE r.agreed AND NOT EXISTS (SELECT 1 FROM people.company_agreement g WHERE g.company_id = r.company_id AND g.basis_points = r.percent / 100 AND g.plan_id IS NULL AND g.ends_on IS NULL)
+             GROUP BY r.company_id, r.percent",
+            "INSERT INTO memberships.membership_share AS t (id, membership_id, agreement_id, company_id, basis_points, starts_on, ends_on)
+             SELECT r.id, r.membership_id, (SELECT id FROM people.company_agreement g WHERE g.company_id = r.company_id AND g.basis_points = r.percent / 100 AND g.plan_id IS NULL AND g.ends_on IS NULL
+                 ORDER BY created_at, id LIMIT 1), r.company_id, r.percent / 100, coalesce(r.starts_on, m.starts_on), r.ends_on
+             FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, company_id uuid, percent int, starts_on date, ends_on date, agreed boolean) JOIN memberships.membership m ON m.id = r.membership_id
+             WHERE r.agreed ON CONFLICT (id) DO UPDATE SET agreement_id = excluded.agreement_id, company_id = excluded.company_id, basis_points = excluded.basis_points, starts_on = excluded.starts_on,
+               ends_on = excluded.ends_on",
+            "INSERT INTO billing.split AS t (id, membership_id, account_id, share_ppm, amount_minor, rest, starts_on, ends_on, note)
+             SELECT r.id, r.membership_id, a.id, CASE r.pays WHEN 'percent' THEN r.percent WHEN 'rest' THEN 1000000 END, r.amount, r.pays = 'rest', coalesce(r.starts_on, m.starts_on), r.ends_on, r.note
+             FROM jsonb_to_recordset($1) r(id uuid, membership_id uuid, person_id uuid, company_id uuid, pays text, amount bigint, percent int, starts_on date, ends_on date, note text, own boolean, agreed boolean)
+             JOIN memberships.membership m ON m.id = r.membership_id JOIN billing.account o ON o.id = m.account_id
+             JOIN billing.account a ON (a.person_id = r.person_id OR a.company_id = r.company_id) AND a.club_id = m.club_id AND a.currency = o.currency
+             WHERE NOT r.own AND NOT r.agreed ON CONFLICT (id) DO UPDATE SET membership_id = excluded.membership_id, account_id = excluded.account_id, share_ppm = excluded.share_ppm,
+               amount_minor = excluded.amount_minor, rest = excluded.rest, starts_on = excluded.starts_on, ends_on = excluded.ends_on, note = excluded.note, version = t.version + 1",
+            "SELECT s.id, s.version FROM billing.split s JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = s.id
+             UNION ALL SELECT s.id, 1 FROM memberships.membership_share s JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = s.id
+             UNION ALL SELECT DISTINCT m.id, 1 FROM memberships.membership m JOIN jsonb_to_recordset($1) r(id uuid, own boolean) ON r.id = m.id WHERE r.own",
         ],
         "membership_people" => &["INSERT INTO memberships.membership_person AS t (id, membership_id, person_id, role, starts_on, ends_on)
             SELECT r.id, membership_id, person_id, coalesce(role, 'holder'), coalesce(r.starts_on, m.starts_on), r.ends_on
@@ -385,26 +628,27 @@ fn statements(file: &str) -> &'static [&'static str] {
               version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "payment_methods" => &[
-            "INSERT INTO billing.account (id, person_id, club_id, currency)
-             SELECT gen_random_uuid(), payer_person_id, club_id, c.currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid) JOIN platform.club c ON c.id = r.club_id
-             GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
+            "INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect)
+             SELECT gen_random_uuid(), payer_person_id, payer_company_id, club_id, c.currency, CASE WHEN payer_company_id IS NULL THEN 'charge' ELSE 'invoice' END
+             FROM jsonb_to_recordset($1) r(payer_person_id uuid, payer_company_id uuid, club_id uuid) JOIN platform.club c ON c.id = r.club_id
+             GROUP BY 2, 3, 4, 5 ON CONFLICT DO NOTHING",
             "UPDATE billing.payment_method p SET is_default = false
-             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, is_default boolean), platform.club c, billing.account a
-             WHERE r.is_default AND c.id = r.club_id AND a.person_id = r.payer_person_id AND a.club_id = c.id AND a.currency = c.currency
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, payer_company_id uuid, club_id uuid, is_default boolean), platform.club c, billing.account a
+             WHERE r.is_default AND c.id = r.club_id AND (a.person_id = r.payer_person_id OR a.company_id = r.payer_company_id) AND a.club_id = c.id AND a.currency = c.currency
                AND p.account_id = a.id AND p.is_default AND p.id <> r.id",
             "INSERT INTO billing.payment_method AS t (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default)
              SELECT r.id, a.id, provider, token_ref, payer_ref, kind, label, expires_on, coalesce(is_default, false)
-             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, provider text, token_ref text, payer_ref text, kind text, label text, expires_on date, is_default boolean)
-             JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = c.id AND a.currency = c.currency
+             FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, payer_company_id uuid, club_id uuid, provider text, token_ref text, payer_ref text, kind text, label text, expires_on date, is_default boolean)
+             JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON (a.person_id = r.payer_person_id OR a.company_id = r.payer_company_id) AND a.club_id = c.id AND a.currency = c.currency
              ORDER BY coalesce(is_default, false)
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, provider = excluded.provider, token_ref = excluded.token_ref, payer_ref = excluded.payer_ref,
                kind = excluded.kind, label = excluded.label, expires_on = excluded.expires_on, is_default = excluded.is_default,
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
         "balances" => &[
-            "INSERT INTO billing.account (id, person_id, club_id, currency)
-             SELECT gen_random_uuid(), person_id, club_id, currency FROM jsonb_to_recordset($1) r(person_id uuid, club_id uuid, currency text)
-             GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
+            "INSERT INTO billing.account (id, person_id, company_id, club_id, currency, collect)
+             SELECT gen_random_uuid(), person_id, company_id, club_id, currency, CASE WHEN company_id IS NULL THEN 'charge' ELSE 'invoice' END
+             FROM jsonb_to_recordset($1) r(person_id uuid, company_id uuid, club_id uuid, currency text) GROUP BY 2, 3, 4, 5 ON CONFLICT DO NOTHING",
             // What was posted before for this row is taken back in full, on the account it was posted to.
             "WITH old AS (SELECT gen_random_uuid() AS txn, o.account_id, o.amount_minor, a.currency, r.as_of, r.actor
                FROM jsonb_to_recordset($1) r(id uuid, as_of date, actor jsonb) JOIN billing.opening_balance o ON o.id = r.id JOIN billing.account a ON a.id = o.account_id
@@ -413,14 +657,14 @@ fn statements(file: &str) -> &'static [&'static str] {
              SELECT gen_random_uuid(), txn, as_of, side.code, CASE side.code WHEN 'receivable' THEN account_id END, side.sign * amount_minor, currency, 'Opening balance replaced', actor
              FROM old, (VALUES ('receivable', -1), ('opening', 1)) side(code, sign)",
             "WITH new AS (SELECT gen_random_uuid() AS txn, a.id AS account_id, r.amount, r.currency, r.as_of, r.actor
-               FROM jsonb_to_recordset($1) r(person_id uuid, club_id uuid, currency text, amount bigint, as_of date, actor jsonb)
-               JOIN billing.account a ON a.person_id = r.person_id AND a.club_id = r.club_id AND a.currency = r.currency WHERE r.amount <> 0)
+               FROM jsonb_to_recordset($1) r(person_id uuid, company_id uuid, club_id uuid, currency text, amount bigint, as_of date, actor jsonb)
+               JOIN billing.account a ON (a.person_id = r.person_id OR a.company_id = r.company_id) AND a.club_id = r.club_id AND a.currency = r.currency WHERE r.amount <> 0)
              INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, memo, actor)
              SELECT gen_random_uuid(), txn, as_of, side.code, CASE side.code WHEN 'receivable' THEN account_id END, side.sign * amount, currency, 'Opening balance', actor
              FROM new, (VALUES ('receivable', 1), ('opening', -1)) side(code, sign)",
             "INSERT INTO billing.opening_balance AS t (id, account_id, amount_minor, as_of)
-             SELECT r.id, a.id, amount, as_of FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, club_id uuid, currency text, amount bigint, as_of date)
-             JOIN billing.account a ON a.person_id = r.person_id AND a.club_id = r.club_id AND a.currency = r.currency
+             SELECT r.id, a.id, amount, as_of FROM jsonb_to_recordset($1) r(id uuid, person_id uuid, company_id uuid, club_id uuid, currency text, amount bigint, as_of date)
+             JOIN billing.account a ON (a.person_id = r.person_id OR a.company_id = r.company_id) AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, amount_minor = excluded.amount_minor, as_of = excluded.as_of,
                version = t.version + 1, updated_at = now() RETURNING id, version",
         ],
@@ -477,10 +721,16 @@ impl Writing<'_> {
         }
         let written: Vec<(Uuid, i32)> = sqlx::query_as(*last).bind(&data).fetch_all(&mut *db).await?;
         let versions: HashMap<Uuid, i32> = written.into_iter().collect();
-        if versions.len() != rows.len() {
+        if versions.len() != rows.iter().map(|r| r.target).collect::<HashSet<_>>().len() {
             // Every row must come back. Anything else is a fault here, never something to pass over.
             return Err(sqlx::Error::Protocol(format!("{} of {} rows were written to {}", versions.len(), rows.len(), self.spec.name)));
         }
+        self.remember(db, rows, &versions).await?;
+        Ok(())
+    }
+
+    /// Notes what each row became here, so that the next import knows it again.
+    async fn remember(&self, db: &mut PgConnection, rows: &[Ready<'_>], versions: &HashMap<Uuid, i32>) -> std::result::Result<(), sqlx::Error> {
         if self.spec.name == "people" && self.source != HARBOR_SOURCE {
             sqlx::query(
                 "INSERT INTO people.person_external_ref (id, person_id, system, value)
@@ -525,10 +775,27 @@ fn refusal(e: &sqlx::Error) -> Option<String> {
         "household_member_live" => "This person is already in this household in Harbor.".into(),
         "membership_person_live" => "This person is already covered by this membership in Harbor.".into(),
         "membership_person_once" => "This person is covered by this membership twice at the same time.".into(),
+        "company_name" => "There is another company with this name in Harbor. If it is the same one, take this row out or rename one of them.".into(),
+        "shared_one_way" => "Somebody pays a part of this membership in Harbor already, in another way.".into(),
         "membership_freeze_once" => "This membership has another freeze on some of these days.".into(),
         "" => "Harbor could not store one of the values in this row.".into(),
         other => format!("This row breaks a rule Harbor keeps ({other})."),
     })
+}
+
+/// Whom and what a row is about, for listing it when it is not applied.
+fn about(row: &Row, fingerprint: &str) -> Value {
+    let person = ["person_id", "payer_person_id", "to_person_id", "primary_person_id"].iter().find_map(|c| row.text(c));
+    let person = person.or(row.text("first_name").map(|_| row.id.as_str()));
+    let club = row.text("club_id").or(row.text("home_club_id"));
+    json!({ "key": row.id, "club": club, "person": person, "membership": row.text("membership_id"), "session": row.text("session_id"), "values": row.values, "fingerprint": fingerprint })
+}
+
+/// Something worth knowing about a row that is loaded all the same.
+struct Told {
+    line: u64,
+    id: String,
+    message: String,
 }
 
 struct Refused {
@@ -539,30 +806,129 @@ struct Refused {
 }
 
 /// Loads one chunk in one transaction, together with the count of what was done.
-async fn load_chunk(db: &mut PgConnection, w: &Writing<'_>, chunk: &[Row], links: &mut Links, counts: &mut Counts, overwrite: bool) -> Result<Vec<Refused>> {
+async fn load_chunk(
+    db: &mut PgConnection,
+    w: &Writing<'_>,
+    chunk: &[Row],
+    links: &mut Links,
+    counts: &mut Counts,
+    overwrite: bool,
+    around: &Around,
+) -> Result<(Vec<Refused>, Vec<Told>)> {
     use sqlx::Connection;
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
-    settle(db, w.spec.name, &mut here).await?;
+    mark_settled(db, w.spec.name, &mut here).await?;
+    // A part that was taken away to be written anew is still known by what it was.
+    let before = if w.spec.name == "membership_payers" { remembered(db, w.source, w.spec.name, &keys).await? } else { HashMap::new() };
     let mut refused = Vec::new();
+    let mut told = Vec::new();
     let mut ready = Vec::new();
-    for row in chunk {
+    let mut incoming = Vec::new();
+    let mut arrived = Vec::new();
+    let merged: Vec<Option<(Row, bool)>> = chunk
+        .iter()
+        .map(|row| match around.open.merge(w.spec.name, row)? {
+            Merge::Take { change } => {
+                arrived.push(change);
+                Some((row.clone(), true))
+            }
+            Merge::Leave => Some((row.clone(), false)),
+            Merge::Keep { columns, tell } => {
+                told.extend(tell.map(|message| Told { line: row.line, id: row.id.clone(), message }));
+                let mut row = row.clone();
+                row.values.extend(columns);
+                Some((row, true))
+            }
+        })
+        .collect();
+    for (row, merged) in chunk.iter().zip(&merged) {
         let fingerprint = row.fingerprint();
-        let found = here.get(&row.id);
-        let what = fate(found, &fingerprint, overwrite);
+        // Whoever pays what is left has no part of their own, so the membership stands for the row.
+        let membership = row.text("membership_id").and_then(|m| links.0.get("memberships")?.get(m)).copied();
+        let own = is_own(row);
+        // Once the membership has another payer, the same row needs a part of its own.
+        let found = here.get(&row.id).filter(|h| w.spec.name != "membership_payers" || own == (Some(h.target) == membership));
+        let mut what = fate(w.source, w.spec.name, found, &fingerprint, overwrite);
+        match around.stands.of(w.spec.name, row) {
+            Stand::NotChosen => {
+                counts.left += 1;
+                continue;
+            }
+            Stand::Here | Stand::Frozen if what == Fate::Same => {}
+            stand @ (Stand::Here | Stand::Frozen) => {
+                counts.held += 1;
+                if stand == Stand::Here {
+                    incoming.push(about(row, &fingerprint));
+                }
+                continue;
+            }
+            Stand::Take => {}
+        }
+        let row = match merged {
+            // Harbor's own changes were set beside the export, so what comes out is written.
+            Some((row, true)) if found.is_some_and(|h| !h.settled) => {
+                what = Fate::Changed;
+                row
+            }
+            Some((_, false)) => {
+                counts.same += 1;
+                continue;
+            }
+            _ => row,
+        };
         if matches!(what, Fate::Same | Fate::Kept) {
             counts.add(what);
             continue;
         }
         let target = match found {
+            _ if own && membership.is_some() => membership.unwrap_or_default(),
             Some(h) => h.target,
             None if w.source == HARBOR_SOURCE => row.id.parse().map_err(|e: uuid::Error| Error::Broken(e.into()))?,
             None => Uuid::now_v7(),
         };
         match w.resolve(row, target, links) {
-            Ok(values) => ready.push((what, Ready { row, target, fingerprint, values })),
+            Ok(values) => {
+                let what = match before.get(&row.id).filter(|_| found.is_none()) {
+                    Some(old) if *old == fingerprint => Fate::Same,
+                    Some(_) => Fate::Changed,
+                    None => what,
+                };
+                ready.push((what, Ready { row, target, fingerprint, values }));
+            }
             Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
         }
+    }
+    ready.retain(|(what, r)| {
+        let ask = matches!(what, Fate::New) && around.open.may_be(w.spec.name, &r.values);
+        if ask {
+            let what = if w.spec.name == "freezes" { "freeze of this membership" } else { "membership of this payer on the same plan" };
+            let message = format!(
+                "A {what} was added in Harbor and may be this one. Under Changed in Harbor, write this number beside it, or say that it is only in Harbor."
+            );
+            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("id"), message });
+        }
+        !ask
+    });
+    if w.spec.name == "membership_payers" {
+        let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
+        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
+        let touched = touched(db, w.source, &ids, overwrite).await?;
+        let shared: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT membership_id FROM billing.split WHERE membership_id = ANY($1) UNION SELECT membership_id FROM memberships.membership_share WHERE membership_id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&mut *db)
+        .await?;
+        ready.retain(|(_, r)| {
+            // That the own payer pays what is left changes nothing where nobody else pays.
+            let held = of(r).is_some_and(|m| touched.contains(&m) && (!is_own(r.row) || shared.contains(&m)));
+            if held {
+                let message = "Harbor billed this membership, or somebody changed here who pays for it. Make this change in Harbor.".into();
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
+            }
+            !held
+        });
     }
     if ["membership_people", "freezes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
@@ -580,7 +946,15 @@ async fn load_chunk(db: &mut PgConnection, w: &Writing<'_>, chunk: &[Row], links
             !held
         });
     }
-    let (fates, ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
+    let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
+    if classes::kind(w.spec.name).is_some() {
+        let written = write_classes(db, w, &mut ready, &mut refused).await?;
+        settle(w, links, counts, &ready, fates, written);
+        counts.refused += refused.len() as i64;
+        keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
+        entered(db, &arrived).await?;
+        return Ok((refused, told));
+    }
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
@@ -610,17 +984,179 @@ async fn load_chunk(db: &mut PgConnection, w: &Writing<'_>, chunk: &[Row], links
         }
         Err(e) => return Err(e.into()),
     };
-    let mut linked = links.0.get_mut(w.spec.name);
-    for ((row, fate), ok) in ready.iter().zip(fates).zip(written) {
-        if ok {
-            counts.add(fate);
-            if let Some(m) = linked.as_mut() {
-                m.insert(row.row.id.clone(), row.target);
-            }
+    settle(w, links, counts, &ready, fates, written);
+    counts.refused += refused.len() as i64;
+    keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
+    entered(db, &arrived).await?;
+    Ok((refused, told))
+}
+
+fn is_own(row: &Row) -> bool {
+    row.values.get("own") == Some(&json!(true))
+}
+
+/// The fingerprints under which rows were loaded, by their keys.
+async fn remembered(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]) -> Result<HashMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT source_key, fingerprint FROM platform.import_record WHERE source = $1 AND file = $2 AND source_key = ANY($3) AND fingerprint IS NOT NULL",
+    )
+    .bind(source)
+    .bind(file)
+    .bind(keys)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Memberships whose parts are Harbor's own business now: the membership has changes of its own, a part was added
+/// or ended here, or Harbor billed it. Days that were billed are corrected by who pays for them, so other parts
+/// would move what one person owes or has paid to somebody else. Days from before the club went back to its other
+/// system are never corrected, so they hold nothing back.
+async fn touched(db: &mut PgConnection, source: &str, memberships: &[Uuid], overwrite: bool) -> Result<HashSet<Uuid>> {
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)
+         UNION SELECT membership_id FROM billing.days_to_settle WHERE membership_id = ANY($1)
+         UNION SELECT p.membership_id FROM (SELECT id, membership_id, version FROM billing.split WHERE membership_id = ANY($1)
+             UNION ALL SELECT id, membership_id, 1 FROM memberships.membership_share WHERE membership_id = ANY($1)) p
+           WHERE NOT EXISTS (SELECT 1 FROM platform.import_record r WHERE r.source = $2 AND r.file = 'membership_payers' AND r.target_id = p.id AND (r.target_version = p.version OR $3))",
+    )
+    .bind(memberships)
+    .bind(source)
+    .bind(overwrite)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Takes away the parts of every membership whose payers are not what they were in the last import, before the
+/// new ones are written. All of them go together, because the order in which they pay counts, and because days
+/// that move from one to another would meet. What Harbor changed itself or billed stays, and those memberships
+/// are given back by their old ids.
+async fn clear_parts(db: &mut PgConnection, checked: &Checked, stands: &Stands, links: &Links, whole: bool, overwrite: bool) -> Result<Vec<String>> {
+    let Some(here) = links.0.get("memberships") else { return Ok(Vec::new()) };
+    let file = "membership_payers";
+    let (mut keys, mut of, mut prints, mut kinds) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut named: HashSet<Uuid> = HashSet::new();
+    for r in rows_of(checked, file).iter().filter(|r| stands.of(file, r) == Stand::Take) {
+        let Some(id) = r.text("membership_id").and_then(|m| here.get(m)).copied() else { continue };
+        named.insert(id);
+        if !is_own(r) {
+            keys.push(r.id.as_str());
+            of.push(id);
+            prints.push(r.fingerprint());
+            kinds.push(r.values.get("agreed") == Some(&json!(true)));
         }
     }
-    counts.refused += refused.len() as i64;
-    Ok(refused)
+    if whole {
+        let all = rows_of(checked, "memberships").iter().filter(|r| stands.payers(&r.id) == Stand::Take);
+        named.extend(all.filter_map(|r| here.get(&r.id)));
+    }
+    let named: Vec<Uuid> = named.into_iter().collect();
+    let kept = touched(db, &checked.source, &named, overwrite).await?;
+    let differ: Vec<Uuid> = sqlx::query_scalar(
+        // Agreements never meet, so only the order of the other parts counts.
+        "WITH held AS (
+           SELECT membership_id, array_agg(part ORDER BY made_at NULLS FIRST, by) AS parts FROM (
+             SELECT s.membership_id, 'part ' || r.source_key || ' ' || r.fingerprint AS part, s.created_at AS made_at, s.id::text AS by FROM billing.split s
+               JOIN platform.import_record r ON r.source = $1 AND r.file = 'membership_payers' AND r.target_id = s.id WHERE s.membership_id = ANY($2)
+             UNION ALL
+             SELECT s.membership_id, 'agreed ' || r.source_key || ' ' || r.fingerprint, NULL, r.source_key FROM memberships.membership_share s
+               JOIN platform.import_record r ON r.source = $1 AND r.file = 'membership_payers' AND r.target_id = s.id WHERE s.membership_id = ANY($2)
+           ) x GROUP BY membership_id),
+         sent AS (
+           SELECT membership_id, array_agg((CASE WHEN agreed THEN 'agreed ' ELSE 'part ' END) || key || ' ' || fingerprint ORDER BY CASE WHEN NOT agreed THEN n END, key) AS parts
+           FROM unnest($3::text[], $4::uuid[], $5::text[], $6::boolean[]) WITH ORDINALITY x(key, membership_id, fingerprint, agreed, n) WHERE membership_id = ANY($2) GROUP BY membership_id)
+         SELECT coalesce(h.membership_id, x.membership_id) FROM held h FULL JOIN sent x ON x.membership_id = h.membership_id WHERE h.parts IS DISTINCT FROM x.parts",
+    )
+    .bind(&checked.source)
+    .bind(&named)
+    .bind(keys)
+    .bind(of)
+    .bind(prints)
+    .bind(kinds)
+    .fetch_all(&mut *db)
+    .await?;
+    let (stay, differ): (Vec<Uuid>, Vec<Uuid>) = differ.into_iter().partition(|m| kept.contains(m));
+    for sql in ["DELETE FROM billing.split WHERE membership_id = ANY($1)", "DELETE FROM memberships.membership_share WHERE membership_id = ANY($1)"] {
+        sqlx::query(sql).bind(&differ).execute(&mut *db).await?;
+    }
+    let mut stay: Vec<String> = here.iter().filter(|(_, id)| stay.contains(id)).map(|(key, _)| key.clone()).collect();
+    stay.sort();
+    Ok(stay)
+}
+
+/// Says for which memberships the files name other payers than Harbor keeps.
+fn parts_stay(memberships: &[String]) -> Vec<Value> {
+    let message = "The files say something else about who pays for this membership. Harbor billed it, or somebody changed here who pays, so nothing was changed. Look at it in Harbor.";
+    memberships.iter().map(|m| json!({ "severity": "warning", "file": "memberships", "old_id": m, "message": message })).collect()
+}
+
+/// How a company pays is kept with its account at each club, and those are only there once something is owed.
+/// An account that somebody changed in Harbor stays as it is.
+async fn company_terms(db: &mut PgConnection, checked: &Checked, stands: &Stands, links: &Links) -> Result<()> {
+    let Some(here) = links.0.get("companies") else { return Ok(()) };
+    let rows = rows_of(checked, "companies").iter().filter(|r| stands.of("companies", r) == Stand::Take);
+    let terms = rows.filter_map(|r| {
+        Some(json!({ "id": here.get(&r.id)?, "collect": r.values["collect"], "terms_days": r.values["terms_days"], "po_number": r.values["po_number"] }))
+    });
+    sqlx::query(
+        "UPDATE billing.account a SET collect = coalesce(r.collect, 'invoice'), terms_days = r.terms_days, po_number = r.po_number
+         FROM jsonb_to_recordset($1) r(id uuid, collect text, terms_days int, po_number text)
+         WHERE a.company_id = r.id AND a.version = 1 AND (a.collect, a.terms_days, a.po_number) IS DISTINCT FROM (coalesce(r.collect, 'invoice'), r.terms_days, r.po_number)
+           AND NOT EXISTS (SELECT 1 FROM platform.run_by b WHERE b.club_id = a.club_id AND b.area = 'payments' AND b.activity_id IS NULL AND b.runner = 'here')",
+    )
+    .bind(Value::Array(terms.collect()))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Counts what was written and lets later rows point at it.
+fn settle(w: &Writing<'_>, links: &mut Links, counts: &mut Counts, ready: &[Ready<'_>], fates: Vec<Fate>, written: Vec<bool>) {
+    for ((row, fate), _) in ready.iter().zip(fates).zip(written).filter(|(_, ok)| *ok) {
+        counts.add(fate);
+        links.add(w.spec.name, row.row.id.clone(), row.target);
+    }
+}
+
+/// Classes go in one at a time, because a room or a coach may be taken. Two that swap a room both fit
+/// once the other has moved, so what was refused is tried again for as long as that helps.
+async fn write_classes(db: &mut PgConnection, w: &Writing<'_>, ready: &mut [Ready<'_>], refused: &mut Vec<Refused>) -> Result<Vec<bool>> {
+    let sites = classes::hold(db, &ready.iter().map(|r| &r.values).collect::<Vec<_>>()).await?;
+    let by = classes::quiet(w.actor);
+    let mut written = vec![false; ready.len()];
+    let mut why: HashMap<usize, String> = HashMap::new();
+    let mut left: Vec<usize> = (0..ready.len()).collect();
+    while !left.is_empty() {
+        let before = left.len();
+        let mut again = Vec::new();
+        for n in left {
+            let row = &mut ready[n];
+            let key = Ref { system: w.source, value: &row.row.id };
+            match classes::put(db, &by, &sites, w.spec.name, key, &row.values).await {
+                Ok((id, version)) => {
+                    row.target = id;
+                    w.remember(db, std::slice::from_ref(row), &HashMap::from([(id, version)])).await?;
+                    written[n] = true;
+                }
+                Err(Error::Told(p)) => {
+                    why.insert(n, p.detail);
+                    again.push(n);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if again.len() == before {
+            left = again;
+            break;
+        }
+        left = again;
+    }
+    for n in left {
+        let row = ready[n].row;
+        refused.push(Refused { line: row.line, id: row.id.clone(), column: None, message: why.remove(&n).unwrap_or_default() });
+    }
+    Ok(written)
 }
 
 // ----------------------------------------------------------------------- jobs
@@ -696,6 +1232,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let mut folder = stored_folder(app, batch).await?;
     let mut origin = Origin::default();
     if !folder.contains_key(format::MANIFEST) {
+        let beside = bring::own(&mut folder);
         let (recipe, day): (Option<Value>, chrono::NaiveDate) =
             sqlx::query_as("SELECT recipe, (created_at AT TIME ZONE 'UTC')::date FROM platform.import_batch WHERE id = $1")
                 .bind(batch)
@@ -706,7 +1243,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             (None, Some(file)) => {
                 Some(serde_json::from_slice(file).map_err(|e| Error::invalid("files", format!("{} could not be read: {e}.", bring::RECIPE_FILE)))?)
             }
-            (None, None) => None,
+            (None, None) => feeds::recipe(app, batch, &folder).await?,
         };
         // The day the import was made, so that a check and a load after midnight agree.
         let made = tokio::task::spawn_blocking(move || {
@@ -719,6 +1256,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
         match made.await.map_err(|e| Error::Broken(e.into()))?.map_err(told)? {
             Ok(Converted { folder: own, places, left, differing }) => {
                 (folder, origin) = (own, Origin { places, told: [left, differing].concat() });
+                folder.extend(beside);
             }
             Err(sketches) => return Ok(Found::Theirs(sketches)),
         }
@@ -726,7 +1264,10 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let source = check::source_name(&folder).map_err(told)?;
     let mut db = app.pool.acquire().await?;
     let links = Links::read(&mut db, &source).await?;
-    let known = links.known();
+    let mut known = links.known();
+    if !sqlx::query_scalar::<_, bool>("SELECT whole FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await? {
+        known.insert(shares::CHANGES.into(), HashSet::new());
+    }
     // Reading a large folder is all processor work, so it is kept off the request threads.
     let checked = tokio::task::spawn_blocking(move || check::check(&folder, &known)).await.map_err(|e| Error::Broken(e.into()))?.map_err(told)?;
     Ok(Found::Rows(Box::new(checked), links, origin))
@@ -738,7 +1279,12 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
         Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
     };
     let mut tx = app.pool.begin().await?;
-    let preview = preview(&mut tx, &checked, false).await?;
+    let mut around = around(&mut tx, batch, &checked).await?;
+    // Finding rows that were typed in there since is part of a load, so here it is undone again.
+    sqlx::query("SAVEPOINT look").execute(&mut *tx).await?;
+    around.open.adopt(&mut tx, &checked, batch).await?;
+    let preview = Box::pin(preview(&mut tx, &checked, false, &around)).await?;
+    sqlx::query("ROLLBACK TO SAVEPOINT look").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM platform.import_problem WHERE batch_id = $1").bind(batch).execute(&mut *tx).await?;
     // Refusals first, so the limit never hides one behind a warning.
     let mut problems: Vec<_> = checked.problems.iter().collect();
@@ -756,16 +1302,38 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           failure = NULL, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           failure = NULL, shares = $5, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
     .bind(json!(preview))
     .bind(total as i32)
+    .bind(json!(checked.shares))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(())
+    feeds::arrived(app, batch).await
+}
+
+async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result<Around> {
+    let (whole, last_for, chosen): (bool, Option<Uuid>, Option<Value>) =
+        sqlx::query_as("SELECT whole, last_for, chosen FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await?;
+    let chosen: Option<Chosen> = chosen.map(serde_json::from_value).transpose()?;
+    // Leaving people out is not the same as their being gone.
+    let whole = whole && chosen.as_ref().is_none_or(Chosen::is_empty);
+    Ok(Around { stands: Stands::read(db, checked, last_for, chosen.as_ref()).await?, open: Open::read(db, &checked.source).await?, whole })
+}
+
+/// Every load takes this to write, and a preview of the month waits for it.
+const WRITES: &str = "import writes";
+
+pub const HALF_WRITTEN: &str =
+    "An import into this club is not finished, so who pays for what may be incomplete. Finish the import, then work out the month again. Nothing was billed.";
+
+/// Whether an import has begun and not ended at a club that Harbor bills. Nothing more is written until the caller's transaction ends.
+pub async fn half_written(db: &mut PgConnection, club: Uuid) -> Result<bool> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1)").bind(crate::db::lock_key(WRITES)).execute(&mut *db).await?;
+    Ok(sqlx::query_scalar("SELECT platform.import_open($1)").bind(club).fetch_one(db).await?)
 }
 
 /// Loads what was checked. Returns false when time ran out and there is more to do.
@@ -835,6 +1403,12 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     if checked.source != source {
         return Err(Error::conflict("The files changed since they were checked. Check them again."));
     }
+    let mut tx = app.pool.begin().await?;
+    let mut around = around(&mut tx, batch, &checked).await?;
+    for (file, key, id) in around.open.adopt(&mut tx, &checked, batch).await? {
+        links.add(file, key, id);
+    }
+    tx.commit().await?;
     let mut start = 0;
     let mut moved = false;
     for file in &checked.files {
@@ -853,7 +1427,17 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             let chunk = &file.rows[from..(from + CHUNK).min(file.rows.len())];
             let writing = Writing { batch, source, spec: file.spec, actor: &actor };
             let mut tx = app.pool.begin().await?;
-            let refused = load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite).await?;
+            follow(&mut tx).await?;
+            sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(WRITES)).execute(&mut *tx).await?;
+            // With the first rows and never again, or it would take away what these rows made.
+            if from == 0 && file.spec.name == "membership_payers" {
+                let stay = clear_parts(&mut tx, &checked, &around.stands, &links, around.whole, overwrite).await?;
+                save_problems(&mut tx, batch, &parts_stay(&stay)).await?;
+            }
+            let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
+            let told = told.into_iter().map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message }));
+            let told: Vec<Value> = told.map(|p| origin.mark(p)).collect();
+            save_problems(&mut tx, batch, &told).await?;
             let refused: Vec<Value> = refused
                 .into_iter()
                 .map(|r| json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message }))
@@ -861,7 +1445,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 .collect();
             save_problems(&mut tx, batch, &refused).await?;
             done += chunk.len();
-            sqlx::query("UPDATE platform.import_batch SET rows_done = $2, counts = $3, updated_at = now() WHERE id = $1")
+            sqlx::query("UPDATE platform.import_batch SET rows_done = $2, counts = $3, half_written = true, updated_at = now() WHERE id = $1")
                 .bind(batch)
                 .bind(done as i32)
                 .bind(json!(all))
@@ -873,13 +1457,37 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     }
 
     let mut tx = app.pool.begin().await?;
-    for file in &checked.files {
-        let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
-        if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
-            c.missing = n;
-        }
+    // A file whose rows were all refused had no first row above.
+    if checked.files.iter().any(|f| f.spec.name == "membership_payers" && f.total > 0 && f.rows.is_empty()) {
+        follow(&mut tx).await?;
+        let stay = clear_parts(&mut tx, &checked, &around.stands, &links, around.whole, overwrite).await?;
+        save_problems(&mut tx, batch, &parts_stay(&stay)).await?;
     }
-    let proof = reconcile(&mut tx, &checked).await?;
+    company_terms(&mut tx, &checked, &around.stands, &links).await?;
+    if around.whole {
+        for file in &checked.files {
+            let n = missing(&mut tx, &checked, file.spec.name, &file.rows).await?;
+            mark_gone(&mut tx, &checked, file.spec.name, &file.rows).await?;
+            // An empty file says nothing about what is still on.
+            if !file.rows.is_empty() {
+                follow(&mut tx).await?;
+                classes::gone(&mut tx, &classes::quiet(&actor), file.spec.name, source).await?;
+            }
+            if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
+                c.missing = n;
+            }
+        }
+        around.open.seen_gone(&mut tx, &checked).await?;
+    }
+    keep_payers(&mut tx, batch, &checked).await?;
+    let proof = reconcile(&mut tx, &checked, &around.stands).await?;
+    // Everything there was makes up for a load of the same system that was given up before.
+    sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")
+        .bind(batch)
+        .bind(around.whole)
+        .bind(source)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
     )
@@ -891,8 +1499,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     let sum = |f: fn(&Counts) -> i64| all.iter().map(f).sum::<i64>();
     let told = json!({
         "source": source, "created": sum(|c| c.created), "updated": sum(|c| c.updated), "same": sum(|c| c.same),
-        "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "reconciled": proof.agrees,
+        "kept": sum(|c| c.kept), "refused": sum(|c| c.refused), "held": sum(|c| c.held), "reconciled": proof.agrees,
     });
+    moves::loaded(&mut tx, batch, source).await?;
     audit(&mut tx, &actor, "import.finished", ("import", batch), None, None, Some(told.clone())).await?;
     event(&mut tx, &actor, "import.finished", ("import", batch), 1, told).await?;
     tx.commit().await?;
@@ -912,12 +1521,18 @@ pub struct FileProof {
     pub refused: i64,
     /// Neither loaded nor refused. Anything but zero is a fault.
     pub unaccounted: i64,
+    /// Not this import's to write: Harbor runs them, or nobody chose them.
+    #[serde(default)]
+    pub left: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MoneyProof {
-    /// `memberships` for prices, `balances` for what is owed.
+    /// `memberships` for prices, `balances` for what is owed, and `membership_payers` for the next bill of everybody who pays.
     pub file: String,
+    /// The one payer whose bill is not the same. Empty for a whole club.
+    #[serde(default)]
+    pub payer: Option<String>,
     pub club: String,
     pub currency: String,
     pub files_minor: i64,
@@ -933,15 +1548,23 @@ pub struct Reconcile {
 }
 
 /// Compares the files with what Harbor holds now, reading Harbor's own tables.
-pub async fn reconcile(db: &mut PgConnection, checked: &Checked) -> Result<Reconcile> {
+pub async fn reconcile(db: &mut PgConnection, checked: &Checked, stands: &Stands) -> Result<Reconcile> {
     let mut files = Vec::new();
     let mut money = Vec::new();
     for file in &checked.files {
         let name = file.spec.name;
-        let mut proof =
-            FileProof { file: name.into(), rows: file.total as i64, loaded: 0, kept: 0, refused: (file.total - file.rows.len()) as i64, unaccounted: 0 };
+        let mut proof = FileProof {
+            file: name.into(),
+            rows: file.total as i64,
+            loaded: 0,
+            kept: 0,
+            refused: (file.total - file.rows.len()) as i64,
+            unaccounted: 0,
+            left: 0,
+        };
         let mut expected: HashMap<(String, String), i64> = HashMap::new();
         let mut targets: Vec<Uuid> = Vec::new();
+        let mut settled: Vec<(&Row, Uuid)> = Vec::new();
         // Rows that passed the check and were refused by the database while loading.
         let refused: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT p.source_key FROM platform.import_problem p JOIN platform.import_batch b ON b.id = p.batch_id
@@ -956,6 +1579,10 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked) -> Result<Recon
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let here = here(db, &checked.source, name, &keys, false).await?;
             for row in chunk {
+                if stands.of(name, row) != Stand::Take {
+                    proof.left += 1;
+                    continue;
+                }
                 match here.get(&row.id) {
                     None if refused.contains(&row.id) => {
                         proof.refused += 1;
@@ -963,9 +1590,12 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked) -> Result<Recon
                     }
                     Some(h) => {
                         if h.fingerprint.as_deref() == Some(&row.fingerprint()) && !h.edited {
-                            proof.loaded += 1
+                            proof.loaded += 1;
+                            if name == "memberships" && stands.payers(&row.id) == Stand::Take {
+                                settled.push((row, h.target));
+                            }
                         } else {
-                            proof.kept += 1
+                            proof.kept += 1;
                         }
                         targets.push(h.target);
                     }
@@ -978,13 +1608,21 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked) -> Result<Recon
                 }
             }
         }
+        if name == "memberships" {
+            // Nobody bills these, so the money differs until somebody has said who pays.
+            for u in checked.unsettled.iter().filter(|u| stands.reach.of(name, &u.id) == Stand::Take) {
+                *expected.entry((u.club.clone(), u.currency.clone())).or_default() += u.amount_minor;
+            }
+            money.append(&mut payers_proof(db, checked, &settled).await?);
+        }
         if matches!(name, "memberships" | "balances") {
             let sql = if name == "memberships" {
                 "SELECT m.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM memberships.membership m
                  JOIN memberships.membership_price_line l ON l.membership_id = m.id AND l.reason = 'imported' WHERE m.id = ANY($1) GROUP BY 1, 2"
             } else {
                 "SELECT a.club_id, l.currency::text, sum(l.amount_minor)::bigint FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id
-                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE o.id = ANY($1) GROUP BY 1, 2"
+                 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE o.id = ANY($1)
+                   AND EXISTS (SELECT 1 FROM billing.ledger_entry s WHERE s.txn_id = l.txn_id AND s.ledger_code = 'opening') GROUP BY 1, 2"
             };
             let sums: Vec<(Uuid, String, i64)> = sqlx::query_as(sql).bind(&targets).fetch_all(&mut *db).await?;
             let held: HashMap<(Uuid, String), i64> = sums.into_iter().map(|(c, u, n)| ((c, u), n)).collect();
@@ -997,6 +1635,7 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked) -> Result<Recon
                     let id = club_ids.get(&club);
                     MoneyProof {
                         file: name.into(),
+                        payer: None,
                         club: id.and_then(|i| names.get(i)).cloned().unwrap_or(club),
                         files_minor,
                         harbor_minor: id.and_then(|i| held.get(&(*i, currency.clone()))).copied().unwrap_or(0),
@@ -1013,6 +1652,168 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked) -> Result<Recon
     Ok(Reconcile { agrees, files, money })
 }
 
+/// How many payers with another bill are listed by name.
+const MOST_PAYERS: usize = 200;
+
+#[derive(FromRow)]
+struct HeldPart {
+    membership_id: Uuid,
+    payer: Uuid,
+    share_ppm: Option<i32>,
+    amount_minor: Option<i64>,
+    rest: bool,
+    agreed: bool,
+    starts_on: chrono::NaiveDate,
+    ends_on: Option<chrono::NaiveDate>,
+}
+
+/// Who pays a part of these memberships in Harbor, in the order a bill is divided.
+pub(crate) async fn held_parts(db: &mut PgConnection, memberships: &[Uuid]) -> Result<HashMap<Uuid, Vec<Part<Uuid>>>> {
+    let parts: Vec<HeldPart> = sqlx::query_as(
+        "SELECT * FROM (SELECT s.membership_id, coalesce(a.person_id, a.company_id, a.id) AS payer, s.share_ppm, s.amount_minor, s.rest, false AS agreed, s.starts_on, s.ends_on, s.created_at, s.id
+             FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE s.membership_id = ANY($1)
+           UNION ALL SELECT s.membership_id, s.company_id, s.basis_points * 100, NULL, false, true, s.starts_on, s.ends_on, NULL, s.id FROM memberships.membership_share s WHERE s.membership_id = ANY($1)) x
+         ORDER BY created_at NULLS FIRST, id",
+    )
+    .bind(memberships)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut held: HashMap<Uuid, Vec<Part<Uuid>>> = HashMap::new();
+    for p in parts {
+        let pays = match (p.rest, p.amount_minor, i64::from(p.share_ppm.unwrap_or(0))) {
+            (true, ..) => Pays::Rest,
+            (_, Some(n), _) => Pays::Amount(n),
+            (_, _, ppm) if p.agreed => Pays::Agreement(ppm),
+            (_, _, ppm) => Pays::Share(ppm),
+        };
+        held.entry(p.membership_id).or_default().push(Part { who: p.payer, pays, from: Some(p.starts_on), to: p.ends_on });
+    }
+    Ok(held)
+}
+
+/// Keeps who pays for what by a complete import, so that it can be held against Harbor long after the files are gone.
+async fn keep_payers(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result<()> {
+    if !sqlx::query_scalar::<_, bool>("SELECT whole FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await? {
+        return Ok(());
+    }
+    let told = shares::paying(&checked.files);
+    let keys: Vec<&str> = told.keys().copied().chain(checked.unsettled.iter().map(|u| u.id.as_str())).collect();
+    sqlx::query("DELETE FROM platform.payers_told t WHERE source = $1 AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) k WHERE k = t.membership_key)")
+        .bind(&checked.source)
+        .bind(&keys)
+        .execute(&mut *db)
+        .await?;
+    // Where the file with the parts did not come this time, the parts an earlier one named still stand. The rest is as it says now.
+    let still: Vec<Value> = told
+        .iter()
+        .filter(|(id, _)| checked.as_is.contains(**id))
+        .map(|(id, p)| json!({ "membership_key": id, "told": { "own": p.own, "currency": p.currency, "prices": p.prices, "last": p.last } }))
+        .collect();
+    for chunk in still.chunks(5_000) {
+        sqlx::query(
+            "UPDATE platform.payers_told t SET told = t.told || r.told FROM jsonb_to_recordset($2) r(membership_key text, told jsonb)
+             WHERE t.source = $1 AND t.membership_key = r.membership_key AND t.told IS NOT NULL AND t.told IS DISTINCT FROM t.told || r.told",
+        )
+        .bind(&checked.source)
+        .bind(json!(chunk))
+        .execute(&mut *db)
+        .await?;
+    }
+    let clear = told.iter().filter(|(id, _)| !checked.as_is.contains(**id)).map(|(id, p)| json!({ "membership_key": id, "told": p }));
+    let rows: Vec<Value> = clear.chain(checked.unsettled.iter().map(|u| json!({ "membership_key": u.id, "told": null }))).collect();
+    for chunk in rows.chunks(5_000) {
+        sqlx::query(
+            "INSERT INTO platform.payers_told AS t (source, membership_key, told) SELECT $1, membership_key, nullif(told, 'null') FROM jsonb_to_recordset($2) r(membership_key text, told jsonb)
+             ON CONFLICT (source, membership_key) DO UPDATE SET told = excluded.told WHERE t.told IS DISTINCT FROM excluded.told",
+        )
+        .bind(&checked.source)
+        .bind(json!(chunk))
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The next bill of every payer, from the files and from what Harbor holds. A club can agree in total and
+/// still send the bills to the wrong people. Says nothing when nobody shares a bill on either side.
+pub(crate) async fn payers_proof(db: &mut PgConnection, checked: &Checked, memberships: &[(&Row, Uuid)]) -> Result<Vec<MoneyProof>> {
+    let targets: Vec<Uuid> = memberships.iter().map(|m| m.1).collect();
+    let mut held = held_parts(db, &targets).await?;
+    let sent: HashSet<&str> = rows_of(checked, "membership_payers").iter().filter_map(|r| r.text("membership_id")).collect();
+    if held.is_empty() && sent.is_empty() {
+        return Ok(Vec::new());
+    }
+    let own: Vec<(Uuid, Uuid, Uuid, String, i64)> = sqlx::query_as(
+        "SELECT m.id, coalesce(a.person_id, a.company_id), m.club_id, a.currency::text, coalesce((SELECT amount_minor FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.reason = 'imported' LIMIT 1), 0)
+         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = ANY($1)",
+    )
+    .bind(&targets)
+    .fetch_all(&mut *db)
+    .await?;
+    let own: HashMap<Uuid, (Uuid, Uuid, String, i64)> =
+        own.into_iter().map(|(id, payer, club, currency, price)| (id, (payer, club, currency, price))).collect();
+    let dated: Vec<(Uuid, chrono::NaiveDate, Option<chrono::NaiveDate>, i64)> =
+        sqlx::query_as("SELECT membership_id, starts_on, ends_on, amount_minor FROM memberships.brought_price WHERE membership_id = ANY($1)")
+            .bind(&targets)
+            .fetch_all(&mut *db)
+            .await?;
+    let mut changes: HashMap<Uuid, Vec<(chrono::NaiveDate, Option<chrono::NaiveDate>, i64)>> = HashMap::new();
+    for (id, from, to, minor) in dated {
+        changes.entry(id).or_default().push((from, to, minor));
+    }
+    let (people, companies) = (keys(db, checked, "people").await?, keys(db, checked, "companies").await?);
+    let bills = shares::first_bills(&checked.files);
+    // By club, currency and payer: what the files say and what Harbor holds.
+    let mut sums: HashMap<(Uuid, String), HashMap<Uuid, (i64, i64)>> = HashMap::new();
+    for (row, id) in memberships {
+        let (Some((payer, club, currency, usual)), Some(day)) = (own.get(id), shares::next_day(row)) else { continue };
+        let parts = held.remove(id).unwrap_or_default();
+        // The file with the parts did not come this time, and they stay as they are.
+        if checked.as_is.contains(&row.id) {
+            continue;
+        }
+        let sums = sums.entry((*club, currency.clone())).or_default();
+        for (who, minor) in bills.get(row.id.as_str()).into_iter().flatten() {
+            let who = match who {
+                Payer::Person(p) => people.get(*p),
+                Payer::Company(c) => companies.get(*c),
+            };
+            // Someone who is not in Harbor cannot get a bill, and is listed without a name.
+            sums.entry(who.copied().unwrap_or_default()).or_default().0 += minor;
+        }
+        let price = Prices { usual: *usual, changes: changes.remove(id).unwrap_or_default() }.on(day);
+        for (who, minor) in shares::share(price, *payer, &parts, day) {
+            sums.entry(who).or_default().1 += minor;
+        }
+    }
+    let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, name FROM platform.club").fetch_all(&mut *db).await?.into_iter().collect();
+    let wrong: Vec<Uuid> = sums.values().flatten().filter(|(_, (a, b))| a != b).map(|(who, _)| *who).collect();
+    let payers: HashMap<Uuid, String> = sqlx::query_as(
+        "SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1) UNION ALL SELECT id, name FROM people.company WHERE id = ANY($1)",
+    )
+    .bind(wrong)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
+    let mut out = Vec::new();
+    for ((club, currency), sums) in sums {
+        let line = |payer: Option<String>, files_minor, harbor_minor| MoneyProof {
+            file: "membership_payers".into(),
+            payer,
+            club: names.get(&club).cloned().unwrap_or_default(),
+            currency: currency.clone(),
+            files_minor,
+            harbor_minor,
+        };
+        out.push(line(None, sums.values().map(|s| s.0).sum(), sums.values().map(|s| s.1).sum()));
+        let differ = sums.iter().filter(|(_, (a, b))| a != b).take(MOST_PAYERS);
+        out.extend(differ.map(|(who, (a, b))| line(Some(payers.get(who).cloned().unwrap_or("A payer who is not in Harbor".into())), *a, *b)));
+    }
+    out.sort_by(|a, b| (&a.club, &a.currency, &a.payer).cmp(&(&b.club, &b.currency, &b.payer)));
+    Ok(out)
+}
+
 async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]) -> Result<HashMap<String, Uuid>> {
     Ok(here(db, source, file, keys, false).await?.into_iter().map(|(k, h)| (k, h.target)).collect())
 }
@@ -1021,10 +1822,11 @@ async fn here_ids(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]
 pub async fn reconcile_folder(app: &App, folder: &Folder) -> Result<Reconcile> {
     let (checked, _) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    reconcile(&mut db, &checked).await
+    let stands = Stands::read(&mut db, &checked, None, None).await?;
+    reconcile(&mut db, &checked, &stands).await
 }
 
-async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked, Links)> {
+pub(crate) async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked, Links)> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
     let source = check::source_name(folder).map_err(told)?;
     let mut db = app.pool.acquire().await?;
@@ -1035,7 +1837,8 @@ async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked, Links)> {
 pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Result<(Checked, Vec<Counts>)> {
     let (checked, _) = check_folder(app, folder).await?;
     let mut db = app.pool.acquire().await?;
-    let counts = preview(&mut db, &checked, overwrite).await?;
+    let around = Around { stands: Stands::read(&mut db, &checked, None, None).await?, open: Open::read(&mut db, &checked.source).await?, whole: true };
+    let counts = Box::pin(preview(&mut db, &checked, overwrite, &around)).await?;
     Ok((checked, counts))
 }
 
@@ -1068,13 +1871,13 @@ pub async fn run_folder(app: &App, folder: &Folder, name: &str, overwrite: bool,
         ));
     }
     if state == "ready" {
-        begin_load(&mut *app.pool.acquire().await?, id, overwrite).await?;
+        begin_load(&mut *app.pool.acquire().await?, id, &LoadChoice { overwrite, ..Default::default() }).await?;
         app.run(Job::Load(id), None).await?;
     }
     fetch(app, id).await
 }
 
-async fn begin_load(db: &mut PgConnection, id: Uuid, overwrite: bool) -> Result<()> {
+pub(crate) async fn begin_load(db: &mut PgConnection, id: Uuid, choice: &LoadChoice) -> Result<()> {
     use sqlx::Connection;
     let mut tx = db.begin().await?;
     let row = sqlx::query("SELECT source, state, rows_total FROM platform.import_batch WHERE id = $1 FOR UPDATE")
@@ -1089,15 +1892,21 @@ async fn begin_load(db: &mut PgConnection, id: Uuid, overwrite: bool) -> Result<
     if !matches!(state.as_str(), "ready" | "failed") {
         return Err(Error::conflict("This import is not waiting to be loaded."));
     }
+    moves::before_load(&mut tx, id, &source, choice.last_for).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("start {source}"))).execute(&mut *tx).await?;
     let busy: Option<(String,)> =
         sqlx::query_as("SELECT name FROM platform.import_batch WHERE source = $1 AND state = 'loading' LIMIT 1").bind(&source).fetch_optional(&mut *tx).await?;
     if let Some((name,)) = busy {
         return Err(Error::conflict(format!("Another import from this source is loading now: {name}. Wait for it to finish.")));
     }
-    sqlx::query("UPDATE platform.import_batch SET state = 'loading', overwrite = $2, failure = NULL, updated_at = now() WHERE id = $1")
+    sqlx::query(
+        "UPDATE platform.import_batch SET state = 'loading', overwrite = $2, last_for = coalesce($3, last_for), chosen = coalesce($4, chosen), held_why = '{}', failure = NULL,
+           updated_at = now() WHERE id = $1",
+    )
         .bind(id)
-        .bind(overwrite)
+        .bind(choice.overwrite)
+        .bind(choice.last_for)
+        .bind(choice.chosen.as_ref().map(|c| json!(c)))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -1105,6 +1914,27 @@ async fn begin_load(db: &mut PgConnection, id: Uuid, overwrite: bool) -> Result<
 }
 
 // --------------------------------------------------------------------- routes
+
+/// What the files say about bills that several people or companies share.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WhoShares {
+    /// `file` when membership_payers.csv is there, `nothing` when there is no membership, `before` when the file came
+    /// earlier and is missing now, `nobody` when no file says it, and `changes` when only what changed was sent.
+    pub said: String,
+    /// Memberships that payments or bills show with more payers than one. With any of these, nobody can say that no bill is shared.
+    pub against: Vec<String>,
+    /// Who said in writing that no bill of this system is shared, and when.
+    pub nobody_shares: Option<NobodyShares>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NobodyShares {
+    /// The name as it was typed.
+    pub name: String,
+    /// Who was signed in.
+    pub signed_in: String,
+    pub said_at: DateTime<Utc>,
+}
 
 #[derive(Serialize, ToSchema)]
 pub struct Import {
@@ -1125,15 +1955,33 @@ pub struct Import {
     pub warnings: i64,
     /// The files were in another system's shape, so there is a mapping to look at.
     pub mapped: bool,
+    /// Set once the files were checked.
+    pub shared_bills: Option<WhoShares>,
+    /// Everything there was, or only what changed since the delivery before.
+    pub whole: bool,
+    /// When the export was made in the other system.
+    pub taken_at: Option<DateTime<Utc>>,
+    /// Why this delivery waits for a person. Nothing of it was loaded.
+    pub held_why: Vec<String>,
+    pub chosen: Option<Chosen>,
+    pub last_for: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
 
 const COLUMNS: &str =
-    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings FROM platform.import_batch b";
+    "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings,
+       (SELECT jsonb_build_object('name', n.name, 'signed_in', coalesce(n.actor ->> 'name', ''), 'said_at', n.said_at) FROM platform.nobody_shares n WHERE n.source = b.source ORDER BY n.said_at DESC, n.id DESC LIMIT 1) AS nobody
+     FROM platform.import_batch b";
 
 pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
+    let nobody_shares: Option<NobodyShares> = r.get::<Option<Value>, _>("nobody").map(serde_json::from_value).transpose()?;
+    let shared_bills = r.get::<Option<Value>, _>("shares").map(|told| {
+        let told: shares::Told = serde_json::from_value(told)?;
+        let said = json!(told.said).as_str().unwrap_or_default().into();
+        Ok::<_, Error>(WhoShares { said, against: told.against, nobody_shares })
+    });
     Ok(Import {
         id: r.get("id"),
         name: r.get("name"),
@@ -1149,14 +1997,29 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         failure: r.get("failure"),
         warnings: r.get("warnings"),
         mapped: r.get::<Option<Value>, _>("sketch").is_some(),
+        shared_bills: shared_bills.transpose()?,
+        whole: r.get("whole"),
+        taken_at: r.get("taken_at"),
+        held_why: r.get("held_why"),
+        chosen: r.get::<Option<Value>, _>("chosen").map(serde_json::from_value).transpose()?,
+        last_for: r.get("last_for"),
         created_at: r.get("created_at"),
         finished_at: r.get("finished_at"),
     })
 }
 
 pub(crate) async fn fetch(app: &App, id: Uuid) -> Result<Import> {
-    let row = sqlx::query(fixed(format!("{COLUMNS} WHERE b.id = $1"))).bind(id).fetch_optional(&app.pool).await?;
+    one(&mut *app.pool.acquire().await?, id).await
+}
+
+async fn one(db: &mut PgConnection, id: Uuid) -> Result<Import> {
+    let row = sqlx::query(fixed(format!("{COLUMNS} WHERE b.id = $1"))).bind(id).fetch_optional(db).await?;
     import(&row.ok_or_else(|| Error::not_found("import"))?)
+}
+
+pub(crate) async fn of_feed(app: &App, source: &str) -> Result<Vec<Import>> {
+    let sql = format!("{COLUMNS} JOIN platform.feed f ON f.id = b.feed_id WHERE f.source = $1 AND b.state <> 'receiving' ORDER BY b.created_at DESC LIMIT 100");
+    sqlx::query(fixed(sql)).bind(source).fetch_all(&app.pool).await?.iter().map(import).collect()
 }
 
 /// The latest imports.
@@ -1169,7 +2032,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Imp
 
 #[utoipa::path(get, path = "/v1/imports/{id}", operation_id = "readImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Import), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Import>> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, None, Some(id)).await?;
     Ok(Json(fetch(&app, id).await?))
 }
 
@@ -1183,13 +2046,34 @@ pub struct NewImportFile {
 pub struct NewImport {
     /// Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either.
     pub files: Vec<NewImportFile>,
+    /// For exports that come again and again. Harbor then loads them by itself when nothing is odd about them.
+    pub delivery: Option<Delivery>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = FeedDelivery)]
+pub struct Delivery {
+    /// The short name of the system, as in its earlier imports.
+    pub source: String,
+    /// False when the files hold only what changed since the delivery before.
+    #[serde(default = "yes")]
+    pub whole: bool,
+    /// When the export was made. An older one than the last is never loaded.
+    pub taken_at: Option<DateTime<Utc>>,
+    /// The other system said itself that its data is from `taken_at`. Leave it out when that is only when it was read.
+    #[serde(default)]
+    pub refreshed: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SendTo {
     pub name: String,
-    /// Send the file here with PUT within 15 minutes.
-    pub url: String,
+    /// Send the file here with PUT within 15 minutes. None when the request is repeated: start another import then.
+    pub url: Option<Secret>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -1201,7 +2085,7 @@ pub struct Receiving {
 /// Start an import. Answers with where to send each file.
 #[utoipa::path(post, path = "/v1/imports", operation_id = "newImport", tag = "Moving data", request_body = NewImport, responses((status = 201, body = Receiving), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImport>) -> Result<Answer> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, body.delivery.as_ref().map(|d| d.source.as_str()), None).await?;
     if body.files.is_empty() || body.files.len() > 40 {
         return Err(Error::invalid("files", "Choose the spreadsheets from your old system, or one zip of them."));
     }
@@ -1237,6 +2121,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
+    if let Some(delivery) = &body.delivery {
+        feeds::deliver(tx, id, delivery).await?;
+    }
     let mut files = Vec::new();
     for (n, f) in body.files.iter().enumerate() {
         let key = format!("imports/{id}/{n}");
@@ -1251,7 +2138,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             Upload::Url(url) => url,
             Upload::Here => format!("/v1/imports/{id}/files/{n}"),
         };
-        files.push(SendTo { name: f.name.clone(), url });
+        files.push(SendTo { name: f.name.clone(), url: Some(Secret(url)) });
     }
     audit(tx, &actor, "import.started", ("import", id), None, None, Some(json!({ "files": body.files.len() }))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &Receiving { id, files })?;
@@ -1260,7 +2147,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 
 /// Takes a file on a local server.
 pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path<(Uuid, usize)>, bytes: Bytes) -> Result<StatusCode> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, None, Some(id)).await?;
     let key = format!("imports/{id}/{n}");
     let expected: Option<(i64,)> = sqlx::query_as(
         "SELECT f.size_bytes FROM platform.import_file f JOIN platform.import_batch b ON b.id = f.batch_id WHERE f.object_key = $1 AND b.state = 'receiving'",
@@ -1282,7 +2169,7 @@ pub async fn receive(State(app): State<App>, caller: Caller, Path((id, n)): Path
 /// Check the files that were sent. Writes no data. Read the import again until it is `ready`.
 #[utoipa::path(post, path = "/v1/imports/{id}/check", operation_id = "checkImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<(StatusCode, Json<Import>)> {
-    caller.need("imports.run")?;
+    feeds::may_deliver(&app, &caller, None, Some(id)).await?;
     let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
         .bind(id).execute(&app.pool).await?.rows_affected();
     let now = fetch(&app, id).await?;
@@ -1293,20 +2180,91 @@ pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<
     Ok((StatusCode::ACCEPTED, Json(now)))
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Default, Serialize, Deserialize, ToSchema)]
 pub struct LoadChoice {
     /// Replace records that were changed in Harbor since they were loaded.
     #[serde(default)]
     pub overwrite: bool,
+    /// The move for which this is the last import before the switch.
+    pub last_for: Option<Uuid>,
+    /// Bring only these people, with everyone who has to come with them.
+    pub chosen: Option<Chosen>,
 }
 
 /// Load what was checked. Read the import again until it is `done`.
 #[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    begin_load(&mut *app.pool.acquire().await?, id, body.overwrite).await?;
+    begin_load(&mut *app.pool.acquire().await?, id, &body).await?;
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SayNobodyShares {
+    /// The name of whoever says it, as a signature.
+    pub name: String,
+}
+
+/// Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.
+/// It counts for every club that comes from the same system.
+#[utoipa::path(post, path = "/v1/imports/{id}/nobody-shares", operation_id = "sayNobodyShares", tag = "Moving data", params(("id" = Uuid, Path)), request_body = SayNobodyShares,
+    responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn nobody_shares(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<SayNobodyShares>,
+) -> Result<Answer> {
+    caller.need("imports.run")?;
+    crate::moves::decides(&caller)?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/nobody-shares"));
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(Error::invalid("name", "Write your name."));
+    }
+    let tx = &mut change.tx;
+    let found: Option<(Option<String>, Option<Value>, bool)> = sqlx::query_as(
+        "SELECT b.source, b.shares, b.whole AND b.state IN ('ready', 'loading', 'done') AND NOT EXISTS (SELECT 1 FROM platform.import_batch n
+           WHERE n.source = b.source AND n.whole AND n.shares IS NOT NULL AND n.created_at > b.created_at) FROM platform.import_batch b WHERE b.id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (source, told, latest) = found.ok_or_else(|| Error::not_found("import"))?;
+    let (Some(source), Some(told)) = (source, told) else {
+        return Err(Error::conflict("Check these files first."));
+    };
+    if !latest {
+        return Err(Error::conflict("There are newer files from this system, or these could not be read. Answer it for the newest ones."));
+    }
+    let told: shares::Told = serde_json::from_value(told)?;
+    if !told.against.is_empty() {
+        let some: Vec<&str> = told.against.iter().take(5).map(String::as_str).collect();
+        return Err(Error::conflict(format!(
+            "Payments or invoices show more than one payer for {} memberships, such as {}. Say who pays how much in membership_payers.csv.",
+            told.against.len(),
+            some.join(", ")
+        )));
+    }
+    match told.said {
+        shares::Said::Nobody => {}
+        shares::Said::Before => return Err(Error::conflict("An earlier import had shared bills. Send membership_payers.csv again.")),
+        _ => return Err(Error::conflict("The files already say who shares a bill.")),
+    }
+    let said = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.nobody_shares (id, source, batch_id, name, actor) VALUES ($1, $2, $3, $4, $5)")
+        .bind(said)
+        .bind(&source)
+        .bind(id)
+        .bind(name)
+        .bind(caller.actor())
+        .execute(&mut **tx)
+        .await?;
+    audit(tx, &caller.actor(), "import.nobody_shares", ("import", id), None, None, Some(json!({ "source": source, "name": name }))).await?;
+    let answer = Answer::unversioned(StatusCode::OK, &one(tx, id).await?)?;
+    change.finish(&app, answer).await
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

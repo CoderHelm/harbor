@@ -47,6 +47,8 @@ struct Making<'a> {
     clubs: HashMap<String, Club>,
     /// Plans by their id and by their name in lower case.
     plans: HashMap<String, String>,
+    /// Companies by their id and by their name in lower case.
+    companies: HashMap<String, String>,
     /// People by email.
     emails: HashMap<String, Vec<String>>,
     left: Vec<(Place, String)>,
@@ -104,12 +106,15 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
         out: HashMap::new(),
         clubs: HashMap::new(),
         plans: HashMap::new(),
+        companies: HashMap::new(),
         emails: HashMap::new(),
         left: Vec::new(),
         differing: Vec::new(),
     };
     // What others point at comes first.
-    for subject in [Subject::Clubs, Subject::Plans, Subject::People, Subject::Memberships, Subject::Balances, Subject::Notes] {
+    for subject in
+        [Subject::Clubs, Subject::Plans, Subject::Companies, Subject::People, Subject::Memberships, Subject::Payers, Subject::Balances, Subject::Notes]
+    {
         for t in recipe.tables.iter().filter(|t| t.subject == subject) {
             let Some(table) = tables.iter().find(|x| x.name == t.name) else { continue };
             let at: HashMap<&str, usize> =
@@ -124,6 +129,8 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
                         let person = m.who(&r);
                         m.membership(&r, &person);
                     }
+                    Subject::Companies => m.company_row(&r),
+                    Subject::Payers => m.payer(&r),
                     Subject::Balances => {
                         let person = m.who(&r);
                         m.balance(&r, &person);
@@ -479,6 +486,88 @@ impl Making<'_> {
         }
     }
 
+    fn company_row(&mut self, r: &Their) {
+        let name = r.get("name").to_string();
+        let id = if r.get("company_id").is_empty() { slug(&name) } else { r.get("company_id").to_string() };
+        self.add(
+            "companies",
+            &[
+                ("id", &id),
+                ("name", &name),
+                ("tax_number", r.get("tax_number")),
+                ("address", r.get("address")),
+                ("contact_name", r.get("contact_name")),
+                ("contact_email", r.get("email")),
+                ("bill_email", r.get("bill_email")),
+                ("terms_days", r.get("terms_days")),
+                ("po_number", r.get("po_number")),
+            ],
+            Some(r.place()),
+            true,
+        );
+        for key in [id.to_lowercase(), name.to_lowercase()] {
+            self.companies.entry(key).or_insert(id.clone());
+        }
+    }
+
+    /// The company a row names, made from its name when there is no list of companies.
+    fn company(&mut self, r: &Their) -> String {
+        let (id, name) = (r.get("company_id"), r.get("company"));
+        if !id.is_empty() {
+            return id.into();
+        }
+        if name.is_empty() {
+            return String::new();
+        }
+        if let Some(id) = self.companies.get(&name.to_lowercase()) {
+            return id.clone();
+        }
+        let id = slug(name);
+        self.add("companies", &[("id", &id), ("name", name)], None, true);
+        self.companies.insert(name.to_lowercase(), id.clone());
+        id
+    }
+
+    fn payer(&mut self, r: &Their) {
+        let Some(mut pays) = self.choice(r, "pays") else { return };
+        let membership = r.get("membership_id").to_string();
+        let company = self.company(r);
+        // A row about a company can still say which member it is for.
+        let person = if company.is_empty() { self.who(r) } else { String::new() };
+        let (amount, percent) = (r.money("amount"), r.get("percent").trim_end_matches('%').trim().replace(',', "."));
+        // Never guessed that somebody pays the rest: a blank row would then get most of a bill.
+        if pays.is_empty() {
+            pays = match (amount.is_empty(), percent.is_empty()) {
+                (false, true) => "amount",
+                (true, false) => "percent",
+                _ => "",
+            }
+            .into();
+        }
+        let (starts, ends) = (r.date("starts_on"), r.date("ends_on"));
+        let sold = self.out.get("memberships").and_then(|m| m.lines[*m.ids.get(&membership)?].cells.get("currency").cloned());
+        let currency = sold.unwrap_or_else(|| self.recipe.defaults.currency.to_uppercase());
+        let id = if r.get("payer_row_id").is_empty() { slug(&format!("{membership} {company} {person} {starts}")) } else { r.get("payer_row_id").to_string() };
+        self.add(
+            "membership_payers",
+            &[
+                ("id", &id),
+                ("membership_id", &membership),
+                ("person_id", &person),
+                ("company_id", &company),
+                ("pays", &pays),
+                ("amount", if pays == "amount" { &amount } else { "" }),
+                ("currency", if pays == "amount" { &currency } else { "" }),
+                ("percent", if pays == "percent" { &percent } else { "" }),
+                ("starts_on", &starts),
+                ("ends_on", &ends),
+                ("note", r.get("note")),
+            ],
+            Some(r.place()),
+            true,
+        );
+    }
+
     fn balance(&mut self, r: &Their, person: &str) {
         let (club, currency) = self.club(r.get("club"));
         let mut amount = r.money("balance");
@@ -780,7 +869,13 @@ pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review 
                 ask("first_name", "Which column is the first name?");
                 ask("last_name", "Which column is the last name?");
             }
-            Subject::Plans | Subject::Clubs => ask("name", "Which column is the name?"),
+            Subject::Payers => {
+                ask("membership_id", "Which column is the membership number?");
+                if !has(t, "pays") && !has(t, "percent") {
+                    ask("amount", "Which column says how much they pay?");
+                }
+            }
+            Subject::Plans | Subject::Clubs | Subject::Companies => ask("name", "Which column is the name?"),
             Subject::Balances => ask("balance", "Which column is the balance?"),
             Subject::Notes => {
                 ask("body", "Which column is the note?");
@@ -803,6 +898,9 @@ pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review 
         }
         if matches!(t.subject, Subject::Memberships | Subject::Balances | Subject::Notes) && !has(t, "person_id") && !has(t, "email") {
             need(&t.name, "person_id", true, "Which column says whose it is? A member number is best, and an email works too.");
+        }
+        if t.subject == Subject::Payers && !["person_id", "email", "company_id", "company"].iter().any(|f| has(t, f)) {
+            need(&t.name, "person_id", true, "Which column says who pays? A member number, an email or a company.");
         }
         selling |= sells && !has(t, "cadence") && !used.iter().any(|(p, _)| p.subject == Subject::Plans && has(p, "cadence"));
         owing |= has(t, "balance");

@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use change::{Built, Change, Refused, What, build};
-pub use due::{Item, Line, Owed, due, next_charge, owed, period};
+pub(crate) use due::company_side;
+pub use due::{Billed, Item, Line, Owed, due, next_charge, once, owed, period, unbilled};
 
 pub type Day = NaiveDate;
 

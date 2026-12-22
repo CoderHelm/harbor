@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
-use crate::{demo_memberships, demo_staff, schedule};
+use crate::{billing, demo_memberships, demo_staff, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -94,6 +94,7 @@ pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     if !mistakes {
         demo_memberships::more(app).await?;
     }
+    billing::demo::fill(app).await?;
     schedule::demo::seed(app).await?;
     demo_staff::coach(&app.pool).await?;
     Ok(import)
@@ -195,6 +196,8 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
 
     let mut made = 0;
     let mut homes = 0;
+    // Memberships that two people pay for, with who pays first, the other, and the club.
+    let mut shared: Vec<(String, String, String, String)> = Vec::new();
     while made < people {
         homes += 1;
         let club = &clubs[[0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)]];
@@ -280,7 +283,13 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
             };
             let ends_text = ends.map(|e| e.to_string()).unwrap_or_default();
             let stay = if plan == 0 || plan == 2 || plan == 4 { (starts + Months::new(12)).to_string() } else { String::new() };
-            let billed = if state == "active" || state == "frozen" { paid_to.to_string() } else { String::new() };
+            // A year is billed up to the day before the next one begins.
+            let year_to = || (1..=6).map(|n| starts + Months::new(12 * n) - Days::new(1)).find(|d| *d >= today).unwrap_or(paid_to);
+            let billed = match (state, plan) {
+                ("active" | "frozen", 4) => year_to().to_string(),
+                ("active" | "frozen", _) => paid_to.to_string(),
+                _ => String::new(),
+            };
             let m = f.add("memberships", "M", &[plan_id, club, &payer.id, state, &starts.to_string(), &ends_text, &stay, &billed, &amount, "USD"]);
             for (n, p) in covered.iter().enumerate() {
                 f.add("membership_people", "MP", &[&m, &p.id, if n == 0 { "holder" } else { "covered" }, "", &ends_text]);
@@ -290,7 +299,7 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
                 let to = if d.chance(75) { (today + Days::new(5 + d.roll(70) as u64)).to_string() } else { String::new() };
                 f.add("freezes", "F", &[&m, &from.to_string(), &to, d.pick(&["Travel", "Injury", "Moving house", ""])]);
             }
-            state != "ended" && state != "pending"
+            (state != "ended" && state != "pending").then_some(m)
         };
         let live = if children > 0 {
             let everyone: Vec<&Person> = grown.iter().chain(&young).collect();
@@ -298,12 +307,15 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
             if d.chance(25) {
                 holds(&mut f, &mut d, 5, &[&young[0]]);
             }
-            family
+            if let (Some(m), Some(other), 0) = (&family, grown.get(1), homes % 4) {
+                shared.push((m.clone(), payer.id.clone(), other.id.clone(), club.clone()));
+            }
+            family.is_some()
         } else {
             let mut any = false;
             for p in &grown {
                 let plan = [0, 0, 1, 1, 1, 1, 3, 4][d.roll(8)];
-                any |= holds(&mut f, &mut d, plan, &[p]);
+                any |= holds(&mut f, &mut d, plan, &[p]).is_some();
             }
             any
         };
@@ -320,6 +332,7 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
                 "T",
                 &[
                     &payer.id,
+                    "",
                     club,
                     "demo",
                     &format!("tok_demo_{homes}"),
@@ -333,12 +346,19 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
         }
         if live && d.chance(7) {
             let owed = if d.chance(70) { "129.00" } else { "-45.50" };
-            f.add("balances", "B", &[&payer.id, club, owed, "USD", &today.to_string()]);
+            f.add("balances", "B", &[&payer.id, "", club, owed, "USD", &today.to_string()]);
         }
         if d.chance(18) {
             let day = today - Days::new(d.roll(300) as u64);
             f.add("notes", "N", &[&payer.id, d.pick(NOTES), "Front desk", &format!("{}T{:02}:{:02}:00Z", day.max(joined), 13 + d.roll(9), d.roll(60))]);
         }
+    }
+    for (n, (membership, first, other, club)) in shared.iter().enumerate() {
+        let part = if n % 2 == 0 { ["amount", "100.00", "USD", ""] } else { ["percent", "", "", "50"] };
+        f.add("membership_payers", "MB", &[membership, other, "", part[0], part[1], part[2], part[3], "", "", "Paid by both parents"]);
+        f.add("membership_payers", "MB", &[membership, first, "", "rest", "", "", "", "", "", ""]);
+        let (token, payer) = (format!("tok_demo_other_{n}"), format!("payer_demo_other_{n}"));
+        f.add("payment_methods", "T", &[other, "", club, "demo", &token, &payer, "card", &format!("Visa ending {:04}", 1_200 + n), "", "true"]);
     }
     if mistakes {
         let (a, club) = ("P-00001", clubs[0].as_str());
@@ -349,7 +369,7 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
         f.add("contacts", "K", &[a, "email", "second.primary@example.com", "", "", "", "", "", "", "", "true"]);
         f.add("memberships", "M", &["L-00099", club, a, "active", "2024-01-01", "", "", "", "129.00", "USD"]);
         f.add("memberships", "M", &["L-00001", club, a, "active", "2024-01-01", "", "", "", "$129", "USD"]);
-        f.add("payment_methods", "T", &[a, club, "demo", "4111 1111 1111 1111", "", "card", "", "", ""]);
+        f.add("payment_methods", "T", &[a, "", club, "demo", "4111 1111 1111 1111", "", "card", "", "", ""]);
     }
     f.folder()
 }
@@ -411,6 +431,8 @@ mod tests {
         let checked = check(&folder, &Known::new()).unwrap();
         assert_eq!(checked.problems, []);
         assert_eq!(checked.files.len(), FILES.len());
+        let shared = harbor_core::shares::first_bills(&checked.files).values().filter(|b| b.len() == 2).count();
+        assert!(shared > 3, "some families share a bill");
     }
 
     #[test]

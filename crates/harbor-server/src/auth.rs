@@ -23,6 +23,7 @@ pub const PERMISSIONS: &[&str] = &[
     "people.read",
     "people.write",
     "imports.run",
+    "imports.deliver",
     "export.read",
     "audit.read",
     "staff.manage",

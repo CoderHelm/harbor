@@ -23,7 +23,12 @@ fn spec() -> Vec<(String, String, String)> {
     let mut all = Vec::new();
     for (path, methods) in spec["paths"].as_object().unwrap() {
         for (method, about) in methods.as_object().unwrap() {
-            let path = path.replace("{id}", NOBODY).replace("{rule}", NOBODY).replace("{other}", NOBODY);
+            let filled = path.split('/').map(|part| match part {
+                "{day}" => "2030-01-07",
+                part if part.starts_with('{') && part.ends_with('}') => NOBODY,
+                part => part,
+            });
+            let path = filled.collect::<Vec<_>>().join("/");
             all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
         }
     }
@@ -130,7 +135,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 7] = [
+const BESIDE: [&str; 8] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -139,6 +144,8 @@ const BESIDE: [&str; 7] = [
     "/v1/health",
     // A file for a local server. The test above asks for it as well.
     "/v1/imports/{id}/files/{n}",
+    // Payment providers call it. They have no key and sign what they send.
+    "/v1/payments/notices/{id}",
     // The description itself, which is public.
     "/v1/openapi.json",
     // Everything that does not exist.

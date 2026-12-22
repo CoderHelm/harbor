@@ -596,7 +596,8 @@ async fn the_next_payment_is_what_the_month_then_owes(pool: PgPool) {
         let mut ask = change.clone();
         ask["reason"] = json!("Asked at the desk");
         let seen = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await.body;
-        assert_eq!(seen["paid_ahead_minor"], json!(too_much), "{seen}");
+        // Another system billed these days, so a person settles them and the next bill leaves them alone.
+        assert_eq!((&seen["paid_elsewhere_minor"], &seen["paid_ahead_minor"]), (&json!(too_much), &json!(0)), "{seen}");
         c.made(&id, change).await;
         let due = harbor::memberships::due(&mut c.pool.acquire().await.unwrap(), next, next + chrono::Months::new(1) - chrono::Days::new(1), 1, None, 100)
             .await

@@ -235,12 +235,17 @@ fn unique(e: sqlx::Error) -> Error {
 /// Seals a secret, making the install's key first when this is the first one ever.
 async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
     let secret = clean("client_secret", secret, "Paste the client secret.")?;
+    when_ready(async || directory::seal(&app.files, provider, &secret).await, async || app.ask(Uuid::now_v7(), Question::Ready).await).await
+}
+
+/// Seals something, and wakes whoever makes the key for it when there is none yet.
+pub(crate) async fn when_ready(seal: impl AsyncFn() -> anyhow::Result<Option<String>>, wake: impl AsyncFn() -> Result<()>) -> Result<String> {
     for tries in 0..25 {
-        if let Some(sealed) = directory::seal(&app.files, provider, &secret).await? {
+        if let Some(sealed) = seal().await? {
             return Ok(sealed);
         }
         if tries == 0 {
-            app.ask(Uuid::now_v7(), Question::Ready).await?;
+            wake().await?;
         } else {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
@@ -447,7 +452,7 @@ async fn switch(app: App, caller: Caller, id: Uuid, headers: HeaderMap, action: 
     event(&mut c.tx, &caller.actor(), &format!("sign_in.{}", action.replace('.', "_")), ("sign_in_provider", id), was.row.version + 1, json!({})).await?;
     if action == "provider.removed" {
         sqlx::query("DELETE FROM platform.group_rule WHERE provider_id = $1").bind(id).execute(&mut *c.tx).await?;
-        let answer = c.finish(&app, Answer { status: StatusCode::OK, version: None, body: json!({}) }).await?;
+        let answer = c.finish(&app, Answer::unversioned(StatusCode::OK, &json!({}))?).await?;
         app.ask(Uuid::now_v7(), Question::Forget { provider: id }).await?;
         return Ok(answer);
     }

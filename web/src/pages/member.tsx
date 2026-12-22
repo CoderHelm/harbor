@@ -5,11 +5,13 @@ import api, { ask, Failure, once, type Schemas } from "../api";
 import { age, date, local, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
+import { MemberPayments } from "./billing/account";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household } from "./memberships/household";
 import { Memberships } from "./memberships/membership";
 import { Merge } from "./memberships/merge";
+import { RunBy } from "./moving/run-by";
 import { MemberBookings } from "./schedule/member";
 
 type Person = Schemas["Person"];
@@ -38,8 +40,9 @@ export function Member() {
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} about={about} actions={<>{more.length > 0 && <Menu words="More" items={more} />}{writes && <Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button>}</>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
-      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, ...(may(session, ["schedule.read"]) ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(may(session, ["billing.read"]) ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
+      {!view && <RunBy person={id} club={p.home_club_id} />}
+      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />
@@ -111,7 +114,7 @@ function Beside({ person: p }: { person: Person }) {
           <ul>
             {p.accounts.map((a) => (
               <li key={a.id}>
-                {a.pays_with ?? "Nothing stored"}
+                {a.pays_with ?? (a.way_to_pay === "none_chosen" ? "No way to pay is chosen" : "Nothing stored")}
                 {a.pays_with_expires_on && <small>Expires {date(a.pays_with_expires_on)}</small>}
                 <small>{a.owes_minor > 0 ? <Problem>Owes {money(a.owes_minor, a.currency)}</Problem> : a.owes_minor < 0 ? `${money(-a.owes_minor, a.currency)} credit` : "Nothing due"}{p.accounts.length > 1 && ` at ${a.club}`}</small>
               </li>

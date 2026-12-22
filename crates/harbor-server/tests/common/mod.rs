@@ -10,6 +10,7 @@ use axum::http::{Request, StatusCode};
 use harbor::app::{App, Work, router};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor_core::check::Folder;
 use harbor_core::format::{MANIFEST, manifest};
@@ -21,6 +22,7 @@ use tower::ServiceExt;
 pub fn app(pool: PgPool) -> App {
     let dir = tempfile::tempdir().unwrap().keep();
     let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
+    let reader = Outside::new(Keep::Folder(dir.join("secrets/connections")), dir.join("reading/work"), true);
     App {
         pool,
         files: Files::Folder(dir),
@@ -28,6 +30,8 @@ pub fn app(pool: PgPool) -> App {
         secure_cookie: false,
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader)),
+        reads_from: None,
         may_call: Arc::default(),
         place: None,
     }
@@ -54,6 +58,9 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
     f
 }
 
+/// As the value of `idempotency-key`: another key for each request.
+pub const A_NEW_KEY: &str = "a new key";
+
 pub struct Client {
     pub app: App,
     pub headers: Vec<(String, String)>,
@@ -77,7 +84,7 @@ impl Client {
     pub async fn send(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
         let mut r = Request::builder().method(method).uri(path);
         for (n, v) in &self.headers {
-            r = r.header(n, v);
+            r = if v == A_NEW_KEY { r.header(n, uuid::Uuid::now_v7().to_string()) } else { r.header(n, v) };
         }
         let r = match body {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),
@@ -98,6 +105,20 @@ pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
     let permissions: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
     let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
     Client::new(app).with("x-api-key", &key)
+}
+
+/// Somebody who signed in a moment ago and may do these things.
+pub async fn someone(app: &App, permissions: &[&str]) -> Client {
+    // Whoever comes in first becomes the administrator, who may do everything.
+    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
+    let name = format!("p{}", uuid::Uuid::now_v7().simple());
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
+    let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;
+    Client::new(app)
+        .with("cookie", &format!("harbor={}", browser.token()))
+        .with("x-harbor-request", "1")
+        .with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605")
+        .with("idempotency-key", A_NEW_KEY)
 }
 
 /// Someone in a browser: keeps cookies, and sends the header Harbor's own page sends.
@@ -132,6 +153,9 @@ impl Browser {
         let mut c = Client::new(&self.client.app).with("x-harbor-request", "1").with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605");
         if !cookies.is_empty() {
             c = c.with("cookie", &cookies);
+        }
+        if method != "GET" {
+            c = c.with("idempotency-key", &uuid::Uuid::now_v7().to_string());
         }
         if let Some(v) = version {
             c = c.with("if-match", &format!("\"{v}\""));

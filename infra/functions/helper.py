@@ -84,7 +84,7 @@ def empty(bucket):
 
 
 def forget_secrets(path):
-    """Takes the secrets of company directories away with the install."""
+    """Takes the secrets Harbor kept away with the install."""
     ssm = boto3.client("ssm")
     for page in ssm.get_paginator("get_parameters_by_path").paginate(Path=path, WithDecryption=False):
         names = [item["Name"] for item in page["Parameters"]]

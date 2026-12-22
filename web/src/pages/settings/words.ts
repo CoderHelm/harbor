@@ -34,6 +34,12 @@ export function done(e: Entry): string | undefined {
     case "role.added": return `Added the role ${name}`;
     case "role.changed": return `Changed the role ${name}`;
     case "role.removed": return `Deleted the role ${name}`;
+    case "connection.saved": return `Set the connection to the database of ${after.source}`;
+    case "connection.started": return `Started reading ${after.source}`;
+    case "connection.stopped": return `Stopped reading ${after.source}`;
+    case "connection.forgotten": return `Removed the connection to ${(e.before as Record<string, unknown> | null)?.source}`;
+    case "reader_address.on": return "Asked for one address to read from";
+    case "reader_address.off": return "Gave back the address to read from";
     case "key.made": return `Added the API key ${name}`;
     case "key.revoked": return `Turned off the API key ${name}`;
   }

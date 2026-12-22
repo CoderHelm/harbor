@@ -18,6 +18,7 @@ use super::terms::{self, Terms};
 use super::words::{Names, amount, describe};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::ahead;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 use crate::people;
@@ -635,7 +636,8 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
     let p = prepare(&mut tx, &caller, id, &body).await?;
-    Ok(Json(effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says)))
+    let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
+    Ok(Json(effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead)))
 }
 
 /// Make or schedule a change. Needs `If-Match` with the version its preview gave.

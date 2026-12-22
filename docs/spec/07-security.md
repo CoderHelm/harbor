@@ -10,6 +10,7 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
 - **Who someone is** comes from the issuer and its id for them. An email alone never opens an account, also when the provider says it is verified.
 - **Client secrets** are sealed before they leave the API and kept encrypted where only the directory function can read them. That function sends a secret only to the addresses that were checked with it, over TLS, to public addresses, and follows no redirect.
+- **The password of another system's database** is sealed the same way, for the reader function only, and is bound to the server, user and certificates it was typed for. Saving or removing it takes a person who has just signed in. The reader only makes encrypted connections with a checked certificate, and on AWS only to public addresses.
 - **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
 - **Members.** A separate OpenID Connect provider. A member's login can never open the back office.
@@ -20,7 +21,9 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 ## Protecting data
 
 - Every route checks permission on the server. The screens hide what a person cannot do, and the server refuses it.
+- Payment provider keys are in AWS Secrets Manager. One function reads them, and it cannot reach the database.
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
+- The password for another system's database is asked for by the command or read from its environment. It is never an argument, never in a message and never sent to Harbor. A connection without encryption, or with a certificate that cannot be checked, is refused, and nothing turns that off.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.

@@ -1,0 +1,124 @@
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
+import { Link } from "react-router";
+import api, { ask, sure, type Schemas } from "../../api";
+import { date, dayOf, moment, money } from "../../format";
+import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
+import { how, paymentWord, useDo, wrong, Wrong } from "./shared";
+
+type Account = Schemas["BillingAccount"];
+type Payment = Schemas["Payment"];
+
+const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Taken by staff", installment: "A part that was due", deposit: "Matched by hand" };
+
+/** What became of a charge, in the words of the bank when it was refused. */
+export function tell(p: { state: string; amount_minor: number; currency: string; decline_text?: string | null }) {
+  const sum = money(p.amount_minor, p.currency);
+  if (p.state === "paid") return `${sum} paid.`;
+  if (p.state === "pending") return `${sum} is on its way from the bank. This takes some days.`;
+  if (p.state === "declined") return p.decline_text ?? "The bank said no.";
+  if (p.state === "missed") return "It never reached the payment provider. Nothing was taken.";
+  return "The payment provider has not answered yet. Harbor keeps asking, and does not charge again meanwhile.";
+}
+
+/** Takes money for an account: what it owes, from what is stored or at the desk. */
+export function TakePayment({ account: a, invoice, amount, onClose }: { account: Account; invoice?: { id: string; number: string }; amount?: number; onClose: () => void }) {
+  const [minor, setMinor] = useState<number | null>(amount ?? (Math.max(0, a.owes_minor) || null));
+  const usable = a.methods.filter((m) => !m.expired);
+  const [way, setWay] = useState(usable.find((m) => m.is_default)?.id ?? usable[0]?.id ?? "cash");
+  const [reference, setReference] = useState("");
+  const [on, setOn] = useState<string | null>(null);
+  const hand = ["cash", "check", "wire"].includes(way);
+  const [after, setAfter] = useState<Payment>();
+  const take = useDo((_: void, key) => ask(api.POST("/v1/payments", { headers: key, body: { account_id: a.id, amount_minor: minor ?? 0, how: hand ? way : "stored", method_id: hand ? null : way, invoice_id: invoice?.id ?? null, reference: reference.trim() || null, received_on: hand ? on : null } })), (p) => {
+    if (p.state === "paid") { toast(tell(p)); onClose(); } else setAfter(p);
+  });
+  const fields = ["amount_minor", "how", "method_id", "reference", "received_on"];
+  if (after) {
+    return (
+      <Dialog title={after.state === "declined" ? "The payment was refused" : paymentWord[after.state] ?? "Payment"} onClose={onClose}>
+        <Answer id={after.id} first={after} />
+        <footer><Button data-first onClick={onClose}>Close</Button></footer>
+      </Dialog>
+    );
+  }
+  return (
+    <Dialog title={invoice ? `Take payment for ${invoice.number}` : `Take payment from ${a.payer ?? "this account"}`} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!take.isPending && minor) take.mutate(); }}>
+        <MoneyField label="Amount" currency={a.currency} value={minor} onChange={setMinor} error={wrong(take.error, "amount_minor")} hint={a.owes_minor > 0 ? `Owes ${money(a.owes_minor, a.currency)}. Anything above that is kept as credit.` : "Nothing is owed. This is kept as credit."} />
+        <Choose label="How" value={way} onChange={(e) => setWay(e.target.value)} error={wrong(take.error, "how") ?? wrong(take.error, "method_id")}>
+          {usable.map((m) => <option key={m.id} value={m.id}>{m.label ?? how[m.kind]}</option>)}
+          <option value="cash">Cash</option><option value="check">Check</option><option value="wire">Wire</option>
+        </Choose>
+        {way !== "cash" && hand && <Field label={way === "check" ? "Check number" : "Bank reference"} value={reference} onChange={(e) => setReference(e.target.value)} error={wrong(take.error, "reference")} />}
+        {hand && <DateField label="Received on" optional value={on} onChange={setOn} hint="Today when left empty." error={wrong(take.error, "received_on")} />}
+        <Wrong error={take.error} fields={fields} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={take.isPending} disabled={!minor}>{hand ? "Record" : "Charge"} {minor ? money(minor, a.currency) : ""}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
+/** A charge that is still open is read again until there is an answer. */
+function Answer({ id, first }: { id: string; first: Payment }) {
+  const q = useQuery({ queryKey: ["billing", "payment", id], initialData: first, queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
+  return <p role="status" className={q.data.state === "declined" ? "problem" : undefined}>{tell(q.data)}</p>;
+}
+
+/** One payment beside its list: what it paid, what was given back, and what can be done with it. */
+export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for a refund of this much at once. */ refund?: number; onClose: () => void }) {
+  const [refunding, setRefunding] = useState(Boolean(refund));
+  const q = useQuery({ queryKey: ["billing", "payment", id], queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
+  const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
+  const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
+  const p = q.data;
+  if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
+  const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
+  const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
+  if (p.to_credit_minor) madeOf.push(["Kept as credit", money(p.to_credit_minor, c)]);
+  const rest = (p.taken_minor ?? 0) - p.paid.reduce((s, x) => s + x.amount_minor, 0) - p.to_credit_minor;
+  if (rest > 0) madeOf.push(["Other debt", money(rest, c)]);
+  return (
+    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={
+      <>
+        {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
+        {p.look && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
+        {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
+      </>
+    }>
+      {p.look && <p className="problem">{p.look}</p>}
+      <Facts rows={[
+        ["Status", p.state === "declined" || p.state === "unknown" ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state],
+        ["Why", ["declined", "unknown", "missed"].includes(p.state) && tell(p)],
+        ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Taken by", causes[p.cause] ?? p.cause],
+        ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
+        ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" ? "Not yet" : null],
+      ]} />
+      <Wrong error={again.error ?? looked.error} />
+      {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
+      {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
+      {p.disputes.length > 0 && <div className="part"><h3>Disputed</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {refunding && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
+    </SidePanel>
+  );
+}
+
+function Refund({ payment: p, left, first, onClose }: { payment: Payment; left: number; first?: number; onClose: () => void }) {
+  const [minor, setMinor] = useState<number | null>(Math.min(first ?? left, left));
+  const [less, setLess] = useState(true);
+  const [reason, setReason] = useState("");
+  const give = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/refunds", { params: { path: { id: p.id } }, headers: key, body: { amount_minor: minor, reason, owes_less: less } })), () => { toast(`Refund of ${money(minor ?? 0, p.currency)} sent.`); onClose(); });
+  const over = (minor ?? 0) > left;
+  return (
+    <Dialog title={`Refund ${p.payer ?? ""}`.trim()} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!give.isPending && minor && !over) give.mutate(); }}>
+        <MoneyField label="Amount" currency={p.currency} value={minor} onChange={setMinor} hint={`Up to ${money(left, p.currency)}, back to ${p.label ?? (how[p.how] ?? "").toLowerCase()}.`} error={over ? `At most ${money(left, p.currency)}.` : wrong(give.error, "amount_minor")} />
+        <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(give.error, "reason")} />
+        <Tick label="Take it off the bill too" checked={less} onChange={(e) => setLess(e.target.checked)} />
+        {!less && <p className="quiet">{p.payer ?? "The payer"} will owe {money(minor ?? 0, p.currency)} again.</p>}
+        <Wrong error={give.error} fields={["amount_minor", "reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={give.isPending} disabled={!minor || over}>Refund {minor ? money(minor, p.currency) : ""}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}

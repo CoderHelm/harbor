@@ -7,6 +7,7 @@ export type Column<T> = {
   name: string; cell: (row: T) => ReactNode;
   /** Money and counts stand at the right. */ right?: boolean;
   /** On a phone a row has the name at the left and one thing at the right: the column that says `phone`. */ phone?: boolean;
+  /** Words that take more than one line on a phone. */ wraps?: boolean;
   /** Said and not shown, for a column of buttons. */ quiet?: boolean;
 };
 
@@ -30,7 +31,7 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
     if (current !== undefined) next?.click();
   };
   useKeys([{ key: "j", says: "Next row", run: () => step(1) }, { key: "k", says: "Row before", run: () => step(-1) }]);
-  const at = (c: Column<T>) => [c.right && "right", c.phone && "phone"].filter(Boolean).join(" ") || undefined;
+  const at = (c: Column<T>) => [c.right && "right", c.phone && "phone", c.wraps && "wraps"].filter(Boolean).join(" ") || undefined;
   return (
     <>
       <table className={old ? "list old" : "list"} aria-label={label} ref={table} onKeyDown={(e) => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by && (e.target as Element).matches(".opens")) { e.preventDefault(); step(by); } }}>

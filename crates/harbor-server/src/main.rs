@@ -9,6 +9,7 @@ use harbor::files::Files;
 use harbor::hosted::front::{self, Address, Demo};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor::{auth, db, demo, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
@@ -60,6 +61,9 @@ enum Command {
         /// About how many people to invent.
         #[arg(long, default_value_t = 1200)]
         people: usize,
+        /// Add an invented club that is on its way here from another system.
+        #[arg(long)]
+        moving: bool,
         /// Put mistakes in the files, to see how they are reported.
         #[arg(long)]
         mistakes: bool,
@@ -79,13 +83,17 @@ enum Command {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write, billing.refund
         #[arg(required = true)]
         permissions: Vec<String>,
     },
     /// Move data in from another system.
     #[command(subcommand)]
     Import(Import),
+    /// Read another system's database and hand what is there to Harbor. Reads only.
+    Bring(Box<harbor::reader::bring::Bring>),
+    /// Look at the tables of another system's database and write a first recipe for it.
+    Recipe(Box<harbor::reader::bring::Look>),
     /// Write everything out to a new folder, in the import format.
     Export {
         #[command(flatten)]
@@ -107,6 +115,8 @@ enum Import {
     Format,
     /// Write blank files with the right headings.
     Template { folder: PathBuf },
+    /// Write invented exports of an old system, dated today, to try a whole move with.
+    Example { folder: PathBuf },
     /// List every problem. Needs no database.
     Check { folder: PathBuf },
     /// Say what a load would do. Writes nothing.
@@ -127,6 +137,21 @@ enum Import {
         #[arg(long)]
         overwrite: bool,
     },
+    /// Hand over an export of a system Harbor follows. It is checked and loaded within a minute.
+    Deliver {
+        #[command(flatten)]
+        store: Store,
+        folder: PathBuf,
+        /// The short name of the system, as under Move data.
+        #[arg(long)]
+        source: String,
+        /// The folder holds only what changed since the delivery before.
+        #[arg(long)]
+        changes: bool,
+        /// When the export was made, such as 2030-01-15T14:00:00Z. Now when left out.
+        #[arg(long)]
+        taken_at: Option<chrono::DateTime<chrono::Utc>>,
+    },
     /// Prove that Harbor holds what the folder says.
     Reconcile {
         #[command(flatten)]
@@ -139,6 +164,7 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
     // Secrets stay beside the files, and never among what can be downloaded.
     let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
+    let reader = Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), true);
     let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
         pool,
@@ -147,6 +173,8 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader)),
+        reads_from: None,
         may_call: Arc::default(),
         place: None,
     })
@@ -179,6 +207,35 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            let turns: Vec<uuid::Uuid> =
+                sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
+            for id in turns {
+                app.start(Job::Turn(id)).await?;
+            }
+            if let Some(reader) = &app.reader {
+                reader.clean()?;
+            }
+            let follow = app.clone();
+            tokio::spawn(async move {
+                let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
+                loop {
+                    every.tick().await;
+                    if let Err(e) = follow.run(Job::Follow, None).await {
+                        tracing::error!(error = %e, "looking for deliveries failed");
+                    }
+                }
+            });
+            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            let keep = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    if let Err(e) = keep.start(Job::Schedule).await {
+                        tracing::error!(error = %e, "the schedule could not be carried on");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
+            });
+            harbor::billing::runs::carry_on(&app).await?;
             app.ask(uuid::Uuid::now_v7(), Question::Ready).await?;
             // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
             let clock = app.clone();
@@ -196,16 +253,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id,) in increases {
                 app.start(Job::PriceIncrease(id)).await?;
             }
-            // Weekly patterns keep making their sessions for as long as Harbor runs.
-            let keep = app.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Err(e) = keep.start(Job::Schedule).await {
-                        tracing::error!(error = %e, "the schedule could not be carried on");
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-                }
-            });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
@@ -214,7 +261,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             db::migrate(&open(&store, Work::Caller).await?.pool).await?;
             println!("The database is up to date.");
         }
-        Command::Demo { store, write, people, mistakes } => {
+        Command::Demo { store, write, people, moving, mistakes } => {
             if let Some(path) = write {
                 write_folder(&path, &demo::tidewater(people, mistakes, chrono::Utc::now().date_naive()))?;
                 println!("Wrote the files to {}.", path.display());
@@ -223,6 +270,9 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             show_done(demo::fill(&app, people, mistakes).await?)?;
+            if moving {
+                harbor::moves::demo::fill(&app).await?;
+            }
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {
@@ -240,6 +290,16 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Keep this key somewhere safe. It is not shown again.\n{}", auth::create_key(&app.pool, &name, &permissions).await?);
         }
         Command::Import(import) => run_import(import).await?,
+        Command::Bring(args) => {
+            if !harbor::reader::bring::run(*args).await {
+                std::process::exit(1);
+            }
+        }
+        Command::Recipe(args) => {
+            if !harbor::reader::bring::look(*args).await {
+                std::process::exit(1);
+            }
+        }
         Command::Export { store, folder } => {
             let app = open(&store, Work::Caller).await?;
             let (files, rows) = export::folder(&app.pool).await?;
@@ -286,6 +346,10 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             write_folder(&folder, &imports::blank())?;
             println!("Wrote blank files to {}.", folder.display());
         }
+        Import::Example { folder } => {
+            write_folder(&folder, &harbor_core::moving::example(chrono::Local::now().date_naive()))?;
+            println!("Wrote the exports of an invented club to {}.", folder.display());
+        }
         Import::Check { folder } => {
             let (files, told) = imports::read_own(&folder)?;
             let checked = check::check(&files, &Known::new())?;
@@ -310,6 +374,12 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             db::migrate(&app.pool).await?;
             let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
             load(&app, &imports::read_folder(&folder)?, &name, overwrite).await?;
+        }
+        Import::Deliver { store, folder, source, changes, taken_at } => {
+            let app = open(&store, Work::Caller).await?;
+            let taken_at = taken_at.unwrap_or_else(chrono::Utc::now);
+            let name = harbor::moves::feeds::put(&app, &source, &imports::read_folder(&folder)?, !changes, taken_at).await?;
+            println!("Delivered as {name}. Move data shows what became of it.");
         }
         Import::Reconcile { store, folder } => {
             let app = open(&store, Work::Caller).await?;
@@ -367,7 +437,8 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
     for m in &proof.money {
         let write = |n| harbor_core::money::format(n, &m.currency);
         let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
-        println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
+        let whose = m.payer.as_ref().unwrap_or(&m.club);
+        println!("{:<18}{whose:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, write(m.files_minor), write(m.harbor_minor), m.currency);
     }
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
@@ -383,7 +454,9 @@ fn write_folder(path: &std::path::Path, folder: &Folder) -> anyhow::Result<()> {
         bail!("{} is not empty. Choose a new folder.", path.display());
     }
     for (name, bytes) in folder {
-        std::fs::write(path.join(name), bytes)?;
+        let to = path.join(name);
+        std::fs::create_dir_all(to.parent().unwrap_or(path))?;
+        std::fs::write(to, bytes)?;
     }
     Ok(())
 }

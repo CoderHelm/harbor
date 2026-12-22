@@ -6,29 +6,19 @@ import { ago, count, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { Match } from "./match";
+import { Moves } from "./moving/list";
+import { SharedBills } from "./shared-bills";
+import { useMoves } from "./moving/use";
+import { send } from "./send";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
 import "./move.css";
 
 type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
-const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce((n, c) => n + c[of], 0);
+const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
+const compared: Record<string, string> = { memberships: "Membership prices", balances: "Balances owed", membership_payers: "The next bill of everybody who pays" };
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
-
-async function send(files: File[], onPart: (done: number) => void) {
-  const made = await ask(api.POST("/v1/imports", { headers: once(), body: { files: files.map((f) => ({ name: f.name, size: f.size })) } }));
-  let done = 0;
-  for (const [n, file] of files.entries()) {
-    const url = new URL(made.files[n]!.url, window.location.origin);
-    const own = url.origin === window.location.origin;
-    // Straight to storage when Harbor runs on AWS. Nothing about the session goes along.
-    const reply = await fetch(url, { method: "PUT", body: file, credentials: own ? "same-origin" : "omit", headers: own ? { "x-harbor-request": "1", "content-type": "application/octet-stream" } : {} }).catch(() => undefined);
-    if (!reply?.ok) throw new Failure(`${file.name} did not arrive. Check your connection and send the files again.`, 0);
-    onPart((done += file.size));
-  }
-  await ask(api.POST("/v1/imports/{id}/check", { params: { path: { id: made.id } } }));
-  return made.id;
-}
 
 export function MoveData() {
   const session = useSession().data;
@@ -40,6 +30,7 @@ export function MoveData() {
         {bring && <Bring />}
         {take && <TakeOut />}
       </div>
+      {bring && <Moves />}
       {bring && <Section title="Earlier imports">
         {imports.error ? <Failed error={imports.error} again={() => imports.refetch()} /> : !imports.data ? <Loading rows={3} /> : !imports.data.length ? <p className="quiet">None yet.</p> : (
           <List
@@ -120,13 +111,16 @@ export function Import() {
   const [overwrite, setOverwrite] = useState(false);
   const [again, setAgain] = useState(false);
   const q = useQuery({ queryKey: ["import", id], queryFn: () => ask(api.GET("/v1/imports/{id}", { params: { path: { id } } })), refetchInterval: (x) => (["checking", "loading"].includes(x.state.data?.state ?? "") ? 1000 : false) });
+  const [last, setLast] = useState(false);
+  const moves = useMoves();
   const load = useMutation({
-    mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite } })),
-    onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports"]) client.invalidateQueries({ queryKey: [key] }); },
+    mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
+    onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports", "moves", "move", "feeds"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   if (q.error) return <Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Import"><Loading rows={8} /></Page>;
   const i = q.data;
+  const ending = moves.data?.find((m) => m.state === "preparing" && m.frozen_at && m.source === i.source);
   const steps = i.mapped ? ["Send", "Match", "Check", "Load", "Prove"] : ["Send", "Check", "Load", "Prove"];
   const matching = i.state === "mapping" || (again && i.state === "ready");
   const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
@@ -146,14 +140,17 @@ export function Import() {
           title={fresh + changed === 0 ? "There is nothing new to load" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}
           action={<>
             {i.mapped && <Button onClick={() => setAgain(true)}>Change the matching</Button>}
-            {fresh + changed + (overwrite ? kept : 0) > 0 && <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
+            {(fresh + changed + (overwrite ? kept : 0) > 0 || last) && <Button kind="blue" busy={load.isPending} onClick={() => load.mutate()}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
           </>}
         >
           <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}</p>
+          {i.held_why.map((w) => <p key={w}><Problem>{w}</Problem></p>)}
+          {ending && <label className="tick"><input type="checkbox" checked={last} onChange={(e) => setLast(e.target.checked)} />This is the last import for {ending.name} before the switch</label>}
           {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
         </Now>
       )}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
+      {["ready", "done"].includes(i.state) && !matching && <SharedBills import={i} />}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>
@@ -167,10 +164,13 @@ function Working({ text, value, max }: { text: string; value?: number; max?: num
 function Proof({ import: i, refused }: { import: Import; refused: number }) {
   const r = i.reconcile!;
   const off = r.files.filter((f) => f.unaccounted > 0);
+  const unbilled = sum(i.counts.filter((c) => c.file === "memberships"), "refused");
   return (
     <>
       <div role="status">
-        {r.agrees
+        {unbilled > 0
+          ? <Now problem title={`${many(unbilled, "membership")} did not come in`}><p>Harbor would not bill {unbilled === 1 ? "it" : "them"}. The reasons are listed below. Fix {unbilled === 1 ? "it" : "them"} in your old system's export and send the files again.</p></Now>
+          : r.agrees
           ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}</p></Now>
           : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}Load again, and ask for help if it stays.</p></Now>}
       </div>
@@ -180,9 +180,9 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
               {r.money.map((m, n) => (
-                <Fragment key={m.file + m.club + m.currency}>
-                  {m.file !== r.money[n - 1]?.file && <tr className="group"><th scope="rowgroup" colSpan={4}>{m.file === "balances" ? "Balances owed" : "Membership prices"}</th></tr>}
-                  <tr><th scope="row">{m.club}</th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>}</td></tr>
+                <Fragment key={m.file + m.club + m.currency + (m.payer ?? "")}>
+                  {m.file !== r.money[n - 1]?.file && <tr className="group"><th scope="rowgroup" colSpan={4}>{compared[m.file] ?? title(m.file)}</th></tr>}
+                  <tr><th scope="row">{m.payer ?? m.club}{m.payer && <small>{m.club}</small>}</th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>}</td></tr>
                 </Fragment>
               ))}
             </tbody>
@@ -194,12 +194,12 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"]];
+  const columns: [keyof Omit<Counts, "file">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
     <div className="scroll"><table className="headed">
       <thead><tr><th scope="col">File</th>{used.map(([c, w]) => <th key={c} scope="col" className="right">{w}</th>)}</tr></thead>
-      <tbody>{counts.map((f) => <tr key={f.file}><th scope="row">{title(f.file)}</th>{used.map(([c]) => <td key={c} className={f[c] === 0 ? "right quiet" : c === "refused" ? "right problem" : "right"}>{count(f[c])}</td>)}</tr>)}</tbody>
+      <tbody>{counts.map((f) => <tr key={f.file}><th scope="row">{title(f.file)}</th>{used.map(([c]) => <td key={c} className={!f[c] ? "right quiet" : c === "refused" ? "right problem" : "right"}>{count(f[c] ?? 0)}</td>)}</tr>)}</tbody>
     </table></div>
   );
 }

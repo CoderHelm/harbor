@@ -24,6 +24,7 @@ use crate::error::Error;
 use crate::files::Files;
 use crate::hosted::front::{self, Address, Demo};
 use crate::hosted::{Limits, keeper};
+use crate::reader::outside::Outside;
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
 const PASS_LASTS: Duration = Duration::from_secs(600);
@@ -41,7 +42,9 @@ pub async fn run() -> anyhow::Result<()> {
         "migrate" => migrate().await,
         "relay" => relay().await,
         "keeper" => keeper().await,
+        "payments" => payments().await,
         "directory" => directory().await,
+        "reader" => reader().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
     ended.map_err(|e| anyhow::anyhow!("{e}"))
@@ -116,6 +119,8 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         sign_in: Arc::new(serde_json::from_str(&var("HARBOR_SIGN_IN").unwrap_or_else(|_| "{}".into())).context("HARBOR_SIGN_IN could not be read")?),
         // A function outside this network does it.
         directory: None,
+        reader: None,
+        reads_from: var("HARBOR_READER_ADDRESS").ok().filter(|a| !a.is_empty()),
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         place: None,
     })
@@ -144,7 +149,7 @@ async fn api() -> Result<(), lambda_http::Error> {
     lambda_http::run(service).await
 }
 
-/// Runs the jobs whose files woke it, or the hourly tidy when it is called by the schedule.
+/// Runs the jobs whose files woke it, or what a clock asked for. The hourly clock names no job and means the tidy.
 async fn worker() -> Result<(), lambda_runtime::Error> {
     let (database, app) = open(4).await?;
     let demo = is_demo().then(|| Demo::new(app.clone(), Limits::default(), 4, 1));
@@ -154,7 +159,8 @@ async fn worker() -> Result<(), lambda_runtime::Error> {
         let time = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default().saturating_sub(RESERVE);
         let keys = keys(&event.payload)?;
         if event.payload.get("Records").is_none() {
-            app.run(Job::Tidy, Some(time)).await.map_err(anyhow::Error::from)?;
+            let job = event.payload.get("job").cloned().map(serde_json::from_value).transpose()?.unwrap_or(Job::Tidy);
+            app.run(job, Some(time)).await.map_err(anyhow::Error::from)?;
         }
         for key in keys {
             // No file means the job was already done, and this is a second notice of it.
@@ -249,6 +255,25 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
     .await
 }
 
+/// Reads the databases of other systems. Runs outside the database's network and cannot reach the database.
+async fn reader() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
+    let reader = Outside::new(keep, std::env::temp_dir().join("reading"), false);
+    let (files, reader) = (&files, &reader);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        // One that was cut off may have left files, and the next runs on the same disk.
+        reader.clean()?;
+        for key in keys(&event.payload)? {
+            let left = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default();
+            reader.act_on_file(files, &key, left.saturating_sub(Duration::from_secs(45))).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
 /// Puts saved events on the event bus. Runs outside the database's network and cannot reach the database.
 async fn relay() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
@@ -273,6 +298,26 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
                     return Err(anyhow::anyhow!("{} events were not taken", sent.failed_entry_count()).into());
                 }
             }
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
+/// Asks payment providers what the bucket says to ask, and hands back what they said. Runs outside
+/// the database's network, and is the only function that reads the providers' keys.
+async fn payments() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let (secrets, name) = (aws_sdk_secretsmanager::Client::new(&config), var("HARBOR_PAYMENT_SECRET")?);
+    let (files, secrets, name) = (&files, &secrets, &name);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        // Read each time, so a changed key counts at once.
+        let secret = secrets.get_secret_value().secret_id(name).send().await?;
+        let provider_keys = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
+            .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
+        for key in keys(&event.payload)? {
+            crate::billing::payments::tell(files, &provider_keys, &key).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
