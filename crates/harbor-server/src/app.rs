@@ -18,7 +18,7 @@ use crate::auth::{self, SignInOptions};
 use crate::developer::{self, parts};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
+use crate::{events, export, imports, mapping, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -51,6 +51,7 @@ pub enum Job {
     /// Sends the code of a member's visit to the sign-in page.
     MemberCode(Uuid),
     Tidy,
+    Schedule,
 }
 
 impl App {
@@ -98,9 +99,18 @@ impl App {
             Job::Tidy => {
                 tidy(self).await?;
                 developer::tidy(&self.pool).await?;
+                self.keep_schedule(deadline).await?;
             }
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
+        Ok(())
+    }
+
+    async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
+        if !schedule::upkeep(self, deadline).await? {
+            self.queue(Job::Schedule).await?;
+        }
         Ok(())
     }
 }
@@ -173,7 +183,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::read))
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
-        .routes(routes!(updates::read, updates::start));
+        .routes(routes!(updates::read, updates::start))
+        .merge(schedule::routes());
     developer::routes(api)
 }
 

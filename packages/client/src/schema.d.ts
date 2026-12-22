@@ -4,6 +4,125 @@
  */
 
 export interface paths {
+    "/v1/activities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add an activity, for every club or for one. */
+        post: operations["addActivity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/activities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change an activity. Sessions already on the schedule keep what they were made with. Needs `If-Match`. */
+        put: operations["changeActivity"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/activities/{id}/club": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say what one club does differently. Leave a value out where it is the same. */
+        put: operations["setActivityClub"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/activity-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a group of activities. */
+        post: operations["addActivityGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/activity-groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a group. Needs `If-Match`. */
+        put: operations["changeActivityGroup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/appointments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Book an instructor's time. */
+        post: operations["bookAppointment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/appointments/openings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When an appointment can be booked: inside an instructor's bookable hours, while they are free and qualified. 14 days at most. */
+        get: operations["listOpenings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/apps": {
         parameters: {
             query?: never;
@@ -57,6 +176,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/booking-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a booking rule. */
+        post: operations["addBookingRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/booking-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a booking rule, for every booking from now on. Needs `If-Match`. */
+        put: operations["changeBookingRule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Book a place for a person. */
+        post: operations["addBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bookings/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What stands in the way of a booking, if anything. */
+        get: operations["checkBooking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bookings/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a booking, or leave the waitlist. Cancelling late costs what the booking rule says, unless staff let it go. */
+        post: operations["cancelBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bookings/{id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Gives a waiting person a place now, when there is one. For staff, also after the waitlist has closed. */
+        post: operations["promoteBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bookings/{id}/spot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move someone to another seat, bike or mat. */
+        post: operations["chooseSpot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs": {
         parameters: {
             query?: never;
@@ -68,6 +306,74 @@ export interface paths {
         get: operations["listClubs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The cover board: open requests by date, then what was settled in the last two weeks. */
+        get: operations["listCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cover/{id}/take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a session over. The first to accept has it. */
+        post: operations["takeCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cover/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cover is not needed after all. */
+        post: operations["withdrawCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/enrolments/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting. */
+        post: operations["cancelEnrollment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -118,6 +424,23 @@ export interface paths {
         /** The zip itself. */
         get: operations["downloadExport"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/games/{id}/score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Record how a game ended. */
+        put: operations["setScore"];
         post?: never;
         delete?: never;
         options?: never;
@@ -308,6 +631,196 @@ export interface paths {
         get: operations["importProblemsFile"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructor-away/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take back a time away. */
+        post: operations["endInstructorAway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructor-qualifications/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a qualification away. */
+        post: operations["endInstructorQualification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone who teaches. */
+        get: operations["listInstructors"];
+        put?: never;
+        /** Add an instructor. */
+        post: operations["addInstructor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone teaching without a current qualification from today on, with the reason given. */
+        get: operations["listInstructorExceptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An instructor's profile, pay and next sessions. */
+        get: operations["readInstructor"];
+        /** Change an instructor's profile. Needs `If-Match`. */
+        put: operations["changeInstructor"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/away": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark an instructor as away. Sessions they teach then must be given to someone else first. */
+        post: operations["addInstructorAway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the hours people may book an instructor's time. This replaces the hours they had. */
+        put: operations["setInstructorHours"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An instructor's photo. */
+        get: operations["readInstructorPhoto"];
+        /** Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. */
+        put: operations["setInstructorPhoto"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/qualifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record a qualification someone holds. A newer one of the same kind takes the place of the old one. */
+        post: operations["addInstructorQualification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set what an instructor is paid from a day on. Sessions not taught yet take it over. Taught ones keep the rate they had. */
+        post: operations["addPayRate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add the next level of a group, above the ones it has. */
+        post: operations["addLevel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -589,6 +1102,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/my-day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An instructor's own day. */
+        get: operations["readMyDay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/oauth/authorize": {
         parameters: {
             query?: never;
@@ -657,6 +1187,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sessions taught in a period with their hours and pay. */
+        get: operations["readPayroll"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payroll.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same as a file for payroll, one line for each session taught. */
+        get: operations["readPayrollFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/people": {
         parameters: {
             query?: never;
@@ -693,6 +1257,23 @@ export interface paths {
         patch: operations["changePerson"];
         trace?: never;
     };
+    "/v1/people/{id}/bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a person has booked, and what they came to. */
+        get: operations["listPersonBookings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/people/{id}/notes": {
         parameters: {
             query?: never;
@@ -721,6 +1302,126 @@ export interface paths {
         get: operations["listPlans"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a program to a season. */
+        post: operations["addProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A program with its roster, waitlist, sessions, teams and games. */
+        get: operations["readProgram"];
+        /** Change, publish or cancel a program. Needs `If-Match`. Cancelling also cancels its sessions and enrollments. */
+        put: operations["changeProgram"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}/enrolments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enroll a person in a program, with a place in every one of its sessions. */
+        post: operations["enroll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}/games": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put a game on the schedule. Both teams are booked into it. */
+        post: operations["addGame"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record that someone passed a level. */
+        post: operations["passLevel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a part, such as a camp week, or an alternative to choose from. */
+        post: operations["addProgramPart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a team. Its captain plays in it. */
+        post: operations["addTeam"];
         delete?: never;
         options?: never;
         head?: never;
@@ -772,6 +1473,333 @@ export interface paths {
         get: operations["readPublicSchedule"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/qualifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a qualification instructors can hold. */
+        post: operations["addQualificationKind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rentals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Requests to rent a space. The ones waiting for an answer come first. */
+        get: operations["listRentals"];
+        put?: never;
+        /** Ask to rent a space. Nothing is kept until it is approved. */
+        post: operations["askRental"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rentals/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a request, which keeps the space, or decline it with a reason. */
+        post: operations["answerRental"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A club's timetable for a span of days, 45 at most. */
+        get: operations["readSchedule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep a space for upkeep, a rental or your own use. */
+        post: operations["addHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/holds/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Free a space that was kept. */
+        post: operations["removeHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/patterns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A club's weekly patterns that are still running. */
+        get: operations["listPatterns"];
+        put?: never;
+        /** Add a weekly pattern and its first sessions. With `dry_run` nothing is saved. */
+        post: operations["addPattern"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/patterns/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a pattern and the sessions it made from a day on. Needs `If-Match`. Everyone booked is told. Nothing changes if any session cannot move. */
+        patch: operations["changePattern"];
+        trace?: never;
+    };
+    "/v1/schedule/patterns/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a pattern. Its sessions after the last day are cancelled. */
+        post: operations["endPattern"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish planned sessions, or with `dry_run` see which they are. */
+        post: operations["publishSchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a session to the schedule. */
+        post: operations["addSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A session with its roster and waitlist. */
+        get: operations["readScheduledSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a session. Needs `If-Match` with the version you read. Everyone booked is told when the time, room or instructor changes. */
+        patch: operations["changeSession"];
+        trace?: never;
+    };
+    "/v1/schedule/sessions/{id}/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check people in, or mark them as not there. */
+        post: operations["markAttendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/sessions/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a session. It needs a reason. */
+        post: operations["cancelSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/sessions/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask for someone to take a session over. */
+        post: operations["askCover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/schedule/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Activities, spaces, rules and every list the schedule chooses from. */
+        get: operations["readScheduleSetup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/seasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A club's seasons with what runs in them, newest first. */
+        get: operations["listSeasons"];
+        put?: never;
+        /** Add a season. Seasons may overlap. */
+        post: operations["addSeason"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/seasons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change or publish a season. Needs `If-Match`. */
+        put: operations["changeSeason"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/seasons/{id}/roll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy a season forward: its programs, parts, patterns and single sessions, all planned and none public. */
+        post: operations["rollSeason"];
         delete?: never;
         options?: never;
         head?: never;
@@ -831,6 +1859,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a room, a court, a rink or a pool. */
+        post: operations["addSpace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/spaces/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a space. Needs `If-Match`. */
+        put: operations["changeSpace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/team-members/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept or decline an invitation, or leave a team. */
+        post: operations["answerTeamInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams/{id}/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Invite someone to a team. */
+        post: operations["inviteToTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/updates": {
         parameters: {
             query?: never;
@@ -867,6 +1963,97 @@ export interface components {
             /** Format: date */
             pays_with_expires_on?: string | null;
         };
+        Activity: {
+            /** Format: int32 */
+            capacity: number;
+            /**
+             * Format: uuid
+             * @description Empty when it is offered at every club.
+             */
+            club_id?: string | null;
+            clubs: components["schemas"]["ClubDifference"][];
+            description?: string | null;
+            document_needed?: string | null;
+            entitlement?: string | null;
+            /** Format: uuid */
+            group_id: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** Format: int32 */
+            max_age?: number | null;
+            /** Format: int32 */
+            min_age?: number | null;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            picks_spot: boolean;
+            /** Format: uuid */
+            qualification_id?: string | null;
+            /** Format: int32 */
+            qualification_level: number;
+            /** Format: uuid */
+            rule_id: string;
+            /** @description `offered` or `retired`. */
+            state: string;
+            /** Format: int32 */
+            turnover_minutes: number;
+            /** Format: int32 */
+            version: number;
+            /** Format: int32 */
+            waitlist_size: number;
+        };
+        ActivityForm: {
+            /** Format: int32 */
+            capacity: number;
+            /**
+             * Format: uuid
+             * @description Left out when it is offered at every club.
+             */
+            club_id?: string | null;
+            description?: string | null;
+            document_needed?: string | null;
+            /** @description What a plan or a pack must include. Nothing is needed when it is left out. */
+            entitlement?: string | null;
+            /** Format: uuid */
+            group_id: string;
+            kind: string;
+            /** Format: int32 */
+            max_age?: number | null;
+            /** Format: int32 */
+            min_age?: number | null;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            /** @description People choose their seat, bike or mat. */
+            picks_spot?: boolean;
+            /**
+             * Format: uuid
+             * @description What an instructor must hold, and at least which level.
+             */
+            qualification_id?: string | null;
+            /** Format: int32 */
+            qualification_level?: number | null;
+            retired?: boolean;
+            /**
+             * Format: uuid
+             * @description The usual rule when it is left out.
+             */
+            rule_id?: string | null;
+            /** Format: int32 */
+            turnover_minutes?: number;
+            /** Format: int32 */
+            waitlist_size?: number;
+        };
+        ActivityKind: {
+            /** @description `place` among others, or an instructor's `time`. */
+            books: string;
+            code: string;
+            name: string;
+        };
+        AllHours: {
+            hours: components["schemas"]["Hours"][];
+        };
         AppFields: {
             /** @description Leave out for every club. */
             clubs?: string[] | null;
@@ -896,6 +2083,22 @@ export interface components {
              */
             scopes?: string[];
         };
+        AskCover: {
+            /**
+             * Format: uuid
+             * @description Who cannot teach it.
+             */
+            instructor_id: string;
+            note?: string | null;
+        };
+        Assign: {
+            /** Format: uuid */
+            instructor_id: string;
+            /** @description Needed when their qualification is missing or has run out. */
+            reason?: string | null;
+            /** @description `lead`, `assistant` or `cover`. Lead when it is left out. */
+            role?: string | null;
+        };
         Attention: {
             code: string;
             /** Format: int64 */
@@ -921,6 +2124,15 @@ export interface components {
             entries: components["schemas"]["AuditEntry"][];
             /** Format: uuid */
             next?: string | null;
+        };
+        Away: {
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: uuid */
+            id: string;
+            reason?: string | null;
+            /** Format: date-time */
+            starts_at: string;
         };
         /** @description What the member owes at one club. */
         Balance: {
@@ -954,6 +2166,23 @@ export interface components {
              */
             next?: string | null;
         };
+        /** @description Time an instructor cannot be given: away, or teaching at another club. */
+        Busy: {
+            /** @description Where they are. Empty when they are away. */
+            club?: string | null;
+            /** Format: uuid */
+            instructor_id: string;
+            /** Format: int32 */
+            minutes: number;
+            starts_local: string;
+        };
+        CancelBooking: {
+            /** @description Why staff let a late cancel go without its cost. */
+            waive?: string | null;
+        };
+        CancelEnrolment: {
+            reason?: string | null;
+        };
         CancelOption: {
             /**
              * Format: date
@@ -962,6 +2191,15 @@ export interface components {
             first_last_day: string;
             /** Format: int32 */
             notice_days: number;
+        };
+        Cancelling: {
+            /** @description Told to everyone booked. */
+            reason: string;
+        };
+        Candidate: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /** @description What to change. */
         ChangeAsk: {
@@ -1055,6 +2293,63 @@ export interface components {
              */
             state: string;
         };
+        ClassSession: {
+            /** Format: uuid */
+            activity_id: string;
+            /** Format: int32 */
+            away_score?: number | null;
+            /** Format: uuid */
+            away_team_id?: string | null;
+            cancel_reason?: string | null;
+            /** Format: int32 */
+            capacity: number;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: uuid */
+            group_id: string;
+            /** Format: int32 */
+            home_score?: number | null;
+            /** Format: uuid */
+            home_team_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            note?: string | null;
+            /** Format: uuid */
+            offering_id?: string | null;
+            /** Format: date */
+            on_date: string;
+            /** Format: uuid */
+            part_id?: string | null;
+            /** Format: uuid */
+            pattern_id?: string | null;
+            space?: string | null;
+            /** Format: uuid */
+            space_id?: string | null;
+            staff: components["schemas"]["Teaching"][];
+            /** Format: date-time */
+            starts_at: string;
+            /** @description The start as the club's clock shows it, such as `2030-01-31T18:00`. */
+            starts_local: string;
+            /** @description `planned`, `published` or `cancelled`. */
+            state: string;
+            /** Format: int32 */
+            taken: number;
+            title?: string | null;
+            /** Format: int32 */
+            turnover_minutes: number;
+            /** Format: int32 */
+            version: number;
+            /** Format: int32 */
+            waiting: number;
+            /** Format: int32 */
+            waitlist_size: number;
+        };
         Club: {
             currency: string;
             /** Format: uuid */
@@ -1062,6 +2357,26 @@ export interface components {
             name: string;
             state: string;
             time_zone: string;
+        };
+        /** @description What one club does differently. An empty value is the same as everywhere. */
+        ClubDifference: {
+            /** Format: int32 */
+            capacity?: number | null;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int32 */
+            max_age?: number | null;
+            /** Format: int32 */
+            min_age?: number | null;
+            /** Format: int32 */
+            minutes?: number | null;
+            offered: boolean;
+            /** Format: uuid */
+            rule_id?: string | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
+            /** Format: int32 */
+            waitlist_size?: number | null;
         };
         ClubStanding: {
             /** Format: int64 */
@@ -1118,6 +2433,39 @@ export interface components {
             /** Format: int64 */
             updated: number;
         };
+        Cover: {
+            asked_by: string;
+            /** Format: uuid */
+            asked_by_id: string;
+            /** Format: int32 */
+            booked: number;
+            /** @description Who is qualified and free. Only for open requests. */
+            candidates: components["schemas"]["Candidate"][];
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            note?: string | null;
+            /** Format: date */
+            on_date: string;
+            /** Format: uuid */
+            session_id: string;
+            space?: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            starts_local: string;
+            /** @description `open`, `taken` or `withdrawn`. */
+            state: string;
+            /** Format: date-time */
+            taken_at?: string | null;
+            taken_by?: string | null;
+        };
         Covered: {
             first_name: string;
             last_name: string;
@@ -1154,6 +2502,35 @@ export interface components {
         Detail: {
             label: string;
             value: string;
+        };
+        Enrolment: {
+            /** Format: date */
+            birth_date?: string | null;
+            booked_by?: string | null;
+            /** Format: int64 */
+            came: number;
+            /** Format: date-time */
+            created_at: string;
+            first_name: string;
+            /** Format: uuid */
+            id: string;
+            last_name: string;
+            /** @description The highest level they passed in this group. */
+            level?: string | null;
+            /** Format: int64 */
+            missed: number;
+            /** Format: uuid */
+            offering_id: string;
+            part_ids: string[];
+            /** Format: uuid */
+            person_id: string;
+            reason?: string | null;
+            /** Format: date */
+            starts_on?: string | null;
+            /** @description `enrolled`, `waiting` or `cancelled`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
         };
         /** @description A person as they will be in Harbor. */
         Example: {
@@ -1226,8 +2603,55 @@ export interface components {
             /** Format: int32 */
             most_days: number;
         };
+        Gap: {
+            /** Format: date */
+            on_date: string;
+            why: string;
+        };
+        Group: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            version: number;
+        };
+        GroupForm: {
+            name: string;
+        };
         Health: {
             version: string;
+        };
+        Hold: {
+            /** Format: uuid */
+            id: string;
+            /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
+            kind: string;
+            kind_name: string;
+            /** Format: int32 */
+            minutes: number;
+            space: string;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+            title: string;
+        };
+        Holds: {
+            /**
+             * Format: uuid
+             * @description Empty when it counts at every club.
+             */
+            club_id?: string | null;
+            /** Format: date */
+            expires_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            issued_on?: string | null;
+            /** Format: int32 */
+            level: number;
+            name: string;
+            /** Format: uuid */
+            qualification_id: string;
         };
         HomeAddress: {
             /** @example Tidewater */
@@ -1242,6 +2666,18 @@ export interface components {
             line2?: string | null;
             postal_code?: string | null;
             region?: string | null;
+        };
+        Hours: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description On the club's clock, such as `09:00`. */
+            from: string;
+            to: string;
+            /**
+             * Format: int32
+             * @description Monday is 1 and Sunday is 7.
+             */
+            weekday: number;
         };
         HouseholdPerson: {
             /** Format: date */
@@ -1298,6 +2734,55 @@ export interface components {
             /** Format: int64 */
             their_line?: number | null;
         };
+        Instructor: {
+            bio?: string | null;
+            club_ids: string[];
+            has_photo: boolean;
+            hours: components["schemas"]["Hours"][];
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Published and planned sessions in the next seven days.
+             */
+            next_week: number;
+            qualifications: components["schemas"]["Holds"][];
+            /** Format: uuid */
+            staff_user_id?: string | null;
+            /** @description `active` or `left`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @description One instructor with what comes next. */
+        InstructorDetail: components["schemas"]["Instructor"] & {
+            away: components["schemas"]["Away"][];
+            /** @description Pay is only shown to those who may change the schedule. */
+            rates?: components["schemas"]["Rate"][] | null;
+            sessions: components["schemas"]["ClassSession"][];
+        };
+        InstructorForm: {
+            bio?: string | null;
+            club_ids: string[];
+            left?: boolean;
+            name: string;
+            /** @description Their staff sign-in, so they see their own day. */
+            staff_email?: string | null;
+        };
+        Invite: {
+            /** Format: uuid */
+            person_id: string;
+        };
+        InviteAnswer: {
+            /** @description `playing`, `declined` or `left`. */
+            state: string;
+        };
+        Item: {
+            /** @description What to look at first, such as a session nobody teaches yet. */
+            concerns: string[];
+            session: components["schemas"]["ClassSession"];
+        };
         JoinAsk: {
             /** @description The children it also covers. Each one a child the member may pay for. */
             children?: string[];
@@ -1343,6 +2828,27 @@ export interface components {
             /** @description `active`, or `pending` until its first day or its first payment. */
             state: string;
         };
+        Level: {
+            /** Format: uuid */
+            group_id: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            rank: number;
+        };
+        LevelForm: {
+            /** Format: uuid */
+            group_id: string;
+            name: string;
+        };
+        LevelPassed: {
+            group: string;
+            name: string;
+            /** Format: date */
+            passed_on: string;
+            recorded_by: string;
+        };
         LinkSignIn: {
             /** @description The code from the link. */
             token: string;
@@ -1363,6 +2869,15 @@ export interface components {
             words: {
                 [key: string]: components["schemas"]["WordChoice"][];
             };
+        };
+        Mark: {
+            /** Format: uuid */
+            booking_id: string;
+            /** @description `attended`, `no_show`, or `booked` to undo either. */
+            state: string;
+        };
+        Marks: {
+            marks: components["schemas"]["Mark"][];
         };
         Me: {
             address?: components["schemas"]["HomeAddress"] | null;
@@ -1390,6 +2905,17 @@ export interface components {
             /** @example +1 212 555 0142 */
             phone?: string | null;
             preferred_name?: string | null;
+        };
+        /** @description When an offering meets each week. */
+        Meets: {
+            at_time: string;
+            instructor?: string | null;
+            /** Format: int32 */
+            minutes: number;
+            /** Format: uuid */
+            part_id?: string | null;
+            space?: string | null;
+            weekdays: number[];
         };
         /** @description One person's place in a class. */
         MemberBooking: {
@@ -1486,6 +3012,16 @@ export interface components {
             /** Format: int64 */
             started: number;
         };
+        MyDay: {
+            /** @description Days in the week around it with something on. */
+            busy_days: string[];
+            /** @description Cover they could take, soonest first. */
+            covers: components["schemas"]["Cover"][];
+            /** Format: date */
+            date: string;
+            instructor?: components["schemas"]["Instructor"] | null;
+            sessions: components["schemas"]["ClassSession"][];
+        };
         MyFreeze: {
             /**
              * Format: date
@@ -1536,6 +3072,53 @@ export interface components {
             /** @description The table it is about. Empty for the whole move. */
             table: string;
         };
+        NewAppointment: {
+            /** Format: uuid */
+            activity_id: string;
+            /** Format: uuid */
+            booked_by_id?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            instructor_id: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description Lets staff book outside the bookable hours, or someone the rules would refuse. */
+            reason?: string | null;
+            /** Format: uuid */
+            space_id?: string | null;
+            starts_local: string;
+        };
+        NewAway: {
+            /**
+             * Format: date
+             * @description Whole days, on the calendar of the instructor's first club.
+             */
+            first_day: string;
+            /** Format: date */
+            last_day: string;
+            reason?: string | null;
+        };
+        NewBooking: {
+            /**
+             * Format: uuid
+             * @description The person booking, for themselves or for someone they hold the right to book for. Left out when staff book.
+             */
+            booked_by_id?: string | null;
+            /** @description Join the waitlist when it is full. */
+            or_wait?: boolean;
+            /** Format: uuid */
+            person_id: string;
+            /** @description Why staff let them in when the rules would not. Staff only. */
+            reason?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description The seat, bike or mat they want. The first free one when it is left out.
+             */
+            spot_id?: string | null;
+        };
         NewBookingAsk: {
             /** Format: uuid */
             class_id: string;
@@ -1546,6 +3129,53 @@ export interface components {
              * @description Who it is for. Leave out for the member. Otherwise a child they may book for.
              */
             person_id?: string | null;
+        };
+        NewEnrolment: {
+            /**
+             * Format: uuid
+             * @description The person enrolling, for themselves or for someone they hold the right to book for. Left out when staff do it.
+             */
+            booked_by_id?: string | null;
+            /** @description Join the waitlist when it is full. */
+            or_wait?: boolean;
+            part_ids?: string[];
+            /** Format: uuid */
+            person_id: string;
+            /** @description Why staff let them in when the rules would not. Staff only. */
+            reason?: string | null;
+        };
+        NewGame: {
+            /** Format: uuid */
+            away_team_id: string;
+            /** Format: uuid */
+            home_team_id: string;
+            /** Format: int32 */
+            minutes?: number | null;
+            /** Format: uuid */
+            space_id?: string | null;
+            starts_local: string;
+        };
+        NewHold: {
+            /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
+            kind: string;
+            /** Format: int32 */
+            minutes: number;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+            title: string;
+        };
+        NewHolds: {
+            /** Format: uuid */
+            club_id?: string | null;
+            /** Format: date */
+            expires_on?: string | null;
+            /** Format: date */
+            issued_on?: string | null;
+            /** Format: int32 */
+            level?: number | null;
+            /** Format: uuid */
+            qualification_id: string;
         };
         NewImport: {
             /** @description Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either. */
@@ -1567,6 +3197,39 @@ export interface components {
         NewNote: {
             body: string;
         };
+        NewPattern: {
+            /** Format: uuid */
+            activity_id: string;
+            /** @description On the club's own clock, such as `18:00`. It stays that through every clock change. */
+            at_time: string;
+            /** Format: int32 */
+            capacity?: number | null;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Only say what would happen. */
+            dry_run?: boolean;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: int32 */
+            minutes?: number | null;
+            /** Format: uuid */
+            offering_id?: string | null;
+            /** Format: uuid */
+            part_id?: string | null;
+            publishes?: boolean;
+            /** Format: uuid */
+            space_id?: string | null;
+            staff?: components["schemas"]["Assign"][];
+            /** Format: date */
+            starts_on: string;
+            /** @description Monday is 1 and Sunday is 7. */
+            weekdays: number[];
+            /**
+             * Format: int32
+             * @description How many weeks ahead sessions are made. Eight when it is left out.
+             */
+            weeks_ahead?: number | null;
+        };
         NewPerson: {
             /** Format: date */
             birth_date?: string | null;
@@ -1578,6 +3241,67 @@ export interface components {
             phone?: string | null;
             preferred_name?: string | null;
         };
+        NewRate: {
+            /**
+             * Format: uuid
+             * @description For one activity, or for everything they teach when it is left out.
+             */
+            activity_id?: string | null;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `session` or `hour`. */
+            basis: string;
+            currency: string;
+            /** Format: date */
+            starts_on: string;
+        };
+        NewRental: {
+            /** Format: int32 */
+            minutes: number;
+            /** Format: int32 */
+            people?: number | null;
+            /** Format: uuid */
+            person_id: string;
+            purpose: string;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+        };
+        NewSession: {
+            /** Format: uuid */
+            activity_id: string;
+            /** Format: int32 */
+            capacity?: number | null;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int32
+             * @description The activity's own length, places and turnover when these are left out.
+             */
+            minutes?: number | null;
+            note?: string | null;
+            /** Format: uuid */
+            offering_id?: string | null;
+            /** Format: uuid */
+            part_id?: string | null;
+            /** @description Let people see it at once. Planned when it is left out. */
+            publish?: boolean;
+            /** Format: uuid */
+            space_id?: string | null;
+            staff?: components["schemas"]["Assign"][];
+            /** @description The start on the club's clock, such as `2030-01-31T18:00`. */
+            starts_local: string;
+            title?: string | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
+            /** Format: int32 */
+            waitlist_size?: number | null;
+        };
+        NewTeam: {
+            /** Format: uuid */
+            captain_id?: string | null;
+            name: string;
+        };
         Note: {
             author?: string | null;
             body: string;
@@ -1586,9 +3310,113 @@ export interface components {
             /** Format: date-time */
             written_at: string;
         };
+        Offering: {
+            activity: string;
+            /** Format: uuid */
+            activity_id: string;
+            /** Format: int32 */
+            capacity: number;
+            /** Format: uuid */
+            club_id: string;
+            description?: string | null;
+            /** Format: int32 */
+            draw_points: number;
+            /** Format: uuid */
+            group_id: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            level_needed?: string | null;
+            /** Format: uuid */
+            level_needed_id?: string | null;
+            level_taught?: string | null;
+            /** Format: uuid */
+            level_taught_id?: string | null;
+            /** Format: int32 */
+            max_age?: number | null;
+            meets: components["schemas"]["Meets"][];
+            /** Format: int32 */
+            min_age?: number | null;
+            name: string;
+            parts: components["schemas"]["ProgramPart"][];
+            /** Format: int64 */
+            planned_sessions: number;
+            /** Format: uuid */
+            season_id: string;
+            /** Format: int64 */
+            sessions: number;
+            /** @description `planned`, `published` or `cancelled`. */
+            state: string;
+            /** Format: int32 */
+            taken: number;
+            /**
+             * Format: int32
+             * @description Set for a league: how many may play for one team.
+             */
+            team_size?: number | null;
+            /** @description `fixed` or `rolling`. */
+            timing: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int32 */
+            waiting: number;
+            /** Format: int32 */
+            waitlist_size: number;
+            /** Format: int32 */
+            win_points: number;
+        };
+        /** @description A program with everyone and everything in it. */
+        OfferingDetail: components["schemas"]["Offering"] & {
+            enrolments: components["schemas"]["Enrolment"][];
+            games: components["schemas"]["ClassSession"][];
+            next_sessions: components["schemas"]["ClassSession"][];
+            season: components["schemas"]["Season"];
+            teams: components["schemas"]["Team"][];
+            waitlist: components["schemas"]["Enrolment"][];
+        };
+        OfferingForm: {
+            /** Format: uuid */
+            activity_id: string;
+            /** Format: int32 */
+            capacity: number;
+            description?: string | null;
+            /** Format: int32 */
+            draw_points?: number | null;
+            /** Format: uuid */
+            level_needed_id?: string | null;
+            /** Format: uuid */
+            level_taught_id?: string | null;
+            /** Format: int32 */
+            max_age?: number | null;
+            /** Format: int32 */
+            min_age?: number | null;
+            name: string;
+            /** @description Needed to cancel. Told to everyone enrolled. */
+            reason?: string | null;
+            /** Format: uuid */
+            season_id: string;
+            /** @description `planned`, `published` or `cancelled`. */
+            state?: string | null;
+            /** Format: int32 */
+            team_size?: number | null;
+            /** @description `fixed` starts with everyone together. `rolling` can be joined at any time. */
+            timing?: string | null;
+            /** Format: int32 */
+            waitlist_size?: number;
+            /** Format: int32 */
+            win_points?: number | null;
+        };
         OldId: {
             system: string;
             value: string;
+        };
+        Opening: {
+            instructor: string;
+            /** Format: uuid */
+            instructor_id: string;
+            /** Format: date-time */
+            starts_at: string;
+            starts_local: string;
         };
         Overview: {
             /** @description Only what needs someone. Empty when all is well. */
@@ -1596,6 +3424,17 @@ export interface components {
             clubs: components["schemas"]["ClubStanding"][];
             months: components["schemas"]["Month"][];
             totals: components["schemas"]["Totals"];
+        };
+        PackLeft: {
+            /** Format: date */
+            expires_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            sessions: number;
+            /** Format: int32 */
+            used: number;
         };
         /** @description An address on Harbor's or the payment provider's own site to send the member to. */
         Page: {
@@ -1612,6 +3451,112 @@ export interface components {
             person_id: string;
             /** @example Liability waiver */
             title: string;
+        };
+        PartForm: {
+            /** Format: int32 */
+            capacity?: number | null;
+            /** @description Give alternatives the same choice name, such as "Afternoon". Leave it out for a camp week. */
+            choice?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            name: string;
+            /** Format: date */
+            starts_on?: string | null;
+        };
+        Passed: {
+            /** Format: uuid */
+            level_id: string;
+            note?: string | null;
+            /** Format: uuid */
+            person_id: string;
+        };
+        Pattern: {
+            /** Format: uuid */
+            activity_id: string;
+            /** @description On the club's own clock, such as `18:00`. */
+            at_time: string;
+            /** Format: int32 */
+            capacity: number;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description Dates from today on that could not be filled as asked. */
+            gaps: components["schemas"]["Gap"][];
+            /** Format: uuid */
+            group_id: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            made_through?: string | null;
+            /** @description Harbor makes its sessions. False while it is still kept in another system. */
+            makes: boolean;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            /** Format: uuid */
+            offering_id?: string | null;
+            /** Format: uuid */
+            part_id?: string | null;
+            /** @description Its sessions are seen at once, without a review. */
+            publishes: boolean;
+            space?: string | null;
+            /** Format: uuid */
+            space_id?: string | null;
+            staff: components["schemas"]["Teaching"][];
+            /** Format: date */
+            starts_on: string;
+            /** Format: int32 */
+            version: number;
+            /** @description Monday is 1 and Sunday is 7. */
+            weekdays: number[];
+            /** Format: int32 */
+            weeks_ahead: number;
+        };
+        /** @description Only the fields you send are changed, for sessions from a day on. */
+        PatternChange: {
+            at_time?: string | null;
+            /** Format: int32 */
+            capacity?: number | null;
+            dry_run?: boolean;
+            /**
+             * Format: date
+             * @description The first day the change is for. Sessions changed on their own are left as they are.
+             */
+            from: string;
+            /** Format: int32 */
+            minutes?: number | null;
+            publishes?: boolean | null;
+            space_id?: string | null;
+            staff?: components["schemas"]["Assign"][] | null;
+            weekdays?: number[] | null;
+            /** Format: int32 */
+            weeks_ahead?: number | null;
+        };
+        PatternEnd: {
+            dry_run?: boolean;
+            /**
+             * Format: date
+             * @description The last day it runs.
+             */
+            last_day: string;
+            /** @description Told to everyone booked after it. */
+            reason: string;
+        };
+        /** @description What a change to a pattern did, or would do. */
+        PatternResult: {
+            /** Format: int64 */
+            booked: number;
+            /** Format: int64 */
+            cancelled: number;
+            /**
+             * Format: int64
+             * @description Sessions whose time, room or instructor changed, and how many people are booked in them.
+             */
+            changed: number;
+            gaps: components["schemas"]["Gap"][];
+            made: string[];
+            pattern?: components["schemas"]["Pattern"] | null;
         };
         PaymentAsk: {
             /** Format: uuid */
@@ -1632,6 +3577,46 @@ export interface components {
             notes: components["schemas"]["Note"][];
             old_ids: components["schemas"]["OldId"][];
             relationships: components["schemas"]["Relation"][];
+        };
+        PersonBooking: {
+            club: string;
+            /** Format: uuid */
+            enrolment_id?: string | null;
+            /**
+             * Format: date-time
+             * @description Cancelling after this has a cost.
+             */
+            free_until: string;
+            /** Format: uuid */
+            group_id: string;
+            /** Format: uuid */
+            id: string;
+            instructor?: string | null;
+            late: boolean;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            penalty?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            space?: string | null;
+            spot?: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            starts_local: string;
+            state: string;
+            /**
+             * Format: int64
+             * @description Their place in the waitlist, from 1.
+             */
+            waitlist_position?: number | null;
+        };
+        PersonBookings: {
+            levels: components["schemas"]["LevelPassed"][];
+            packs: components["schemas"]["PackLeft"][];
+            /** @description The last twenty, newest first. */
+            past: components["schemas"]["PersonBooking"][];
+            upcoming: components["schemas"]["PersonBooking"][];
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
         PersonChange: {
@@ -1676,6 +3661,42 @@ export interface components {
             preferred_name?: string | null;
             status: string;
         };
+        /** @description Someone's place in a session, or on its waitlist. */
+        Place: {
+            /** Format: date */
+            birth_date?: string | null;
+            /** @description Who booked it for them, when it was not themselves or staff. */
+            booked_by?: string | null;
+            /** @description `membership`, `pack`, `enrolment`, `staff` or `open`. */
+            covered_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            enrolment_id?: string | null;
+            /** Format: int64 */
+            fee_minor?: number | null;
+            first_name: string;
+            /** Format: uuid */
+            id: string;
+            last_name: string;
+            late: boolean;
+            /** @description What cancelling late or not coming cost: `lose_session` or `fee`. */
+            penalty?: string | null;
+            /** Format: uuid */
+            person_id: string;
+            /** Format: date-time */
+            promoted_at?: string | null;
+            reason?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            spot?: string | null;
+            /** Format: uuid */
+            spot_id?: string | null;
+            /** @description `booked`, `waiting`, `attended`, `no_show` or `cancelled`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
         Plan: {
             billing_cadence: string;
             /** Format: int32 */
@@ -1704,6 +3725,15 @@ export interface components {
              */
             usual_minor?: number | null;
         };
+        Player: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description `invited`, `playing`, `declined` or `left`. */
+            state: string;
+        };
         Problem: {
             /** @description What happened and what to do, in a plain sentence. */
             detail: string;
@@ -1731,6 +3761,21 @@ export interface components {
             status: string;
             /** Format: int32 */
             version: number;
+        };
+        ProgramPart: {
+            /** Format: int32 */
+            capacity?: number | null;
+            /** @description Parts with the same choice name are alternatives, and one of them is picked. */
+            choice?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            starts_on?: string | null;
+            /** Format: int32 */
+            taken: number;
         };
         PublicClub: {
             /** @example US */
@@ -1771,8 +3816,79 @@ export interface components {
             people_covered: number;
             price?: components["schemas"]["Money"] | null;
         };
+        PublicTimetable: {
+            classes: components["schemas"]["Class"][];
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            from: string;
+            /** @description Show the times in this zone. */
+            time_zone: string;
+            /** Format: date */
+            to: string;
+        };
+        PublishReview: {
+            items: components["schemas"]["Item"][];
+            published: boolean;
+            seen: string;
+        };
+        /** @description A club, a span of days, and as much of the schedule as you name. */
+        Publishing: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description Only say what would appear. */
+            dry_run?: boolean;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            group_id?: string | null;
+            /** Format: uuid */
+            instructor_id?: string | null;
+            /** Format: uuid */
+            offering_id?: string | null;
+            /** @description The `seen` of the review this follows. If anything is different by now, nothing is published. */
+            seen?: string | null;
+            /** Format: uuid */
+            space_id?: string | null;
+            /** Format: date */
+            to: string;
+        };
         /** @enum {string} */
         Purpose: "pay" | "store_method";
+        Qualification: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /** @description A session given to someone without a current qualification, and why. */
+        QualificationException: {
+            club: string;
+            instructor: string;
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+            reason: string;
+            /** Format: uuid */
+            session_id: string;
+            starts_local: string;
+        };
+        QualificationForm: {
+            name: string;
+        };
+        Rate: {
+            activity?: string | null;
+            /** Format: uuid */
+            activity_id?: string | null;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description `session` or `hour`. */
+            basis: string;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            starts_on: string;
+        };
         Receipt: {
             /** Format: uuid */
             club_id: string;
@@ -1817,6 +3933,13 @@ export interface components {
             agrees: boolean;
             files: components["schemas"]["FileProof"][];
             money: components["schemas"]["MoneyProof"][];
+        };
+        /** @description Something that stands between a person and a place. */
+        Refusal: {
+            code: string;
+            /** @description Whether staff may let them in anyway, with a reason. */
+            staff_may: boolean;
+            text: string;
         };
         /** @description A website or phone app the club lets in. */
         RegisteredApp: {
@@ -1867,6 +3990,38 @@ export interface components {
             notes?: string;
             version: string;
         };
+        Rental: {
+            answer?: string | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            minutes: number;
+            /** Format: int32 */
+            people?: number | null;
+            person: string;
+            /** Format: uuid */
+            person_id: string;
+            purpose: string;
+            space: string;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+            /** @description `asked`, `approved`, `declined` or `withdrawn`. */
+            state: string;
+            /** @description Whether something already fills the space then. */
+            taken: boolean;
+        };
+        RentalAnswer: {
+            /** @description Told to the person asking. Needed to decline. */
+            answer?: string | null;
+            /** @description `approved`, `declined` or `withdrawn`. */
+            state: string;
+        };
         Review: {
             examples: components["schemas"]["Example"][];
             needs: components["schemas"]["Need"][];
@@ -1878,6 +4033,147 @@ export interface components {
             /** @description The refresh token or the access token. */
             token?: string | null;
         };
+        RollSeason: {
+            /** @description Only say what would be made. */
+            dry_run?: boolean;
+            /** Format: date-time */
+            everyone_opens_at?: string | null;
+            /** Format: date-time */
+            members_open_at?: string | null;
+            name: string;
+            /** Format: date-time */
+            returning_opens_at?: string | null;
+            /** Format: date */
+            starts_on: string;
+        };
+        Rolled: {
+            /** @description Dates that could not be filled as last time, and why. */
+            gaps: components["schemas"]["Gap"][];
+            programs: string[];
+            season?: components["schemas"]["Season"] | null;
+            /** Format: int64 */
+            sessions: number;
+        };
+        RoomHold: {
+            /** Format: uuid */
+            id: string;
+        };
+        Rule: {
+            /** Format: int32 */
+            cancel_minutes: number;
+            /** Format: int32 */
+            closes_minutes: number;
+            /** Format: int64 */
+            fee_minor?: number | null;
+            /** Format: uuid */
+            id: string;
+            is_default: boolean;
+            /** @description `none`, `lose_session` or `fee`. */
+            late_cancel: string;
+            name: string;
+            no_show: string;
+            /** Format: int32 */
+            opens_days: number;
+            /** Format: int32 */
+            version: number;
+            /** Format: int32 */
+            waitlist_cutoff_minutes: number;
+            /** @description `members`, `everyone` or `staff`. */
+            who: string;
+        };
+        RuleForm: {
+            /** Format: int32 */
+            cancel_minutes: number;
+            /** Format: int32 */
+            closes_minutes: number;
+            /** Format: int64 */
+            fee_minor?: number | null;
+            late_cancel: string;
+            name: string;
+            no_show: string;
+            /** Format: int32 */
+            opens_days: number;
+            /** Format: int32 */
+            waitlist_cutoff_minutes: number;
+            who: string;
+        };
+        /** @description A kind the club can choose from. */
+        ScheduleKind: {
+            code: string;
+            name: string;
+        };
+        /** @description Everything a schedule is put together from. */
+        ScheduleSetup: {
+            activities: components["schemas"]["Activity"][];
+            activity_kinds: components["schemas"]["ActivityKind"][];
+            entitlements: components["schemas"]["ScheduleKind"][];
+            groups: components["schemas"]["Group"][];
+            hold_kinds: components["schemas"]["ScheduleKind"][];
+            levels: components["schemas"]["Level"][];
+            qualifications: components["schemas"]["Qualification"][];
+            rules: components["schemas"]["Rule"][];
+            season_kinds: components["schemas"]["ScheduleKind"][];
+            space_kinds: components["schemas"]["ScheduleKind"][];
+            spaces: components["schemas"]["Space"][];
+        };
+        Score: {
+            /** Format: int32 */
+            away: number;
+            /** Format: int32 */
+            home: number;
+        };
+        Season: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            ends_on: string;
+            /** Format: date-time */
+            everyone_opens_at?: string | null;
+            follows?: string | null;
+            /** Format: uuid */
+            follows_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            kind_name: string;
+            /** Format: date-time */
+            members_open_at?: string | null;
+            name: string;
+            /**
+             * Format: date-time
+             * @description Sign up opens first for people from the season before, then for members, then for everyone.
+             */
+            returning_opens_at?: string | null;
+            /** Format: date */
+            starts_on: string;
+            /** @description `planned`, `published` or `closed`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
+        SeasonForm: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: date */
+            ends_on: string;
+            /** Format: date-time */
+            everyone_opens_at?: string | null;
+            /** Format: uuid */
+            follows_id?: string | null;
+            kind: string;
+            /** Format: date-time */
+            members_open_at?: string | null;
+            name: string;
+            /** Format: date-time */
+            returning_opens_at?: string | null;
+            /** Format: date */
+            starts_on: string;
+            /** @description `planned`, `published` or `closed`. Kept as it is when left out. Publishing a season publishes its planned programs too. */
+            state?: string | null;
+        };
+        SeasonOfferings: components["schemas"]["Season"] & {
+            offerings: components["schemas"]["Offering"][];
+        };
         SendTo: {
             name: string;
             /** @description Send the file here with PUT within 15 minutes. */
@@ -1886,6 +4182,38 @@ export interface components {
         Session: {
             email: string;
             name: string;
+        };
+        /** @description Only the fields you send are changed. Send an empty text to clear one. */
+        SessionChange: {
+            /** Format: int32 */
+            capacity?: number | null;
+            /** Format: int32 */
+            minutes?: number | null;
+            note?: string | null;
+            space_id?: string | null;
+            /** @description Everyone who teaches it from now on. */
+            staff?: components["schemas"]["Assign"][] | null;
+            starts_local?: string | null;
+            title?: string | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
+            /** Format: int32 */
+            waitlist_size?: number | null;
+        };
+        /** @description One session with everyone in it. */
+        SessionDetail: components["schemas"]["ClassSession"] & {
+            club: string;
+            /**
+             * Format: date-time
+             * @description When cancelling begins to cost, and when the waitlist stops moving by itself.
+             */
+            free_until: string;
+            picks_spot: boolean;
+            roster: components["schemas"]["Place"][];
+            spots: components["schemas"]["Spot"][];
+            waitlist: components["schemas"]["Place"][];
+            /** Format: date-time */
+            waitlist_until: string;
         };
         SignAsk: {
             /**
@@ -1934,6 +4262,69 @@ export interface components {
             filled: number;
             heading: string;
         };
+        Space: {
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: int32
+             * @description How many people it holds.
+             */
+            holds?: number | null;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            name: string;
+            spots: components["schemas"]["SpotPlace"][];
+            /** @description `open` or `closed`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
+        SpaceForm: {
+            closed?: boolean;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int32 */
+            holds?: number | null;
+            kind: string;
+            name: string;
+            /** @description Every seat, bike or mat. Left as they are when this is left out. */
+            spots?: components["schemas"]["SpotPlace"][] | null;
+        };
+        Spot: {
+            /** Format: int32 */
+            col_no: number;
+            /** Format: uuid */
+            id: string;
+            label: string;
+            open: boolean;
+            /** Format: int32 */
+            row_no: number;
+        };
+        SpotChoice: {
+            /** Format: uuid */
+            spot_id: string;
+        };
+        SpotPlace: {
+            /** Format: int32 */
+            col_no: number;
+            label: string;
+            open: boolean;
+            /** Format: int32 */
+            row_no: number;
+        };
+        /** @description Whether a person can have a place, before asking for one. */
+        Standing: {
+            /** @description The place they already have. */
+            already?: string | null;
+            /** @description What would cover it, in words. */
+            covered_by?: string | null;
+            /** Format: int32 */
+            places_left: number;
+            refusals: components["schemas"]["Refusal"][];
+            /** Format: int32 */
+            waitlist_left: number;
+        };
         /**
          * @description What the rows of a table are.
          * @enum {string}
@@ -1954,16 +4345,90 @@ export interface components {
             name: string;
             subject: components["schemas"]["Subject"];
         };
+        TakeCover: {
+            /** Format: uuid */
+            instructor_id: string;
+        };
+        Taught: {
+            /**
+             * Format: int64
+             * @description Empty when no rate was set on the day.
+             */
+            amount_minor?: number | null;
+            basis?: string | null;
+            /** Format: int64 */
+            came: number;
+            currency?: string | null;
+            instructor: string;
+            /** Format: uuid */
+            instructor_id: string;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            /** Format: int64 */
+            rate_minor?: number | null;
+            role: string;
+            /** Format: uuid */
+            session_id: string;
+            starts_local: string;
+        };
+        /** @description Someone who teaches a session. */
+        Teaching: {
+            /**
+             * Format: uuid
+             * @description An open request for someone else to take it.
+             */
+            cover_id?: string | null;
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+            /** @description Why somebody without a current qualification was put on it. */
+            reason?: string | null;
+            /** @description `lead`, `assistant` or `cover`. */
+            role: string;
+        };
+        /** @description A team with its roster and how it stands. Teams come in the order of the table. */
+        Team: {
+            captain?: string | null;
+            /** Format: uuid */
+            captain_id?: string | null;
+            /** Format: int64 */
+            conceded: number;
+            /** Format: int64 */
+            drawn: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            lost: number;
+            name: string;
+            /** Format: int64 */
+            played: number;
+            players: components["schemas"]["Player"][];
+            /** Format: int64 */
+            points: number;
+            /** Format: int64 */
+            scored: number;
+            /** Format: int64 */
+            won: number;
+        };
         Timetable: {
-            classes: components["schemas"]["Class"][];
+            busy: components["schemas"]["Busy"][];
             /** Format: uuid */
             club_id: string;
-            /** Format: date */
-            from: string;
-            /** @description Show the times in this zone. */
+            holds: components["schemas"]["Hold"][];
+            /** @description What the club's clock shows now. */
+            now_local: string;
+            /** Format: int64 */
+            open_covers: number;
+            /** Format: int64 */
+            open_rentals: number;
+            /**
+             * Format: int64
+             * @description Sessions still planned from now on, in this span and after it.
+             */
+            planned: number;
+            sessions: components["schemas"]["ClassSession"][];
             time_zone: string;
-            /** Format: date */
-            to: string;
         };
         /** @description Sent as `application/x-www-form-urlencoded`, as OAuth says. */
         TokenAsk: {
@@ -2063,6 +4528,402 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    addActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivityForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Activity"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeActivity: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivityForm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Activity"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setActivityClub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClubDifference"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Activity"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addActivityGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeActivityGroup: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupForm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    bookAppointment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAppointment"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOpenings: {
+        parameters: {
+            query: {
+                activity_id: string;
+                club_id: string;
+                from: string;
+                to: string;
+                instructor_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Opening"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listApps: {
         parameters: {
             query?: never;
@@ -2306,6 +5167,386 @@ export interface operations {
             };
         };
     };
+    addBookingRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeBookingRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleForm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBooking"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Full, or already booked */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkBooking: {
+        parameters: {
+            query: {
+                session_id: string;
+                person_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Standing"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelBooking"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    promoteBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    chooseSpot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpotChoice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listClubs: {
         parameters: {
             query?: never;
@@ -2335,6 +5576,201 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listCover: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cover"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeCover"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cover"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    withdrawCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cover"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelEnrolment"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrolment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2478,6 +5914,68 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setScore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Score"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSession"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3064,6 +6562,716 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endInstructorAway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endInstructorQualification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listInstructors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addInstructor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstructorForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listInstructorExceptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualificationException"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readInstructor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstructorDetail"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeInstructor: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstructorForm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addInstructorAway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAway"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setInstructorHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllHours"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readInstructorPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": number[];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setInstructorPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/*": number[];
+            };
+        };
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addInstructorQualification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHolds"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addPayRate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRate"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Instructor"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addLevel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LevelForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Level"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4247,6 +8455,49 @@ export interface operations {
             };
         };
     };
+    readMyDay: {
+        parameters: {
+            query?: {
+                /** @description Today, when it is left out. */
+                date?: string;
+                /** @description Somebody else's day. Their own when it is left out. */
+                instructor_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyDay"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     authorizeMember: {
         parameters: {
             query?: {
@@ -4429,6 +8680,108 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPayroll: {
+        parameters: {
+            query: {
+                club_id: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Taught"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPayrollFile: {
+        parameters: {
+            query: {
+                club_id: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4651,6 +9004,46 @@ export interface operations {
             };
         };
     };
+    listPersonBookings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonBookings"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addNote: {
         parameters: {
             query?: never;
@@ -4733,6 +9126,471 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferingForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Offering"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferingDetail"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeProgram: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferingForm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Offering"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    enroll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEnrolment"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrolment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Full, or already enrolled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addGame: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGame"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSession"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    passLevel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Passed"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrolment"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addProgramPart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Offering"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTeam"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4856,7 +9714,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Timetable"];
+                    "application/json": components["schemas"]["PublicTimetable"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -4888,6 +9746,1271 @@ export interface operations {
             };
             /** @description Too many requests. `Retry-After` says how many seconds to wait */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addQualificationKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QualificationForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Qualification"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRentals: {
+        parameters: {
+            query?: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rental"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askRental: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRental"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rental"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerRental: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RentalAnswer"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rental"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSchedule: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description The first and last day, on the club's calendar. */
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Timetable"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHold"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomHold"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomHold"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPatterns: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pattern"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addPattern: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPattern"];
+            };
+        };
+        responses: {
+            /** @description What it would do */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatternResult"];
+                };
+            };
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatternResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changePattern: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatternChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatternResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endPattern: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatternEnd"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatternResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Publishing"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishReview"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSession"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSession"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScheduledSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDetail"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSession: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSession"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markAttendance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Marks"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Cancelling"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSession"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskCover"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cover"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScheduleSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleSetup"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSeasons: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonOfferings"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addSeason: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeasonForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Season"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSeason: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeasonForm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Season"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rollSeason: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollSeason"];
+            };
+        };
+        responses: {
+            /** @description What it would make */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rolled"];
+                };
+            };
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rolled"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5049,6 +11172,236 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInOptions"];
+                };
+            };
+        };
+    };
+    addSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceForm"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSpace: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceForm"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Space"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerTeamInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteAnswer"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    inviteToTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Invite"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

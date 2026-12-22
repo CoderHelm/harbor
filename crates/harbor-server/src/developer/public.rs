@@ -87,7 +87,7 @@ pub struct ScheduleFind {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct Timetable {
+pub struct PublicTimetable {
     pub club_id: Uuid,
     /// Show the times in this zone.
     pub time_zone: String,
@@ -98,8 +98,8 @@ pub struct Timetable {
 
 /// The timetable of a club.
 #[utoipa::path(get, path = "/v1/public/schedule", operation_id = "readPublicSchedule", tag = "Public", params(ScheduleFind),
-    responses((status = 200, body = Timetable), (status = 401, body = Problem), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn schedule(State(app): State<App>, Extension(parts): Extension<Shared>, site: Site, Query(q): Query<ScheduleFind>) -> Result<Kept<Timetable>> {
+    responses((status = 200, body = PublicTimetable), (status = 401, body = Problem), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn schedule(State(app): State<App>, Extension(parts): Extension<Shared>, site: Site, Query(q): Query<ScheduleFind>) -> Result<Kept<PublicTimetable>> {
     let mut db = app.pool.acquire().await?;
     let (time_zone, today) = club_today(&mut db, &site, q.club_id).await?;
     let from = q.from.unwrap_or(today);
@@ -108,5 +108,5 @@ pub async fn schedule(State(app): State<App>, Extension(parts): Extension<Shared
         return Err(Error::invalid("to", format!("Choose a last day within {} days of the first.", MOST_DAYS - 1)));
     }
     let classes = parts.timetable(&mut db, q.club_id, from, to).await?;
-    Ok((KEEP, Json(Timetable { club_id: q.club_id, time_zone, from, to, classes })))
+    Ok((KEEP, Json(PublicTimetable { club_id: q.club_id, time_zone, from, to, classes })))
 }
