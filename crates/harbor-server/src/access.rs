@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
-use harbor_core::access::{self as rules, Decision, Facts, Hold, Hours};
+use harbor_core::access::{self as rules, EntryDecision, Facts, Hold, Hours};
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
@@ -73,10 +73,10 @@ pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
 }
 
 /// Whether this person may come in to this club at this moment, and why.
-pub async fn may_enter(db: &mut PgConnection, person: Uuid, club: Uuid, when: DateTime<Utc>) -> Result<Decision> {
+pub async fn may_enter(db: &mut PgConnection, person: Uuid, club: Uuid, when: DateTime<Utc>) -> Result<EntryDecision> {
     let club = Club::read(db, club).await?;
     let facts = facts(db, &club, &[person], when).await?;
-    Ok(facts.get(&person).map_or(Decision::no("unknown", "Nobody we know."), |f| rules::decide(f, club.clock(when))))
+    Ok(facts.get(&person).map_or(EntryDecision::no("unknown", "Nobody we know."), |f| rules::decide(f, club.clock(when))))
 }
 
 /// What the decision rests on, for many people at once.
@@ -239,7 +239,7 @@ pub async fn entry_code(State(app): State<App>, caller: Caller, Path(id): Path<U
 pub enum Found {
     Person(Uuid, &'static str),
     Guest(Uuid),
-    No(Option<Uuid>, Decision),
+    No(Option<Uuid>, EntryDecision),
 }
 
 pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Utc>) -> Result<Option<Found>> {
@@ -263,7 +263,7 @@ pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Ut
     .await?;
     match own {
         Some((person, true)) => return Ok(Some(Found::Person(person, "card"))),
-        Some((person, false)) => return Ok(Some(Found::No(Some(person), Decision::no("card_ended", "This card was switched off.")))),
+        Some((person, false)) => return Ok(Some(Found::No(Some(person), EntryDecision::no("card_ended", "This card was switched off.")))),
         None => {}
     }
     let old: Option<(Uuid,)> = sqlx::query_as(

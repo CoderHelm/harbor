@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use harbor_core::access::Decision;
+use harbor_core::access::EntryDecision;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -68,7 +68,7 @@ pub struct DeskCard {
     pub joined_on: Option<NaiveDate>,
     /// Changes when the photo does. Empty when there is none.
     pub photo: Option<i32>,
-    pub decision: Decision,
+    pub decision: EntryDecision,
     pub todos: Vec<Todo>,
     pub household: Vec<AtHome>,
     pub payers: Vec<Payer>,
@@ -152,7 +152,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     everyone.push(person);
     let facts = facts(&mut *db, club, &everyone, now).await?;
     let clock = club.clock(now);
-    let decide = |id: Uuid| facts.get(&id).map_or(Decision::no("unknown", "Nobody we know."), |f| harbor_core::access::decide(f, clock));
+    let decide = |id: Uuid| facts.get(&id).map_or(EntryDecision::no("unknown", "Nobody we know."), |f| harbor_core::access::decide(f, clock));
     let household = home
         .into_iter()
         .map(|(person_id, name, born, photo, inside)| AtHome {
@@ -226,7 +226,7 @@ async fn todos(
     first: &str,
     born: Option<NaiveDate>,
     payers: &[Payer],
-    decision: &Decision,
+    decision: &EntryDecision,
 ) -> Result<Vec<Todo>> {
     let mut out = Vec::new();
     let plain = |code: &str, text: String, about_id: Option<Uuid>| Todo { code: code.into(), text, about_id, amount_minor: None, currency: None };
@@ -311,7 +311,7 @@ struct NewEntry<'a> {
     guest: Option<Uuid>,
     let_in: bool,
     how: &'a str,
-    decision: &'a Decision,
+    decision: &'a EntryDecision,
     overruled: bool,
     note: Option<&'a str>,
 }
@@ -654,7 +654,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
     if !body.let_in && note.is_none() {
         return Err(Error::invalid("note", "Say why they were turned away."));
     }
-    let decision = if body.let_in { decision } else { Decision::no("turned_away", "Turned away at the desk.") };
+    let decision = if body.let_in { decision } else { EntryDecision::no("turned_away", "Turned away at the desk.") };
     let new = NewEntry {
         club: club.id,
         point: body.point_id,
@@ -735,7 +735,7 @@ async fn guests_this_month(db: &mut PgConnection, host: Uuid, today: NaiveDate) 
 }
 
 /// Uses a pass once.
-async fn use_pass(tx: &mut PgConnection, id: Uuid, club: &Club, let_in: bool) -> Result<Decision> {
+async fn use_pass(tx: &mut PgConnection, id: Uuid, club: &Club, let_in: bool) -> Result<EntryDecision> {
     let pass: Option<(NaiveDate, bool, bool)> =
         sqlx::query_as("SELECT valid_on, used_at IS NOT NULL, cancelled_at IS NOT NULL FROM access.guest_pass WHERE id = $1 AND club_id = $2 FOR UPDATE")
             .bind(id)
@@ -755,7 +755,7 @@ async fn use_pass(tx: &mut PgConnection, id: Uuid, club: &Club, let_in: bool) ->
     if let_in {
         sqlx::query("UPDATE access.guest_pass SET used_at = now() WHERE id = $1").bind(id).execute(tx).await?;
     }
-    Ok(Decision { allowed: true, reason: "ok".into(), words: "Guest pass".into(), plan: None, until: None })
+    Ok(EntryDecision { allowed: true, reason: "ok".into(), words: "Guest pass".into(), plan: None, until: None })
 }
 
 /// The guests expected at a club today, and those who came.

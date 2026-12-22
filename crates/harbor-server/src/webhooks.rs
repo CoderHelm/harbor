@@ -192,7 +192,7 @@ pub struct Try {
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
-pub struct Delivery {
+pub struct WebhookDelivery {
     pub id: Uuid,
     pub endpoint_id: Uuid,
     pub event_id: Uuid,
@@ -222,7 +222,7 @@ pub struct DeliveryFilter {
 
 #[derive(Serialize, ToSchema)]
 pub struct DeliveryPage {
-    pub deliveries: Vec<Delivery>,
+    pub deliveries: Vec<WebhookDelivery>,
     pub next: Option<Uuid>,
 }
 
@@ -231,7 +231,7 @@ pub struct DeliveryPage {
 pub async fn deliveries(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<DeliveryFilter>) -> Result<Json<DeliveryPage>> {
     caller.need("webhooks.manage")?;
     const PAGE: usize = 50;
-    let mut deliveries: Vec<Delivery> = sqlx::query_as(crate::db::fixed(format!(
+    let mut deliveries: Vec<WebhookDelivery> = sqlx::query_as(crate::db::fixed(format!(
         "{DELIVERY} WHERE d.endpoint_id = $1 AND ($2::text IS NULL OR d.state = $2) AND ($3::uuid IS NULL OR d.id < $3) ORDER BY d.id DESC LIMIT {}",
         PAGE + 1
     )))
@@ -247,7 +247,7 @@ pub async fn deliveries(State(app): State<App>, caller: Caller, Path(id): Path<U
 
 #[derive(Serialize, ToSchema)]
 pub struct DeliveryDetail {
-    pub delivery: Delivery,
+    pub delivery: WebhookDelivery,
     /// Exactly what was sent.
     pub body: String,
     pub attempts: Vec<Try>,
@@ -257,7 +257,7 @@ pub struct DeliveryDetail {
 #[utoipa::path(get, path = "/v1/webhook-deliveries/{id}", operation_id = "readDelivery", tag = "Webhooks", params(("id" = Uuid, Path)), responses((status = 200, body = DeliveryDetail), (status = 404, body = Problem)))]
 pub async fn delivery(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<DeliveryDetail>> {
     caller.need("webhooks.manage")?;
-    let delivery: Option<Delivery> = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(id).fetch_optional(&app.pool).await?;
+    let delivery: Option<WebhookDelivery> = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(id).fetch_optional(&app.pool).await?;
     let delivery = delivery.ok_or_else(|| Error::not_found("delivery"))?;
     let body = sqlx::query_scalar("SELECT body FROM platform.webhook_delivery WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
     let attempts = sqlx::query_as("SELECT number, status, problem, took_ms, tried_at FROM platform.webhook_try WHERE delivery_id = $1 ORDER BY number DESC")
@@ -269,7 +269,7 @@ pub async fn delivery(State(app): State<App>, caller: Caller, Path(id): Path<Uui
 
 /// Send a delivery again. The event keeps its id, so the other side can tell.
 #[utoipa::path(post, path = "/v1/webhook-deliveries/{id}/resend", operation_id = "resendDelivery", tag = "Webhooks", params(("id" = Uuid, Path)),
-    responses((status = 201, body = Delivery), (status = 409, body = Problem)))]
+    responses((status = 201, body = WebhookDelivery), (status = 409, body = Problem)))]
 pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("webhooks.manage")?;
     let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/webhook-deliveries/{id}/resend"));
@@ -288,7 +288,7 @@ pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     let actor = caller.actor();
     audit(tx, &actor, "webhook.sent_again", ("webhook_delivery", made), None, None, Some(json!({ "of": id }))).await?;
-    let row: Delivery = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(made).fetch_one(&mut **tx).await?;
+    let row: WebhookDelivery = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(made).fetch_one(&mut **tx).await?;
     let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&row)? }).await?;
     app.start(Job::Send).await?;
     Ok(answer)
@@ -296,7 +296,7 @@ pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 
 /// Send a made up event, to see that the other side answers.
 #[utoipa::path(post, path = "/v1/webhooks/{id}/test", operation_id = "testWebhook", tag = "Webhooks", params(("id" = Uuid, Path)),
-    responses((status = 201, body = Delivery), (status = 409, body = Problem)))]
+    responses((status = 201, body = WebhookDelivery), (status = 409, body = Problem)))]
 pub async fn test(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("webhooks.manage")?;
     let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/webhooks/{id}/test"));
@@ -313,7 +313,7 @@ pub async fn test(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .bind(body.to_string())
         .execute(&mut **tx)
         .await?;
-    let row: Delivery = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(made).fetch_one(&mut **tx).await?;
+    let row: WebhookDelivery = sqlx::query_as(crate::db::fixed(format!("{DELIVERY} WHERE d.id = $1"))).bind(made).fetch_one(&mut **tx).await?;
     audit(tx, &caller.actor(), "webhook.tested", ("webhook", id), None, None, None).await?;
     let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&row)? }).await?;
     app.start(Job::Send).await?;

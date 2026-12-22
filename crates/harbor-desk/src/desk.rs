@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use harbor_core::access::{AllowList, Decision, Device, MachineAnswer, MachineEntry, MachineReport, decide_offline, is_code, open_list};
+use harbor_core::access::{AllowList, Device, EntryDecision, MachineAnswer, MachineEntry, MachineReport, decide_offline, is_code, open_list};
 use uuid::Uuid;
 
 use crate::drivers::{Door, Scanner};
@@ -37,7 +37,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// How a scan ended.
 #[derive(Debug)]
 pub struct Shown {
-    pub decision: Decision,
+    pub decision: EntryDecision,
     pub offline: bool,
 }
 
@@ -75,7 +75,7 @@ impl Desk {
                 self.stop_opening()?;
                 anyhow::bail!(Trouble::SwitchedOff);
             }
-            Err(Trouble::Refused(why)) => (MachineAnswer { person_id: None, decision: Decision::no("unknown", why) }, false),
+            Err(Trouble::Refused(why)) => (MachineAnswer { person_id: None, decision: EntryDecision::no("unknown", why) }, false),
         };
         let d = answer.decision;
         lock(&self.store).write_down(|sequence| MachineEntry {
@@ -105,7 +105,7 @@ impl Desk {
                 let (person_id, decision) = decide_offline(list, &self.public_key, text, Utc::now());
                 MachineAnswer { person_id, decision }
             }
-            None => MachineAnswer { person_id: None, decision: Decision::no("not_on_list", "The door has no list yet. Ask at the desk.") },
+            None => MachineAnswer { person_id: None, decision: EntryDecision::no("not_on_list", "The door has no list yet. Ask at the desk.") },
         }
     }
 

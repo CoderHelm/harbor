@@ -53,7 +53,7 @@ pub struct NewSignLink {
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct MadeLink {
+pub struct SigningLink {
     /// Shown once. It opens the papers for whoever holds it.
     pub url: String,
     pub signer_person_id: Uuid,
@@ -141,7 +141,7 @@ async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -
 
 /// Make a link for everything a person, or whoever signs for them, still has to sign.
 #[utoipa::path(post, path = "/v1/people/{id}/sign-links", operation_id = "makeSignLink", tag = "Documents", params(("id" = Uuid, Path)), request_body = NewSignLink,
-    responses((status = 201, body = MadeLink), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = SigningLink), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewSignLink>) -> Result<Answer> {
     caller.need("documents.write")?;
     let address = body.address.trim().trim_end_matches('/');
@@ -206,7 +206,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     audit(tx, &actor, "sign_link.made", ("sign_link", link), Some(id), None, Some(json!({ "papers": says.len(), "at_desk": body.at_desk, "sent": body.send })))
         .await?;
     event(tx, &actor, "sign_link.made", ("sign_link", link), 1, json!({ "person_id": id, "signer_id": signer })).await?;
-    let made = MadeLink { url, signer_person_id: signer, signer: name, papers: says, expires_at, sent: body.send };
+    let made = SigningLink { url, signer_person_id: signer, signer: name, papers: says, expires_at, sent: body.send };
     // The kept answer to a repeat holds the link too, for a day. It is worth no more than the link itself.
     let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await?;
     if body.send {

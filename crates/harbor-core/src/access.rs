@@ -45,7 +45,7 @@ pub struct Facts {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-pub struct Decision {
+pub struct EntryDecision {
     pub allowed: bool,
     /// `ok`, or why not: `closed`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`.
     pub reason: String,
@@ -57,7 +57,7 @@ pub struct Decision {
     pub until: Option<NaiveDate>,
 }
 
-impl Decision {
+impl EntryDecision {
     pub fn no(reason: &str, words: impl Into<String>) -> Self {
         Self { allowed: false, reason: reason.into(), words: words.into(), plan: None, until: None }
     }
@@ -68,27 +68,27 @@ fn clock(minute: u32) -> String {
 }
 
 /// `at` is the club's own clock.
-pub fn decide(facts: &Facts, at: NaiveDateTime) -> Decision {
+pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
     if facts.closed {
-        return Decision::no("closed", "This record is closed.");
+        return EntryDecision::no("closed", "This record is closed.");
     }
     let today = at.date();
     let minute = at.hour() * 60 + at.minute();
     let day = at.weekday().number_from_monday();
     // Of everything that says no, the one staff can do most about is told.
-    let mut best: (u8, Decision) = (0, Decision::no("no_membership", "No membership."));
+    let mut best: (u8, EntryDecision) = (0, EntryDecision::no("no_membership", "No membership."));
     let mut open: Option<&Hold> = None;
     for h in &facts.holds {
         let freeze = h.freezes.iter().find(|(from, to)| *from <= today && to.is_none_or(|t| t >= today));
         let no = if h.to.is_some_and(|t| t < today) {
-            (1, Decision::no("ended", format!("{} ended on {}.", h.plan, h.to.unwrap_or(today))))
+            (1, EntryDecision::no("ended", format!("{} ended on {}.", h.plan, h.to.unwrap_or(today))))
         } else if h.hours.is_empty() {
-            (2, Decision::no("other_club", format!("{} does not open this club.", h.plan)))
+            (2, EntryDecision::no("other_club", format!("{} does not open this club.", h.plan)))
         } else if h.from > today {
-            (3, Decision::no("not_started", format!("{} starts on {}.", h.plan, h.from)))
+            (3, EntryDecision::no("not_started", format!("{} starts on {}.", h.plan, h.from)))
         } else if h.frozen || freeze.is_some() {
             let until = freeze.and_then(|f| f.1);
-            (4, Decision::no("frozen", until.map_or(format!("{} is frozen.", h.plan), |d| format!("{} is frozen until {d}.", h.plan))))
+            (4, EntryDecision::no("frozen", until.map_or(format!("{} is frozen.", h.plan), |d| format!("{} is frozen until {d}.", h.plan))))
         } else if h.hours.iter().any(|w| w.days.contains(&day) && w.opens <= minute && minute < w.closes) {
             if open.is_none_or(|o| o.to.is_some_and(|t| h.to.is_none_or(|n| n > t))) {
                 open = Some(h);
@@ -101,7 +101,7 @@ pub fn decide(facts: &Facts, at: NaiveDateTime) -> Decision {
             } else {
                 format!("{} is good from {} today.", h.plan, times.join(" and "))
             };
-            (5, Decision::no("outside_hours", words))
+            (5, EntryDecision::no("outside_hours", words))
         };
         if no.0 > best.0 {
             best = no;
@@ -109,13 +109,13 @@ pub fn decide(facts: &Facts, at: NaiveDateTime) -> Decision {
     }
     let Some(hold) = open else { return best.1 };
     if let Some(owes) = &facts.owes {
-        return Decision::no("owes", owes);
+        return EntryDecision::no("owes", owes);
     }
     if let Some(first) = facts.unsigned.first() {
         let more = if facts.unsigned.len() > 1 { format!(" and {} more", facts.unsigned.len() - 1) } else { String::new() };
-        return Decision::no("unsigned", format!("{first}{more} must be signed first."));
+        return EntryDecision::no("unsigned", format!("{first}{more} must be signed first."));
     }
-    Decision { allowed: true, reason: "ok".into(), words: hold.plan.clone(), plan: Some(hold.plan.clone()), until: hold.to }
+    EntryDecision { allowed: true, reason: "ok".into(), words: hold.plan.clone(), plan: Some(hold.plan.clone()), until: hold.to }
 }
 
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -170,8 +170,8 @@ pub fn is_code(text: &str) -> bool {
 }
 
 /// Who a code belongs to, or why it is no good.
-pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTime<Utc>) -> Result<Uuid, Decision> {
-    let forged = || Decision::no("unknown", "This is not one of our codes.");
+pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTime<Utc>) -> Result<Uuid, EntryDecision> {
+    let forged = || EntryDecision::no("unknown", "This is not one of our codes.");
     let bytes = read32(text.get(3..).unwrap_or_default()).filter(|b| b.len() == 84).ok_or_else(forged)?;
     let (person, at, signed) = (&bytes[..16], &bytes[16..20], &bytes[20..]);
     let person = Uuid::from_slice(person).map_err(|_| forged())?;
@@ -182,7 +182,7 @@ pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTim
     }
     let old = now.timestamp() - i64::from(at);
     if old > seconds + CLOCKS_DIFFER || old < -CLOCKS_DIFFER {
-        return Err(Decision::no("code_old", "This code is old. Ask them to open it again."));
+        return Err(EntryDecision::no("code_old", "This code is old. Ask them to open it again."));
     }
     Ok(person)
 }
@@ -243,10 +243,10 @@ pub fn card_print(salt: &str, card: &str) -> String {
 }
 
 /// Decides from the list alone.
-pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: DateTime<Utc>) -> (Option<Uuid>, Decision) {
+pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: DateTime<Utc>) -> (Option<Uuid>, EntryDecision) {
     // A clock set back would make an old list good again, so a list from the future is refused too.
     if now > list.good_until || now + chrono::Duration::minutes(10) < list.issued_at {
-        return (None, Decision::no("not_on_list", "The door has been without its link for too long. Ask at the desk."));
+        return (None, EntryDecision::no("not_on_list", "The door has been without its link for too long. Ask at the desk."));
     }
     let found = if is_code(text) {
         match read_code(&[public_key.to_vec()], text, list.code_seconds, now) {
@@ -258,7 +258,7 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: Date
         list.people.iter().find(|p| p.cards.contains(&print)).ok_or(None)
     };
     match found {
-        Err(person) => (person, Decision::no("not_on_list", "Not on the list this door has. Ask at the desk.")),
+        Err(person) => (person, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk.")),
         Ok(p) => {
             let zone: chrono_tz::Tz = list.time_zone.parse().unwrap_or(chrono_tz::UTC);
             let facts = Facts { holds: p.holds.clone(), ..Default::default() };
@@ -323,11 +323,11 @@ pub struct MachineCheck {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct MachineAnswer {
     pub person_id: Option<Uuid>,
-    pub decision: Decision,
+    pub decision: EntryDecision,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct Taken {
+pub struct EntriesTaken {
     /// Every entry up to this number is safe in Harbor.
     pub sequence: i64,
 }

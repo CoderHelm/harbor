@@ -6,7 +6,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, Utc};
 use harbor_core::access::{
-    self as rules, AllowList, Decision, Device, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, SignedList, Taken,
+    self as rules, AllowList, Device, EntriesTaken, EntryDecision, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, SignedList,
 };
 use ring::signature::KeyPair;
 use serde::{Deserialize, Serialize};
@@ -291,15 +291,15 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     Ok(Json(match who(&mut db, &body.text, at.club.id, now).await? {
         Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
         Some(Found::No(person_id, decision)) => MachineAnswer { person_id, decision },
-        Some(Found::Guest(_)) => MachineAnswer { person_id: None, decision: Decision::no("guest", "Guests come in at the desk.") },
-        None => MachineAnswer { person_id: None, decision: Decision::no("unknown", "Nothing here has that code.") },
+        Some(Found::Guest(_)) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
+        None => MachineAnswer { person_id: None, decision: EntryDecision::no("unknown", "Nothing here has that code.") },
     }))
 }
 
 /// Send what happened at a machine, in the order it happened. What was taken before is not taken twice.
 #[utoipa::path(post, path = "/v1/machine/entries", operation_id = "sendMachineEntries", tag = "Machines", params(("X-Harbor-Machine" = String, Header)), request_body = Vec<MachineEntry>,
-    responses((status = 200, body = Taken), (status = 401, body = Problem), (status = 409, body = Problem)))]
-pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec<MachineEntry>>) -> Result<Json<Taken>> {
+    responses((status = 200, body = EntriesTaken), (status = 401, body = Problem), (status = 409, body = Problem)))]
+pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec<MachineEntry>>) -> Result<Json<EntriesTaken>> {
     if body.len() > 500 {
         return Err(Error::invalid("entries", "Send at most 500 at a time."));
     }
@@ -341,7 +341,7 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
     sqlx::query("UPDATE access.machine SET last_sequence = $2 WHERE id = $1").bind(at.id).bind(last).execute(&mut *tx).await?;
     tx.commit().await?;
     app.publish().await;
-    Ok(Json(Taken { sequence: last }))
+    Ok(Json(EntriesTaken { sequence: last }))
 }
 
 /// Everyone this club's doors may open for without asking, signed. It holds no names and no card numbers.

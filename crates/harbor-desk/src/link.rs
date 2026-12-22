@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use harbor_core::access::{MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, SignedList, Taken};
+use harbor_core::access::{EntriesTaken, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, SignedList};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -81,7 +81,7 @@ impl Link {
     pub fn check(&self, text: &str) -> Result<MachineAnswer, Trouble> {
         self.post("/v1/machine/check", &MachineCheck { text: text.into() }, AT_THE_DOOR)
     }
-    pub fn send(&self, entries: &[MachineEntry]) -> Result<Taken, Trouble> {
+    pub fn send(&self, entries: &[MachineEntry]) -> Result<EntriesTaken, Trouble> {
         self.post("/v1/machine/entries", &entries, OTHERWISE)
     }
     pub fn report(&self, report: &MachineReport) -> Result<(), Trouble> {
