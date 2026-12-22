@@ -92,6 +92,15 @@ test("what two people type at once is never lost", async ({ browser }) => {
   await other.close();
 });
 
+test("a plan says what it will cost, from when and who has to approve it", async () => {
+  await page.goto("/plans");
+  await page.getByRole("link", { name: "One Club", exact: true }).click();
+  const change = page.locator(".around li").filter({ hasText: "Waits for approval by" });
+  await expect(change).toContainText("Live");
+  await expect(change).toContainText(/\$134\.00 from .*20\d\d/);
+  await expect(change).toContainText("Petra Novak");
+});
+
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
   await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link").click();

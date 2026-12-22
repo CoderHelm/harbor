@@ -237,7 +237,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ("annual", "court_photo", "Annual", "All clubs, paid once a year.", ("yearly", 1, Some(12), 30), "Twelve months for the price of ten."),
         (
             "swim",
-            "dive",
+            "hall",
             "Junior Swim Team",
             "Coached swimming three times a week.",
             ("monthly", 1, None, 14),
@@ -251,7 +251,7 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
     }
     let courts = d.all(&["lakeside", "foundry"]);
     for (word, picture, name, about, minutes, people, clubs) in [
-        ("lesson", "dive", "Swim lesson, one to one", "Half an hour in the teaching pool with a coach.", 30, 1, None),
+        ("lesson", "hall", "Swim lesson, one to one", "Half an hour in the teaching pool with a coach.", 30, 1, None),
         ("training", "gym", "Personal training", "An hour with a coach who knows your plan.", 60, 1, None),
         ("court", "court_photo", "Tennis court", "An indoor court, rackets included.", 60, 4, Some(courts)),
     ] {
@@ -547,7 +547,7 @@ async fn words(d: &mut Demo<'_>) -> Result<()> {
         "lanes",
         "news",
         20,
-        json!({ "title": "Two more lanes before breakfast", "summary": "The pool at Harbour now opens all six lanes at six.", "image": d.id("dive"),
+        json!({ "title": "Two more lanes before breakfast", "summary": "The pool at Harbour now opens all six lanes at six.", "image": d.id("hall"),
             "clubs": [d.id("harbour")], "body": body }),
     )
     .await?;
@@ -629,7 +629,7 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
     d.draft("student", "offer", json!({ "name": "Students", "change": "percent", "percent": 20, "products": d.all(&["one", "offpeak"]), "max_age": 26 }))
         .await?;
     d.answer("student", false, Some("Everybody of 26 and under would get this, student or not. Can we ask for a code instead?")).await?;
-    d.draft("sauna", "news", json!({ "title": "The sauna is being rebuilt", "image": d.id("gym"), "clubs": [d.id("harbour")] })).await?;
+    d.draft("sauna", "news", json!({ "title": "The sauna is being rebuilt", "image": d.id("lockers"), "clubs": [d.id("harbour")] })).await?;
     let summary = "We close early on Christmas Eve and take one day off. The pool opens an hour later than the gym.";
     d.draft("holiday", "news", json!({ "summary": summary })).await
 }

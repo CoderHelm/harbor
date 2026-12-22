@@ -62,6 +62,7 @@ A role can be for some clubs only. For records that means:
 - What counts is every club the record is for now, in versions still to come and in its draft. So nobody at one club takes a record away from another by narrowing a draft.
 - A release shows them the parts for their clubs. Its name, its day and publishing it take somebody who covers everything in it. They can put in and take out their own.
 - Images are shared by every club. Anybody who writes can add one. Changing what an image says it shows takes `content.write` at every club, because it changes everywhere at once.
+- What points at a record comes with it: what it says now, what it will say, from when, and by name who can approve that. A key is not told the names.
 - Prices, member counts and what is missing are those of their clubs.
 
 ## Where a plan works

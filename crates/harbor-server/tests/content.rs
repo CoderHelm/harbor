@@ -121,6 +121,57 @@ async fn a_price_goes_from_draft_to_a_version_that_names_who(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_plan_says_what_its_price_will_be_from_when_and_who_approves(pool: PgPool) {
+    let c = Club::open(pool.clone()).await;
+    // Dan approves at one club only, and this price is for every club.
+    let (_, dan) = one_club(&c).await;
+    let plan = format!("/v1/content/{}", c.plan);
+    let priced = |read: Value| read["related"].as_array().unwrap().iter().find(|r| r["kind"] == "price").unwrap().clone();
+    let names = |r: &Value| r["next"]["approvers"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(priced(ok(c.ada.get(&plan).await))["next"], Value::Null);
+
+    c.change(&c.price, json!({ "amount": usd(12_000) })).await;
+    let r = priced(ok(c.ada.get(&plan).await));
+    assert_eq!((&r["live"], &r["summary"][0], &r["next"]["summary"][0]), (&json!(true), &json!("100.00 USD"), &json!("120.00 USD")));
+    assert_eq!((&r["next"]["status"], &r["next"]["starts_on"], names(&r)), (&json!("writing"), &Value::Null, vec!["Ben".to_string()]));
+    let key = with_key(&c.app, auth::PERMISSIONS).await;
+    assert_eq!(priced(ok(key.get(&plan).await))["next"]["approvers"], Value::Null);
+    // Narrowing the draft does not make it theirs: today the price is for every club.
+    let v = c.version(&c.price).await;
+    ok(at(&c.ada, v).send("PATCH", &format!("/v1/content/{}/draft", c.price), Some(json!({ "values": { "clubs": [c.club] } }))).await);
+    assert_eq!(names(&priced(dan.get(&plan).await.body)), ["Ben"]);
+    // A price for that club alone is.
+    let own = c.write("price", json!({ "product": c.plan, "amount": usd(9_000), "clubs": [c.club] })).await;
+    let read = ok(c.ada.get(&plan).await);
+    let new = read["related"].as_array().unwrap().iter().find(|r| r["id"] == json!(own)).unwrap();
+    assert_eq!((&new["live"], names(new).len()), (&json!(false), 2));
+    assert!(names(new).contains(&"Ben".to_string()));
+
+    // A release gives it a day.
+    let day = c.today().await + Days::new(20);
+    let release = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.release (id, name, starts_on, created_by) VALUES ($1, 'Spring', $2, '{\"kind\": \"staff\", \"name\": \"Ada\"}')")
+        .bind(release)
+        .bind(day)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE catalog.draft SET release_id = $1 WHERE item_id = $2::uuid").bind(release).bind(&c.price).execute(&pool).await.unwrap();
+    let r = priced(ok(c.ada.get(&plan).await));
+    assert_eq!((&r["next"]["starts_on"], &r["next"]["release"]), (&json!(day), &json!("Spring")));
+    sqlx::query("UPDATE catalog.draft SET release_id = NULL WHERE item_id = $1::uuid").bind(&c.price).execute(&pool).await.unwrap();
+
+    c.change(&c.price, json!({ "clubs": [] })).await;
+    c.approve(&c.price).await;
+    let r = priced(ok(c.ada.get(&plan).await));
+    assert_eq!((&r["next"]["status"], &r["next"]["approvers"]), (&json!("approved"), &Value::Null));
+    ok(c.publish(&c.price, Some(day)).await);
+    let r = priced(ok(c.ada.get(&plan).await));
+    assert_eq!((&r["live"], &r["next"]["status"], &r["next"]["starts_on"]), (&json!(true), &Value::Null, &json!(day)));
+    assert_eq!((&r["summary"][0], &r["next"]["summary"][0]), (&json!("100.00 USD"), &json!("120.00 USD")));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_approval_is_for_one_revision_by_somebody_else(pool: PgPool) {
     let c = Club::open(pool.clone()).await;
     let draft = format!("/v1/content/{}/draft", c.price);

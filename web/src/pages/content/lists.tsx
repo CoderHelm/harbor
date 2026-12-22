@@ -13,7 +13,7 @@ import "../content.css";
 const states: [value: string, name: string][] = [["", "Any status"], ["live", "Live"], ["draft", "Has a draft"], ["asked", "Waits for review"], ["approved", "Approved"], ["next", "Starts later"], ["gone", "Not offered any more"]];
 
 /** The records of every kind that belongs on this page, one view for each kind. */
-function Lists({ page, title }: { page: string; title: string }) {
+function Lists({ page, title, about }: { page: string; title: string; about?: string }) {
   const { kind: code } = useParams();
   const kinds = useKinds();
   const here = (kinds.data ?? []).filter((k) => pageOf(k) === page);
@@ -21,10 +21,10 @@ function Lists({ page, title }: { page: string; title: string }) {
   if (kinds.error) return <Page title={title}><Failed error={kinds.error} again={() => kinds.refetch()} /></Page>;
   if (!kinds.data) return <Page title={title}><Loading rows={8} /></Page>;
   if (!kind) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
-  return <Kinds key={kind.code} {...{ page, title, here, kind }} />;
+  return <Kinds key={kind.code} {...{ page, title, about, here, kind }} />;
 }
 
-function Kinds({ page, title, here, kind }: { page: string; title: string; here: Kind[]; kind: Kind }) {
+function Kinds({ page, title, about, here, kind }: { page: string; title: string; about?: string; here: Kind[]; kind: Kind }) {
   const { id: club } = useClub();
   const [text, setText] = useState("");
   const [state, setState] = useState("");
@@ -50,7 +50,7 @@ function Kinds({ page, title, here, kind }: { page: string; title: string; here:
   ];
   const narrowed = search || state || club;
   return (
-    <Page title={title} about={kind.about} actions={(rows.length > 0 || narrowed) && add}>
+    <Page title={title} about={about ?? kind.about} actions={(rows.length > 0 || narrowed) && add}>
       {here.length > 1 && <Views label={title} items={here.map((k, n) => ({ to: n ? `${page}/${k.code}` : page, name: k.plural, count: counts[k.code] ? count(counts[k.code]!) : undefined, on: k === kind }))} />}
       {(rows.length > 7 || text || state) && (
         <Search label={`Search ${kind.plural.toLowerCase()}`} hint={`Search ${kind.plural.toLowerCase()}`} value={text} onChange={setText}>
@@ -64,7 +64,7 @@ function Kinds({ page, title, here, kind }: { page: string; title: string; here:
         <div className={pictures ? "with-pictures" : undefined}>
           <List
             label={kind.plural} rows={rows} old={q.isPlaceholderData} id={(r) => r.id} to={(r) => address(kind.code, r.id)}
-            name={(r) => <>{pictures && (r.image ? <img src={image(r.image, 320)} alt="" loading="lazy" /> : <i className="no-picture" aria-hidden="true" />)}{r.title || `Unnamed ${kind.name.toLowerCase()}`}</>}
+            name={(r) => <>{pictures && r.image && <img src={image(r.image, 320)} alt="" loading="lazy" />}{r.title || `Unnamed ${kind.name.toLowerCase()}`}</>}
             sub={(r) => listed(r.summary.map(local))} columns={columns} more={q.hasNextPage ? { busy: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined}
           />
         </div>
@@ -78,4 +78,4 @@ export const Sell = () => <Lists page="/plans" title="What you sell" />;
 export const Prices = () => <Lists page="/prices" title="Prices" />;
 export const Rules = () => <Lists page="/rules" title="Rules" />;
 export const Paperwork = () => <Lists page="/paperwork" title="Paperwork" />;
-export const Website = () => <Lists page="/website" title="Pages and news" />;
+export const Website = () => <Lists page="/website" title="Pages and news" about="What people read on your website and in your app." />;
