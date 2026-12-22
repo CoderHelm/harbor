@@ -125,7 +125,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         Some((l, f, i)) => (Some(l), Some(f), Some(i)),
         None => (None, None, None),
     };
-    if after.is_some() && search.is_none() {
+    if id.is_some() && search.is_none() {
         looked(&app, &caller.actor(), "people.listed", ("people", caller.id()), None, None).await?;
     }
     let pattern = search.as_deref().map(like);

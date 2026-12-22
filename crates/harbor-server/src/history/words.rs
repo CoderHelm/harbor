@@ -171,12 +171,20 @@ fn value(name: &str, told: &Told) -> Option<String> {
         (_, "gained") => rights(&told.after[path], &told.before[path]),
         (_, "lost") => rights(&told.before[path], &told.after[path]),
         (_, "changes") => changes(told),
+        (_, "a") => text(held).map(|t| format!("{} {t}", article(&t))),
         (_, f) => match (f.strip_prefix("n "), held.as_i64()) {
             (Some(_), Some(0)) => None,
             (Some(word), Some(n)) => Some(if n == 1 { format!("1 {word}") } else { format!("{n} {}", many(word)) }),
             _ => text(held),
         },
     }
+}
+
+/// "One" and "unlimited" begin with a vowel, and only one of them sounds like it.
+fn article(word: &str) -> &'static str {
+    let word = word.to_lowercase();
+    let vowel = word.starts_with(['a', 'e', 'i', 'o', 'u']);
+    if vowel && !["one", "uni", "use", "eu"].iter().any(|w| word.starts_with(w)) { "an" } else { "a" }
 }
 
 fn many(word: &str) -> String {
@@ -255,6 +263,15 @@ mod tests {
         let told = Told { before: &before, after: &after, person: Some("Wren Holt"), with: None, subject: Some("Priya Shah") };
         let said = say(action, &told);
         (said.title, said.details)
+    }
+
+    #[test]
+    fn a_plan_gets_its_article() {
+        let sold = |plan: &str| say_it("membership.joined", Value::Null, json!({ "plan": plan })).0;
+        assert_eq!(sold("One Club"), "Sold a One Club membership to Wren Holt");
+        assert_eq!(sold("All Clubs"), "Sold an All Clubs membership to Wren Holt");
+        assert_eq!(sold("Unlimited"), "Sold an Unlimited membership to Wren Holt");
+        assert_eq!(sold("Family"), "Sold a Family membership to Wren Holt");
     }
 
     #[test]

@@ -9,7 +9,7 @@ macro_rules! was {
 
 #[rustfmt::skip]
 pub const ROWS: &[super::Row] = &[
-    ("membership.joined", "membership sell add", "Sold {person} the {plan} membership", "[Starts {on}. ][{price_minor|money}][ {cadence|every}]"),
+    ("membership.joined", "membership sell add", "Sold {plan|a} membership to {person}", "[Starts {on}. ][{price_minor|money}][ {cadence|every}]"),
     ("membership.cancelled", "membership cancel end", "Cancelled the {plan} membership of {person}", was!("[Ends {ends_on}. ]")),
     ("membership.bought_out", "membership cancel end payment", "Ended the {plan} membership of {person} early, for a fee", was!("[Ends {ends_on}. ][{says} ]")),
     ("membership.taken_back", "membership cancel end", "Took back the sale of the {plan} membership to {person}", was!("")),
