@@ -20,7 +20,7 @@ use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
 use crate::{access, desk, documents, machines, messages, routing, sales, signing, stock, webhooks};
-use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
+use crate::{events, export, imports, mapping, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -57,6 +57,7 @@ pub enum Job {
     Send,
     /// Reads what became of something sent.
     Word(Uuid),
+    Schedule,
 }
 
 impl App {
@@ -147,12 +148,21 @@ impl App {
             Job::Tidy => {
                 tidy(self).await?;
                 routing::route(self).await?;
+                self.keep_schedule(deadline).await?;
             }
             Job::Route => routing::route(self).await?,
             Job::Send => routing::send(self).await?,
             Job::Word(id) => routing::take_word(self, id).await?,
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
+        Ok(())
+    }
+
+    async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
+        if !schedule::upkeep(self, deadline).await? {
+            self.queue(Job::Schedule).await?;
+        }
         Ok(())
     }
 }
@@ -227,6 +237,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
         .merge(front_desk())
+        .merge(schedule::routes())
 }
 
 /// The front desk and what stands behind it.

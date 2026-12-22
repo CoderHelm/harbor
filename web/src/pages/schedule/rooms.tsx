@@ -1,0 +1,80 @@
+import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
+import { many } from "../../format";
+import { Button, DateField, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, toast } from "../../ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { ClassForm, type Start } from "./class-form";
+import { changeSession, fresh, longDay, putAhead, spanKey, useLists, useOneClub, useSpan } from "./data";
+import { Grid } from "./grid";
+import { HoldForm, NewHold } from "./hold-form";
+import { clockOf, localOf, minutesOf, type Place, type Session, shift, type Timetable } from "./plan";
+import { SessionPanel } from "./session";
+import "../schedule.css";
+
+/** One day, room by room, drawn to scale: what is on, what is closed, and what is free. */
+export function Rooms() {
+  const { club, id } = useOneClub();
+  const lists = useLists(id);
+  const client = useQueryClient();
+  const [query, setQuery] = useSearchParams();
+  const today = useMemo(() => localOf(Date.now() / 60_000 - new Date().getTimezoneOffset()).slice(0, 10), []);
+  const day = query.get("day") ?? today, open = query.get("class") ?? undefined;
+  const set = (name: string, value?: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); return q; }, { replace: true });
+  const span = useSpan(id, day, day);
+  const [adding, setAdding] = useState<Start>();
+  const [choice, setChoice] = useState<Start>();
+  const [closing, setClosing] = useState<Start>();
+  const [hold, setHold] = useState<Timetable["holds"][number]>();
+  const [asking, setAsking] = useState<{ s: Session; to: Place }>();
+  const key = spanKey(id, day, day);
+  const columns = useMemo(() => lists.spaces.map((r) => ({ key: r.id, day, space: r.id, label: r.name, head: <><b>{r.name}</b>{r.holds && <small>For {r.holds}</small>}</> })), [lists.spaces, day]);
+  const move = async (s: Session, to: Place) => {
+    setAsking(undefined);
+    const space = lists.rooms.get(to.space_id ?? "");
+    putAhead(client, key, { ...s, starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id, space });
+    try {
+      const now = await changeSession(s, { starts_local: localOf(to.start), minutes: to.minutes, space_id: to.space_id ?? "" });
+      fresh(client);
+      toast(`${s.name} is now at ${clockOf(now.starts_local)} in ${now.space}.`, async () => { await changeSession(now, { starts_local: s.starts_local, minutes: s.minutes, space_id: s.space_id ?? "" }); fresh(client); });
+    } catch (e) {
+      putAhead(client, key, s);
+      fresh(client);
+      toast(e instanceof Error ? e.message : "It could not be moved.");
+    }
+  };
+  const inside = span.data?.sessions.filter((s) => s.state !== "cancelled" && s.space_id) ?? [];
+  if (lists.ready && !lists.spaces.length) return <Page title="Courts and pools"><Empty title="No rooms yet" action={<LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
+  return (
+    <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<>
+      <IconButton icon="back" label="Day before" onClick={() => set("day", shift(day, -1))} />
+      <div className="day-choice"><DateField label={<span className="hidden">Day</span>} value={day} onChange={(d) => d && set("day", d)} /></div>
+      <IconButton icon="next" label="Next day" onClick={() => set("day", shift(day, 1))} />
+      <Button onClick={() => setClosing({ local: `${day}T09:00` })}>Close a room</Button>
+      <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>Add a class</Button>
+    </>}>
+      {span.error || lists.error ? <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} /> : !span.data || !lists.ready ? <Loading rows={8} /> : (
+        <Grid columns={columns} timetable={span.data} rooms={lists.rooms} open={open} may={(s) => s.state !== "cancelled" && minutesOf(s.starts_local) > minutesOf(span.data!.now_local)}
+          onOpen={(s) => set("class", s.id)} onMove={(s, to) => (s.state === "published" && s.taken + s.waiting > 0 ? setAsking({ s, to }) : void move(s, to))} onHold={setHold} onEmpty={(at) => setChoice(at)} say={longDay} />
+      )}
+      {open && <SessionPanel key={open} id={open} onClose={() => set("class")} />}
+      {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
+      {closing && <NewHold club={id} space={closing.space} local={closing.local} onClose={() => setClosing(undefined)} />}
+      {hold && <HoldForm hold={hold} onClose={() => setHold(undefined)} />}
+      {choice && (
+        <Dialog title={`${lists.rooms.get(choice.space ?? "")} at ${clockOf(choice.local)}`} onClose={() => setChoice(undefined)}>
+          <p>The room is free then.</p>
+          <div className="dialog-foot"><Button onClick={() => { setClosing(choice); setChoice(undefined); }}>Close the room</Button><Button kind="main" onClick={() => { setAdding(choice); setChoice(undefined); }}>Add a class</Button></div>
+        </Dialog>
+      )}
+      {asking && (
+        <Dialog title={`Move ${asking.s.name}?`} onClose={() => setAsking(undefined)}>
+          <form onSubmit={(e) => { e.preventDefault(); void move(asking.s, asking.to); }}>
+            <p>From {asking.s.space} at {clockOf(asking.s.starts_local)} to {lists.rooms.get(asking.to.space_id ?? "")} at {clockOf(localOf(asking.to.start))}.</p>
+            <p>{many(asking.s.taken + asking.s.waiting, "person is", "people are")} booked or waiting. They keep their places.</p>
+            <footer><Button onClick={() => setAsking(undefined)}>Leave it</Button><Button type="submit" kind="main">Move class</Button></footer>
+          </form>
+        </Dialog>
+      )}
+    </Page>
+  );
+}

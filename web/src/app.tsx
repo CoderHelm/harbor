@@ -87,6 +87,12 @@ function Bars({ name, onFind }: { name: string; onFind: () => void }) {
   const [now, setNow] = useState<Theme>(theme);
   const client = useQueryClient();
   const menu = useRef<HTMLButtonElement>(null);
+  const pages = useRef<HTMLElement>(null);
+  // On a phone the open page may be out of sight in the line that scrolls.
+  useEffect(() => {
+    const tab = pages.current?.querySelector("[aria-current]");
+    if (tab) pages.current!.scrollLeft += Math.max(0, tab.getBoundingClientRect().right - pages.current!.getBoundingClientRect().right);
+  }, [pathname]);
   useEffect(() => { setOpen(false); }, [pathname]);
   const here = placeOf(pathname);
   const area = areas.find((a) => a.name === here?.area);
@@ -114,7 +120,7 @@ function Bars({ name, onFind }: { name: string; onFind: () => void }) {
       <div className="pages">
         <div className="wide">
           <b>{area?.name ?? "Harbor"}</b>
-          {area && area.pages.length > 1 && <nav aria-label={area.name}>{area.pages.map((p) => <NavLink key={p.to} to={p.to} end={p.to === "/"}>{p.name}</NavLink>)}</nav>}
+          {area && area.pages.length > 1 && <nav aria-label={area.name} ref={pages}>{area.pages.map((p) => <NavLink key={p.to} to={p.to} end={p.to === "/"}>{p.name}</NavLink>)}</nav>}
           <Club />
         </div>
       </div>

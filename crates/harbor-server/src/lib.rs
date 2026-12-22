@@ -31,6 +31,7 @@ pub mod people;
 pub mod plans;
 pub mod routing;
 pub mod sales;
+pub mod schedule;
 pub mod signing;
 pub mod stock;
 pub mod tender;

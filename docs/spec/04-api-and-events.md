@@ -31,6 +31,9 @@ A key names what it may do. Staff roles use the same names.
 | `health.read` | Reading answers about health on a signed form |
 | `messages.send` | Sending messages, and choosing what is sent and when |
 | `webhooks.manage` | Webhook addresses, their secrets and their deliveries |
+| `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
+| `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
+| `bookings.write` | Booking, cancelling, checking in and enrolling |
 
 A machine beside a desk or a door has its own key. It can open only `/v1/machine`, for its own club, until it is switched off.
 
@@ -56,6 +59,21 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
+
+### What the schedule tells
+
+| Event | Written when |
+| --- | --- |
+| `session.created`, `session.published`, `session.changed`, `session.cancelled` | A session is planned, opened, moved or called off |
+| `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
+| `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
+| `booking.attended`, `booking.missed` | Somebody came or did not |
+| `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
+| `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
+| `instructor.qualification_expiring` | A qualification runs out soon. Written once |
+| `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
+
+Harbor does not send messages yet. These events are what a message will start from.
 
 ### Webhooks
 
