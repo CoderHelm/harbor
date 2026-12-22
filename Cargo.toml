@@ -1,5 +1,7 @@
 [workspace]
-members = ["crates/harbor-core", "crates/harbor-server"]
+members = ["crates/harbor-core", "crates/harbor-server", "crates/harbor-proof"]
+# The proof has a job of its own in CI, because it needs a database with a moved clock.
+default-members = ["crates/harbor-core", "crates/harbor-server"]
 resolver = "3"
 
 [workspace.package]

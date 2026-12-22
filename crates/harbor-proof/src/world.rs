@@ -1,0 +1,855 @@
+//! A club with members, the real Harbor program twice on one database, the stand-in provider, and
+//! a clock that all of them share.
+
+use std::collections::HashMap;
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use chrono::{DateTime, Days, NaiveDate, TimeDelta, Utc};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{Mutex, MutexGuard};
+
+use crate::bank::{Back, Book, Event, Next, State, Stored};
+use crate::checks::{Bar, Books, Broken, GivenBack, Paid, Payer, Shown};
+use crate::{Deliver, Delivered, plain};
+
+const MERCHANT: &str = "TidewaterCards";
+const KEY: &str = "harbor-key";
+const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
+pub const PRICE: i64 = 12_900;
+/// Every story begins on this day, in the middle of the day at the club.
+const BEGINS: &str = "2031-03-03T15:00:00Z";
+/// The club's days of grace, and one for the night they are looked at in.
+const GRACE: i64 = 4;
+
+/// The clock belongs to the database server, so one story runs at a time.
+static LANE: Mutex<()> = Mutex::const_new(());
+
+fn setting(name: &str) -> Result<String> {
+    std::env::var(name).with_context(|| format!("{name} is not set. Start these tests with crates/harbor-proof/run.sh"))
+}
+
+struct Clock {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl Clock {
+    fn open() -> Result<Self> {
+        let path = PathBuf::from(setting("PROOF_CLOCK")?);
+        let file = std::fs::File::options().read(true).write(true).open(&path).context("the clock file cannot be written")?;
+        Ok(Self { file, path })
+    }
+
+    fn shift(&self) -> Result<i64> {
+        let mut bytes = [0; 8];
+        self.file.read_exact_at(&mut bytes, 0)?;
+        Ok(i64::from_le_bytes(bytes))
+    }
+
+    /// In one write, so that nobody ever reads half of it.
+    fn set(&self, seconds: i64) -> Result<()> {
+        Ok(self.file.write_all_at(&seconds.to_le_bytes(), 0)?)
+    }
+
+    fn now(&self) -> Result<DateTime<Utc>> {
+        Ok(Utc::now() + TimeDelta::seconds(self.shift()?))
+    }
+}
+
+/// A member of the story's club, who pays with a card of their own unless the story says otherwise.
+#[derive(Clone, Debug)]
+pub struct Member {
+    /// `visa`, a bank debit such as `ach`, or empty for nobody's.
+    pub method: String,
+    /// They have a second card, which is not the usual one.
+    pub spare: bool,
+}
+
+impl Member {
+    pub fn card() -> Self {
+        Self { method: "visa".into(), spare: false }
+    }
+
+    pub fn debit() -> Self {
+        Self { method: "ach".into(), ..Self::card() }
+    }
+
+    pub fn with_a_spare_card() -> Self {
+        Self { spare: true, ..Self::card() }
+    }
+}
+
+struct Program {
+    child: Child,
+    url: String,
+}
+
+/// What the story knows about a member besides the member.
+#[derive(Default)]
+struct Told {
+    account: String,
+    person: String,
+    monthly: i64,
+    /// Their record went into the one of this other member.
+    gone_into: Option<usize>,
+    owed_besides: i64,
+    gifts_bought: i64,
+    forgiven: i64,
+    hand_in: i64,
+    gifts_used: i64,
+    gifts_spent: i64,
+}
+
+pub struct World {
+    clock: Clock,
+    pub pool: PgPool,
+    database: String,
+    files: tempfile::TempDir,
+    provider: Program,
+    harbor: Vec<Program>,
+    turn: AtomicUsize,
+    http: reqwest::Client,
+    keys: [String; 2],
+    pub club: String,
+    provider_account: String,
+    members: Vec<Member>,
+    told: Vec<Told>,
+    /// The last day of the last month that was billed.
+    billed: Option<NaiveDate>,
+    /// What each preview showed, by run and payer.
+    previews: HashMap<(String, String), Value>,
+    bars: Vec<Bar>,
+    _lane: MutexGuard<'static, ()>,
+}
+
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Value,
+}
+
+impl Reply {
+    pub fn done(self) -> Result<Value> {
+        ensure!((200..300).contains(&self.status), "Harbor answered {}: {}", self.status, self.body);
+        Ok(self.body)
+    }
+
+    /// Whether it was done. A no is an answer too, as long as it is said clearly.
+    pub fn went(&self) -> Result<bool> {
+        match self.status {
+            200..300 => Ok(true),
+            400..500 => Ok(false),
+            _ => bail!("Harbor answered {}: {}", self.status, self.body),
+        }
+    }
+}
+
+fn string(v: &Value, path: &str) -> String {
+    v.pointer(path).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn number(v: &Value, path: &str) -> i64 {
+    v.pointer(path).and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+pub fn token(n: usize) -> String {
+    format!("TOK{n}")
+}
+
+pub fn spare(n: usize) -> String {
+    format!("SPARE{n}")
+}
+
+/// The stored method behind a label such as `Ending 1003`. A spare one begins with a 2.
+fn behind(label: &str) -> Option<String> {
+    let ending: usize = label.rsplit(' ').next()?.parse().ok()?;
+    Some(if ending < 2000 { token(ending % 1000) } else { spare(ending % 1000) })
+}
+
+pub fn shopper(n: usize) -> String {
+    format!("SHOP{n}")
+}
+
+/// A program that takes the time from the shared clock.
+fn program(path: &Path, clock: &Path) -> Result<Command> {
+    let mut c = Command::new(path);
+    let load = if cfg!(target_os = "macos") { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" };
+    c.env(load, setting("PROOF_SHIFT")?).env("PROOF_CLOCK", clock).stdin(Stdio::null()).kill_on_drop(true);
+    Ok(c)
+}
+
+impl World {
+    pub async fn open(members: Vec<Member>) -> Result<Self> {
+        let lane = LANE.lock().await;
+        let clock = Clock::open()?;
+        let begins: DateTime<Utc> = BEGINS.parse()?;
+        clock.set((begins - Utc::now()).num_seconds())?;
+
+        let server = setting("PROOF_DATABASE")?;
+        let name = format!("proof_{}", uuid::Uuid::new_v4().simple());
+        let admin = PgPool::connect(&format!("{server}/postgres")).await.context("the database cannot be reached")?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await?;
+        admin.close().await;
+        let database = format!("{server}/{name}");
+
+        let mut c = program(Path::new(&setting("PROOF_PROVIDER")?), &clock.path)?;
+        let mut child = c.stdout(Stdio::piped()).spawn().context("the stand-in provider did not start")?;
+        let out = child.stdout.take().context("the stand-in provider says nothing")?;
+        let url = BufReader::new(out).lines().next_line().await?.context("the stand-in provider gave no address")?;
+
+        let mut w = Self {
+            pool: PgPool::connect_lazy(&database)?,
+            clock,
+            database,
+            files: tempfile::tempdir()?,
+            provider: Program { child, url },
+            harbor: Vec::new(),
+            turn: AtomicUsize::new(0),
+            http: reqwest::Client::builder().timeout(Duration::from_secs(90)).build()?,
+            keys: Default::default(),
+            club: String::new(),
+            provider_account: String::new(),
+            told: members.iter().map(|_| Told { monthly: PRICE, ..Told::default() }).collect(),
+            members,
+            billed: None,
+            previews: HashMap::new(),
+            bars: Vec::new(),
+            _lane: lane,
+        };
+        w.move_in().await?;
+        w.start().await?;
+        w.same_time().await?;
+        w.connect().await?;
+        Ok(w)
+    }
+
+    /// Brings the club in with the command line tool, as somebody would at the start.
+    async fn move_in(&mut self) -> Result<()> {
+        let folder = self.files.path().join("bring");
+        std::fs::create_dir(&folder)?;
+        let mut people = String::from("id,first_name,last_name,birth_date\n");
+        let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
+        let mut covered = String::from("id,membership_id,person_id\n");
+        let mut methods = String::from("id,payer_person_id,club_id,provider,token_ref,payer_ref,kind,label,last_four,is_default,merchant_account\n");
+        for (n, m) in self.members.iter().enumerate() {
+            people += &format!("P{n},Ada{n},Moss,1980-02-03\n");
+            memberships += &format!("M{n},L1,C1,P{n},active,2030-08-01,2031-02-28,129.00,USD\n");
+            covered += &format!("MP{n},M{n},P{n}\n");
+            if !m.method.is_empty() {
+                let kind = if m.method == "visa" { "card" } else { "bank" };
+                methods += &format!("T{n},P{n},C1,adyen,{},{},{kind},Ending 100{n},100{n},true,{MERCHANT}\n", token(n), shopper(n));
+            }
+            if m.spare {
+                methods += &format!("S{n},P{n},C1,adyen,{},{},card,Ending 200{n},200{n},false,{MERCHANT}\n", spare(n), shopper(n));
+            }
+        }
+        for (file, text) in [
+            ("harbor.json", "{ \"format\": \"harbor-import\", \"version\": 1, \"source\": \"old\" }".to_string()),
+            ("clubs.csv", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,USD,US\n".into()),
+            ("plans.csv", "id,name,billing_cadence\nL1,One Club,monthly\n".into()),
+            ("people.csv", people),
+            ("memberships.csv", memberships),
+            ("membership_people.csv", covered),
+            ("payment_methods.csv", methods),
+        ] {
+            std::fs::write(folder.join(file), text)?;
+        }
+        self.command(&["migrate"]).await?;
+        self.command(&["import", "run", &folder.to_string_lossy()]).await?;
+        // These stories are about a club that is Harbor's from the start. The move has its own.
+        sqlx::query("DELETE FROM platform.run_by").execute(&self.pool).await?;
+        for n in 0..2 {
+            let given =
+                ["people.read", "people.write", "memberships.read", "memberships.write", "billing.read", "billing.write", "billing.refund", "settings.manage"];
+            let name = format!("Desk {n}");
+            let said = self.command(&[&["api-key", name.as_str()][..], &given[..]].concat()).await?;
+            self.keys[n] = said.lines().last().context("no key was made")?.trim().to_string();
+        }
+        let (club,): (String,) = sqlx::query_as("SELECT id::text FROM platform.club").fetch_one(&self.pool).await?;
+        self.club = club;
+        for n in 0..self.members.len() {
+            let row: (String, String) =
+                sqlx::query_as("SELECT a.id::text, p.id::text FROM billing.account a JOIN people.person p ON p.id = a.person_id WHERE p.first_name = $1")
+                    .bind(format!("Ada{n}"))
+                    .fetch_one(&self.pool)
+                    .await?;
+            (self.told[n].account, self.told[n].person) = row;
+        }
+        Ok(())
+    }
+
+    fn harbor(&self) -> Result<Command> {
+        let mut c = program(Path::new(&setting("PROOF_HARBOR")?), &self.clock.path)?;
+        c.env("DATABASE_URL", &self.database).env("HARBOR_FILES", self.files.path().join("files")).env("HARBOR_LISTEN", "127.0.0.1:0").env("NO_COLOR", "1");
+        Ok(c)
+    }
+
+    /// Runs a Harbor command to its end and gives what it printed.
+    pub async fn command(&self, arguments: &[&str]) -> Result<String> {
+        let out = self.harbor()?.args(arguments).output().await?;
+        let said = String::from_utf8_lossy(&out.stderr);
+        ensure!(out.status.success(), "harbor {} ended with {}: {said}", arguments[0], out.status);
+        // A job that fails is only logged, and then the story would go on without it.
+        ensure!(!said.contains("ERROR"), "harbor {} said: {said}", arguments[0]);
+        Ok(String::from_utf8(out.stdout)?)
+    }
+
+    /// Two of them on one database, as behind a load balancer.
+    pub async fn start(&mut self) -> Result<()> {
+        for _ in 0..2 {
+            let mut child = self.harbor()?.arg("serve").stdout(Stdio::null()).stderr(Stdio::piped()).spawn().context("Harbor did not start")?;
+            let mut said = BufReader::new(child.stderr.take().context("Harbor says nothing")?).lines();
+            let mut before = Vec::new();
+            let url = loop {
+                let line = tokio::time::timeout(Duration::from_secs(60), said.next_line()).await.context("Harbor did not start in time")??;
+                let Some(line) = line else { bail!("Harbor stopped while starting: {}", before.join("\n")) };
+                if let Some((_, url)) = line.split_once("running at ") {
+                    break url.trim().to_string();
+                }
+                before.push(line);
+            };
+            // What it says later is shown when a test fails.
+            tokio::spawn(async move {
+                while let Ok(Some(line)) = said.next_line().await {
+                    eprintln!("{line}");
+                }
+            });
+            self.harbor.push(Program { child, url });
+        }
+        Ok(())
+    }
+
+    /// Ends every Harbor at once, as a power cut would.
+    pub async fn power_cut(&mut self) -> Result<()> {
+        for mut h in self.harbor.drain(..) {
+            h.child.kill().await?;
+        }
+        Ok(())
+    }
+
+    /// Everything that reads the time has to read the same one, or no result means anything.
+    async fn same_time(&self) -> Result<()> {
+        let expected = self.clock.now()?;
+        ensure!(expected - Utc::now() > TimeDelta::days(300), "the clock was not moved");
+        let near = |who: &str, at: DateTime<Utc>| {
+            let off = (at - expected).num_seconds().abs();
+            ensure!(off < 60, "{who} is {off} seconds away from the story's clock, so nothing here can be believed");
+            Ok(())
+        };
+        let (at,): (DateTime<Utc>,) = sqlx::query_as("SELECT clock_timestamp()").fetch_one(&self.pool).await?;
+        near("the database", at)?;
+        for (who, url) in
+            self.harbor.iter().map(|h| ("Harbor", format!("{}/v1/health", h.url))).chain([("the provider", format!("{}/bank/book", self.provider.url))])
+        {
+            let said = self.http.get(url).send().await?;
+            let date = said.headers().get("date").and_then(|d| d.to_str().ok()).with_context(|| format!("{who} does not say the time"))?;
+            near(who, DateTime::parse_from_rfc2822(date)?.into())?;
+        }
+        // The nightly work is another start of the program. Its example files are dated by its own clock.
+        let example = self.files.path().join("example");
+        self.command(&["import", "example", &example.to_string_lossy()]).await?;
+        let mut dated = String::new();
+        for file in std::fs::read_dir(&example)? {
+            dated += &String::from_utf8_lossy(&std::fs::read(file?.path())?);
+        }
+        ensure!(dated.contains(&expected.format("%Y").to_string()), "the Harbor command does not follow the story's clock");
+        Ok(())
+    }
+
+    async fn connect(&mut self) -> Result<()> {
+        for (n, m) in self.members.clone().into_iter().enumerate().filter(|(_, m)| !m.method.is_empty()) {
+            self.bank(Event::Store(Stored { merchant: MERCHANT.into(), shopper: shopper(n), token: token(n), method: m.method, last_four: format!("100{n}") }))
+                .await?;
+            if m.spare {
+                self.bank(Event::Store(Stored {
+                    merchant: MERCHANT.into(),
+                    shopper: shopper(n),
+                    token: spare(n),
+                    method: "visa".into(),
+                    last_four: format!("200{n}"),
+                }))
+                .await?;
+            }
+        }
+        let settings = json!({ "merchant_account": MERCHANT, "environment": "test", "test_host": self.provider.url, "test_keys": { "api_key": KEY, "notice_secret": NOTICE_KEY } });
+        let part = json!({ "provider": { "provider": "adyen", "key_name": "proof", "settings": settings, "on": true } });
+        let set = self.post(&format!("/v1/clubs/{}/billing", self.club), part).await?.done()?;
+        self.provider_account = list(&set["providers"]).iter().find(|p| p["state"] == "on").map(|p| string(p, "/id")).context("no provider is on")?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- the desk
+
+    /// Sends a request to one Harbor and then the other.
+    async fn send(&self, who: usize, method: &str, path: &str, headers: &[(&str, String)], body: Option<Value>) -> Result<Reply> {
+        let at = self.turn.fetch_add(1, Ordering::Relaxed) % self.harbor.len();
+        let mut r = self.http.request(method.parse()?, format!("{}{path}", self.harbor[at].url)).header("x-api-key", &self.keys[who]);
+        for (name, value) in headers {
+            r = r.header(*name, value);
+        }
+        if let Some(body) = body {
+            r = r.json(&body);
+        }
+        let said = r.send().await.with_context(|| format!("{method} {path}"))?;
+        let status = said.status().as_u16();
+        Ok(Reply { status, body: serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null) })
+    }
+
+    pub async fn get(&self, path: &str) -> Result<Value> {
+        self.send(0, "GET", path, &[], None).await?.done()
+    }
+
+    fn fresh_key() -> (&'static str, String) {
+        ("idempotency-key", uuid::Uuid::new_v4().to_string())
+    }
+
+    pub async fn post(&self, path: &str, body: Value) -> Result<Reply> {
+        self.send(0, "POST", path, &[Self::fresh_key()], Some(body)).await
+    }
+
+    /// The same from a program that never sends a key.
+    pub async fn post_without_key(&self, path: &str, body: Value) -> Result<Reply> {
+        self.send(0, "POST", path, &[], Some(body)).await
+    }
+
+    async fn post_version(&self, method: &str, path: &str, version: i64, body: Value) -> Result<Reply> {
+        self.send(0, method, path, &[Self::fresh_key(), ("if-match", format!("\"{version}\""))], Some(body)).await
+    }
+
+    pub fn account(&self, n: usize) -> &str {
+        &self.told[n].account
+    }
+
+    /// Staff take cash. When Harbor says no, the money goes back over the counter.
+    pub async fn cash(&mut self, n: usize, amount: i64) -> Result<bool> {
+        let went = self.post("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "cash" })).await?.went()?;
+        self.told[n].hand_in += if went { amount } else { 0 };
+        Ok(went)
+    }
+
+    /// A program that sends no key presses the button and gets no answer it understands, so it
+    /// presses again. Gives how often Harbor did it.
+    pub async fn charge_twice_without_a_key(&self, n: usize, amount: i64) -> Result<usize> {
+        let body = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored" });
+        let mut went = 0;
+        for _ in 0..2 {
+            went += usize::from(self.post_without_key("/v1/payments", body.clone()).await?.went()?);
+        }
+        Ok(went)
+    }
+
+    async fn change_method(&self, n: usize, label: &str, action: &str) -> Result<bool> {
+        let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
+        let id = list(&account["methods"]).iter().find(|m| m["label"] == label).map(|m| string(m, "/id")).with_context(|| format!("Ada{n} has no {label}"))?;
+        self.post(&format!("/v1/billing/methods/{id}"), json!({ "action": action })).await?.went()
+    }
+
+    /// Takes the usual card away and chooses no other.
+    pub async fn remove_card(&mut self, n: usize) -> Result<()> {
+        ensure!(self.change_method(n, &format!("Ending 100{n}"), "remove").await?, "the card could not be removed");
+        self.bar(n, "the card was removed")
+    }
+
+    pub async fn use_spare_card(&self, n: usize) -> Result<bool> {
+        self.change_method(n, &format!("Ending 200{n}"), "use").await
+    }
+
+    /// Another member pays a part of a membership from the start of this month.
+    pub async fn split(&mut self, n: usize, other: usize, amount: i64) -> Result<()> {
+        let (membership,): (String,) =
+            sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid").bind(self.account(n)).fetch_one(&self.pool).await?;
+        let first = self.today()?.format("%Y-%m-01").to_string();
+        let body = json!({ "membership_id": membership, "person_id": self.told[other].person, "amount_minor": amount, "starts_on": first });
+        self.post("/v1/billing/splits", body).await?.done()?;
+        self.told[n].monthly -= amount;
+        self.told[other].monthly += amount;
+        Ok(())
+    }
+
+    /// Gives back all that is left of a payment. The member owes that much less, unless `still_owed`.
+    pub async fn refund(&mut self, n: usize, payment: &str, still_owed: bool) -> Result<bool> {
+        let body = json!({ "reason": "Asked at the desk", "owes_less": !still_owed });
+        let went = self.post(&format!("/v1/payments/{payment}/refunds"), body).await?.went()?;
+        if went && !still_owed {
+            self.told[n].forgiven = PRICE.max(self.told[n].forgiven);
+        }
+        Ok(went)
+    }
+
+    /// Takes a whole bill off again.
+    pub async fn credit_note(&mut self, n: usize, invoice: &str) -> Result<()> {
+        self.post(&format!("/v1/invoices/{invoice}/credit"), json!({ "reason": "Agreed with the manager" })).await?.done()?;
+        self.told[n].forgiven += PRICE;
+        Ok(())
+    }
+
+    pub async fn pays_by_invoice(&mut self, n: usize) -> Result<()> {
+        let path = format!("/v1/billing/accounts/{}", self.account(n));
+        let version = number(&self.get(&path).await?, "/version");
+        self.post_version("PATCH", &path, version, json!({ "collect": "invoice", "terms_days": 14, "po_number": null })).await?.done()?;
+        self.bar(n, "they pay by invoice from now on")
+    }
+
+    /// Sells a gift card on the member's bill and gives its code and the bill.
+    pub async fn sell_gift_card(&mut self, n: usize, amount: i64) -> Result<(String, String)> {
+        let card = self.post("/v1/billing/gift-cards", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "bill" })).await?.done()?;
+        self.told[n].owed_besides += amount;
+        self.told[n].gifts_bought += amount;
+        let (bill,): (String,) =
+            sqlx::query_as("SELECT invoice_id::text FROM billing.gift_card WHERE id = $1::uuid").bind(string(&card, "/id")).fetch_one(&self.pool).await?;
+        Ok((string(&card, "/code"), bill))
+    }
+
+    pub async fn use_gift_card(&mut self, n: usize, bought_by: usize, code: &str, amount: i64) -> Result<()> {
+        self.post(&format!("/v1/billing/accounts/{}/gift-card", self.account(n)), json!({ "code": code })).await?.done()?;
+        self.told[n].gifts_used += amount;
+        self.told[bought_by].gifts_spent += amount;
+        Ok(())
+    }
+
+    /// Gives the price of a gift card back, after which its buyer has bought none.
+    pub async fn refund_gift_card(&mut self, n: usize, payment: &str, amount: i64) -> Result<bool> {
+        let went = self.post(&format!("/v1/payments/{payment}/refunds"), json!({ "reason": "Changed their mind", "owes_less": true })).await?.went()?;
+        if went {
+            self.told[n].owed_besides -= amount;
+            self.told[n].gifts_bought -= amount;
+        }
+        Ok(went)
+    }
+
+    /// Charges the stored method for a bill, as staff do with one press.
+    pub async fn charge(&self, n: usize, amount: i64, invoice: Option<&str>) -> Result<Reply> {
+        self.post("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored", "invoice_id": invoice })).await
+    }
+
+    /// Makes two records of one person one. The second goes into the first.
+    pub async fn merge(&mut self, keep: usize, gone: usize) -> Result<bool> {
+        let mut versions = Vec::new();
+        for n in [keep, gone] {
+            let (version,): (i32,) =
+                sqlx::query_as("SELECT version FROM people.person WHERE id = $1::uuid").bind(&self.told[n].person).fetch_one(&self.pool).await?;
+            versions.push(i64::from(version));
+        }
+        let body = json!({ "other_id": self.told[gone].person, "other_version": versions[1], "take": [], "reason": "The same person" });
+        self.post_version("POST", &format!("/v1/people/{}/merge", self.told[keep].person), versions[0], body).await?.went().inspect(|went| {
+            if *went {
+                self.told[gone].gone_into = Some(keep);
+            }
+        })
+    }
+
+    /// The payments of a member, the oldest first.
+    pub async fn payments(&self, n: usize) -> Result<Vec<Value>> {
+        let page = self.get(&format!("/v1/payments?account_id={}&limit=200", self.account(n))).await?;
+        Ok(list(&page["payments"]).iter().rev().cloned().collect())
+    }
+
+    /// The only payment a member has made.
+    pub async fn payment(&self, n: usize) -> Result<Value> {
+        let all = self.payments(n).await?;
+        ensure!(all.len() == 1, "Ada{n} has {} payments", all.len());
+        Ok(all[0].clone())
+    }
+
+    /// The bill a payment paid.
+    pub async fn bill_of(&self, payment: &str) -> Result<String> {
+        Ok(string(&self.get(&format!("/v1/payments/{payment}")).await?, "/paid/0/invoice_id"))
+    }
+
+    /// The oldest bill a member still has to pay.
+    pub async fn bill_for(&self, n: usize) -> Result<String> {
+        let (id,): (String,) =
+            sqlx::query_as("SELECT id::text FROM billing.invoice_standing WHERE account_id = $1::uuid AND open_minor > 0 ORDER BY due_on, id LIMIT 1")
+                .bind(self.account(n))
+                .fetch_one(&self.pool)
+                .await?;
+        Ok(id)
+    }
+
+    pub async fn ask_again(&self, payment: &str) -> Result<()> {
+        self.send(0, "POST", &format!("/v1/payments/{payment}/ask"), &[], None).await?.done().map(drop)
+    }
+
+    // ------------------------------------------------------------- the provider
+
+    pub async fn bank(&self, event: Event) -> Result<()> {
+        let said = self.http.post(format!("{}/bank/happen", self.provider.url)).json(&event).send().await?;
+        ensure!(said.status().is_success(), "at the provider: {}", said.text().await?);
+        Ok(())
+    }
+
+    pub async fn next(&self, n: usize, what: Vec<Next>) -> Result<()> {
+        self.bank(Event::Next { token: token(n), what }).await
+    }
+
+    pub async fn book(&self) -> Result<Book> {
+        Ok(self.http.get(format!("{}/bank/book", self.provider.url)).send().await?.json().await?)
+    }
+
+    /// The provider sends the notices that wait.
+    pub async fn deliver(&self) -> Result<Vec<Delivered>> {
+        let url = format!("{}/v1/payments/notices/{}", self.harbor[0].url, self.provider_account);
+        let said = self.http.post(format!("{}/bank/deliver", self.provider.url)).json(&Deliver { url, key: NOTICE_KEY.into() }).send().await?;
+        ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
+        Ok(said.json().await?)
+    }
+
+    /// The money the provider last took from a member.
+    pub async fn last_taken(&self, n: usize) -> Result<String> {
+        let book = self.book().await?;
+        let c = book.charges.iter().rev().find(|c| c.shopper == shopper(n) && matches!(c.state, State::Taken | State::Pending));
+        Ok(c.with_context(|| format!("nothing was taken from Ada{n}"))?.psp.clone())
+    }
+
+    /// The refund the provider gave last.
+    pub async fn last_refund(&self) -> Result<String> {
+        Ok(self.book().await?.refunds.iter().rev().find(|r| r.state == Back::Given).context("nothing was given back")?.psp.clone())
+    }
+
+    /// From now on nobody may ask for this member's method.
+    pub fn bar(&mut self, n: usize, why: &str) -> Result<()> {
+        self.bars.push(Bar { shopper: shopper(n), token: Some(token(n)), from: self.clock.now()?, why: why.into() });
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- time
+
+    /// The day at the club. It is far from midnight in every story here.
+    pub fn today(&self) -> Result<NaiveDate> {
+        Ok(self.clock.now()?.date_naive())
+    }
+
+    /// Lets days pass, with the nightly work and the provider's notices in each of them.
+    pub async fn days(&mut self, days: u32) -> Result<()> {
+        for _ in 0..days {
+            self.nights_without_word(1).await?;
+            self.deliver().await?;
+        }
+        Ok(())
+    }
+
+    /// Lets days pass in which no notice arrives.
+    pub async fn nights_without_word(&mut self, nights: u32) -> Result<()> {
+        for _ in 0..nights {
+            self.clock.set(self.clock.shift()? + 86_400)?;
+            self.command(&["tidy"]).await?;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- the billing run
+
+    async fn run_in(&self, run: &str, states: &[&str]) -> Result<Value> {
+        for _ in 0..600 {
+            let now = self.get(&format!("/v1/billing/runs/{run}")).await?;
+            if states.contains(&string(&now, "/state").as_str()) {
+                return Ok(now);
+            }
+            ensure!(now["state"] != "failed", "the run failed: {}", now["failure"]);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(anyhow!("the run did not come to {states:?} in a minute"))
+    }
+
+    pub async fn act(&self, run: &str, body: Value) -> Result<()> {
+        let path = format!("/v1/billing/runs/{run}");
+        let version = number(&self.get(&path).await?, "/version");
+        self.post_version("POST", &path, version, body).await?.done().map(drop)
+    }
+
+    /// Works this month out and writes down what the preview shows.
+    pub async fn preview(&mut self) -> Result<String> {
+        let run = self.post("/v1/billing/runs", json!({ "club_id": self.club, "month": self.today()? })).await?.done()?;
+        let run = string(&run, "/id");
+        self.run_in(&run, &["ready"]).await?;
+        let page = self.get(&format!("/v1/billing/runs/{run}/items?limit=200")).await?;
+        for item in list(&page["items"]) {
+            self.previews.insert((run.clone(), string(item, "/id")), item.clone());
+        }
+        Ok(run)
+    }
+
+    /// Waits until a run billed one member of a shared bill and still hears out the other.
+    pub async fn between(&self, run: &str, waits: usize) -> Result<()> {
+        for _ in 0..600 {
+            let (now,): (bool,) = sqlx::query_as(
+                "SELECT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1::uuid AND account_id = $2::uuid AND state = 'invoiced')
+                    AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = $1::uuid AND p.state = 'sent')",
+            )
+            .bind(run)
+            .bind(self.account(waits))
+            .fetch_one(&self.pool)
+            .await?;
+            if now {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        bail!("the run never waited between its two payers")
+    }
+
+    /// The two members of a shared bill in the order a run asks for them.
+    pub fn order_in_a_run(&self) -> (usize, usize) {
+        if self.account(0) < self.account(1) { (0, 1) } else { (1, 0) }
+    }
+
+    pub async fn finished(&mut self, run: &str) -> Result<()> {
+        self.finished_without_word(run).await?;
+        self.deliver().await.map(drop)
+    }
+
+    /// Waits until a run has asked for all it can and heard what there is to hear. No notice comes.
+    pub async fn finished_without_word(&mut self, run: &str) -> Result<()> {
+        let mut waited = 0;
+        loop {
+            let (left,): (i64,) = sqlx::query_as(
+                "SELECT count(*) FROM billing.run_item i LEFT JOIN billing.payment p ON p.run_item_id = i.id WHERE i.run_id = $1::uuid AND (i.state IN ('new', 'invoiced') OR p.state = 'sent')",
+            )
+            .bind(run)
+            .fetch_one(&self.pool)
+            .await?;
+            let state = self.get(&format!("/v1/billing/runs/{run}")).await?;
+            if left == 0 && matches!(string(&state, "/state").as_str(), "running" | "done") {
+                break;
+            }
+            waited += 1;
+            ensure!(waited < 600 && state["state"] != "failed", "the run did not finish: {state}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let first = self.today()?.format("%Y-%m-01").to_string().parse::<NaiveDate>()?;
+        self.billed = Some(first + chrono::Months::new(1) - Days::new(1));
+        Ok(())
+    }
+
+    /// Bills this month from the preview to the end.
+    pub async fn bill(&mut self) -> Result<String> {
+        let run = self.preview().await?;
+        self.act(&run, json!({ "action": "start" })).await?;
+        self.finished(&run).await?;
+        Ok(run)
+    }
+
+    // ------------------------------------------------------------- the three books
+
+    async fn listed(&self, n: usize, owes: i64) -> Result<Vec<String>> {
+        let account = self.account(n);
+        let mut why = Vec::new();
+        let debts = self.get(&format!("/v1/billing/debts?club_id={}&limit=200", self.club)).await?;
+        if list(&debts["debts"]).iter().any(|d| d["account_id"] == account) {
+            why.push("debts".to_string());
+        }
+        for p in self.payments(n).await? {
+            if matches!(string(&p, "/state").as_str(), "sent" | "unknown" | "pending") {
+                why.push("a payment without an answer".into());
+            }
+        }
+        let runs = self.get(&format!("/v1/billing/runs?club_id={}&kind=bill", self.club)).await?;
+        for run in list(&runs).iter().filter(|r| r["state"] == "done") {
+            let check = self.get(&format!("/v1/billing/runs/{}/check", string(run, "/id"))).await?;
+            why.extend(list(&check["listed"]).iter().filter(|l| l["account_id"] == account).map(|l| format!("the check of a run: {}", string(l, "/reason"))));
+        }
+        // A bill that is a few days old, or is sent with terms, is nobody's work yet.
+        let (due,): (Option<NaiveDate>,) = sqlx::query_as("SELECT min(due_on) FROM billing.invoice_standing WHERE account_id = $1::uuid AND open_minor > 0")
+            .bind(account)
+            .fetch_one(&self.pool)
+            .await?;
+        if owes > 0 && due.is_some_and(|d| (self.today().unwrap_or(d) - d).num_days() <= GRACE) {
+            why.push("a bill that is not late".into());
+        }
+        Ok(why)
+    }
+
+    pub async fn books(&self) -> Result<Books> {
+        let mut b = Books { provider: self.book().await?, harbor_key: KEY.into(), bars: self.bars.clone(), ..Books::default() };
+        let first: NaiveDate = "2031-03-01".parse()?;
+        for n in (0..self.told.len()).filter(|n| self.told[*n].gone_into.is_none()) {
+            let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
+            let owes = number(&account, "/owes_minor");
+            let mut p = Payer {
+                name: format!("Ada{n}"),
+                harbor_owes: owes,
+                harbor_credit: number(&account, "/credit_minor"),
+                listed: self.listed(n, owes).await?,
+                ..Payer::default()
+            };
+            for (m, t) in self.told.iter().enumerate().filter(|(m, t)| *m == n || t.gone_into == Some(n)) {
+                p.shoppers.push(shopper(m));
+                p.owed += self.billed.map_or(0, |through| plain::months(t.monthly, first, through)) + t.owed_besides;
+                p.gifts_bought += t.gifts_bought;
+                p.forgiven += t.forgiven;
+                p.hand_in += t.hand_in;
+                p.gifts_used += t.gifts_used;
+                p.gifts_spent += t.gifts_spent;
+            }
+            b.payers.push(p);
+        }
+        for n in 0..self.told.len() {
+            for p in self.payments(n).await?.iter().filter(|p| matches!(string(p, "/how").as_str(), "card" | "bank") && p["cause"] != "history") {
+                let id = string(p, "/id");
+                let (credit,): (i64,) = sqlx::query_as(
+                    "SELECT coalesce(-sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.payment p ON p.account_id = e.account_id
+                     WHERE p.id = $1::uuid AND e.ledger_code = 'credit' AND e.created_at < p.created_at",
+                )
+                .bind(&id)
+                .fetch_one(&self.pool)
+                .await?;
+                b.payments.push(Paid {
+                    id: id.clone(),
+                    state: string(p, "/state"),
+                    taken: p["taken_minor"].as_i64(),
+                    currency: string(p, "/currency"),
+                    psp: p["provider_ref"].as_str().map(Into::into),
+                    look: !p["look"].is_null(),
+                    credit_before: credit,
+                });
+                for r in list(&self.get(&format!("/v1/payments/{id}")).await?["refunds"]) {
+                    b.refunds.push(GivenBack { id: string(r, "/id"), state: string(r, "/state"), amount: number(r, "/amount_minor") });
+                }
+                let item: Option<(String, String)> = sqlx::query_as(
+                    "SELECT i.run_id::text, i.id::text FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE p.id = $1::uuid",
+                )
+                .bind(&id)
+                .fetch_optional(&self.pool)
+                .await?;
+                if let Some(shown) = item.and_then(|key| self.previews.get(&key)) {
+                    // The label is what a person sees, and ends with the number of the member.
+                    let token = shown["method"].as_str().and_then(behind);
+                    b.shown.push(Shown { payment: id, amount: number(shown, "/total_minor"), currency: string(shown, "/currency"), token });
+                }
+            }
+        }
+        Ok(b)
+    }
+
+    /// The end of every story: the books are held against each other, then the power goes, Harbor
+    /// starts again, a night passes, and they are held against each other once more.
+    pub async fn proven(mut self) -> Result<()> {
+        let books = self.books().await?;
+        let mut broken = books.broken();
+        let charges = |b: &Book| b.charges.iter().map(|c| (c.psp.clone(), c.amount, c.state)).collect::<Vec<_>>();
+        let before = (charges(&books.provider), books.provider.refunds.len());
+        self.power_cut().await?;
+        self.start().await?;
+        self.command(&["tidy"]).await?;
+        self.deliver().await?;
+        let after = self.books().await?;
+        if before != (charges(&after.provider), after.provider.refunds.len()) {
+            broken.push(Broken { rule: 7, what: format!("starting again moved money: {before:?} became {:?}", charges(&after.provider)) });
+        }
+        broken.extend(after.broken().into_iter().filter(|b| !broken.contains(b)).collect::<Vec<_>>());
+        ensure!(broken.is_empty(), "{}", broken.iter().map(|b| format!("\nrule {}: {}", b.rule, b.what)).collect::<String>());
+        Ok(())
+    }
+}

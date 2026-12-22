@@ -1,0 +1,241 @@
+//! Stories of a club and its members. Each ends with the three books held against each other.
+
+use anyhow::Result;
+use harbor_proof::bank::{Event, Next};
+use harbor_proof::world::{Member, PRICE, World};
+use serde_json::json;
+
+fn members(n: usize) -> Vec<Member> {
+    vec![Member::card(); n]
+}
+
+fn empty_card() -> Vec<Next> {
+    vec![Next::Refuse("12".into())]
+}
+
+/// The money is taken, and Harbor hears nothing however often it asks at first.
+fn silence() -> Vec<Next> {
+    vec![Next::LoseAnswer; 3]
+}
+
+fn id(v: &serde_json::Value) -> String {
+    v["id"].as_str().unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn a_month_is_billed_and_paid_once() -> Result<()> {
+    let mut w = World::open(vec![Member::card(), Member::card(), Member::debit()]).await?;
+    w.next(1, empty_card()).await?;
+    w.bill().await?;
+    w.bank(Event::Settle { payment: w.last_taken(2).await? }).await?;
+    w.deliver().await?;
+    w.days(8).await?;
+    let book = w.book().await?;
+    assert_eq!(book.charges.len(), 4, "one each, and a second one after the empty card");
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_card_is_left_alone_after_a_lost_dispute() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.bill().await?;
+    let payment = w.last_taken(0).await?;
+    w.bank(Event::Chargeback { payment: payment.clone(), reason: "10.4 Other fraud".into() }).await?;
+    w.bar(0, "the member disputed a charge on it")?;
+    w.deliver().await?;
+    w.bank(Event::DisputeLost { payment }).await?;
+    w.deliver().await?;
+    w.days(8).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_bank_account_is_left_alone_after_a_debit_nobody_agreed_to() -> Result<()> {
+    let mut w = World::open(vec![Member::debit()]).await?;
+    w.bill().await?;
+    let payment = w.last_taken(0).await?;
+    w.bank(Event::Settle { payment: payment.clone() }).await?;
+    w.days(2).await?;
+    w.bank(Event::Chargeback { payment, reason: "R10 Customer advises not authorized".into() }).await?;
+    w.bar(0, "the bank returned a debit as unauthorized")?;
+    w.deliver().await?;
+    w.days(8).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_credited_bill_is_not_refunded_on_top() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.bill().await?;
+    let payment = id(&w.payment(0).await?);
+    let bill = w.bill_of(&payment).await?;
+    w.credit_note(0, &bill).await?;
+    w.refund(0, &payment, false).await?;
+    w.deliver().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_refund_that_came_back_is_given_once() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.bill().await?;
+    let payment = id(&w.payment(0).await?);
+    assert!(w.refund(0, &payment, false).await?);
+    w.deliver().await?;
+    w.days(3).await?;
+    w.bank(Event::RefundReturned { refund: w.last_refund().await? }).await?;
+    w.deliver().await?;
+    w.refund(0, &payment, false).await?;
+    w.deliver().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_refused_question_is_not_a_refused_charge() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.next(0, silence()).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.finished_without_word(&run).await?;
+    let payment = id(&w.payment(0).await?);
+    w.bank(Event::KeysRefused(true)).await?;
+    w.ask_again(&payment).await?;
+    w.bank(Event::KeysRefused(false)).await?;
+    w.nights_without_word(8).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn cash_is_not_taken_while_a_charge_has_no_answer() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.next(0, silence()).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.finished_without_word(&run).await?;
+    w.cash(0, PRICE).await?;
+    w.deliver().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_card_is_not_tried_again_once_they_pay_by_invoice() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.next(0, empty_card()).await?;
+    w.bill().await?;
+    w.pays_by_invoice(0).await?;
+    w.days(8).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn credit_is_used_before_a_card_is_charged() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.bill().await?;
+    let payment = id(&w.payment(0).await?);
+    assert!(w.refund(0, &payment, true).await?);
+    w.deliver().await?;
+    w.bank(Event::RefundReturned { refund: w.last_refund().await? }).await?;
+    w.deliver().await?;
+    w.days(8).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn money_that_never_came_after_all_is_owed_again() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.bill().await?;
+    w.bank(Event::CaptureFailed { payment: w.last_taken(0).await? }).await?;
+    w.deliver().await?;
+    w.proven().await
+}
+
+/// Two members share a bill, so the run asks for one after the other. While the first charge has
+/// no answer, somebody finds that both are the same person.
+#[tokio::test]
+async fn two_records_become_one_in_the_middle_of_a_run() -> Result<()> {
+    let mut w = World::open(members(2)).await?;
+    w.split(0, 1, 2_900).await?;
+    let (first, second) = w.order_in_a_run();
+    w.next(first, silence()).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.between(&run, second).await?;
+    w.merge(first, second).await?;
+    w.finished(&run).await?;
+    w.days(5).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_card_the_preview_did_not_show_is_not_charged() -> Result<()> {
+    let mut w = World::open(vec![Member::with_a_spare_card(); 2]).await?;
+    w.split(0, 1, 2_900).await?;
+    let (first, second) = w.order_in_a_run();
+    w.remove_card(second).await?;
+    w.next(first, silence()).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.between(&run, second).await?;
+    w.use_spare_card(second).await?;
+    w.finished(&run).await?;
+    w.proven().await
+}
+
+/// Several people press the button for the same bill at the same moment.
+#[tokio::test]
+async fn one_bill_is_charged_once_whoever_presses() -> Result<()> {
+    let mut w = World::open(members(6)).await?;
+    for n in 0..6 {
+        w.next(n, empty_card()).await?;
+    }
+    w.bill().await?;
+    for n in 0..6 {
+        let bill = w.bill_for(n).await?;
+        let press = || w.charge(n, PRICE, Some(&bill));
+        let (a, b, c, d) = tokio::join!(press(), press(), press(), press());
+        assert!([a?, b?, c?, d?].into_iter().any(|r| r.went().unwrap_or(false)), "nobody could charge it");
+    }
+    w.deliver().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_request_without_a_key_does_not_charge_twice() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.next(0, empty_card()).await?;
+    w.bill().await?;
+    w.charge_twice_without_a_key(0, PRICE).await?;
+    w.deliver().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_gift_card_is_spent_or_refunded_and_not_both() -> Result<()> {
+    let mut w = World::open(members(2)).await?;
+    w.next(1, empty_card()).await?;
+    w.bill().await?;
+    let (code, bill) = w.sell_gift_card(0, PRICE).await?;
+    let payment = id(&w.charge(0, PRICE, Some(&bill)).await?.done()?);
+    w.deliver().await?;
+    w.use_gift_card(1, 0, &code, PRICE).await?;
+    w.refund_gift_card(0, &payment, PRICE).await?;
+    w.deliver().await?;
+    w.proven().await
+}
+
+/// The provider names the payment in every notice of a dispute only when the merchant switched
+/// that on.
+#[tokio::test]
+async fn money_that_leaves_in_a_second_dispute_is_not_overlooked() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.bill().await?;
+    let payment = w.last_taken(0).await?;
+    w.bank(Event::Chargeback { payment: payment.clone(), reason: "13.1 Not provided".into() }).await?;
+    w.deliver().await?;
+    w.bank(Event::DisputeWon { payment: payment.clone() }).await?;
+    w.deliver().await?;
+    w.bank(Event::NameOriginals(false)).await?;
+    w.bank(Event::SecondChargeback { payment }).await?;
+    w.deliver().await?;
+    w.proven().await
+}

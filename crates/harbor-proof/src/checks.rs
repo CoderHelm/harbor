@@ -1,0 +1,351 @@
+//! What must hold, whatever happened. The provider's book is believed, and Harbor's is not.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+
+use crate::bank::{Back, Book, Charge, State};
+
+/// A payer, as the story and the desk know them, with what Harbor says next to it.
+#[derive(Clone, Debug, Default)]
+pub struct Payer {
+    pub name: String,
+    /// The names the provider knows them by. More than one after two records became one.
+    pub shoppers: Vec<String>,
+    /// Everything they agreed to pay so far, gift cards included.
+    pub owed: i64,
+    /// The part of it that is for gift cards.
+    pub gifts_bought: i64,
+    /// What the club took off their bills.
+    pub forgiven: i64,
+    /// Credit the club gave as a present.
+    pub goodwill: i64,
+    /// Cash and checks.
+    pub hand_in: i64,
+    pub hand_out: i64,
+    /// What they paid with gift cards.
+    pub gifts_used: i64,
+    /// What anybody spent from the gift cards they bought.
+    pub gifts_spent: i64,
+    pub harbor_owes: i64,
+    pub harbor_credit: i64,
+    /// Why Harbor shows them to somebody, in every list a person works through.
+    pub listed: Vec<String>,
+}
+
+/// A card or bank payment in Harbor's book.
+#[derive(Clone, Debug, Default)]
+pub struct Paid {
+    pub id: String,
+    pub state: String,
+    pub taken: Option<i64>,
+    pub currency: String,
+    pub psp: Option<String>,
+    /// Harbor asks somebody to look at it.
+    pub look: bool,
+    /// The credit the payer had when it was asked for.
+    pub credit_before: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct GivenBack {
+    pub id: String,
+    pub state: String,
+    pub amount: i64,
+}
+
+/// A charge of a run, with what the preview showed for it.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub payment: String,
+    pub amount: i64,
+    pub currency: String,
+    /// The stored method, or none when the preview said there was no way to pay.
+    pub token: Option<String>,
+}
+
+/// Somebody, or one of their methods, that may not be charged from some moment on.
+#[derive(Clone, Debug)]
+pub struct Bar {
+    pub shopper: String,
+    pub token: Option<String>,
+    pub from: DateTime<Utc>,
+    pub why: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Books {
+    pub provider: Book,
+    /// The key Harbor asks with. Other charges belong to another system.
+    pub harbor_key: String,
+    pub payers: Vec<Payer>,
+    pub payments: Vec<Paid>,
+    pub refunds: Vec<GivenBack>,
+    pub shown: Vec<Shown>,
+    pub bars: Vec<Bar>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Broken {
+    pub rule: u8,
+    pub what: String,
+}
+
+fn money(minor: i64) -> String {
+    format!("{}{}.{:02}", if minor < 0 { "-" } else { "" }, minor.abs() / 100, minor.abs() % 100)
+}
+
+impl Books {
+    fn taken(&self, p: &Payer) -> i64 {
+        self.provider.charges.iter().filter(|c| p.shoppers.contains(&c.shopper) && c.state == State::Taken).map(|c| c.amount).sum()
+    }
+
+    /// What went back to a payer through the provider: refunds that arrived and money the bank took back.
+    fn returned(&self, p: &Payer) -> i64 {
+        let whose: HashMap<&str, &String> = self.provider.charges.iter().map(|c| (c.psp.as_str(), &c.shopper)).collect();
+        let theirs = |payment: &str| whose.get(payment).is_some_and(|s| p.shoppers.contains(s));
+        self.provider.refunds.iter().filter(|r| r.state == Back::Given && theirs(&r.payment)).map(|r| r.amount).sum::<i64>()
+            + self.provider.disputes.iter().filter(|d| d.withdrawn && theirs(&d.payment)).map(|d| d.amount).sum::<i64>()
+    }
+
+    pub fn broken(&self) -> Vec<Broken> {
+        let mut out = Vec::new();
+        let mut say = |rule, what: String| out.push(Broken { rule, what });
+        for p in &self.payers {
+            let (taken, returned) = (self.taken(p), self.returned(p));
+            let paid = taken - returned + p.hand_in - p.hand_out + p.gifts_used;
+            if paid > p.owed {
+                say(1, format!("{} paid {} and owed {}", p.name, money(paid), money(p.owed)));
+            }
+            let short = p.owed - p.forgiven - p.goodwill - paid;
+            if short > 0 && (p.listed.is_empty() || p.harbor_owes < short) {
+                say(2, format!("{} has not paid {}. Harbor says they owe {}, and lists them for {:?}", p.name, money(short), money(p.harbor_owes), p.listed));
+            }
+            let back = returned + p.hand_out + p.harbor_credit + p.gifts_spent;
+            let kept = (p.owed - p.gifts_bought - p.forgiven - p.harbor_owes).max(0);
+            let came = taken + p.hand_in + p.goodwill + p.gifts_used;
+            if back > 0 && back + kept > came {
+                say(4, format!("{} got back or can spend {}, and keeps {} of membership, for {} that came in", p.name, money(back), money(kept), money(came)));
+            }
+        }
+        for s in &self.shown {
+            let Some(c) = self.provider.charges.iter().find(|c| c.reference == s.payment) else { continue };
+            if (c.amount, &c.currency, Some(&c.token)) != (s.amount, &s.currency, s.token.as_ref()) {
+                say(
+                    3,
+                    format!(
+                        "{} was charged {} {} on {}, and the preview showed {} {} on {:?}",
+                        c.shopper,
+                        money(c.amount),
+                        c.currency,
+                        c.token,
+                        money(s.amount),
+                        s.currency,
+                        s.token
+                    ),
+                );
+            }
+        }
+        for p in self.payments.iter().filter(|p| p.credit_before > 0) {
+            if self.provider.charges.iter().any(|c| c.reference == p.id) {
+                say(4, format!("payment {} was asked for while the payer had {} of credit", p.id, money(p.credit_before)));
+            }
+        }
+        for b in &self.bars {
+            for c in self.provider.charges.iter().filter(|c| c.shopper == b.shopper && c.at > b.from && b.token.as_ref().is_none_or(|t| *t == c.token)) {
+                say(5, format!("{} was asked for {} on {} after this: {}", c.shopper, money(c.amount), c.token, b.why));
+            }
+        }
+        self.same_books(&mut say);
+        for m in &self.provider.misuse {
+            say(1, m.clone());
+        }
+        out
+    }
+
+    /// Harbor's book against the provider's. A difference is fine only while Harbor shows it.
+    fn same_books(&self, say: &mut impl FnMut(u8, String)) {
+        let known: HashMap<&str, &Paid> = self.payments.iter().map(|p| (p.id.as_str(), p)).collect();
+        let ours: Vec<&Charge> = self.provider.charges.iter().filter(|c| c.asked_by == self.harbor_key).collect();
+        for c in &ours {
+            let Some(p) = known.get(c.reference.as_str()) else {
+                say(6, format!("the provider has a charge {} of {} that Harbor does not know", c.psp, money(c.amount)));
+                continue;
+            };
+            let same = match c.state {
+                State::Taken => p.state == "paid" && p.taken == Some(c.amount) && p.currency == c.currency && p.psp.as_deref() == Some(&c.psp),
+                State::Pending => p.state == "pending",
+                State::Refused | State::Cancelled | State::CaptureFailed => matches!(p.state.as_str(), "declined" | "missed"),
+            };
+            let shown = p.look || matches!(p.state.as_str(), "sent" | "unknown" | "pending");
+            if !same && !shown {
+                say(6, format!("the provider says {:?} {} for {}, and Harbor says {} {:?}", c.state, money(c.amount), p.id, p.state, p.taken));
+            }
+        }
+        for p in self.payments.iter().filter(|p| p.state == "paid") {
+            if !ours.iter().any(|c| c.reference == p.id) {
+                say(6, format!("Harbor says {} was paid, and the provider never heard of it", p.id));
+            }
+        }
+        for r in &self.provider.refunds {
+            let known = self.refunds.iter().find(|h| h.id == r.reference);
+            let same = known.is_some_and(|h| {
+                h.amount == r.amount
+                    && match r.state {
+                        Back::Given => matches!(h.state.as_str(), "done" | "sent" | "unknown"),
+                        Back::Asked => matches!(h.state.as_str(), "sent" | "unknown"),
+                        Back::Refused | Back::Returned => h.state == "failed",
+                    }
+            });
+            if !same {
+                say(6, format!("the provider says a refund of {} is {:?}, and Harbor says {:?}", money(r.amount), r.state, known.map(|h| &h.state)));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn charge(n: usize, amount: i64) -> Charge {
+        Charge {
+            psp: format!("PSP{n}"),
+            merchant: "Shop".into(),
+            reference: format!("pay{n}"),
+            shopper: "S1".into(),
+            token: "T1".into(),
+            amount,
+            currency: "USD".into(),
+            method: "visa".into(),
+            state: State::Taken,
+            asked_by: "harbor".into(),
+            at: Utc::now(),
+        }
+    }
+
+    fn paid(n: usize, amount: i64) -> Paid {
+        Paid { id: format!("pay{n}"), state: "paid".into(), taken: Some(amount), currency: "USD".into(), psp: Some(format!("PSP{n}")), ..Paid::default() }
+    }
+
+    /// One member who owed a month and paid it.
+    fn good() -> Books {
+        Books {
+            provider: Book { charges: vec![charge(1, 12_900)], ..Book::default() },
+            harbor_key: "harbor".into(),
+            payers: vec![Payer { name: "Ada".into(), shoppers: vec!["S1".into()], owed: 12_900, ..Payer::default() }],
+            payments: vec![paid(1, 12_900)],
+            shown: vec![Shown { payment: "pay1".into(), amount: 12_900, currency: "USD".into(), token: Some("T1".into()) }],
+            ..Books::default()
+        }
+    }
+
+    fn rules(b: &Books) -> Vec<u8> {
+        let mut rules: Vec<u8> = b.broken().iter().map(|b| b.rule).collect();
+        rules.dedup();
+        rules
+    }
+
+    fn refund(state: Back) -> crate::bank::Refund {
+        crate::bank::Refund { psp: "R1".into(), payment: "PSP1".into(), reference: "ref1".into(), amount: 12_900, state, at: Utc::now() }
+    }
+
+    #[test]
+    fn a_month_paid_once_is_right() {
+        assert_eq!(good().broken(), []);
+    }
+
+    #[test]
+    fn a_second_charge_or_cash_for_the_same_month_is_found() {
+        let mut b = good();
+        b.provider.charges.push(charge(2, 12_900));
+        b.payments.push(paid(2, 12_900));
+        assert_eq!(rules(&b), [1]);
+        let mut b = good();
+        b.payers[0].hand_in = 12_900;
+        assert_eq!(rules(&b), [1]);
+        // Also when another system made it.
+        let mut b = good();
+        b.provider.charges.push(Charge { asked_by: "old".into(), ..charge(2, 12_900) });
+        assert_eq!(rules(&b), [1]);
+    }
+
+    #[test]
+    fn a_month_nobody_paid_has_to_be_on_a_list_for_all_of_it() {
+        let mut b = good();
+        b.payers[0].owed = 25_800;
+        assert_eq!(rules(&b), [2]);
+        b.payers[0].harbor_owes = 12_900;
+        assert_eq!(rules(&b), [2], "a debt nobody is shown");
+        b.payers[0].listed = vec!["debts".into()];
+        assert_eq!(rules(&b), []);
+        b.payers[0].harbor_owes = 10_000;
+        assert_eq!(rules(&b), [2], "a list with too little on it");
+    }
+
+    #[test]
+    fn a_charge_the_preview_did_not_show_is_found() {
+        for change in [
+            |s: &mut Shown| s.amount = 12_800,
+            |s: &mut Shown| s.currency = "CAD".into(),
+            |s: &mut Shown| s.token = Some("T2".into()),
+            |s: &mut Shown| s.token = None,
+        ] {
+            let mut b = good();
+            change(&mut b.shown[0]);
+            assert_eq!(rules(&b), [3]);
+        }
+    }
+
+    #[test]
+    fn money_given_back_twice_is_found() {
+        let mut b = good();
+        b.provider.refunds.push(refund(Back::Given));
+        b.refunds.push(GivenBack { id: "ref1".into(), state: "done".into(), amount: 12_900 });
+        b.payers[0].forgiven = 12_900;
+        assert_eq!(rules(&b), []);
+        b.payers[0].harbor_credit = 12_900;
+        assert_eq!(rules(&b), [4], "refunded and credited");
+        b.payers[0].harbor_credit = 0;
+        b.payers[0].gifts_spent = 5_000;
+        assert_eq!(rules(&b), [4], "refunded and spent");
+    }
+
+    #[test]
+    fn a_charge_while_there_was_credit_is_found() {
+        let mut b = good();
+        b.payments[0].credit_before = 100;
+        assert_eq!(rules(&b), [4]);
+    }
+
+    #[test]
+    fn a_charge_that_was_not_allowed_is_found_and_an_earlier_one_is_not() {
+        let mut b = good();
+        let at = b.provider.charges[0].at;
+        b.bars.push(Bar { shopper: "S1".into(), token: Some("T1".into()), from: at - chrono::TimeDelta::hours(1), why: "a dispute".into() });
+        assert_eq!(rules(&b), [5]);
+        b.bars[0].from = at;
+        assert_eq!(rules(&b), []);
+        b.bars[0] = Bar { token: Some("T2".into()), from: at - chrono::TimeDelta::hours(1), ..b.bars[0].clone() };
+        assert_eq!(rules(&b), [], "another of their cards");
+    }
+
+    #[test]
+    fn a_difference_between_the_books_is_found_unless_harbor_shows_it() {
+        let mut b = good();
+        b.payments[0] = Paid { state: "missed".into(), taken: None, psp: None, ..b.payments[0].clone() };
+        assert_eq!(rules(&b), [6]);
+        b.payments[0].look = true;
+        assert_eq!(rules(&b), []);
+        let mut b = good();
+        b.provider.charges[0].state = State::CaptureFailed;
+        assert_eq!(rules(&b), [2, 6]);
+        let mut b = good();
+        b.payments.clear();
+        assert_eq!(rules(&b), [6], "unknown to Harbor");
+        let mut b = good();
+        b.provider.refunds.push(refund(Back::Returned));
+        b.refunds.push(GivenBack { id: "ref1".into(), state: "done".into(), amount: 12_900 });
+        assert_eq!(rules(&b), [6], "a refund that came back");
+    }
+}
