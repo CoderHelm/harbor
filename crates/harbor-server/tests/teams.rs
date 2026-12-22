@@ -13,6 +13,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, header};
+use common::provider::{self, CLIENT, Provider};
 use common::{Client, Reply, actor, folder};
 use futures_util::future::join_all;
 use harbor::app::{App, Job, Work};
@@ -970,5 +971,73 @@ async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
     // Not even one that somebody puts in the database: nothing is asked of a provider.
     let app = s.app("tidewater").await;
     assert!(app.files.put("payments/asks/x.json", vec![]).await.is_err());
+    s.end().await;
+}
+
+/// The hardest case: one person, one email, and one directory that both teams use in the same way.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_person_in_two_teams_has_nothing_of_one_at_the_other(pool: PgPool) {
+    let s = Server::new(pool).await;
+    let p = Provider::start().await;
+    p.person(json!({ "sub": "u-ada", "email": "ada@example.com", "name": "Ada" }));
+    let mut ways = HashMap::new();
+    let mut owners = HashMap::new();
+    for team in ["tidewater", "saltmarsh"] {
+        let mut ada = s.team(team, "ada@example.com").await;
+        let home = format!("https://{team}.{BASE}");
+        let provider = json!({ "kind": "openid", "name": "Work", "issuer": p.issuer, "client_id": CLIENT, "client_secret": provider::SECRET, "address": home, "domains": ["example.com"] });
+        let added = ada.at(team).post("/v1/sign-in/providers", provider).await;
+        assert_eq!(added.status, 201, "{}", added.body);
+        let way = added.body["id"].as_str().unwrap().to_string();
+        let begun = ada.post("/v1/session/begin", json!({ "purpose": "try", "way": way, "address": home })).await;
+        assert_eq!(begun.status, 200, "{}", begun.body);
+        let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
+        let tried = ada.post("/v1/session/return", json!({ "state": state, "code": code })).await;
+        assert_eq!((tried.status.as_u16(), &tried.body["done"]), (200, &json!(true)), "{}", tried.body);
+        assert_eq!(ada.post(&format!("/v1/sign-in/providers/{way}/on"), json!({})).await.status, 200);
+        ways.insert(team, way);
+        owners.insert(team, ada);
+    }
+    let sessions = "SELECT count(*) FROM platform.staff_session";
+    let second = s.app("saltmarsh").await.pool;
+    let before: i64 = sqlx::query_scalar(sessions).fetch_one(&second).await.unwrap();
+    let first = |way: &str| json!({ "purpose": "sign_in", "way": way, "address": format!("https://tidewater.{BASE}") });
+
+    // Halfway: begun at the first, and brought to the second with its cookie.
+    let mut ada = s.visitor();
+    let begun = ada.at("tidewater").post("/v1/session/begin", first(&ways["tidewater"])).await;
+    let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
+    let back = json!({ "state": state, "code": code });
+    let mut copied = s.visitor();
+    copied.jars.insert(format!("saltmarsh.{BASE}"), ada.cookies_of("tidewater"));
+    let refused = copied.at("saltmarsh").post("/v1/session/return", back.clone()).await;
+    assert_eq!((refused.status.as_u16(), &refused.body["type"]), (401, &json!("trip_over")));
+    // Also with a trip of its own under way there, which has another state.
+    assert_eq!(copied.post("/v1/session/begin", first(&ways["saltmarsh"])).await.status, 200);
+    assert_eq!(copied.post("/v1/session/return", back.clone()).await.status, 401);
+    // The way in of one team is not known at the other.
+    assert_eq!(copied.post("/v1/session/begin", first(&ways["tidewater"])).await.status, 404);
+    // Nothing was used up by that, so it ends well where it began.
+    assert_eq!(ada.at("tidewater").post("/v1/session/return", back).await.status, 200);
+
+    // Signed in at the first. The browser sends the second nothing, and a copied cookie opens nothing.
+    assert_eq!(ada.at("tidewater").get("/v1/session").await.body["email"], "ada@example.com");
+    assert!(!ada.jars.contains_key(&format!("saltmarsh.{BASE}")));
+    copied.jars.insert(format!("saltmarsh.{BASE}"), ada.cookies_of("tidewater"));
+    for path in ["/v1/session", "/v1/people", "/v1/staff"] {
+        for v in [&mut ada, &mut copied] {
+            let r = v.at("saltmarsh").get(path).await;
+            assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{path}");
+        }
+    }
+    let again = json!({ "purpose": "again", "address": format!("https://saltmarsh.{BASE}") });
+    assert_eq!(copied.post("/v1/session/begin", again).await.status, 401);
+    let after: i64 = sqlx::query_scalar(sessions).fetch_one(&second).await.unwrap();
+    assert_eq!(before, after);
+
+    // Each keeps its own: out of the first is not out of the second.
+    assert_eq!(ada.at("tidewater").send("DELETE", "/v1/session", None).await.status, 200);
+    assert_eq!(owners.get_mut("saltmarsh").unwrap().at("saltmarsh").get("/v1/session").await.status, 200);
+    second.close().await;
     s.end().await;
 }

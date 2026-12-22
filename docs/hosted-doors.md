@@ -32,7 +32,7 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Id in a path or a body | The record is not in this database | `links_files_jobs_events_and_exports_stay_in_their_team` |
 | Search and lists | The same | The same test |
 | Sign in link | Links are in the team's own database | The same test |
-| Token of a directory or of Cognito | Accepted only for the pool or the directory set up in this team, and back at the address where it began | `links_files_jobs_events_and_exports_stay_in_their_team` for links. For tokens only the tests of sign in for one install |
+| Token of a directory or of Cognito | Accepted only for the pool or the directory set up in this team, and back at the address where it began | `links_files_jobs_events_and_exports_stay_in_their_team` for links. `one_person_in_two_teams_has_nothing_of_one_at_the_other` for a directory that two teams share |
 | File, up and down | Every name has the team's id in it, put there by the file client, and a file client is made for one team | `links_files_jobs_events_and_exports_stay_in_their_team`, and in `infra/test/template.test.mjs` "on a server with many teams a function reaches a team's files only by becoming that team" |
 | Job | The team is in the name of its file | `links_files_jobs_events_and_exports_stay_in_their_team`, `a_team_has_so_many_jobs_at_once_and_the_others_wait` |
 | Event | Written to the team's own table, and says the team when it leaves | `links_files_jobs_events_and_exports_stay_in_their_team` |
@@ -50,6 +50,22 @@ Tests are in `crates/harbor-server/tests/teams.rs` unless another file is named.
 | Payment providers | None can be switched on, a team's files have no place for a question to one, and the function that calls them is not made on such a server | `no_payment_provider_can_be_switched_on_for_a_team`, and in `infra/test/template.test.mjs` "a demo has nothing that could reach a payment provider" for the condition both share |
 | An install for one organization | Has none of these routes | `an_install_for_one_team_has_none_of_it` |
 
+## One person in two teams
+
+Somebody works at two teams, with the same email at both, and signs in at the first. Nothing of that is of use at the address of the second. The two are strangers to each other, whatever the email says.
+
+| Taken from the first | What the second answers |
+| --- | --- |
+| The session cookie. A browser never sends it, since it is for one host name. Somebody can copy it by hand | `401`, `signed_out` |
+| The same cookie, to open a locked session again | `401` |
+| A sign in that was begun at the first: its cookie, its state and its code | `401`, `trip_over`. The code is not sent on, so it still works where it began |
+| The same, when both teams use the same directory and the same program in it | The same |
+| A pass of the directory, which Harbor keeps to ask about somebody again | It is sealed for the first, never leaves the server, and does not open for the second |
+
+Signing in at the second gives a session of its own beside the first. Signing out, being switched off or losing a role in one changes nothing in the other. `one_person_in_two_teams_has_nothing_of_one_at_the_other` tries this.
+
+There is no key bound to a device yet. A session only notes which browser it is, to show it in the list of sessions, and that note opens nothing. When such a key comes, it has to be bound to one host name, and this test has to try it.
+
 ## Doors that are not here yet
 
 Each needs a line above, and a test that crosses over, before it is switched on for many teams.
@@ -59,6 +75,7 @@ Each needs a line above, and a test that crosses over, before it is switched on 
 | Publishable key | Known only in the team that made it, and only at its own host name |
 | Webhook from a payment provider | Comes in at the team's host name, and is checked with that team's own secret |
 | Entry code at a door | Signed with the team's own key, so another team's reader refuses it |
+| Key bound to a device | Made for one session, at one host name |
 | Member sign in | Its own cookie and its own accounts, for one team |
 | A team's own host name | Belongs to one team at a time, and stops being served first when a team leaves |
 
