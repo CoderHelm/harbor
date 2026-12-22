@@ -50,6 +50,9 @@ fn staff_only(caller: &Caller) -> Result<()> {
 }
 
 async fn status(app: &App) -> Result<Updates> {
+    if app.place.is_some() {
+        return Ok(Updates { running: crate::version(), ..Updates::default() });
+    }
     let mut status: Updates = match app.files.get("updates/status.json").await? {
         Some(bytes) => serde_json::from_slice(&bytes)?,
         None => Updates::default(),

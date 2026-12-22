@@ -4,6 +4,21 @@
 use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor_core::check::Folder;
 use harbor_core::format::{self, FILES};
+use serde_json::json;
+use sqlx::PgPool;
+
+use crate::app::App;
+use crate::error::{Error, Result};
+use crate::imports::{self, Import};
+
+/// What the invented files say they come from.
+const SOURCE: &str = "tidewater-old";
+const CLUBS: &[(&str, &str)] = &[
+    ("Tidewater Harbour", "America/New_York"),
+    ("Tidewater North Shore", "America/New_York"),
+    ("Tidewater Lakeside", "America/Chicago"),
+    ("Tidewater Foundry", "America/Denver"),
+];
 
 const FIRST: &[&str] = &[
     "Ada", "Amara", "Anton", "Beatriz", "Caleb", "Chidi", "Clara", "Dario", "Delia", "Elif", "Emeka", "Esme", "Farah", "Felix", "Greta", "Hana", "Hugo",
@@ -68,6 +83,35 @@ const NOTES: &[&str] = &[
     "Needs step free access to the pool.",
 ];
 
+/// Puts all of Tidewater into this database.
+pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
+    let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
+    let done = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
+    if done.state == "done" {
+        crate::billing::demo::fill(app).await?;
+    }
+    Ok(done)
+}
+
+/// Refuses a database that holds a club or a person who is not Tidewater's, so an install
+/// with real members can never be run as a demo.
+pub async fn only_invented(pool: &PgPool) -> Result<()> {
+    let (real,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM platform.club t WHERE t.name <> ALL($2) OR NOT EXISTS
+             (SELECT 1 FROM platform.import_record r WHERE r.source = $1 AND r.file = 'clubs' AND r.target_id = t.id))
+           OR EXISTS (SELECT 1 FROM people.person t WHERE NOT EXISTS
+             (SELECT 1 FROM platform.import_record r WHERE r.source = $1 AND r.file = 'people' AND r.target_id = t.id))",
+    )
+    .bind(SOURCE)
+    .bind(CLUBS.iter().map(|c| c.0).collect::<Vec<_>>())
+    .fetch_one(pool)
+    .await?;
+    if real {
+        return Err(Error::conflict("This database holds a club or people that are not the invented ones, so Harbor will not run it as a demo."));
+    }
+    Ok(())
+}
+
 /// A small repeatable number source. Not for secrets.
 struct Dice(u64);
 
@@ -113,7 +157,7 @@ impl Files {
     }
     fn folder(self) -> Folder {
         let mut out: Folder = self.csv.into_iter().map(|(name, w, _)| (format!("{name}.csv"), w.into_inner().expect("writing to memory"))).collect();
-        out.insert(format::MANIFEST.into(), format::manifest("tidewater-old").into_bytes());
+        out.insert(format::MANIFEST.into(), format::manifest(SOURCE).into_bytes());
         out
     }
 }
@@ -126,15 +170,7 @@ struct Person {
 pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
     let mut d = Dice(4_600);
     let mut f = Files::new();
-    let clubs: Vec<String> = [
-        ("Tidewater Harbour", "America/New_York"),
-        ("Tidewater North Shore", "America/New_York"),
-        ("Tidewater Lakeside", "America/Chicago"),
-        ("Tidewater Foundry", "America/Denver"),
-    ]
-    .iter()
-    .map(|(name, zone)| f.add("clubs", "C", &[name, zone, "USD", "US"]))
-    .collect();
+    let clubs: Vec<String> = CLUBS.iter().map(|(name, zone)| f.add("clubs", "C", &[name, zone, "USD", "US"])).collect();
     // Name, words, cadence, commitment, notice, people, price in cents
     let plans: Vec<(String, i64, usize)> = [
         ("All Clubs", "Every club, every day, with pool and courts.", "monthly", "12", "30", 1, 18_900),
@@ -317,10 +353,54 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
     f.folder()
 }
 
+/// What a small invented club, Saltmarsh, would get out of its old system: a wide list of
+/// people and a list of agreements, with that system's own headings and a few mistakes.
+pub fn old_system(today: NaiveDate) -> Folder {
+    let mut d = Dice(7_100);
+    let sheet = |headings: &[&str]| {
+        let mut w = csv::Writer::from_writer(Vec::new());
+        w.write_record(headings).expect("writing to memory");
+        w
+    };
+    let mut people = sheet(&["Member No", "First", "Surname", "DOB", "E-mail", "Mobile", "Street", "Town", "Zip", "Joined", "Site", "Key Fob", "T-Shirt Size"]);
+    let mut agreements = sheet(&["Agreement No", "Member No", "Package", "Start", "End", "Agreement Status", "Monthly Rate", "Site", "Sold By"]);
+    let day = |d: NaiveDate| d.format("%m/%d/%Y").to_string();
+    const SITE: &str = "Saltmarsh Swim and Racquet";
+    for n in 0..160 {
+        let number = (20_110 + n * 3).to_string();
+        let (first, last) = (d.pick(FIRST), d.pick(LAST));
+        let years = 18 + d.roll(56) as i32;
+        let born = NaiveDate::from_ymd_opt(today.year() - years, 1 + d.roll(12) as u32, 1 + d.roll(28) as u32).unwrap_or(today);
+        let joined = today - Days::new(20 + d.roll(2_400) as u64);
+        // Two rows a person has to look at: a date that is none, and an address that is none.
+        let born = if n == 41 { "13/32/1986".into() } else { day(born) };
+        let email = if n == 97 { "ask at desk".into() } else { format!("{first}.{last}{n}@example.com").to_lowercase() };
+        let phone = format!("({}) 555-01{:02}", 200 + d.roll(700), d.roll(100));
+        let street = format!("{} {}", 1 + d.roll(180), d.pick(STREETS));
+        let zip = format!("{:05}", 10_000 + d.roll(900));
+        let fob = format!("SM{:05}", 40_000 + n * 13);
+        people
+            .write_record([&number, first, last, &born, &email, &phone, &street, "Saltmarsh", &zip, &day(joined), SITE, &fob, d.pick(&["S", "M", "L", "XL"])])
+            .expect("as many values as headings");
+        let (package, rate) = [("Racquets", "$96.00"), ("Swim", "$74.00"), ("Swim and Racquets", "$139.00"), ("Weekday", "$52.00")][d.roll(4)];
+        let (status, end) = match d.roll(12) {
+            0 => ("Cancelled", day(today - Days::new(1 + d.roll(15) as u64))),
+            1 => ("On Hold", String::new()),
+            _ => ("Active", String::new()),
+        };
+        // One agreement is for a member the list does not have.
+        let member = if n == 120 { "99999" } else { &number };
+        agreements
+            .write_record([&format!("A{}", 5_000 + n), member, package, &day(joined), &end, status, rate, SITE, "Front desk"])
+            .expect("as many values as headings");
+    }
+    [("Member list.csv", people), ("Agreements.csv", agreements)].map(|(name, w)| (name.to_string(), w.into_inner().expect("writing to memory"))).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use harbor_core::check::{Known, check};
+    use harbor_core::check::{Known, Severity, check};
 
     #[test]
     fn the_demo_is_clean_and_repeatable() {
@@ -330,6 +410,48 @@ mod tests {
         let checked = check(&folder, &Known::new()).unwrap();
         assert_eq!(checked.problems, []);
         assert_eq!(checked.files.len(), FILES.len());
+    }
+
+    #[test]
+    fn the_old_system_is_understood_and_its_mistakes_found() {
+        use harbor_core::bring;
+        let day = NaiveDate::from_ymd_opt(2030, 3, 31).unwrap();
+        let tables = bring::read(&old_system(day)).unwrap();
+        let sketches: Vec<_> = tables.iter().map(bring::sketch).collect();
+        let mut recipe = bring::guess(&sketches);
+        recipe.source = "saltmarsh".into();
+        let d = &mut recipe.defaults;
+        (d.time_zone, d.country, d.cadence) = ("America/New_York".into(), "US".into(), "monthly".into());
+        let review = bring::review(&sketches, &recipe, day);
+        assert!(review.needs.iter().all(|n| !n.must), "{:?}", review.needs);
+        let made = bring::convert(&tables, &recipe, day);
+        assert_eq!(made.left, []);
+        let checked = check(&made.folder, &Known::new()).unwrap();
+        // Everybody in the old system is loaded or named as a problem, and so is every agreement.
+        let refused = |name: &str| {
+            let file = checked.files.iter().find(|f| f.spec.name == name).unwrap();
+            let missing: Vec<_> = checked
+                .problems
+                .iter()
+                .filter(|p| p.file == name && p.severity == Severity::Refused)
+                .map(|p| (p.old_id.as_deref().unwrap(), &*p.message))
+                .collect();
+            assert_eq!((file.total, file.rows.len()), (160, 160 - missing.len()), "{name}");
+            missing
+        };
+        assert_eq!(refused("people"), [("20233", "birth_date is not a date like 2030-01-31.")]);
+        assert_eq!(
+            refused("memberships"),
+            [
+                // Its member is the one refused above.
+                ("A5041", "payer_person_id points at \"20233\", which is not in people.csv or was refused there."),
+                ("A5120", "payer_person_id points at \"99999\", which is not in people.csv or was refused there."),
+            ]
+        );
+        // The line a person opens in their own file.
+        assert_eq!(made.places[&("people".into(), 43)], ("Member list.csv".into(), 43));
+        assert_eq!(made.places[&("memberships".into(), 122)], ("Agreements.csv".into(), 122));
+        assert!(checked.problems.iter().any(|p| p.file == "contacts" && p.old_id.as_deref() == Some("20401-email")), "{:?}", checked.problems);
     }
 
     #[test]

@@ -50,6 +50,8 @@ def database_users(props):
         "GRANT rds_iam TO harbor_owner, harbor_app",
         "GRANT ALL ON DATABASE harbor TO harbor_owner",
         "GRANT CREATE ON SCHEMA public TO harbor_owner",
+        # Only the public demo makes databases, and ends the sessions of those it throws away.
+        *(["ALTER ROLE harbor_owner CREATEDB", "GRANT harbor_app TO harbor_owner"] if props.get("Demo") == "on" else ["ALTER ROLE harbor_owner NOCREATEDB", "REVOKE harbor_app FROM harbor_owner"]),
     ):
         for attempt in range(40):
             try:
@@ -70,7 +72,7 @@ def migrate(_props):
             return
         why = str(answer.get("errorMessage", "unknown"))
         # A database that is just waking or a role that is just made is worth another try.
-        if attempt == 5 or not re.search(r"could not connect|timed out|PAM|pool", why):
+        if attempt == 5 or not re.search(r"could not (connect|list|read|store|remove)|timed out|PAM|pool", why):
             raise RuntimeError(f"The database changes did not apply: {why[:600]}")
         time.sleep(15)
 
