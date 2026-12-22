@@ -4,7 +4,7 @@ For finance. How to show that Harbor would have billed the same people the same 
 
 ## What is compared
 
-You give Harbor a list of what your present system billed in a month: one column that names the payer, and one with the amount. Harbor works out the same month from the memberships, prices, freezes, starts and ends it holds, and puts the two side by side. **It bills nobody**, and writes nothing on any account.
+You give Harbor a list of what your current system billed in a month: one column that names the payer, and one with the amount. Harbor works out the same month from the memberships, prices, freezes, starts and ends it holds, and puts the two side by side. **It bills nobody**, and writes nothing on any account.
 
 - **By payer, and not by member.** A parent who pays for three children is one line. If your list has three rows for the parent, Harbor adds them up.
 - **What was billed, and not what was collected.** A card that was refused was still billed.
@@ -43,10 +43,10 @@ Harbor puts every difference in exactly one group. The first cause that explains
 
 ## Which side is right?
 
-Not always your present system. A move finds members who have been billed the wrong amount for years. Decide with the agreement in your hand:
+Not always your current system. A move finds members who have been billed the wrong amount for years. Decide with the agreement in your hand:
 
 1. What did the member agree to?
-2. If the present system is wrong, correct it there now, tell the member, and give money back if you owe it.
+2. If the current system is wrong, correct it there now, tell the member, and give money back if you owe it.
 3. If the export is wrong, correct the export.
 4. Never correct only Harbor. The next delivery would bring the mistake back.
 

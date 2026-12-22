@@ -577,6 +577,57 @@ async fn now_of(boss: &Client, changes: &str, file: &str) -> String {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_added_for_a_member_who_changed_clubs_since_comes_back_too(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &with_classes(&[])).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+
+    let (fay, yoga, south) = (id(&pool, "people", "fay").await, id(&pool, "class_sessions", "y1").await, id(&pool, "clubs", "S").await);
+    let note = boss.send("POST", &format!("/v1/people/{fay}/notes"), Some(json!({ "body": "Lost a glove." }))).await;
+    assert_eq!(note.status, 201, "{}", note.body);
+    let booked = boss.send("POST", "/v1/bookings", Some(json!({ "session_id": yoga, "person_id": fay, "reason": "Asked at the desk" }))).await;
+    assert!(booked.status.is_success(), "{}", booked.body);
+    sqlx::query(
+        "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind) SELECT gen_random_uuid(), id, 'demo', 'tok_new', 'card' FROM billing.account WHERE person_id = $1",
+    )
+    .bind(fay)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE people.person SET home_club_id = $2, version = version + 1 WHERE id = $1").bind(fay).bind(south).execute(&pool).await.unwrap();
+
+    back(&app, &boss, &north, &switched).await;
+    let path = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
+    let open = async || {
+        let list = boss.get(&path).await.body;
+        let hers = list.as_array().unwrap().iter().filter(|c| c["person_id"] == fay.to_string() && c["state"] == "open");
+        let mut hers: Vec<(String, String)> = hers.map(|c| (c["file"].as_str().unwrap().into(), c["kind"].as_str().unwrap().into())).collect();
+        hers.sort();
+        hers
+    };
+    let all =
+        [("class_bookings", "added"), ("notes", "added"), ("payment_methods", "added"), ("people", "changed")].map(|(f, k)| (f.to_string(), k.to_string()));
+    assert_eq!(open().await, all);
+
+    // The next export knows of none of them, and takes none of them away.
+    load(&app, &with_classes(&[])).await;
+    assert_eq!(open().await, all);
+    let kept: (i64, i64, i64, Uuid) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM people.person_note WHERE person_id = $1), (SELECT count(*) FROM bookings.booking WHERE person_id = $1 AND session_id = $2 AND state = 'booked'),
+           (SELECT count(*) FROM billing.payment_method WHERE token_ref = 'tok_new'), (SELECT home_club_id FROM people.person WHERE id = $1)",
+    )
+    .bind(fay)
+    .bind(yoga)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, (1, 1, 1, south));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     let app = app(pool.clone());
     let boss = with_key(&app, ALL).await;
@@ -619,6 +670,10 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     assert!(next.reconcile.unwrap().agrees);
     let returned = back(&app, &boss, &north, &moved).await;
     assert_eq!((&returned["state"], &returned["open_changes"]), (&json!("back"), &json!(1)));
+    let list = boss.get(&format!("{turns}/changes")).await.body;
+    let only: Vec<_> = list.as_array().unwrap().iter().map(|c| (c["file"].as_str().unwrap(), c["person"].as_str().unwrap(), c["lines"].clone())).collect();
+    // The days the current system billed itself are not on the list.
+    assert_eq!(only, [("people", "Ada Moss", json!([{ "field": "preferred name", "was": "", "now": "Addie" }]))]);
     assert!(!may_charge(&pool, club, ada).await);
 }
 

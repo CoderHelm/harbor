@@ -2,7 +2,7 @@
 
 **Goal:** every file you need is here, or somebody wrote down why you do without it.
 
-**Who:** whoever has the contract with your present provider.
+**Who:** whoever has the contract with your current provider.
 
 **How long:** two days if you can export yourself. Two to four weeks if you have to ask. Moving cards between payment providers takes longest, so start it first.
 
@@ -10,7 +10,7 @@
 
 - Choose the club and a day for the switch. You can change the day later.
 - Know the day of the month on which the club bills.
-- Have a sign in to your present system that may export reports.
+- Have a sign in to your current system that may export reports.
 
 ## Do this
 

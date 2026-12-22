@@ -420,7 +420,7 @@ pub struct AskNow {
 #[derive(Serialize, ToSchema)]
 pub struct Asks {
     pub asks: Vec<AskNow>,
-    /// A letter to the present provider with what is still wanted.
+    /// A letter to the current provider with what is still wanted.
     pub letter: String,
     /// What no provider can hand over, and why.
     pub cannot_move: Vec<(String, String)>,
@@ -455,7 +455,7 @@ pub(crate) async fn asks_now(db: &mut PgConnection, about: &MoveRow) -> Result<V
     Ok(ASKS.iter().map(now).collect())
 }
 
-/// What to ask the present provider for, what came, and a letter that asks for the rest.
+/// What to ask the current provider for, what came, and a letter that asks for the rest.
 #[utoipa::path(get, path = "/v1/moves/{id}/asks", operation_id = "readAsks", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Asks), (status = 404, body = Problem)))]
 pub async fn asks(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Asks>> {
     let mut db = app.pool.acquire().await?;

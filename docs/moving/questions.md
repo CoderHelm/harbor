@@ -10,7 +10,7 @@ Usually not. If you keep your payment provider, the stored cards stay where they
 
 ### What opens the doors?
 
-Whatever opens them today. **Harbor does not run doors yet.** Before you choose a date, find out whether your doors go on working when nobody keeps your present system up to date. If they do not, wait.
+Whatever opens them today. **Harbor does not run doors yet.** Before you choose a date, find out whether your doors go on working when nobody keeps your current system up to date. If they do not, wait.
 
 ### What about bookings already made?
 

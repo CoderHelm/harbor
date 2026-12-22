@@ -1,4 +1,4 @@
-//! A move from another system, as a project: its steps, what to ask the present provider for,
+//! A move from another system, as a project: its steps, what to ask the current provider for,
 //! the switch day run sheet, and the dates. The screens, the plan to print and the guide in
 //! docs/moving all come from here, so they never say different things.
 
@@ -35,8 +35,8 @@ pub const STEPS: &[Step] = &[
     step(
         "collect",
         "Collect",
-        "Whoever has the contract with your present provider",
-        "Ask your present provider and your payment provider for the files on the list. Ask first for whatever takes them longest, which is nearly always the payment references.",
+        "Whoever has the contract with your current provider",
+        "Ask your current provider and your payment provider for the files on the list. Ask first for whatever takes them longest, which is nearly always the payment references.",
         "Harbor has received every kind of data you need, or somebody wrote down why you do not have it.",
     ),
     step(
@@ -50,7 +50,7 @@ pub const STEPS: &[Step] = &[
         "check",
         "Check",
         "The same person",
-        "Read what was refused. Correct it in your present system and export again, so that the correction lasts. What will stay refused gets a reason with a name under it.",
+        "Read what was refused. Correct it in your current system and export again, so that the correction lasts. What will stay refused gets a reason with a name under it.",
         "No refused row is left without a reason.",
     ),
     step(
@@ -64,7 +64,7 @@ pub const STEPS: &[Step] = &[
         "look",
         "Look",
         "Front desk staff who know the members",
-        "Open the people Harbor picked and compare each one with your present system. Say right or wrong, and what is wrong.",
+        "Open the people Harbor picked and compare each one with your current system. Say right or wrong, and what is wrong.",
         "Everyone picked was looked at, and nobody is still wrong.",
     ),
     step(
@@ -78,7 +78,7 @@ pub const STEPS: &[Step] = &[
         "billing",
         "Prove billing",
         "Finance",
-        "Send the list of what your present system billed for a month. Harbor works out the same month without billing anybody, and shows where the two differ and why.",
+        "Send the list of what your current system billed for a month. Harbor works out the same month without billing anybody, and shows where the two differ and why.",
         "Two months in a row have no difference left that is not explained by name.",
     ),
     step(
@@ -92,27 +92,27 @@ pub const STEPS: &[Step] = &[
         "switch",
         "Switch",
         "The person named on the run sheet",
-        "Stop changes in your present system, bring in the last export, and switch the club. It is one press, and there is a way back.",
+        "Stop changes in your current system, bring in the last export, and switch the club. It is one press, and there is a way back.",
         "The club is switched.",
     ),
     step(
         "close",
         "Close",
         "Whoever runs the move, with finance",
-        "Look at the daily checks for a week, watch the first billing run, and keep your present system readable until that month has closed.",
+        "Look at the daily checks for a week, watch the first billing run, and keep your current system readable until that month has closed.",
         "The first billing month in Harbor closed, and somebody closed the move.",
     ),
 ];
 
-/// Who writes each part of a class while the present system still runs the classes, and after.
+/// Who writes each part of a class while the current system still runs the classes, and after.
 pub const CLASS_PARTS: &[(&str, &str, &str)] = &[
     ("Name shown to members, description and photographs", "Harbor", "Harbor"),
     ("The page of the class, its web address and search words", "Harbor", "Harbor"),
-    ("Days and times", "Your present system", "Harbor"),
-    ("Room and number of places", "Your present system", "Harbor"),
-    ("Coach", "Your present system", "Harbor"),
-    ("Bookings and waiting lists", "Your present system", "Harbor"),
-    ("Cancelling one class", "Your present system", "Harbor"),
+    ("Days and times", "Your current system", "Harbor"),
+    ("Room and number of places", "Your current system", "Harbor"),
+    ("Coach", "Your current system", "Harbor"),
+    ("Bookings and waiting lists", "Your current system", "Harbor"),
+    ("Cancelling one class", "Your current system", "Harbor"),
 ];
 
 #[cfg(test)]

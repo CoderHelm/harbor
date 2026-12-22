@@ -155,7 +155,7 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     let zip = me.get(ready["url"].as_str().unwrap()).await;
     let mut files = Default::default();
     imports::unzip(&zip.bytes, &mut files).unwrap();
-    assert_eq!(files.len(), 15);
+    assert_eq!(files.len(), harbor_core::format::FILES.len() + 1, "every file, and the manifest");
 
     let overview = me.get("/v1/overview").await.body;
     assert_eq!(overview["clubs"].as_array().unwrap().len(), 4);

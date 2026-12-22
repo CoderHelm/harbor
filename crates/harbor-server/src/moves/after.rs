@@ -37,7 +37,7 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
     .fetch_one(&mut *db)
     .await?;
     if !confirmed {
-        left.push("Nobody confirmed yet that your present system stopped billing. Until then Harbor charges nobody.".into());
+        left.push("Nobody confirmed yet that your current system stopped billing. Until then Harbor charges nobody.".into());
     }
     let looked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.move_day WHERE move_id = $1").bind(about.id).fetch_one(&mut *db).await?;
     if looked < DAYS as i64 {

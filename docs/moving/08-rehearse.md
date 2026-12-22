@@ -20,14 +20,14 @@
 4. Press **Rehearse**. Harbor does everything it will do on the day. It tells no member and can charge nobody. Harbor does not run doors yet, so the doors go on as they are.
 5. At the desk, change one phone number. Write down which.
 6. Press **Go back**, and say "rehearsal" as the reason.
-7. Open the list of changes. The phone number has to be on it. Type it into your present system, or change it back.
+7. Open the list of changes. The phone number has to be on it. Type it into your current system, or change it back.
 8. Going back starts the regular updates again by itself. Look under **Files** that the next one comes in. If yours bring only what changed, send a whole export now: changes that arrived while the updates were stopped were left out.
-9. Look at the next billing run in your present system. It has to be on.
+9. Look at the next billing run in your current system. It has to be on.
 10. Talk for ten minutes. What took too long? Who was missing?
 
 ![The run sheet, with times and names](images/sheet.png)
 
-**Leave your present system's billing on.** It bills your members this month, and not Harbor. Choose hours without a billing run. If somebody turned it off all the same, turn it on again before you go home, and look at the next run there.
+**Leave your current system's billing on.** It bills your members this month, and not Harbor. Choose hours without a billing run. If somebody turned it off all the same, turn it on again before you go home, and look at the next run there.
 
 ## How to check
 

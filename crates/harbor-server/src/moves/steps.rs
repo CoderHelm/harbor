@@ -243,10 +243,10 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     let mut rehearse = match (rehearsed, unsettled) {
         (false, _) => found(false, "No rehearsal went there and back yet."),
         (_, 0) => found(true, "A rehearsal went there and back, and every change made in it is dealt with."),
-        (_, n) => found(false, format!("A rehearsal went there and back. {} not in your present system yet.", count(n, "change is", "changes are"))),
+        (_, n) => found(false, format!("A rehearsal went there and back. {} not in your current system yet.", count(n, "change is", "changes are"))),
     };
     if unsettled > 0 {
-        way(&mut rehearse, "rehearse", "Type the changes into your present system, or mark them as only for Harbor.");
+        way(&mut rehearse, "rehearse", "Type the changes into your current system, or mark them as only for Harbor.");
     }
     let (back_done, back_evidence) = (rehearse.done, rehearse.evidence.clone());
     steps.push(rehearse);
@@ -304,7 +304,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         about
             .switched_at
             .filter(|_| switched)
-            .map_or("Your present system is still in charge.".into(), |t| format!("Harbor runs this club since {}.", t.format("%Y-%m-%d %H:%M UTC"))),
+            .map_or("Your current system is still in charge.".into(), |t| format!("Harbor runs this club since {}.", t.format("%Y-%m-%d %H:%M UTC"))),
     );
     if !switched {
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {

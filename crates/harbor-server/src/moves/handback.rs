@@ -79,7 +79,7 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
     let people = texts(&mut people.iter().copied());
     let plans = texts(&mut memberships.iter().map(|m| m.1));
     let memberships = texts(&mut memberships.iter().map(|m| m.0));
-    let clubs = texts(&mut Some(club).filter(|_| all).into_iter());
+    let clubs = texts(&mut all.then_some(club).into_iter());
     let pays: Vec<String> = pays.into_iter().collect();
     let mut out = Snapshot::new();
     for file in FILES.iter().filter(|f| classes::kind(f.name).is_none()) {

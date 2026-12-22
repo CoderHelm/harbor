@@ -997,7 +997,7 @@ pub async fn settle(
     match body.state.as_str() {
         "open" | "harbor" | "theirs" => {}
         "entered" if by_hand => {}
-        "entered" => return Err(Error::invalid("state", "Harbor marks this entered itself, once an export from your present system has it.")),
+        "entered" => return Err(Error::invalid("state", "Harbor marks this entered itself, once an export from your current system has it.")),
         _ => return Err(Error::invalid("state", "Say open, harbor or theirs.")),
     }
     let key = body.source_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
