@@ -25,6 +25,9 @@ pub const PRETEND: &str = "demo";
 
 pub const ONLY_PRETEND: &str = "The demo takes no real money, so only the pretend provider works in it. Your own Harbor can use the others.";
 
+/// Where a question that brings a notice of the pretend provider has the key to check it with.
+pub const PRETEND_KEY: &str = "pretend_key";
+
 /// The adapters there are, with the settings each one needs besides its keys.
 pub const PROVIDERS: &[(&str, &str, Fields)] = &[(PRETEND, "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
 
@@ -294,7 +297,7 @@ pub async fn answer(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> A
 async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
     let with_keys = |name: &str| keys.get(name).filter(|k| !k.api_key.is_empty()).cloned();
     match ask.provider.as_str() {
-        "demo" => demo::Demo { files }.ask(&ask.what).await,
+        "demo" => demo::Demo { files, key: ask.settings.get(PRETEND_KEY).and_then(Value::as_str).unwrap_or_default() }.ask(&ask.what).await,
         "stripe" => match with_keys(&ask.key_name) {
             Some(keys) => stripe::Stripe { keys, http: http() }.ask(&ask.what).await,
             None => no_keys(&ask.key_name),

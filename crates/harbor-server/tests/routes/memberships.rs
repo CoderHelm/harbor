@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::Asks::May;
 use super::Where::{Every, Its, Named};
-use super::{NOBODY, Route, none};
+use super::{NOBODY, Route, none, person};
 
 pub fn routes() -> Vec<Route> {
     let sell = || json!({ "plan_id": NOBODY, "club_id": NOBODY, "holder_id": NOBODY, "payer_id": NOBODY, "reason": "x" });
@@ -49,7 +49,7 @@ pub fn routes() -> Vec<Route> {
         ("readCompany", May("people.read", Its), none()),
         ("addCompany", May("people.write", Every), company()),
         ("changeCompany", May("people.write", Every), company()),
-        ("addAgreement", May("people.write", Every), json!({ "name": "x", "who_qualifies": "x", "basis_points": 5000, "starts_on": "2030-01-07" })),
+        ("addAgreement", person(May("people.write", Every)), json!({ "name": "x", "who_qualifies": "x", "basis_points": 5000, "starts_on": "2030-01-07" })),
         ("changeAgreement", May("people.write", Every), json!({ "who_qualifies": "x", "family_allowed": 0 })),
         ("addEmployees", May("people.write", Every), json!({ "people": [{ "name": "x" }] })),
         ("removeEmployee", May("people.write", Every), none()),
