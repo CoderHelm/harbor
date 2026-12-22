@@ -20,7 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
 use crate::db::lock_key;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
 
 /// Where a club's own programs put deliveries: `incoming/<source>/<any name>/`, with `ready.json` last.
@@ -355,8 +355,9 @@ pub async fn deliveries(State(app): State<App>, caller: Caller, Path(source): Pa
 /// Follow a system, or change how. Send If-Match once it exists.
 #[utoipa::path(put, path = "/v1/feeds/{source}", operation_id = "saveFeed", tag = "Moving data", params(("source" = String, Path)), request_body = FeedChoice,
     responses((status = 200, body = Feed), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<FeedChoice>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<FeedChoice>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let sound =
         !source.is_empty() && source.len() <= 60 && source != "harbor" && source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     if !sound {

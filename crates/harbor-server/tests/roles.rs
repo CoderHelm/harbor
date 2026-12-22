@@ -114,6 +114,10 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         for b in without {
             let r = ask(b).await;
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
+            if *method != "GET" && path.starts_with("/v1/moves") {
+                let r = b.send(method, path, Some(1), Some(json!({}))).await;
+                assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs, and nothing in it: {}", r.body);
+            }
         }
         let with = needs(asks);
         for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {

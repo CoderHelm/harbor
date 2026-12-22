@@ -87,12 +87,14 @@ fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
     all.filter_map(|c| c.trim().split_once('=')).find(|c| c.0 == name).map(|c| c.1.to_string())
 }
 
-/// Who comes in, what they may do and which release runs can be looked at and never changed.
-/// The database of each copy refuses it as well.
+/// Who comes in, what they may do, which release runs and who takes the payments can be looked at and never changed.
+/// For the first two the database of each copy refuses it as well.
 fn is_off(method: &Method, path: &str) -> bool {
-    let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
+    let parts: Vec<&str> = path.strip_prefix("/v1/").unwrap_or_default().split('/').collect();
+    let area = parts[0];
     !method.is_safe()
         && (matches!(area, "staff" | "roles" | "keys" | "sign-in" | "updates")
+            || matches!(parts[..], ["clubs", _, "billing"])
             // Signing out stays, and so does ending one of your own sessions.
             || area == "session" && *method != Method::DELETE)
 }

@@ -14,7 +14,7 @@ use super::{hold, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Two of each. These are the cases that go wrong first.
 const EACH: i64 = 2;
@@ -239,14 +239,9 @@ pub struct Verdict {
 /// Say whether a member is the same here as in the current system.
 #[utoipa::path(put, path = "/v1/moves/{id}/sample/{person}", operation_id = "markSample", tag = "Moving data", params(("id" = Uuid, Path), ("person" = Uuid, Path)), request_body = Verdict,
     responses((status = 200, body = SampleMember), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn mark(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, person)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
-    Json(body): Json<Verdict>,
-) -> Result<Answer> {
+pub async fn mark(State(app): State<App>, caller: Caller, Path((id, person)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Verdict>) -> Result<Answer> {
     caller.need("people.write")?;
+    let Json(body) = body?;
     if !matches!(body.state.as_str(), "right" | "wrong") {
         return Err(Error::invalid("state", "Say right or wrong."));
     }

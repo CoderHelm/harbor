@@ -20,7 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::zip_up;
 use crate::schedule::lock_schedule;
 
@@ -69,8 +69,9 @@ pub struct MoveFreeze {
 
 /// Stop the regular imports from changing this club, so that only its last import can, or let them again.
 #[utoipa::path(put, path = "/v1/moves/{id}/freeze", operation_id = "freezeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = MoveFreeze, responses((status = 200, body = MoveFreeze), (status = 409, body = Problem)))]
-pub async fn freeze(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MoveFreeze>) -> Result<Answer> {
+pub async fn freeze(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<MoveFreeze>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/freeze"));
     let tx = &mut change.tx;
     alone(tx, false).await?;
@@ -143,9 +144,10 @@ async fn coming(db: &mut PgConnection, club: Uuid, which: &WhichPeople) -> Resul
 
 /// Who comes along when these people move, and why. Changes nothing.
 #[utoipa::path(post, path = "/v1/moves/{id}/people", operation_id = "whoComesAlong", tag = "Moving data", params(("id" = Uuid, Path)), request_body = WhichPeople, responses((status = 200, body = [Coming]), (status = 422, body = Problem)))]
-pub async fn who(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<WhichPeople>) -> Result<Json<Vec<Coming>>> {
+pub async fn who(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<WhichPeople>) -> Result<Json<Vec<Coming>>> {
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
+    let Json(body) = body?;
     Ok(Json(coming(&mut db, about.club()?, &body).await?))
 }
 
@@ -188,9 +190,10 @@ async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
 
 /// Switch, or rehearse it. Read the move again until this is `switched`.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns", operation_id = "switchToHarbor", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewTurn, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewTurn>) -> Result<Answer> {
+pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewTurn>) -> Result<Answer> {
     caller.need("imports.run")?;
     caller.person()?;
+    let Json(body) = body?;
     if !body.rehearsal {
         caller.just_proved()?;
     }
@@ -528,9 +531,10 @@ pub struct GoBack {
 
 /// Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/back", operation_id = "switchBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = GoBack, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<GoBack>) -> Result<Answer> {
+pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<GoBack>) -> Result<Answer> {
     caller.need("imports.run")?;
     decides(&caller)?;
+    let Json(body) = body?;
     let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
     let tx = &mut change.tx;
@@ -655,15 +659,10 @@ pub struct Confirm {
 
 /// Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/confirm", operation_id = "confirmOffBilling", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = Confirm, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn confirm(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, at)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
-    Json(body): Json<Confirm>,
-) -> Result<Answer> {
+pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Confirm>) -> Result<Answer> {
     caller.need("billing.write")?;
     decides(&caller)?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     alone(tx, false).await?;
@@ -855,10 +854,11 @@ pub async fn who_billed(
     caller: Caller,
     Path((id, at)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
-    Json(body): Json<WhoBilled>,
+    body: Sent<WhoBilled>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
     decides(&caller)?;
+    let Json(body) = body?;
     let why = body.reason.trim();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say how you know."));
@@ -1116,14 +1116,9 @@ async fn collected_there(tx: &mut PgConnection, caller: &Caller, about: &MoveRow
 
 /// Deal with a change. Harbor marks it entered by itself once an export from the current system has it.
 #[utoipa::path(put, path = "/v1/moves/{id}/changes/{change}", operation_id = "settleChangeBack", tag = "Moving data", params(("id" = Uuid, Path), ("change" = Uuid, Path)), request_body = SettleBack, responses((status = 200, body = ChangeBack), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, at)): Path<(Uuid, Uuid)>,
-    headers: HeaderMap,
-    Json(body): Json<SettleBack>,
-) -> Result<Answer> {
+pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<SettleBack>) -> Result<Answer> {
     caller.need("people.write")?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/changes/{at}"));
     let tx = &mut change.tx;
     alone(tx, true).await?;

@@ -18,7 +18,7 @@ use super::{MoveRow, hold, joins, one, reasons};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 const MOST: usize = 200_000;
 
@@ -288,8 +288,9 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 
 /// Compare a month the current system billed with what Harbor works out. Nobody is billed.
 #[utoipa::path(post, path = "/v1/moves/{id}/proofs", operation_id = "addBillingProof", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewProof, responses((status = 201, body = Proof), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewProof>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewProof>) -> Result<Answer> {
     caller.need("billing.write")?;
+    let Json(mut body) = body?;
     body.month = body.month.with_day(1).unwrap_or(body.month);
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/proofs"));
     let tx = &mut change.tx;

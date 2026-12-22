@@ -1691,8 +1691,7 @@ async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: Pg
     let off = json!({ "amount_minor": 1_000, "reason": "The pool was closed" });
     let credit = boss.send("POST", &format!("/v1/invoices/{bill}/credit"), Some(off.clone())).await;
     assert!(credit.status.is_success(), "{}", credit.body);
-    let cashier = someone(&app, &["billing.read", "billing.refund"]).await;
-    let refund = cashier.send("POST", &format!("/v1/payments/{payment}/refunds"), Some(off)).await;
+    let refund = boss.send("POST", &format!("/v1/payments/{payment}/refunds"), Some(off)).await;
     assert!(refund.status.is_success(), "{}", refund.body);
     let given = async || {
         let sql = "SELECT to_jsonb(r)::text FROM billing.refund r UNION ALL SELECT to_jsonb(d)::text FROM billing.billed_days d WHERE last_day < $1 ORDER BY 1";
@@ -1743,12 +1742,17 @@ async fn days_billed_before_going_back_keep_the_parts_they_were_shared_in(pool: 
     let shared = [row("Cy", 2_640, 0), row("Fay", 4_027, 0), row("Tidewater Foods", 1_333, 1_333)];
     assert_eq!(before, sorted(shared.iter().chain(&shared).cloned().collect()));
 
-    there_and_here_again(&app, &boss, &north, &path, ("fay", "95.00"), 3).await;
+    there_and_here_again(&app, &boss, &north, &path, ("fay", "95.00"), 4).await;
+    // The company still pays its part of m4, so it is taken off there as well, once like everybody else.
+    let turns = boss.get(&format!("/v1/moves/{north}")).await.body["turns"].clone();
+    let second = turns.as_array().unwrap().iter().find(|t| !path.ends_with(t["id"].as_str().unwrap())).unwrap();
+    let off = boss.get(&format!("/v1/moves/{north}/turns/{}/payers", second["id"].as_str().unwrap())).await.body;
+    let mut names: Vec<&str> = off.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Ada Moss", "Cy Moss", "Fay Lund", "Tidewater Foods"]);
     // Cy pays half now and the company another amount, both said for all days there ever were.
-    sqlx::query("UPDATE billing.split SET share_ppm = 500000 WHERE membership_id = $1").bind(m4).execute(&pool).await.unwrap();
-    let more = json!({ "membership_id": m4, "company_id": foods, "amount_minor": 2_000, "starts_on": "2020-01-01" });
-    let made = boss.send("POST", "/v1/billing/splits", Some(more)).await;
-    assert_eq!(made.status, 201, "{}", made.body);
+    let more = "UPDATE billing.split SET share_ppm = CASE WHEN amount_minor IS NULL THEN 500000 END, amount_minor = CASE WHEN amount_minor IS NOT NULL THEN 2000 END WHERE membership_id = $1";
+    sqlx::query(more).bind(m4).execute(&pool).await.unwrap();
     runs.push(bill_month(&app, id(&pool, "clubs", "N").await, month(2)).await);
 
     let new = [row("Cy", 4_750, 0), row("Fay", 2_750, 0), row("Tidewater Foods", 2_000, 2_000)];

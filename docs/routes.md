@@ -10,6 +10,8 @@ A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.
 
 The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.
 
+A handler that takes `Json<T>` answers `422` to a body it cannot read before it is asked anything. Take `body: Sent<T>` from `error.rs` instead, and write `let Json(body) = body?;` after the permission.
+
 | The route is about | Ask with |
 | --- | --- |
 | All clubs, such as settings or something every club shares | `caller.need("x.write")?` |
