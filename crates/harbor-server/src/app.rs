@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{events, export, imports, overview, people, plans, updates, web};
+use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -110,7 +110,7 @@ async fn tidy(app: &App) -> Result<()> {
         for key in keys {
             app.files.remove(&key).await?;
         }
-        sqlx::query("UPDATE platform.import_batch SET files_removed_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+        sqlx::query("UPDATE platform.import_batch SET files_removed_at = now(), sketch = NULL WHERE id = $1").bind(id).execute(&app.pool).await?;
     }
     let old: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, object_key FROM platform.export WHERE file_removed_at IS NULL AND object_key IS NOT NULL AND created_at < now() - interval '1 day'",
@@ -157,6 +157,9 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(imports::read))
         .routes(routes!(imports::start_check))
         .routes(routes!(imports::start_load))
+        .routes(routes!(mapping::read, mapping::save))
+        .routes(routes!(mapping::attempt))
+        .routes(routes!(mapping::file))
         .routes(routes!(imports::problems))
         .routes(routes!(imports::problems_file))
         .routes(routes!(export::create))

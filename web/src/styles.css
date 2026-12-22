@@ -300,6 +300,38 @@ ul.standing { display: grid; gap: var(--s-2); }
 .problems div { min-width: 0; overflow-wrap: anywhere; }
 .problems .icon { margin-top: 2px; color: var(--cool); } .problems .refused .icon { color: var(--stop); }
 
+.verdict .actions { flex-wrap: wrap; justify-content: flex-end; }
+
+/* Matching somebody else's columns */
+.match { grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); margin-bottom: 0; }
+.headline.matched { margin-top: 0; }
+.file > header:last-child { margin-bottom: 0; }
+.beside { position: sticky; top: var(--s-4); max-height: calc(100dvh - 110px); overflow-y: auto; border-radius: var(--r-3); }
+.file > header { align-items: flex-start; }
+.file > header h2 { display: flex; align-items: center; gap: var(--s-2); overflow-wrap: anywhere; }
+.file > header h2 .icon { color: var(--sea); }
+.file > header > div:first-child { min-width: 0; }
+.file > header .sub { margin-top: 4px; }
+.file > header .field { flex: 0 0 190px; }
+.file > header select { font-weight: 550; }
+.columns li { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 230px); align-items: center; gap: var(--s-3); padding: 10px 0; border-top: 1px solid var(--line); }
+.columns strong { display: block; font-weight: 550; overflow-wrap: anywhere; }
+.columns > li > .icon { color: var(--line-strong); }
+.columns .on > .icon { color: var(--sea); }
+.columns li:not(.on) strong, .columns li:not(.on) select { color: var(--ink-2); }
+.columns .on select { background-color: var(--sea-soft); border-color: transparent; font-weight: 550; }
+.samples { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file details { border-top: 1px solid var(--line); }
+.file details[open] summary { margin-bottom: var(--s-3); }
+.asks { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); align-items: end; gap: var(--s-4); padding: var(--s-4); margin-bottom: var(--s-4); border-radius: var(--r-2); background: var(--warn-soft); }
+.dates { max-width: 340px; margin-top: var(--s-4); }
+.asked { display: grid; gap: var(--s-4); }
+.example h3 { font-size: var(--t-4); margin-bottom: var(--s-2); overflow-wrap: anywhere; }
+.example .line { gap: 0; margin: -8px -8px -8px 0; align-self: center; }
+.example .pairs div { padding: 5px 0; }
+.finish { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); margin: var(--s-4) calc(var(--s-3) * -1) 0; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-3) var(--r-3) 0 0; box-shadow: 0 -8px 24px -12px rgb(10 34 38 / .18); }
+.button:disabled { opacity: .5; cursor: not-allowed; }
+
 /* Dialogs */
 dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 0; border: 0; border-radius: var(--r-3); background: var(--raised); color: var(--ink); box-shadow: var(--shadow-high); }
 dialog::backdrop { background: rgb(6 22 25 / .45); }
@@ -337,6 +369,8 @@ dialog[open] { animation: rise .16s ease-out; }
 .stone { fill: #04232a; } .tower { fill: #04232a; } .lamp { fill: #ffe1ae; }
 
 @media (max-width: 1100px) {
+  .match { grid-template-columns: minmax(0, 1fr); }
+  .beside { position: static; max-height: none; }
   .wide-left { grid-template-columns: minmax(0, 1fr); }
   .filters { grid-template-columns: 1fr 1fr; }
   .filters .search { grid-column: 1 / -1; }
@@ -375,6 +409,11 @@ dialog[open] { animation: rise .16s ease-out; }
   .cards .line { flex-wrap: wrap; }
   .plans { grid-template-columns: 1fr; }
   .two { grid-template-columns: 1fr; }
+  .file > header { flex-direction: column; align-items: stretch; }
+  .file > header .field { flex: none; }
+  .columns li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .columns > li > .icon { display: none; }
+  .finish { flex-direction: column; align-items: stretch; margin-inline: 0; }
   .money .agrees span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .money th, .money td { padding-right: 10px; }
 }

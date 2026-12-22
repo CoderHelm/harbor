@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
+use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,14 @@ pub fn read_folder(path: &std::path::Path) -> anyhow::Result<Folder> {
         }
     }
     Ok(folder)
+}
+
+/// A folder in Harbor's own format, made with the mapping.json beside the files when they are not.
+pub fn read_own(path: &std::path::Path) -> anyhow::Result<Folder> {
+    let folder = read_folder(path)?;
+    let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok(folder) };
+    let recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
+    Ok(bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive()).folder)
 }
 
 async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
@@ -560,9 +569,9 @@ async fn load_chunk(db: &mut PgConnection, w: &Writing<'_>, chunk: &[Row], links
 async fn save_problems(db: &mut PgConnection, batch: Uuid, problems: &[Value]) -> Result<()> {
     for chunk in problems.chunks(1_000) {
         sqlx::query(
-            "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message)
-             SELECT $1, severity, file, line, old_id, \"column\", message
-             FROM jsonb_to_recordset($2) r(severity text, file text, line bigint, old_id text, \"column\" text, message text)",
+            "INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, column_name, message, their_file, their_line)
+             SELECT $1, severity, file, line, old_id, \"column\", message, their_file, their_line
+             FROM jsonb_to_recordset($2) r(severity text, file text, line bigint, old_id text, \"column\" text, message text, their_file text, their_line bigint)",
         )
         .bind(batch)
         .bind(Value::Array(chunk.to_vec()))
@@ -597,27 +606,90 @@ pub async fn check(app: &App, batch: Uuid) -> Result<()> {
     }
 }
 
-async fn read_and_check(app: &App, batch: Uuid) -> Result<(Checked, Links)> {
-    let folder = stored_folder(app, batch).await?;
+/// What the files of an import turned out to be.
+enum Found {
+    Rows(Box<Checked>, Links, Origin),
+    /// Another system's files, which a person has to look at first.
+    Theirs(Vec<bring::Sketch>),
+}
+
+/// Where rows were in the files that were sent. Empty when those were in Harbor's own format.
+#[derive(Default)]
+struct Origin {
+    places: HashMap<(String, u64), (String, u64)>,
+    left: Vec<((String, u64), String)>,
+}
+
+impl Origin {
+    fn mark(&self, mut problem: Value) -> Value {
+        let line = problem["line"].as_u64().unwrap_or_default();
+        if let Some((file, line)) = self.places.get(&(problem["file"].as_str().unwrap_or_default().to_string(), line)) {
+            problem["their_file"] = json!(file);
+            problem["their_line"] = json!(line);
+        }
+        problem
+    }
+}
+
+async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let told = |e: check::Unreadable| Error::invalid("files", e.0);
+    let mut folder = stored_folder(app, batch).await?;
+    let mut origin = Origin::default();
+    if !folder.contains_key(format::MANIFEST) {
+        let (recipe, day): (Option<Value>, chrono::NaiveDate) =
+            sqlx::query_as("SELECT recipe, (created_at AT TIME ZONE 'UTC')::date FROM platform.import_batch WHERE id = $1")
+                .bind(batch)
+                .fetch_one(&app.pool)
+                .await?;
+        let recipe: Option<bring::Recipe> = match (recipe, folder.get(bring::RECIPE_FILE)) {
+            (Some(r), _) => Some(serde_json::from_value(r)?),
+            (None, Some(file)) => {
+                Some(serde_json::from_slice(file).map_err(|e| Error::invalid("files", format!("{} could not be read: {e}.", bring::RECIPE_FILE)))?)
+            }
+            (None, None) => None,
+        };
+        // The day the import was made, so that a check and a load after midnight agree.
+        let made = tokio::task::spawn_blocking(move || {
+            let tables = bring::read(&folder)?;
+            Ok(match recipe {
+                Some(r) => Ok(bring::convert(&tables, &r, day)),
+                None => Err(tables.iter().map(bring::sketch).collect()),
+            })
+        });
+        match made.await.map_err(|e| Error::Broken(e.into()))?.map_err(told)? {
+            Ok(Converted { folder: own, places, left }) => (folder, origin) = (own, Origin { places, left }),
+            Err(sketches) => return Ok(Found::Theirs(sketches)),
+        }
+    }
     let source = check::source_name(&folder).map_err(told)?;
     let mut db = app.pool.acquire().await?;
     let links = Links::read(&mut db, &source).await?;
     let known = links.known();
     // Reading a large folder is all processor work, so it is kept off the request threads.
     let checked = tokio::task::spawn_blocking(move || check::check(&folder, &known)).await.map_err(|e| Error::Broken(e.into()))?.map_err(told)?;
-    Ok((checked, links))
+    Ok(Found::Rows(Box::new(checked), links, origin))
 }
 
 async fn check_now(app: &App, batch: Uuid) -> Result<()> {
-    let (checked, _) = read_and_check(app, batch).await?;
+    let (checked, origin) = match read_and_check(app, batch).await? {
+        Found::Rows(checked, _, origin) => (checked, origin),
+        Found::Theirs(sketches) => return crate::mapping::ask(app, batch, sketches).await,
+    };
     let mut tx = app.pool.begin().await?;
     let preview = preview(&mut tx, &checked, false).await?;
     sqlx::query("DELETE FROM platform.import_problem WHERE batch_id = $1").bind(batch).execute(&mut *tx).await?;
     // Refusals first, so the limit never hides one behind a warning.
     let mut problems: Vec<_> = checked.problems.iter().collect();
     problems.sort_by_key(|p| p.severity == Severity::Warning);
-    let problems = problems.into_iter().take(MAX_PROBLEMS).map(serde_json::to_value).collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut problems = problems
+        .into_iter()
+        .take(MAX_PROBLEMS)
+        .map(|p| Ok(origin.mark(serde_json::to_value(p)?)))
+        .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
+    let left = origin.left.iter().take(MAX_PROBLEMS - problems.len());
+    problems.extend(
+        left.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
+    );
     save_problems(&mut tx, batch, &problems).await?;
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
@@ -695,7 +767,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
     let mut done = done as usize;
     let mut all: Vec<Counts> = serde_json::from_value(counts)?;
 
-    let (checked, mut links) = read_and_check(app, batch).await?;
+    let Found::Rows(checked, mut links, origin) = read_and_check(app, batch).await? else {
+        return Err(Error::conflict("Say what the files are before loading them."));
+    };
     if checked.source != source {
         return Err(Error::conflict("The files changed since they were checked. Check them again."));
     }
@@ -721,6 +795,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
             let refused: Vec<Value> = refused
                 .into_iter()
                 .map(|r| json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message }))
+                .map(|p| origin.mark(p))
                 .collect();
             save_problems(&mut tx, batch, &refused).await?;
             done += chunk.len();
@@ -924,7 +999,13 @@ pub async fn run_folder(app: &App, folder: &Folder, name: &str, overwrite: bool,
             .await?;
     }
     check(app, id).await?;
-    if fetch(app, id).await?.state == "ready" {
+    let state = fetch(app, id).await?.state;
+    if state == "mapping" {
+        return Err(Error::conflict(
+            "These files are in another system's shape. Send them once in the back office, under Move data, to say what each column is. Then save its mapping.json beside the files.",
+        ));
+    }
+    if state == "ready" {
         begin_load(&mut *app.pool.acquire().await?, id, overwrite).await?;
         app.run(Job::Load(id), None).await?;
     }
@@ -969,7 +1050,7 @@ pub struct Import {
     pub name: String,
     /// The old system, from harbor.json.
     pub source: Option<String>,
-    /// `receiving`, `checking`, `ready`, `loading`, `done` or `failed`.
+    /// `receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`.
     pub state: String,
     pub started_by: String,
     pub overwrite: bool,
@@ -980,6 +1061,8 @@ pub struct Import {
     pub reconcile: Option<Reconcile>,
     pub failure: Option<String>,
     pub warnings: i64,
+    /// The files were in another system's shape, so there is a mapping to look at.
+    pub mapped: bool,
     pub created_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
 }
@@ -987,7 +1070,7 @@ pub struct Import {
 const COLUMNS: &str =
     "SELECT b.*, (SELECT count(*) FROM platform.import_problem WHERE batch_id = b.id AND severity = 'warning') AS warnings FROM platform.import_batch b";
 
-fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
+pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     let counts: Value = r.get("counts");
     Ok(Import {
         id: r.get("id"),
@@ -1003,12 +1086,13 @@ fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         reconcile: r.get::<Option<Value>, _>("reconcile").map(serde_json::from_value).transpose()?,
         failure: r.get("failure"),
         warnings: r.get("warnings"),
+        mapped: r.get::<Option<Value>, _>("sketch").is_some(),
         created_at: r.get("created_at"),
         finished_at: r.get("finished_at"),
     })
 }
 
-async fn fetch(app: &App, id: Uuid) -> Result<Import> {
+pub(crate) async fn fetch(app: &App, id: Uuid) -> Result<Import> {
     let row = sqlx::query(fixed(format!("{COLUMNS} WHERE b.id = $1"))).bind(id).fetch_optional(&app.pool).await?;
     import(&row.ok_or_else(|| Error::not_found("import"))?)
 }
@@ -1035,7 +1119,7 @@ pub struct NewImportFile {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewImport {
-    /// The CSV files and harbor.json, or one zip of them.
+    /// Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either.
     pub files: Vec<NewImportFile>,
 }
 
@@ -1057,7 +1141,7 @@ pub struct Receiving {
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImport>) -> Result<Answer> {
     caller.need("imports.run")?;
     if body.files.is_empty() || body.files.len() > 40 {
-        return Err(Error::invalid("files", "Choose the CSV files and harbor.json, or one zip of them."));
+        return Err(Error::invalid("files", "Choose the spreadsheets from your old system, or one zip of them."));
     }
     let total: i64 = body.files.iter().map(|f| f.size.max(0)).fold(0, i64::saturating_add);
     if total > MAX_BYTES as i64 {
@@ -1170,6 +1254,9 @@ pub struct ImportProblem {
     pub old_id: Option<String>,
     pub column: Option<String>,
     pub message: String,
+    /// Where the row is in the file you sent, when that was not in Harbor's format.
+    pub their_file: Option<String>,
+    pub their_line: Option<i64>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -1180,7 +1267,8 @@ pub struct ProblemFind {
     pub after: Option<i64>,
 }
 
-const PROBLEMS: &str = "SELECT id, severity, file, line, source_key AS old_id, column_name AS \"column\", message FROM platform.import_problem";
+const PROBLEMS: &str =
+    "SELECT id, severity, file, line, source_key AS old_id, column_name AS \"column\", message, their_file, their_line FROM platform.import_problem";
 
 /// What was refused or is worth knowing, 100 at a time.
 #[utoipa::path(get, path = "/v1/imports/{id}/problems", operation_id = "importProblems", tag = "Moving data", params(("id" = Uuid, Path), ProblemFind), responses((status = 200, body = [ImportProblem])))]
@@ -1203,8 +1291,8 @@ pub async fn problems_file(State(app): State<App>, caller: Caller, Path(id): Pat
         // A value starting like a formula would run when the file is opened in a spreadsheet.
         let plain = |v: String| if v.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{v}") } else { v };
         out.write_record([
-            p.file,
-            p.line.map(|l| l.to_string()).unwrap_or_default(),
+            plain(p.their_file.unwrap_or(p.file)),
+            p.their_line.or(p.line).map(|l| l.to_string()).unwrap_or_default(),
             plain(p.old_id.unwrap_or_default()),
             plain(p.column.unwrap_or_default()),
             p.severity,

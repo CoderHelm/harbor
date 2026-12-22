@@ -3,10 +3,11 @@
 
 mod common;
 
-use common::{actor, app, day, folder};
+use common::{actor, app, day, folder, with_key};
 use harbor::app::Job;
 use harbor::imports::{Import, preview_folder, reconcile_folder, run_folder};
 use harbor::{demo, export};
+use serde_json::json;
 use sqlx::PgPool;
 
 fn sums(i: &Import) -> (i64, i64, i64, i64, i64) {
@@ -210,4 +211,62 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
     sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '8 days'").execute(&pool).await.unwrap();
     app.run(Job::Tidy, None).await.unwrap();
     assert!(app.files.get(&key).await.unwrap().is_none());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, &["imports.run", "people.read"]).await;
+    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active\n2,Ben,Reed,,Swim,02/01/2030,free,Active\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial\n";
+    let bring = async |name: &str| {
+        let made = boss.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": name, "size": text.len() }] }))).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        let id = made.body["id"].as_str().unwrap().to_string();
+        app.files.put(&format!("imports/{id}/0"), text.as_bytes().to_vec()).await.unwrap();
+        assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/check"), None).await.status, 202);
+        app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+        id
+    };
+    let id = bring("members 05.csv").await;
+    assert_eq!(boss.get(&format!("/v1/imports/{id}")).await.body["state"], "mapping");
+    let path = format!("/v1/imports/{id}/mapping");
+    let seen = boss.get(&path).await.body;
+    assert_eq!((&seen["remembered"], &seen["recipe"]["tables"][0]["columns"]["Dues"]), (&json!(false), &json!("price")));
+    let mut recipe = seen["recipe"].clone();
+
+    // Nothing is checked while something needed is not known.
+    let early = boss.send("PUT", &path, Some(recipe.clone())).await;
+    assert_eq!((early.status.as_u16(), early.body["detail"].as_str().unwrap()), (422, "What is your club called?"));
+    recipe["defaults"] = json!({ "club": "Tidewater", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
+    recipe["source"] = json!("tidewater-old");
+    let tried = boss.send("POST", &format!("{path}/try"), Some(recipe.clone())).await.body;
+    assert_eq!((&tried["needs"], &tried["unknown"][0]["value"], &tried["examples"][0]["name"]), (&json!([]), &json!("Trial"), &json!("Ada Moss")));
+    recipe["values"] = json!({ "state": { "trial": "skip" } });
+    let mut twice = recipe.clone();
+    twice["tables"][0]["columns"]["Email"] = json!("price");
+    assert_eq!(boss.send("PUT", &path, Some(twice)).await.status, 422);
+    assert_eq!(boss.send("PUT", &path, Some(recipe)).await.status, 202);
+    let id: uuid::Uuid = id.parse().unwrap();
+    app.run(Job::Check(id), None).await.unwrap();
+
+    // Problems name the line in the file that was sent.
+    let problems = boss.get(&format!("/v1/imports/{id}/problems")).await.body;
+    let of = |n: usize| (problems[n]["their_file"].as_str().unwrap(), problems[n]["their_line"].as_i64().unwrap(), problems[n]["severity"].as_str().unwrap());
+    assert_eq!(of(0), ("members 05.csv", 3, "refused"));
+    assert!(problems.as_array().unwrap().iter().any(|p| p["their_line"] == 4 && p["message"].as_str().unwrap().starts_with("Left out")));
+    assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+    app.run(Job::Load(id), None).await.unwrap();
+    let done = boss.get(&format!("/v1/imports/{id}")).await.body;
+    assert_eq!((&done["state"], &done["source"], &done["reconcile"]["agrees"]), (&json!("done"), &json!("tidewater-old"), &json!(true)), "{done}");
+    assert_eq!(number(&pool, "SELECT count(*) FROM people.person").await, 3);
+    assert_eq!(number(&pool, "SELECT count(*) FROM memberships.membership").await, 1);
+
+    // Next month the answers are there already, and nothing has changed.
+    let id = bring("members 06.csv").await;
+    let seen = boss.get(&format!("/v1/imports/{id}/mapping")).await.body;
+    assert_eq!((&seen["remembered"], &seen["recipe"]["source"], &seen["review"]["needs"]), (&json!(true), &json!("tidewater-old"), &json!([])));
+    assert_eq!(boss.send("PUT", &format!("/v1/imports/{id}/mapping"), Some(seen["recipe"].clone())).await.status, 202);
+    app.run(Job::Check(id.parse().unwrap()), None).await.unwrap();
+    let ready = boss.get(&format!("/v1/imports/{id}")).await.body;
+    assert_eq!(ready["preview"].as_array().unwrap().iter().map(|c| c["created"].as_i64().unwrap() + c["updated"].as_i64().unwrap()).sum::<i64>(), 0, "{ready}");
 }

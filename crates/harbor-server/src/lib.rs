@@ -17,6 +17,7 @@ pub mod events;
 pub mod export;
 pub mod files;
 pub mod imports;
+pub mod mapping;
 pub mod overview;
 pub mod people;
 pub mod plans;

@@ -18,7 +18,33 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::error::{Error, Problem, Result};
 
-pub const PERMISSIONS: &[&str] = &["people.read", "people.write", "imports.run", "export.read", "audit.read"];
+/// Everything a role or a key can be allowed to do.
+pub const PERMISSIONS: &[&str] = &[
+    "people.read",
+    "people.write",
+    "imports.run",
+    "export.read",
+    "audit.read",
+    "staff.manage",
+    "settings.manage",
+    "content.read",
+    "content.write",
+    "content.publish",
+    "memberships.read",
+    "memberships.write",
+    "billing.read",
+    "billing.write",
+    "billing.refund",
+    "schedule.read",
+    "schedule.write",
+    "bookings.write",
+    "desk.use",
+    "access.manage",
+    "documents.read",
+    "documents.write",
+    "messages.send",
+    "webhooks.manage",
+];
 const SESSION_HOURS: i64 = 12;
 /// A header another site's page cannot send, asked for on every change made with a session.
 pub const SAME_SITE_HEADER: &str = "x-harbor-request";
@@ -36,6 +62,17 @@ impl Caller {
             Caller::Key { permissions, .. } if permissions.iter().any(|p| p == permission) => Ok(()),
             Caller::Key { .. } => Err(Error::forbidden(format!("This key does not have the permission {permission}."))),
         }
+    }
+
+    /// The same, for something that belongs to one club.
+    pub fn need_at(&self, permission: &str, _club: Uuid) -> Result<()> {
+        self.need(permission)
+    }
+
+    /// The clubs this caller may do it in. None is every club.
+    pub fn clubs(&self, permission: &str) -> Result<Option<Vec<Uuid>>> {
+        self.need(permission)?;
+        Ok(None)
     }
 
     pub fn actor(&self) -> Value {
