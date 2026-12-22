@@ -103,6 +103,17 @@ pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
     Client::new(app).with("x-api-key", &key)
 }
 
+/// A person who just signed in and may do these things at every club. Each call is somebody else.
+pub async fn with_person(app: &App, permissions: &[&str]) -> Client {
+    // Whoever comes in first becomes the administrator, who may do everything.
+    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
+    let name = format!("person-{}", uuid::Uuid::now_v7().simple());
+    let list: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(list).execute(&app.pool).await.unwrap();
+    let it = Browser::staff(app, &format!("{name}@example.com"), &[(&name, None)]).await;
+    Client::new(app).with("cookie", &format!("harbor={}", it.token())).with("x-harbor-request", "1")
+}
+
 /// Someone in a browser: keeps cookies, and sends the header Harbor's own page sends.
 pub struct Browser {
     pub client: Client,

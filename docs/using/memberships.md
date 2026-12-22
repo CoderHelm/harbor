@@ -22,6 +22,18 @@ Every change opens the same box. It asks for the days and a reason, and says **W
 
 ![Freezing a membership: the kind, the days and a reason, and below them what changes and the next payment](images/freeze-light.webp)
 
+## Share the bill
+
+When two people pay for one membership, or a company pays a fixed amount of it, choose **More**, **Share the bill**.
+
+1. Press **Add a payer** and choose the person or company.
+2. Say how much: an amount of each bill, a percent of the price, or the rest. Then the first day and, if there is one, the last.
+3. Read what each one pays on the next bills, and press **Add**.
+
+A part counts for each bill that begins between its days. One that begins in the middle of a month starts with the next bill, and the box shows it. What was billed stays as it is. **Change** and **End** beside a payer work the same way, and every change stands at the end of the page with the name of who made it.
+
+A company that pays a percent does so by an agreement: choose **More**, **A company pays a part**.
+
 ## Take a change back
 
 A change with a day ahead takes effect by itself on that day. Until then, press **Undo** beside it on the person's page or under **Members**, **Coming changes**, which lists all of them by day.

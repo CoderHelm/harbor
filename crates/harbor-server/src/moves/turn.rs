@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, decides, hold, joins, no_load, one, shares, steps};
+use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
@@ -533,7 +533,7 @@ pub struct GoBack {
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/back", operation_id = "switchBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = GoBack, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<GoBack>) -> Result<Answer> {
     caller.need("imports.run")?;
-    decides(&caller)?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
@@ -661,7 +661,7 @@ pub struct Confirm {
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/confirm", operation_id = "confirmOffBilling", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = Confirm, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Confirm>) -> Result<Answer> {
     caller.need("billing.write")?;
-    decides(&caller)?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
@@ -857,7 +857,7 @@ pub async fn who_billed(
     body: Sent<WhoBilled>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
-    decides(&caller)?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let why = body.reason.trim();
     if why.is_empty() {
@@ -1134,7 +1134,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path((id, at)): Path
     let debt = before.file == handback::DEBTS;
     if debt {
         caller.need("billing.write")?;
-        decides(&caller)?;
+        caller.proved_person()?;
         if before.state == "theirs" {
             return Err(Error::conflict("This was given to your current system already."));
         }

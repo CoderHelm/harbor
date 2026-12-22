@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{FromRow, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -156,6 +156,50 @@ pub(super) async fn billed_in(db: &mut PgConnection, club: &Club, month: NaiveDa
     Ok(rows.into_iter().map(|(account, amount)| (account, line(amount))).collect())
 }
 
+/// Keeps the people on these memberships and bookings from becoming one with somebody else until the end of the transaction.
+/// Taken after the accounts, and before the memberships and the bookings, by everyone who takes more than one of them.
+pub(super) async fn hold_people(tx: &mut PgConnection, memberships: &[Uuid], bookings: &[Uuid]) -> Result<()> {
+    let sql = "SELECT 1 FROM people.person WHERE id IN (SELECT person_id FROM memberships.membership_person WHERE membership_id = ANY($1)
+                 UNION SELECT person_id FROM bookings.booking WHERE id = ANY($2)) ORDER BY id FOR KEY SHARE";
+    sqlx::query(sql).bind(memberships).bind(bookings).execute(tx).await?;
+    Ok(())
+}
+
+/// The account that has the fee for a booking on a bill, or would get it. None when nobody has an account for it yet.
+async fn pays(db: &mut PgConnection, booking: Uuid) -> Result<Option<Uuid>> {
+    let sql = "SELECT i.account_id FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.once_key = $1";
+    let billed: Option<Uuid> = sqlx::query_scalar(sql).bind(key(booking)).fetch_optional(&mut *db).await?;
+    if billed.is_some() {
+        return Ok(billed);
+    }
+    let Some(fee) = open(db, None::<Uuid>, Which { bookings: Some(&[booking]), refused: true, ..Which::default() }).await?.pop() else { return Ok(None) };
+    if fee.account_id.is_some() {
+        return Ok(fee.account_id);
+    }
+    let sql =
+        "SELECT a.id FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.person_id = $1 AND a.club_id = $2 AND a.currency = c.currency";
+    Ok(sqlx::query_scalar(sql).bind(fee.person_id).bind(fee.club_id).fetch_optional(db).await?)
+}
+
+/// Holds whoever pays the fee, then who booked, and then the booking. Two people may have been made one while it waited, so
+/// it looks again, and lets go of what it held when somebody else pays now.
+async fn hold_all(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
+    for _ in 0..3 {
+        let account = pays(tx, booking).await?;
+        let mut held = tx.begin().await?;
+        if let Some(a) = account {
+            hold(&mut held, a).await?;
+        }
+        hold_people(&mut held, &[], &[booking]).await?;
+        sqlx::query("SELECT 1 FROM bookings.booking WHERE id = $1 FOR UPDATE").bind(booking).execute(&mut *held).await?;
+        if pays(&mut held, booking).await? == account {
+            return Ok(held.commit().await?);
+        }
+        held.rollback().await?;
+    }
+    Err(Error::conflict("Somebody else is changing this right now. Try again."))
+}
+
 /// A fee for a late cancel or a no show that something is still to be done about.
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct BookingFee {
@@ -225,8 +269,9 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/bill-fee"));
     let tx = &mut change.tx;
+    hold_all(tx, id).await?;
     let row: Option<(Uuid, Uuid)> =
-        sqlx::query_as("SELECT s.club_id, b.person_id FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.id = $1 FOR UPDATE OF b")
+        sqlx::query_as("SELECT s.club_id, b.person_id FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.id = $1")
             .bind(id)
             .fetch_optional(&mut **tx)
             .await?;
@@ -270,8 +315,9 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/waive-fee"));
     let tx = &mut change.tx;
+    hold_all(tx, id).await?;
     let row: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT s.club_id, b.person_id, b.penalty IS NOT DISTINCT FROM 'fee' FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.id = $1 FOR UPDATE OF b",
+        "SELECT s.club_id, b.person_id, b.penalty IS NOT DISTINCT FROM 'fee' FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.id = $1",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -291,7 +337,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         Some((.., true)) => return Err(Error::conflict("This fee was given back already.")),
         Some((invoice, account, amount, false)) => {
             let payer = hold(tx, account).await?;
-            caller.need_at("billing.write", payer.club_id)?;
+            caller.need_at(caller.gives_back(), payer.club_id)?;
             caller.just_proved()?;
             let club = settings::club(tx, payer.club_id).await?;
             limit(&caller, &club, amount)?;

@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{dispute, month, paid, send, world};
-use common::{actor, app, folder, with_key};
+use common::{actor, app, folder, with_key, with_person};
 use harbor::billing::provider::{About, Outcome, Payout, PayoutLine, RefundOutcome};
 use harbor::billing::{debts, payments, runs, stops};
 use harbor::imports::run_folder;
@@ -84,7 +84,7 @@ async fn a_large_refund_needs_somebody_who_may(pool: PgPool) {
     invoice(&w, 0, 30_000).await;
     let payment = id(&charge(&w, 0, 30_000).await);
     let path = format!("/v1/payments/{payment}/refunds");
-    let desk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let desk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     let ask = |amount: i64| json!({ "amount_minor": amount, "reason": "Closed pool" });
     assert_eq!(send(&desk, "POST", &path, ask(10_001), None).await.status, StatusCode::FORBIDDEN);
     assert!(send(&desk, "POST", &path, ask(6_000), None).await.status.is_success());
@@ -248,7 +248,7 @@ async fn money_paid_ahead_is_credit_and_pays_the_next_bill(pool: PgPool) {
 
     // Goodwill is limited like a refund, and pays what is owed first.
     invoice(&w, 0, 1_500).await;
-    let desk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let desk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     let path = format!("/v1/billing/accounts/{}/credit", w.accounts[0]);
     assert_eq!(send(&desk, "POST", &path, json!({ "amount_minor": 10_001, "reason": "Sorry" }), None).await.status, StatusCode::FORBIDDEN);
     let r = send(&desk, "POST", &path, json!({ "amount_minor": 2_000, "reason": "Broken shower" }), None).await;
@@ -387,9 +387,9 @@ async fn nobody_approves_the_write_off_they_asked_for(pool: PgPool) {
     let asked = w.done("POST", &format!("/v1/billing/debts/{}/write-off", id(&debt)), json!({ "reason": "Moved abroad" })).await;
     let path = format!("/v1/billing/write-offs/{}", asked["debt"]["write_off"]["id"].as_str().unwrap());
     assert_eq!(w.ask("POST", &path, json!({ "approve": true })).await.status, StatusCode::FORBIDDEN);
-    let desk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let desk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&desk, "POST", &path, json!({ "approve": true }), None).await.status, StatusCode::FORBIDDEN);
-    let other = with_key(&w.app, &["billing.read", "billing.refund"]).await;
+    let other = with_person(&w.app, &["billing.read", "billing.refund"]).await;
     let r = send(&other, "POST", &path, json!({ "approve": true }), None).await;
     assert_eq!((r.status, r.body["debt"].is_null()), (StatusCode::OK, true), "{}", r.body);
     assert_eq!(w.owes(0).await, 0);

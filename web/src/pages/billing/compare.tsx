@@ -4,23 +4,23 @@ import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { count, many, moment, money } from "../../format";
 import { Button, Dialog, Failed, Field, List, Loading, Problem, Section, Sum, Tick } from "../../ui";
-import { signed, useDo, wrong, Wrong } from "./shared";
+import { signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Run = Schemas["BillingRun"];
 const kinds: Record<string, string> = { different: "Different", only_here: "Only in Harbor", only_there: "Only in the file", not_found: "Not known to Harbor" };
 
 /** The file of another system, held against what Harbor worked out. */
 export function Comparisons({ run: r }: { run: Run }) {
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(false), writes = useCan(r.club_id)("billing.write");
   const [shown, setShown] = useState("");
   const q = useQuery({ queryKey: ["billing", "comparisons", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/comparisons", { params: { path: { id: r.id } } })) });
   const last = q.data?.[0], d = last?.result;
   const rows = (d?.differences ?? []).filter((x) => !shown || x.kind === shown);
   const kindsHere = Object.keys(kinds).filter((k) => d?.differences.some((x) => x.kind === k));
   return (
-    <Section title="Against the other system" aside={d && <button type="button" className="link" onClick={() => setAsking(true)}>Try another file</button>}>
+    <Section title="Against the other system" aside={writes && d && <button type="button" className="link" onClick={() => setAsking(true)}>Try another file</button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : !last || !d ? (
-        <div><p className="quiet">Take the bills of the same month out of the other system as a CSV file, with a payer and an amount on each row.</p><p className="part"><Button kind="main" onClick={() => setAsking(true)}>Choose the file</Button></p></div>
+        <div><p className="quiet">Take the bills of the same month out of the other system as a CSV file, with a payer and an amount on each row.</p>{writes && <p className="part"><Button kind="main" onClick={() => setAsking(true)}>Choose the file</Button></p>}<WhoCan to="compare it with a file" needs={["billing.write"]} club={r.club_id} /></div>
       ) : (
         <>
           <div className="half"><Sum lines={[["The other system", money(d.there_minor, r.currency)], [`Difference, from ${many(d.differences.length, "payer")}`, signed(d.here_minor - d.there_minor, r.currency)]]} total={["Harbor", money(d.here_minor, r.currency)]} /></div>

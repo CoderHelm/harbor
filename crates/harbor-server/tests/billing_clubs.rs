@@ -36,7 +36,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     let method = find(&there, "SELECT m.id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 LIMIT 1").await;
     let asked = there.done("POST", &format!("/v1/billing/debts/{debt}/write-off"), json!({ "reason": "Moved abroad" })).await;
     let write_off = id(&asked["debt"]["write_off"]);
-    let split = json!({ "membership_id": member, "company_id": company, "amount_minor": 1_000, "starts_on": month().1 });
+    let split = json!({ "membership_id": member, "company_id": company, "amount_minor": 1_000, "starts_on": month().1 + chrono::Days::new(1) });
     there.done("POST", "/v1/billing/splits", split.clone()).await;
     let shared = find(&there, "SELECT s.id FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id WHERE m.club_id = $1").await;
     let setup = id(&there.done("POST", &format!("/v1/billing/accounts/{account}/methods"), json!({ "kind": "card" })).await);
@@ -86,6 +86,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/billing/methods/{}", json!({ "action": "remove" }), s(method)),
         ("/v1/billing/setups/{}/pretend", json!({ "behaves": "good" }), setup),
         ("/v1/billing/splits/{}/end", json!({ "ends_on": "2030-01-07" }), s(shared)),
+        ("/v1/billing/splits/{}", json!({ "from": "2030-01-07", "amount_minor": 1 }), s(shared)),
         ("/v1/billing/runs/{}", json!({ "action": "pause" }), s(run)),
         ("/v1/billing/runs/{}/comparisons", json!({ "file_name": "x", "csv": "x", "with_tax": true }), s(run)),
         ("/v1/billing/payout-lines/{}/settle", json!({ "to": "fees", "note": "x" }), s(unknown)),
@@ -121,7 +122,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         assert_eq!((theirs.status.as_u16(), &theirs.body), (404, &missing.body), "{path}");
     }
     let stranger: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(account).fetch_one(&app.pool).await.unwrap();
-    let share = json!({ "membership_id": membership(&here, 0).await, "amount_minor": 1, "starts_on": month().1 });
+    let share = json!({ "membership_id": membership(&here, 0).await, "amount_minor": 1, "starts_on": month().1 + chrono::Days::new(1) });
     for (path, body) in [("/v1/billing/accounts", json!({ "club_id": here.club })), ("/v1/billing/splits", share)] {
         let (theirs, missing) =
             (desk.post(path, named("person_id", body.clone(), &s(stranger))).await, desk.post(path, named("person_id", body, NOBODY)).await);

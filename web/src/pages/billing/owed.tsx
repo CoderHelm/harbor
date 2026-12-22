@@ -5,8 +5,9 @@ import api, { ask, sure, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, List, Loading, Menu, MoneyField, Page, Problem, SidePanel, toast, Views } from "../../ui";
+import { useSession } from "../../session";
 import { TakePayment } from "./payment";
-import { NothingHere, sums, useDo, wrong, Wrong } from "./shared";
+import { NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Debt = Schemas["Debt"];
 const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Block at the door", person: "Call" };
@@ -35,7 +36,7 @@ export function Owed() {
           more={q.data.count > debts.length && limit < 200 ? { busy: q.isFetching, load: () => setLimit(200) } : undefined} columns={[
             { name: "What happened", cell: (d) => <>{happened(d)}{d.promised_on ? <small>Promised for {date(d.promised_on)}</small> : d.promises_broken > 0 && <small>{many(d.promises_broken, "promise")} not kept</small>}</> },
             { name: "Next", cell: (d) => <>{d.needs_person ? "Call" : d.next_action ? next[d.next_action] : "Nothing planned"}{!d.needs_person && d.next_on && <small>{date(d.next_on)}</small>}</> },
-            { name: "Late", right: true, cell: (d) => many(d.days, "day") },
+            { name: "Late", right: true, cell: (d) => late(d.days) },
             { name: "Owes", right: true, phone: true, cell: (d) => money(d.due_minor, d.currency) },
           ]} />
       )}
@@ -44,18 +45,19 @@ export function Owed() {
   );
 }
 
+const late = (days: number) => (days ? many(days, "day") : "Since today");
 const happened = (d: Debt) => (d.in_flight ? "A payment is on its way" : d.last_state === "declined" ? (d.last_text ?? "The bank said no") : !d.method ? "No way to pay is chosen" : d.method_expired ? "The card has expired" : "Not paid yet");
 
-type Off = { id: string; amount_minor: number; reason: string };
+type Off = { id: string; amount_minor: number; reason: string; by?: string | null; by_id?: string | null };
 
 function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
-  const [asking, setAsking] = useState<"pay" | "promise" | "off">();
+  const [asking, setAsking] = useState<"pay" | "promise" | "off">(), writes = useCan(d.club_id)("billing.write");
   const account = useQuery({ queryKey: ["billing", "account", d.account_id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: d.account_id } } })) });
   const charge = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/charge", { params: { path: { id: d.id } }, headers: key })), () => toast("Charged again."));
   const drop = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/promise", { params: { path: { id: d.id } }, headers: key, body: { on: null, amount_minor: null, note: null } })), () => toast("The promise is taken away."));
   const off = d.write_off as Off | null | undefined;
   return (
-    <SidePanel title={d.payer ?? "Unknown"} about={`Owes ${money(d.due_minor, d.currency)}`} to={d.person_id ? `/members/${d.person_id}/payments` : undefined} onClose={onClose} foot={
+    <SidePanel title={d.payer ?? "Unknown"} about={`Owes ${money(d.due_minor, d.currency)}`} to={d.person_id ? `/members/${d.person_id}/payments` : undefined} onClose={onClose} foot={!writes ? <WhoCan to="take a payment or note a promise" needs={["billing.write"]} club={d.club_id} /> :
       <>
         <Menu words="More" items={[
           ...(d.method && !d.in_flight ? [{ name: `Charge ${d.method} again`, do: () => charge.mutate() }] : []),
@@ -68,7 +70,7 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
       {off && <Decide debt={d} off={off} />}
       <Wrong error={charge.error ?? drop.error} />
       <Facts rows={[
-        ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", many(d.tries, "time")], ["Since", `${date(d.opened_on)}, ${many(d.days, "day")}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
+        ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", many(d.tries, "time")], ["Since", `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
         ["Promised", d.promised_on && <>{date(d.promised_on)}{d.promised_minor ? `, ${money(d.promised_minor, d.currency)}` : ""}{d.promise_note && <small>{d.promise_note}</small>}</>], ["Not kept", d.promises_broken > 0 && many(d.promises_broken, "promise")],
         ["Next", d.needs_person ? "Call" : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
       ]} />
@@ -80,10 +82,11 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
 }
 
 function Decide({ debt: d, off }: { debt: Debt; off: Off }) {
+  const decides = useCan(d.club_id)("billing.refund"), mine = useSession().data?.id === off.by_id;
   const decide = useDo((approve: boolean, key) => sure(() => api.POST("/v1/billing/write-offs/{id}", { params: { path: { id: off.id } }, headers: key, body: { approve } })), () => toast("Decided."));
   return (
-    <section className="now"><div><h2>Write off {money(off.amount_minor, d.currency)}?</h2><p>{off.reason}</p><Wrong error={decide.error} />
-      <div className="actions part"><Button small busy={decide.isPending} onClick={() => decide.mutate(true)}>Approve</Button><Button small busy={decide.isPending} onClick={() => decide.mutate(false)}>Refuse</Button></div></div>
+    <section className="now"><div><h2>Write off {money(off.amount_minor, d.currency)}?</h2><p>{off.reason}{off.by && ` Asked for by ${off.by}.`}</p>{mine ? <p className="quiet">You asked for this, so somebody else has to decide.</p> : <WhoCan to="decide this" needs={["billing.refund"]} club={d.club_id} />}<Wrong error={decide.error} />
+      {decides && !mine && <div className="actions part"><Button small busy={decide.isPending} onClick={() => decide.mutate(true)}>Approve</Button><Button small busy={decide.isPending} onClick={() => decide.mutate(false)}>Refuse</Button></div>}</div>
     </section>
   );
 }

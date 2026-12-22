@@ -306,6 +306,8 @@ fn days(field: &str, n: Option<i32>) -> Result<()> {
     responses((status = 200, body = BillingSettings), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsChange>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
+    // The refund limit is here, and no key may raise its own.
+    caller.person()?;
     let expected = change::expected_version(&headers)?;
     days("terms_days", body.terms_days)?;
     days("grace_days", body.grace_days)?;
@@ -463,13 +465,13 @@ fn code(field: &str, value: &str) -> Result<()> {
     if fine { Ok(()) } else { Err(Error::invalid(field, "Use lower case letters, digits and underscores, starting with a letter.")) }
 }
 
-/// Add or replace one part of a club's billing settings.
+/// Add or replace one part of a club's billing settings. Only a person can change the payment provider.
 #[utoipa::path(post, path = "/v1/clubs/{id}/billing", operation_id = "setBillingPart", tag = "Billing", params(("id" = Uuid, Path)), request_body = SettingsPart,
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
 pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
     if matches!(body, SettingsPart::Provider { .. }) {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/clubs/{id}/billing")).await? {
         Begin::New(change) => change,

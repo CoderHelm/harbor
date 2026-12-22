@@ -40,8 +40,8 @@ pub async fn run() -> anyhow::Result<()> {
         "worker" => worker().await,
         "migrate" => migrate().await,
         "relay" => relay().await,
-        "keeper" => keeper().await,
         "payments" => payments().await,
+        "keeper" => keeper().await,
         "directory" => directory().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };

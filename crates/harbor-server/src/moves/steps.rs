@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, decides, feeds, hold, joins, one, proof, reasons};
+use super::{MoveRow, asks_now, feeds, hold, joins, one, proof, reasons};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -409,7 +409,7 @@ pub struct PassOver {
 #[utoipa::path(put, path = "/v1/moves/{id}/gates/{gate}/pass", operation_id = "passGateOver", tag = "Moving data", params(("id" = Uuid, Path), ("gate" = String, Path)), request_body = PassOver, responses((status = 200, body = PassOver), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path<(Uuid, String)>, headers: HeaderMap, body: Sent<PassOver>) -> Result<Answer> {
     caller.need("settings.manage")?;
-    decides(&caller)?;
+    caller.proved_person()?;
     let Json(body) = body?;
     if !GATES.iter().any(|g| g.0 == gate) {
         return Err(Error::not_found("gate"));
