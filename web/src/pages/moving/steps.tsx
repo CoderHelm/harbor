@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, sure } from "../../api";
+import api, { sure } from "../../api";
 import { date, local, span } from "../../format";
 import { Aside, Columns, Facts, LinkButton, List, Now, Problem, Section, TextButton } from "../../ui";
 import { type Move, stateWords, useDo, viewOf } from "./use";
