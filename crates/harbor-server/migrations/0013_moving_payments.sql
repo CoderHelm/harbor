@@ -155,8 +155,12 @@ CREATE TRIGGER first_run_begins_small BEFORE UPDATE ON billing.run FOR EACH ROW 
 
 -- A payer whose memberships are paid with different methods gets a bill and a charge for each.
 ALTER TABLE billing.run_item ADD COLUMN method_id uuid REFERENCES billing.payment_method (id);
--- billed, and not charged because another payment was on its way. It is charged once that has ended
+-- billed, and not charged because another payment was on its way or its card or account was tried
+-- that day already. It is charged once that is over
 ALTER TABLE billing.run_item ADD COLUMN held_back boolean NOT NULL DEFAULT false;
+-- the club's day, for a charge nobody pressed a button for
+ALTER TABLE billing.payment ADD COLUMN tried_on date;
+CREATE INDEX payment_tried_on ON billing.payment (account_id, tried_on) WHERE tried_on IS NOT NULL;
 -- no page to pay on is opened before then
 ALTER TABLE billing.club_settings ADD COLUMN pages_stopped_until timestamptz;
 ALTER TABLE billing.run_item DROP CONSTRAINT run_item_run_id_account_id_key;

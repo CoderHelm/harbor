@@ -91,6 +91,7 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
 /// Something else was paid or taken off meanwhile.
 const SETTLED: &str = "Less is owed by now, so this payment was not sent.";
 pub const ON_ITS_WAY: &str = "Another payment is still on its way.";
+pub const TRIED_TODAY: &str = "This card or account was tried already today.";
 const HELD: &str = "The bank questioned an earlier payment, so this one was not sent.";
 pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
 
@@ -469,10 +470,27 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     if let Some(why) = failures::why_not(tx, payer.id, method.id, want.cause).await? {
         return Ok(Began::No(why));
     }
+    let by_itself = matches!(want.cause, "run" | "retry" | "installment");
+    // Runs for two months can be on one day, so a run only minds one that was paid when it was for something else.
+    let tried: bool = sqlx::query_scalar(
+        "SELECT $4 AND EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = $1 AND p.method_id = $2 AND p.tried_on = billing.today($3)
+           AND ($5 <> 'run' OR p.cause <> 'run' OR p.state <> 'paid' OR EXISTS (SELECT 1 FROM billing.run_item WHERE id = $6 AND held_back)))",
+    )
+    .bind(payer.id)
+    .bind(method.id)
+    .bind(payer.club_id)
+    .bind(by_itself)
+    .bind(want.cause)
+    .bind(want.run_item)
+    .fetch_one(&mut *tx)
+    .await?;
+    if tried {
+        return Ok(Began::No(TRIED_TODAY));
+    }
     let id = Uuid::now_v7();
     let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'sent', $11, $12, $13) ON CONFLICT DO NOTHING RETURNING created_at",
+        "INSERT INTO billing.payment (id, club_id, account_id, invoice_id, run_item_id, method_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor, tried_on)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'sent', $11, $12, $13, CASE WHEN $14 THEN billing.today($2) END) ON CONFLICT DO NOTHING RETURNING created_at",
     )
     .bind(id)
     .bind(payer.club_id)
@@ -487,6 +505,7 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     .bind(want.cause)
     .bind(&method.provider)
     .bind(want.actor)
+    .bind(by_itself)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(asked_at) = asked_at else { return Ok(Began::No(ON_ITS_WAY)) };

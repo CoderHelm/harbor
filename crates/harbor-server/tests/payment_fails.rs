@@ -29,6 +29,7 @@ fn returned(payment: Uuid, code: &str) -> About {
 /// Lets days go by for every open debt, and does the daily work twice.
 async fn pass(w: &World, days: i32) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     for _ in 0..2 {
         debts::daily(&w.app, w.club).await.unwrap();
     }

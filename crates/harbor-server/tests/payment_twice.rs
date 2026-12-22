@@ -59,6 +59,7 @@ async fn stand(w: &World) -> (i64, i64) {
 /// Lets days go by for every open debt.
 async fn pass(w: &World, days: i32) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     debts::daily(&w.app, w.club).await.unwrap();
 }
 

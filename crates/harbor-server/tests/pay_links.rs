@@ -50,6 +50,7 @@ async fn tries(w: &World) -> i64 {
 /// Lets days go by for the open debt.
 async fn pass(w: &World, days: i32) {
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
     debts::daily(&w.app, w.club).await.unwrap();
 }
 
@@ -426,4 +427,104 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(pool: PgPool) {
     assert_eq!(open().await.status, StatusCode::CONFLICT, "the old system charges now");
     harbor::billing::daily(&m.app).await;
     assert_eq!((m.fake.books.lock().unwrap().pages.len(), m.fake.taken().len()), (1, 0));
+}
+
+/// A member whose card never has money, and who owes for a locker since today.
+async fn for_a_locker(pool: PgPool) -> World {
+    let w = world(app(pool), &["declined"]).await;
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 5_000 }] })).await;
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" })).await;
+    assert_eq!(w.number("SELECT count(*) FROM billing.debt_case WHERE club_id = $1 AND state = 'open'").await, 1);
+    w
+}
+
+/// What Harbor tried by itself today, and on each of the days after, with its work done more than once a day.
+async fn days_after(w: &World, days: usize) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    for day in 0..=days {
+        pass(w, i32::from(day > 0)).await;
+        for _ in 0..2 {
+            harbor::billing::daily(&w.app).await;
+        }
+        let today = "SELECT cause || ' ' || amount_minor FROM billing.payment WHERE club_id = $1 AND tried_on = billing.today($1) ORDER BY id";
+        out.push(w.text(today).await);
+    }
+    out
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_company_gets_its_links_at_the_address_for_its_bills(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let account: Uuid = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO people.company (id, name, bill_email) VALUES (gen_random_uuid(), 'Quayside Books', 'bills@example.com') RETURNING id)
+         INSERT INTO billing.account (id, company_id, club_id, currency) SELECT gen_random_uuid(), c.id, $1, 'USD' FROM c RETURNING id",
+    )
+    .bind(w.club)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    let made = w.done("POST", &format!("/v1/clubs/{}/method-links", w.club), json!({ "account_ids": [account], "kind": "card" })).await;
+    assert_eq!((made[0]["payer"].as_str(), made[0]["email"].as_str()), (Some("Quayside Books"), Some("bills@example.com")), "{made}");
+}
+
+/// The steps of a new club try again after 3 and after 7 days.
+const TRIES: &str =
+    "SELECT count(d.payment_id) FROM billing.debt_step_done d JOIN billing.debt_step s ON s.id = d.step_id WHERE s.club_id = $1 AND s.action = 'retry'";
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn dues_that_waited_move_the_step_of_a_debt_to_the_next_day(pool: PgPool) {
+    let w = for_a_locker(pool).await;
+    let secret = link(&w).await;
+    on_page(&w, "open", &secret).await;
+    w.billed().await;
+    pass(&w, 3).await;
+    minutes_later(&w, 61).await;
+    minutes_later(&w, 31).await;
+    let went = days_after(&w, 7).await;
+    let none: Vec<String> = vec![];
+    assert_eq!(went[0], ["run 12900"]);
+    assert_eq!(went[1], ["retry 17900"]);
+    assert_eq!(went[4], ["retry 17900"], "the step after a week");
+    assert!([2, 3, 5, 6, 7].iter().all(|d| went[*d] == none), "{went:?}");
+    assert_eq!(w.number(TRIES).await, 2, "each step was tried once");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn dues_wait_a_day_when_the_step_of_a_debt_was_tried_first(pool: PgPool) {
+    let w = for_a_locker(pool).await;
+    pass(&w, 3).await;
+    w.billed().await;
+    let went = days_after(&w, 7).await;
+    let none: Vec<String> = vec![];
+    assert_eq!(went[0], ["retry 5000"]);
+    assert_eq!(went[1], ["run 12900"]);
+    assert_eq!(went[4], ["retry 17900"]);
+    assert!([2, 3, 5, 6, 7].iter().all(|d| went[*d] == none), "{went:?}");
+    assert_eq!(w.number(TRIES).await, 2);
+    // A person is not held to one try a day.
+    let staff = json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" });
+    for _ in 0..2 {
+        assert_eq!(w.ask("POST", "/v1/payments", staff.clone()).await.status, StatusCode::CREATED);
+    }
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_charges_first_on_the_day_a_step_is_due(pool: PgPool) {
+    let w = for_a_locker(pool).await;
+    sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 3").execute(&w.pool).await.unwrap();
+    let run = w.started().await;
+    // The hourly work comes while the run has not reached them yet.
+    harbor::billing::daily(&w.app).await;
+    assert_eq!(w.number(TRIES).await, 0);
+    runs::bill(&w.app, run, None).await.unwrap();
+    let went = days_after(&w, 7).await;
+    let none: Vec<String> = vec![];
+    assert_eq!(went[0], ["run 12900"]);
+    assert_eq!(went[1], ["retry 17900"]);
+    assert_eq!(went[4], ["retry 17900"]);
+    assert!([2, 3, 5, 6, 7].iter().all(|d| went[*d] == none), "{went:?}");
+    assert_eq!(w.number(TRIES).await, 2);
+    w.sound().await;
 }

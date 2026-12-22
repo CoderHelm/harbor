@@ -338,6 +338,7 @@ async fn the_steps_of_a_debt_are_taken_once_each_and_end_with_the_debt(pool: PgP
         let (app, pool, club) = (app.clone(), w.pool.clone(), w.club);
         async move {
             sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&pool).await.unwrap();
+            sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&pool).await.unwrap();
             for _ in 0..2 {
                 debts::daily(&app, club).await.unwrap();
             }
@@ -372,6 +373,7 @@ async fn a_promise_holds_the_steps_back_until_it_is_broken(pool: PgPool) {
     assert_eq!(w.ask("POST", &path, json!({ "on": today - chrono::Days::new(1) })).await.status, StatusCode::UNPROCESSABLE_ENTITY);
     w.done("POST", &path, json!({ "on": today + chrono::Days::new(5), "note": "After payday" })).await;
     sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - 30").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET tried_on = tried_on - 30").execute(&w.pool).await.unwrap();
     debts::daily(&app, w.club).await.unwrap();
     assert_eq!(w.number("SELECT count(*) FROM billing.debt_step_done d JOIN billing.debt_case c ON c.id = d.case_id WHERE c.club_id = $1").await, 0);
     sqlx::query("UPDATE billing.debt_case SET promised_on = promised_on - 6").execute(&w.pool).await.unwrap();
@@ -639,6 +641,7 @@ async fn a_removed_card_is_never_charged_again(pool: PgPool) {
     .await;
     for days in [0, 3, 11] {
         sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
+        sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&w.pool).await.unwrap();
         debts::installments(&app, w.club).await.unwrap();
         debts::daily(&app, w.club).await.unwrap();
         payments::loose_ends(&app, w.club, None).await.unwrap();

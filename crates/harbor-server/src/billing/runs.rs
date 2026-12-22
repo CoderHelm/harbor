@@ -28,7 +28,7 @@ use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, Want, begin_charge, may_charge, send};
+use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
@@ -1135,6 +1135,10 @@ impl Run<'_> {
                     held_back = true;
                     ("declined", Some("Another payment is still on its way. This one is charged once that has ended."))
                 }
+                Began::No(TRIED_TODAY) => {
+                    held_back = true;
+                    ("declined", Some("This card or account was tried already today. This one is charged tomorrow."))
+                }
                 Began::No(why) => {
                     debts::open(&mut tx, self.club, account).await?;
                     ("declined", Some(why))
@@ -1158,28 +1162,24 @@ impl Run<'_> {
     }
 }
 
-/// Charges what a finished run billed and could not charge, because the payer had another payment on
-/// its way. Says for whom.
-pub async fn held_back(app: &App, club: &Club) -> Result<HashSet<Uuid>> {
-    let held: Vec<(Uuid, Uuid, Uuid, NaiveDate)> = sqlx::query_as(
-        "SELECT i.id, i.account_id, r.id, r.period_start FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
-         WHERE r.club_id = $1 AND r.state = 'done' AND i.state = 'declined' AND i.held_back
-           AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = i.account_id AND p.state IN ('sent', 'unknown', 'pending')) ORDER BY i.id",
+/// Charges what finished runs billed and could not charge when they met it. What still has to wait
+/// stays as it is.
+pub async fn held_back(app: &App, club: &Club) -> Result<()> {
+    let held: Vec<(Uuid, Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT i.id, r.id, r.period_start FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id
+         WHERE r.club_id = $1 AND r.state = 'done' AND i.state = 'declined' AND i.held_back ORDER BY i.id",
     )
     .bind(club.id)
     .fetch_all(&app.pool)
     .await?;
     let actor = harbor();
-    let mut charged = HashSet::new();
-    for (item, account, run, month) in held {
-        match (Run { app, id: run, club, month, actor: &actor, deadline: None }).charge(item).await {
-            Ok(()) => {
-                charged.insert(account);
-            }
-            Err(e) => tracing::error!(%item, error = %e, "a bill that had to wait could not be charged"),
+    for (item, run, month) in held {
+        let run = Run { app, id: run, club, month, actor: &actor, deadline: None };
+        if let Err(e) = run.charge(item).await {
+            tracing::error!(%item, error = %e, "a bill that had to wait could not be charged");
         }
     }
-    Ok(charged)
+    Ok(())
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

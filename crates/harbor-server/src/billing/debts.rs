@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
-use super::payments::{Began, Want, begin_charge, may_charge, send};
+use super::payments::{Began, ON_ITS_WAY, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -99,7 +99,7 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 /// Opens new debts and takes the steps that are due. Each step is taken once for a debt.
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let c = settings::club(&mut *app.pool.acquire().await?, club).await?;
-    let just_charged = super::runs::held_back(app, &c).await?;
+    super::runs::held_back(app, &c).await?;
     let grace = c.today - Days::new(c.settings.grace_days as u64);
     // Not while a run is still working on them.
     let late: Vec<Uuid> = sqlx::query_scalar(
@@ -128,14 +128,14 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     for (case, account) in cases {
-        if let Err(e) = Box::pin(steps(app, &c, case, account, just_charged.contains(&account))).await {
+        if let Err(e) = Box::pin(steps(app, &c, case, account)).await {
             tracing::error!(%case, error = %e, "the steps of a debt could not be taken");
         }
     }
     Ok(())
 }
 
-async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid, just_charged: bool) -> Result<()> {
+async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, account).await?;
     use_credit(&mut tx, club, &payer, &harbor()).await?;
@@ -178,25 +178,29 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid, just_charged: 
     // After days without this work, several tries can be due. One charge a day is enough.
     let last_try = due.iter().rposition(|s| s.1 == "retry");
     let mut asks = Vec::new();
-    // While a payment is on its way there is no other, and the try is not used up.
-    let on_its_way: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending'))")
-            .bind(account)
-            .fetch_one(&mut *tx)
-            .await?;
+    // A run that is at work charges them first.
+    let in_a_run: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = $1 AND r.state = 'running' AND i.state IN ('new', 'invoiced'))",
+    )
+    .bind(account)
+    .fetch_one(&mut *tx)
+    .await?;
     for (n, (step, action, message)) in due.iter().enumerate() {
-        if action == "retry" && payer.collect == "charge" && (on_its_way || just_charged) {
-            continue;
-        }
         let mut payment = None;
         match action.as_str() {
             "retry" if last_try == Some(n) && payer.collect == "charge" => {
                 let amount = overdue(&mut tx, account, club.today + Days::new(1)).await?;
                 if amount > 0 {
                     let want = Want { amount, invoice: None, run_item: None, cause: "retry", method: None, actor: &actor };
-                    if let Began::Asked(id, ask) = begin_charge(&mut tx, &payer, want).await? {
-                        payment = Some(id);
-                        asks.push(*ask);
+                    let began = if in_a_run { Began::No(ON_ITS_WAY) } else { begin_charge(&mut tx, &payer, want).await? };
+                    match began {
+                        Began::Asked(id, ask) => {
+                            payment = Some(id);
+                            asks.push(*ask);
+                        }
+                        // Nothing was tried, so the step is not used up and stays due.
+                        Began::No(ON_ITS_WAY | TRIED_TODAY) => continue,
+                        Began::No(_) => {}
                     }
                 }
             }

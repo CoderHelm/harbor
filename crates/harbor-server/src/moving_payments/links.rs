@@ -60,7 +60,8 @@ pub async fn create(
     // Nobody named, so everybody whom the state of the club's payments lists for want of a card.
     let chosen = if body.account_ids.is_empty() { ready::need_another(&mut tx, id).await? } else { body.account_ids };
     let sql = format!(
-        "SELECT a.id, {PAYER}, (SELECT value FROM people.person_contact WHERE person_id = a.person_id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) FROM billing.account a
+        "SELECT a.id, {PAYER}, coalesce((SELECT value FROM people.person_contact WHERE person_id = a.person_id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1),
+           (SELECT coalesce(bill_email, contact_email) FROM people.company WHERE id = a.company_id)) FROM billing.account a
          WHERE a.club_id = $1 AND a.id = ANY($2) ORDER BY 2, 1 LIMIT 5000"
     );
     let payers: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).bind(&chosen).fetch_all(&mut *tx).await?;
