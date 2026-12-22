@@ -70,9 +70,9 @@ pub async fn of(db: &mut PgConnection, o: &Offering) -> Result<Vec<Team>> {
     .await?)
 }
 
-async fn league(tx: &mut PgConnection, caller: &Caller, id: Uuid, what: &str) -> Result<(Offering, i32)> {
+async fn league(tx: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid, what: &str) -> Result<(Offering, i32)> {
     let o = programs::held(tx, id).await?;
-    caller.need_of("bookings.write", o.club_id, what)?;
+    caller.need_of(permission, o.club_id, what)?;
     let size = o.team_size.ok_or_else(|| Error::conflict("This program has no teams. Give it a team size first."))?;
     Ok((o, size))
 }
@@ -128,7 +128,7 @@ pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let name = filled("name", &body.name)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/teams"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let (o, size) = league(tx, &caller, id, "program").await?;
+    let (o, size) = league(tx, &caller, "bookings.write", id, "program").await?;
     if let Some(captain) = body.captain_id {
         body.captain_id = Some(people::seen(tx, &caller, "bookings.write", captain).await?);
     }
@@ -153,7 +153,7 @@ pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uui
 async fn team_of(tx: &mut PgConnection, caller: &Caller, team: Uuid, what: &str) -> Result<(Offering, i32, String)> {
     let row: Option<(Uuid, String)> = sqlx::query_as("SELECT offering_id, name FROM bookings.team WHERE id = $1").bind(team).fetch_optional(&mut *tx).await?;
     let (offering, name) = row.ok_or_else(|| Error::not_found("team"))?;
-    let (o, size) = league(tx, caller, offering, what).await?;
+    let (o, size) = league(tx, caller, "bookings.write", offering, what).await?;
     Ok((o, size, name))
 }
 
@@ -253,7 +253,7 @@ pub async fn add_game(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let club = programs::offering(tx, id).await?.club_id;
     caller.need_of("schedule.write", club, "program")?;
     lock_schedule(tx, club).await?;
-    let (o, _) = league(tx, id).await?;
+    let (o, _) = league(tx, &caller, "schedule.write", id, "program").await?;
     let names: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM bookings.team WHERE offering_id = $1").bind(id).fetch_all(&mut **tx).await?;
     let name =
         |field: &str, id: Uuid| names.iter().find(|t| t.0 == id).map(|t| t.1.clone()).ok_or_else(|| Error::invalid(field, "Choose a team of this league."));

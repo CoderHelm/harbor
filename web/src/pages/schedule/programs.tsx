@@ -14,6 +14,8 @@ export type Season = Schemas["SeasonOfferings"];
 export type Offering = Schemas["Offering"];
 export const states: Record<string, string> = { planned: "Planned", published: "Open", closed: "Closed", cancelled: "Cancelled" };
 
+const when = (o: Offering) => (o.meets.length ? o.meets.slice(0, 2).map((m) => <span className="line" key={m.at_time + m.weekdays}>{weekdays(m.weekdays)}, {sayTime(m.at_time)} to {until(m.at_time, m.minutes)}</span>) : o.team_size ? "By game" : <Problem>No dates yet</Problem>);
+
 /** Terms, camps and leagues: each season with what runs in it. */
 export function Programs() {
   const { club, id } = useOneClub();
@@ -31,8 +33,8 @@ export function Programs() {
         <div className="even">{[...now, ...over].map((s) => (
           <Section key={s.id} title={s.name} aside={writes && <Menu label={`Change ${s.name}`} words="Change" look="link" items={[{ name: "Add a program", do: () => setDoing({ what: "program", season: s }) }, { name: "Edit season", do: () => setDoing({ what: "season", season: s }) }, { name: "Copy to a new season", do: () => setDoing({ what: "roll", season: s }) }]} />}>
             <p className="season-line">{s.kind_name}, {date(s.starts_on)} to {date(s.ends_on)}. {opening(s, club?.time_zone)}{writes && s.state === "planned" && <> <Button small busy={open.isPending} onClick={() => open.mutate(s)}>Open it to people</Button></>}</p>
-            {s.offerings.length ? <List label={s.name} first="Program" rows={s.offerings} id={(o) => o.id} to={(o) => `/programs/${o.id}`} name={(o) => o.name} sub={(o) => ages(o)} columns={[
-              { name: "When", cell: (o) => (o.meets.length ? o.meets.slice(0, 2).map((m) => <span className="line" key={m.at_time + m.weekdays}>{weekdays(m.weekdays)}, {sayTime(m.at_time)} to {until(m.at_time, m.minutes)}</span>) : o.team_size ? "By game" : <Problem>No dates yet</Problem>) },
+            {s.offerings.length ? <List label={s.name} first="Program" rows={s.offerings} id={(o) => o.id} to={(o) => `/programs/${o.id}`} name={(o) => o.name} sub={(o) => <>{ages(o)}<span className="on-phone">{when(o)}</span></>} columns={[
+              { name: "When", cell: (o) => when(o) },
               { name: "Coach", cell: (o) => [...new Set(o.meets.map((m) => m.instructor).filter(Boolean))].join(", ") },
               { name: "Enrolled", phone: true, cell: (o) => <>{o.state === "cancelled" ? "Cancelled" : `${o.taken} of ${o.capacity}`}{o.waiting > 0 && <small>{o.waiting} waiting</small>}</> },
             ]} /> : <p className="quiet">Nothing runs in it yet.</p>}

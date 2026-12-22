@@ -13,7 +13,7 @@ type Person = (&'static str, &'static str, Option<i32>, &'static [(&'static str,
 
 const STAFF: &[Person] = &[
     ("Maya Lund", "maya.lund", Some(1), &[("Club manager", Some(&[0]))]),
-    ("Omar Haddad", "omar.haddad", Some(3), &[("Front desk", Some(&[0])), ("Club manager", Some(&[1]))]),
+    ("Omar Dahl", "omar.dahl", Some(3), &[("Front desk", Some(&[0])), ("Club manager", Some(&[1]))]),
     ("Bartholomew Featherstonehaugh", "bartholomew.featherstonehaugh", Some(20), &[("Schedule manager", None)]),
     ("Jo Ek", "jo.ek", Some(27), &[("Front desk", Some(&[0, 1]))]),
     ("Ines Duarte", "ines.duarte", Some(50), &[("Finance", None)]),
@@ -56,10 +56,6 @@ pub async fn load(pool: &PgPool) -> Result<()> {
                 .await?;
         }
     }
-    // The coach signs in as the one who teaches in the demo's timetable.
-    sqlx::query("UPDATE bookings.instructor i SET staff_user_id = u.id FROM platform.staff_user u WHERE i.staff_user_id IS NULL AND i.name = u.name AND u.email = 'priya.santoro@tidewater.example.com'")
-        .execute(&mut *tx)
-        .await?;
     let (there,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.api_key WHERE name = 'Website')").fetch_one(&mut *tx).await?;
     if !there {
         let by = json!({ "kind": "command", "name": "Command line" });
@@ -77,5 +73,13 @@ pub async fn load(pool: &PgPool) -> Result<()> {
         }
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// The coach signs in as the one who teaches in the demo's timetable.
+pub async fn coach(pool: &PgPool) -> Result<()> {
+    sqlx::query("UPDATE bookings.instructor i SET staff_user_id = u.id FROM platform.staff_user u WHERE i.staff_user_id IS NULL AND i.name = u.name AND u.email = 'priya.santoro@tidewater.example.com'")
+        .execute(pool)
+        .await?;
     Ok(())
 }

@@ -539,6 +539,46 @@ async fn a_manager_of_one_club_changes_the_schedule_there(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_league_of_another_club_is_as_good_as_not_there(pool: PgPool) {
+    let t = Town::new(pool).await;
+    Browser::staff(&t.app, "ada@example.com", &[]).await;
+    // Planning a game changes the schedule. Who plays in a team is a matter of bookings.
+    someone(&t.app, "planner", &["schedule.write"]).await;
+    someone(&t.app, "desk", &["bookings.write"]).await;
+    let planner = Browser::staff(&t.app, "grace@example.com", &[("planner", Some(vec![t.club]))]).await;
+    let desk = Browser::staff(&t.app, "ben@example.com", &[("desk", Some(vec![t.club]))]).await;
+    let mut paths = Vec::new();
+    for club in [t.club, t.other] {
+        let (first, last) = (at(-2, ""), at(25, ""));
+        let season = json!({ "club_id": club, "kind": "league", "name": "Winter", "starts_on": first[..10], "ends_on": last[..10], "state": "published" });
+        let season = t.made("/v1/seasons", season).await;
+        let league = json!({ "season_id": season["id"], "activity_id": t.class, "name": "Futsal", "capacity": 20, "team_size": 2, "timing": "rolling", "state": "published" });
+        let league = format!("/v1/programs/{}", id(&t.made("/v1/programs", league).await));
+        t.made(&format!("{league}/teams"), json!({ "name": "Rovers" })).await;
+        let teams = t.made(&format!("{league}/teams"), json!({ "name": "Tide" })).await;
+        let game = json!({ "home_team_id": teams[0]["id"], "away_team_id": teams[1]["id"], "starts_local": at(1, "19:00") });
+        paths.push((format!("{league}/games"), game, format!("{league}/teams"), format!("/v1/teams/{}/invites", id(&teams[0]))));
+    }
+    let person = t.members(1).await[0];
+    let (team, invite) = (json!({ "name": "Gulls" }), json!({ "person_id": person }));
+    let [(games, game, teams, invites), (far_games, far_game, far_teams, far_invites)] = &paths[..] else { unreachable!() };
+    let nothing = |path: &str| format!("/v1/{path}").replace("{}", NOBODY);
+    for (who, body, theirs, missing) in [
+        (&planner, far_game, far_games, nothing("programs/{}/games")),
+        (&desk, &team, far_teams, nothing("programs/{}/teams")),
+        (&desk, &invite, far_invites, nothing("teams/{}/invites")),
+    ] {
+        let (theirs, missing) = (who.post(theirs, body.clone()).await, who.post(&missing, body.clone()).await);
+        assert_eq!((theirs.status.as_u16(), &theirs.body), (404, &missing.body));
+    }
+    assert_eq!(desk.post(games, game.clone()).await.status, 403);
+    for (who, path, body) in [(&planner, games, game), (&desk, teams, &team), (&desk, invites, &invite)] {
+        let r = who.post(path, body.clone()).await;
+        assert_eq!(r.status, 201, "{path}: {}", r.body);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn staff_book_whoever_they_can_see(pool: PgPool) {
     let t = Town::new(pool).await;
     Browser::staff(&t.app, "ada@example.com", &[]).await;

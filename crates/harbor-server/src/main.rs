@@ -222,12 +222,13 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            demo_staff::load(&app.pool).await?;
             if !mistakes {
                 harbor::demo_memberships::more(&app).await?;
             }
             harbor::schedule::demo::seed(&app).await?;
-            demo_staff::load(&app.pool).await?;
-            // The editor and the approver in it are staff that were loaded just now.
+            demo_staff::coach(&app.pool).await?;
+            // The editor and the approver in it are staff that were loaded above.
             content::demo::tidewater(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
