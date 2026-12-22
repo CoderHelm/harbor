@@ -119,7 +119,7 @@ export function Increase() {
       {error && <Failed error={error} />}
       {draft && (
         <Finish actions={<><Button busy={drop.isPending} onClick={() => drop.mutate()}>Drop it</Button><Button kind="blue" busy={commit.isPending} disabled={r.waiting === 0} onClick={() => commit.mutate()}>Plan the increase</Button></>}>
-          {many(r.waiting, "member")} will pay more from {date(r.effective_on)}. Any one of them can be undone until then.
+          {many(r.waiting, "member")} will pay more from their next payment on or after {date(r.effective_on)}. Any one of them can be undone until then.
         </Finish>
       )}
     </Page>

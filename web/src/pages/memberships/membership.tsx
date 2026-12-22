@@ -4,7 +4,7 @@ import { useClub } from "../../club";
 import { date, local, many, money } from "../../format";
 import { type Action, Facts, Failed, List, Loading, Menu, Problem, Section, TextButton } from "../../ui";
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
-import { covered, type Entry, type Held, holds, price, useChoices, useHeld, useTakeBack } from "./data";
+import { covered, type Entry, type Held, holds, price, useHeld, useTakeBack } from "./data";
 import { NextPayment } from "./effect";
 import "./memberships.css";
 
@@ -59,22 +59,22 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
         <Menu words="More" label="More changes to this membership" look="link" items={more} />
       </>
     )}>
-      <Facts rows={rows(m, person, useChoices()?.price_reasons ?? [])} />
+      <Facts rows={rows(m, person)} />
       {doing && <doing.it held={m} onClose={() => setDoing(undefined)} />}
     </Section>
   );
 }
 
-function rows(m: Held, person: string, reasons: { code: string; name: string }[]): [string, ReactNode][] {
+function rows(m: Held, person: string): [string, ReactNode][] {
   const people = covered(m), share = m.shares.find((s) => holds(s, m.today)), freeze = m.freezes.find((f) => holds(f, m.today));
   const now = m.prices.findLast((p) => p.for_a_while && holds(p, m.today)) ?? m.prices.findLast((p) => !p.for_a_while && holds(p, m.today));
-  const why = now && !["list_price", "imported"].includes(now.reason) && (reasons.find((r) => r.code === now.reason)?.name ?? now.reason.replaceAll("_", " "));
+  const why = now && !["list_price", "imported"].includes(now.code) && now.reason;
   const link = (id: string, name: string): ReactNode => (id === person ? name : <Link key={id} className="link" to={`/members/${id}`}>{name}</Link>);
   const commitment = m.outlook.commitment_ends_on;
   return [
     ["Plan", <>{m.plan}, {price(m.price_minor, m.currency, m.cadence)}{why && <small>{why}{now.to ? `, until ${date(now.to)}` : ""}{now.approved_by ? `, approved by ${now.approved_by}` : ""}</small>}</>],
     ["Status", m.state === "pending" ? `Starts on ${date(m.starts_on)}` : freeze
-      ? <>Frozen {freeze.to ? `until ${date(freeze.to)}` : `since ${date(freeze.from)}, with no last day`}<small>{[freeze.name, freeze.fee_minor > 0 ? `${money(freeze.fee_minor, m.currency)} a month` : "no fee", freeze.note !== freeze.name && freeze.note].filter(Boolean).join(", ")}</small></>
+      ? <>Frozen {freeze.to ? `until ${date(freeze.to)}` : `since ${date(freeze.from)}, with no last day`}<small>{[freeze.name, freeze.fee_minor > 0 ? `${money(freeze.fee_minor, m.currency)} a month` : "No fee", freeze.note !== freeze.name && freeze.note].filter(Boolean).join(", ")}</small></>
       : `Active since ${date(m.starts_on)}`],
     ["Covers", people.length ? people.flatMap((p, n) => (n === 0 ? [link(p.person_id, p.name)] : [n === people.length - 1 ? " and " : ", ", link(p.person_id, p.name)])) : <Problem>Nobody</Problem>],
     ["Extras", extras(m).length > 0 && extras(m).map((a) => <div key={a.id}>{a.name}, {price(a.price_minor, m.currency, a.cadence)}{(a.from > m.today || a.to) && <small>{a.from > m.today ? `From ${date(a.from)}` : `Until ${date(a.to!)}`}</small>}</div>)],

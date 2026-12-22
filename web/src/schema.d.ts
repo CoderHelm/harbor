@@ -2630,6 +2630,8 @@ export interface components {
         };
         HeldPrice: {
             approved_by?: string | null;
+            /** @description The code of the reason, such as `list_price`. */
+            code: string;
             for_a_while: boolean;
             /** Format: date */
             from: string;
