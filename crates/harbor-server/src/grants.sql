@@ -18,7 +18,7 @@ GRANT UPDATE (person_id, signer_person_id) ON documents.document TO harbor_app;
 GRANT UPDATE (account_id) ON desk.sale_payment TO harbor_app;
 GRANT USAGE ON SCHEMA members TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA members TO harbor_app;
-GRANT DELETE ON members.attempt, members.session, members.token, members.rate TO harbor_app;
+GRANT DELETE ON members.attempt, members.session, members.token, members.rate, members.proof_used, members.passkey, members.password, members.identity, members.visit, members.trip, members.consent, members.own_sign_in TO harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
 -- An import that has them otherwise writes the parts of a membership anew.

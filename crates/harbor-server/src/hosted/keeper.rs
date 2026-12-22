@@ -46,7 +46,7 @@ BEGIN
     EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON messages.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
   END LOOP;
   -- Nor may another website, or a member, come in.
-  FOREACH t IN ARRAY ARRAY['app', 'attempt', 'session', 'token'] LOOP
+  FOREACH t IN ARRAY ARRAY['app', 'attempt', 'session', 'token', 'setting', 'provider', 'own_sign_in', 'passkey', 'password', 'identity', 'consent', 'visit'] LOOP
     EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON members.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
   END LOOP;
 END $$;";
