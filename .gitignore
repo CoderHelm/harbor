@@ -7,6 +7,7 @@ node_modules
 /examples/club-site/test-results
 /examples/club-site/playwright-report
 /web/test-results
+/web/shots
 /web/playwright-report
 .env
 .env.*
