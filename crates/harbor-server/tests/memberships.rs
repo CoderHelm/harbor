@@ -491,7 +491,8 @@ async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
     }
     // The same for someone a form names.
     let eves = "/v1/memberships/60000000-0000-7000-8000-000000000001/changes/preview";
-    let named: [(&str, &dyn Fn(&str) -> Value); 7] = [
+    type Ask<'a> = &'a dyn Fn(&str) -> Value;
+    let named: [(&str, Ask); 7] = [
         ("/v1/memberships", &|p| sell(NORTH, p, ADA)),
         ("/v1/memberships", &|p| sell(NORTH, ADA, p)),
         (eves, &|p| json!({ "kind": "add_person", "person_id": p })),

@@ -19,7 +19,7 @@ type Row = { id: string };
 type Get = (path: string) => Promise<unknown>;
 const record = (kind: string, page: string, view = "") => async (get: Get) => `${page}/${kind}/${((await get(`/v1/content?kind=${kind}&limit=1`)) as { items: Row[] }).items[0]!.id}${view}`;
 const places: Record<string, string | ((get: Get) => Promise<string>)> = {
-  today: "/", members: "/members", "move data": "/move", activity: "/activity", updates: "/updates", "a wrong address": "/nowhere",
+  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
@@ -56,9 +56,16 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
   }],
 };
 
+/** One letter longer each, so that a line that ends anywhere ends inside a word of one of them. */
+const refused = ["omar", "grace", "nadine"].map((name, n) => {
+  const email = `${name}@reservations.tidewater.example.com`;
+  return { id: `0000000${n}-0000-7000-8000-000000000000`, occurred_at: `2030-03-0${n + 1}T15:04:00Z`, action: "sign_in.refused", actor: { name: email }, subject_type: "session", subject_id: "00000000-0000-7000-8000-000000000009", after: { email, why: "this account is turned off" } };
+});
+
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
 const said: Record<string, [path: string, answer: object]> = {
   "signing in with a company account": ["**/v1/session/options", { links: false, ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
+  "activity with long addresses": ["**/v1/audit-log*", { entries: refused, next: null }],
 };
 
 /** Words that are split over two lines. */

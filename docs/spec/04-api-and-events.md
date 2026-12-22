@@ -30,6 +30,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
+| `health.read` | Reading answers about health and opening private files. A key gets it only from someone who may do everything |
 | `imports.run` | Checking and running imports |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |

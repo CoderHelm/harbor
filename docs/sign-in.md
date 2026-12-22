@@ -111,7 +111,7 @@ Everyone can see where they are signed in under their own name, and end it there
 
 ## Keys for other programs
 
-Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given.
+Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
 ## If something goes wrong
 

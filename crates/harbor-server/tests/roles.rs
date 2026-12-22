@@ -325,6 +325,16 @@ async fn nobody_can_give_more_than_they_have(pool: PgPool) {
     assert_eq!(keeper.send("DELETE", &format!("{boss}/sessions"), None, None).await.status, 403);
     let settings = someone(app, "settings keeper", &["settings.manage", "people.read"]).await;
     assert_eq!(settings.post("/v1/keys", json!({ "name": "K", "permissions": ["people.read", "export.read"] })).await.status, 403);
+
+    // Whoever may read about health can put it in a role. Only an administrator can give it to a key.
+    let nurse = someone(app, "nurse", &["settings.manage", "staff.manage", "people.read", "health.read"]).await;
+    let ask = |permission: &str| json!({ "name": "Forms", "permissions": [permission] });
+    assert_eq!(nurse.post("/v1/roles", ask("health.read")).await.status, 201);
+    assert_eq!(nurse.post("/v1/keys", ask("people.read")).await.status, 201);
+    let refused = nurse.post("/v1/keys", ask("health.read")).await;
+    assert_eq!(refused.status, 403);
+    assert!(refused.body["detail"].as_str().unwrap().contains("about health"), "{}", refused.body);
+    assert_eq!(ada.post("/v1/keys", ask("health.read")).await.status, 201);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

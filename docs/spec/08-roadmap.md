@@ -1,6 +1,6 @@
 # 8. Roadmap
 
-Harbor is young. It is **not ready to run a club yet**. This page is the honest state of it.
+Harbor is young. It is **not ready to run a club yet**. This page is the order of the work.
 
 Work is ordered so that data can arrive first. Everything after that can then be tried with a club's own members.
 
@@ -8,16 +8,16 @@ Work is ordered so that data can arrive first. Everything after that can then be
 | --- | --- | --- |
 | **1. Data in, data out** | People, households, relationships, plans, memberships, balances. Import, preview, reconcile, export. The first back office screens. Installing, updating and removing on AWS | An export loads into an empty install and comes back the same. Someone who has never seen Harbor can move a sample club using the screens alone |
 | **2. Staff and clubs** | Your own directory, roles by club, settings, API keys in the screens, webhooks | Two staff members with different roles see and can do different things, proven by tests on every route |
-| **3. Membership changes** | Join, freeze, cancel, change plan, transfer. They read prices and policies from Harbor's own content system, which is built: drafts, a second person, releases, versions, images and an API for websites | Every change can be scheduled, seen before it applies, and undone before its date |
+| **3. Membership changes** | Join, freeze, cancel, change plan, transfer. They will read prices and policies from Harbor's own content system, which is built: drafts, a second person, releases, versions, images and an API for websites | Every change can be scheduled, seen before it applies, and undone before its date |
 | **4. Billing** | Invoices, monthly runs, a payment adapter, refunds, retries, follow up, and the comparison run for a move | A stopped run carries on and charges nobody twice, proven by killing it at every step |
 | **5. Bookings** | Timetables, classes, appointments, courses, camps, waitlists, instructors | A thousand simultaneous requests for one last place sell it once |
 | **6. Front desk and access** | Check in, desk sales, codes and cards, the desk service with its allow list | Doors keep working with the network cable pulled out |
 | **7. Documents and messages** | Signatures, answers to forms, message adapters. The templates, forms and the occasions for messages are already written in the content system | A guardian signs a waiver on a phone with no staff help |
 | **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
 
-Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought out, moved to another plan, club or person, repriced and shared with a company, and each change is shown first and can be undone before its day. Versioned products and published prices are not part of it yet. Nothing charges anyone, so a price shown as next to pay is worked out and not taken.
+Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought out, moved to another plan, club or person, repriced and shared with a company, and each change is shown first and can be undone before its day. Products and prices can be published in versions, and selling does not read them yet. Nothing charges anyone, so a price shown as next to pay is worked out and not taken.
 
-Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a fee or a program is noted but not charged. Milestones ship when their "done when" is true, so there are no dates here.
+Milestone 1 is built and is being proven. It can be tried on your own machine. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a fee or a program is noted but not charged. [What works today](../status.md) says what has been proven on AWS. Milestones ship when their "done when" is true, so there are no dates here.
 
 ## How to help
 

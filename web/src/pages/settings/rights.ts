@@ -1,4 +1,5 @@
 import type { Schemas } from "../../api";
+import type { Session } from "../../session";
 
 /** What each permission lets someone do, in the order it is shown. */
 export const rights: { group: string; items: [string, string][] }[] = [
@@ -7,11 +8,13 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Money", items: [["billing.read", "See bills and balances"], ["billing.write", "Take payments and send bills"], ["billing.refund", "Refund a payment"]] },
   { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors and entry"]] },
-  { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["messages.send", "Send messages to members"]] },
+  { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
   { group: "Website and plans", items: [["content.read", "See drafts of plans and pages"], ["content.write", "Write plans, prices and pages"], ["content.publish", "Approve and publish"]] },
   { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
+/** Only someone who may do everything can give these to a key. */
+export const sensitive = ["health.read"];
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;
 /** Only what this Harbor knows. A newer server's permission still shows, by its own name. */
@@ -20,6 +23,9 @@ export const grouped = (known: string[]) => {
   const other = known.filter((p) => !words.has(p)).map((p): [string, string] => [p, p]);
   return other.length ? [...all, { group: "Other", items: other }] : all;
 };
+
+/** Whether a session may do everything, at every club. */
+export const full = (session: Session | undefined) => session !== undefined && [...words.keys()].every((p) => session.permissions[p] === null);
 
 export type Clubs = string[] | null | undefined;
 type Club = Schemas["Club"];

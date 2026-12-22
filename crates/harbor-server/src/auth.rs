@@ -43,6 +43,7 @@ pub const PERMISSIONS: &[&str] = &[
     "access.manage",
     "documents.read",
     "documents.write",
+    "health.read",
     "messages.send",
     "webhooks.manage",
 ];

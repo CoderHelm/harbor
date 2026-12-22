@@ -80,6 +80,7 @@ test("a key is shown once", async ({ page }) => {
   await page.getByRole("link", { name: "Add a key" }).click();
   await page.getByLabel("What it is for").fill(`Lobby screen ${unique}`);
   await page.getByLabel("See the schedule").check();
+  await expect(page.getByRole("checkbox", { name: /See answers about health.*Sensitive/ })).toBeEnabled();
   await works(page, "new key");
   await page.getByRole("button", { name: "Add key" }).click();
   const key = await page.getByLabel("Secret key", { exact: true }).inputValue();
