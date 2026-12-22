@@ -89,8 +89,15 @@ CREATE UNLOGGED TABLE members.rate (
 -- Signing in looks people up by their whole email.
 CREATE INDEX person_contact_email ON people.person_contact (lower(value)) WHERE kind = 'email' AND ended_at IS NULL;
 
+-- The day somebody turns 18. For a birth on February 29 that is March 1.
+CREATE FUNCTION people.adult_on(born date) RETURNS date LANGUAGE sql IMMUTABLE
+  RETURN (born - 1 + interval '18 years')::date + 1;
+-- A birthday begins at midnight in the club. For somebody without a home club it begins when the day has come at every
+-- club, so nobody is taken for an adult too early.
+CREATE FUNCTION people.last_zone() RETURNS text LANGUAGE sql STABLE
+  RETURN coalesce((SELECT c.time_zone FROM platform.club c ORDER BY now() AT TIME ZONE c.time_zone LIMIT 1), 'UTC');
 CREATE FUNCTION people.of_age(born date) RETURNS boolean LANGUAGE sql STABLE
-  RETURN born <= current_date - interval '18 years';
+  RETURN people.adult_on(born) <= (now() AT TIME ZONE people.last_zone())::date;
 
 -- What staff say about somebody without a birth date. Who said it, when and how they know is in the audit log.
 ALTER TABLE people.person ADD COLUMN adult_said boolean;
@@ -101,13 +108,16 @@ ALTER TABLE people.person ADD COLUMN adult_said boolean;
 -- The rule is written here only: as a view, so counting a whole club is one pass, and as a function for one person.
 CREATE VIEW people.adult_now AS
   SELECT p.id AS person_id,
-    CASE WHEN p.birth_date IS NOT NULL THEN people.of_age(p.birth_date)
+    CASE WHEN p.birth_date IS NOT NULL THEN people.adult_on(p.birth_date) <= (now() AT TIME ZONE z.zone)::date
       WHEN p.adult_said IS NOT NULL THEN p.adult_said
       ELSE NOT EXISTS (SELECT 1 FROM people.relationship r WHERE r.to_person_id = p.id AND r.kind IN ('guardian', 'caregiver'))
        AND NOT EXISTS (SELECT 1 FROM people.household_member h WHERE h.person_id = p.id AND h.role = 'child')
        AND (p.category IS NULL OR p.category !~* '\m(child|children|kids?|juniors?|youths?|teens?|minors?|infants?|bab(y|ies)|toddlers?)\M')
-    END AS adult
-  FROM people.person p;
+    END AS adult,
+    -- the moment the birthday begins, when there is a birth date
+    people.adult_on(p.birth_date)::timestamp AT TIME ZONE z.zone AS adult_from
+  FROM people.person p LEFT JOIN platform.club h ON h.id = p.home_club_id
+    CROSS JOIN LATERAL (SELECT coalesce(h.time_zone, (SELECT people.last_zone())) AS zone) z;
 CREATE FUNCTION people.is_adult(who people.person) RETURNS boolean LANGUAGE sql STABLE
   RETURN (SELECT a.adult FROM people.adult_now a WHERE a.person_id = (who).id);
 

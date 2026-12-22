@@ -1,11 +1,16 @@
 //! Where a request comes from. One type and one way to read it, for every limit there is.
 
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRequestParts};
-use axum::http::HeaderMap;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue};
+
+/// What callers count as when nobody can say where they are.
+const UNKNOWN: &str = "unknown";
+/// Asked with an address, answered with yes or no. `infra/check-address.mjs` uses it.
+pub const COUNTED_AS: &str = "x-harbor-counted-as";
 
 /// The caller's address, as the code in front of the routes saw it. Only that code may put one on a request.
 #[derive(Clone, Debug)]
@@ -15,14 +20,28 @@ impl Address {
     pub fn of(parts: &Parts) -> Self {
         let known = parts.extensions.get::<Address>().cloned();
         let direct = || parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|a| Address(a.0.ip().to_string()));
-        known.or_else(direct).unwrap_or_else(|| Address("unknown".into()))
+        known.or_else(direct).unwrap_or_else(|| Address(UNKNOWN.into()))
     }
 
     /// On AWS. The edge writes the caller's address after anything the caller wrote, and the gateway
-    /// writes the edge's after that, so it is the last but one and cannot be made up.
-    pub fn behind_the_edge(headers: &HeaderMap) -> Self {
+    /// writes the edge's after that, so the caller's is the last but one. `gateway_saw` is who the
+    /// gateway says called it. When that is not the last entry, the order is not this one and any
+    /// entry may be made up. All callers then count as one, which is too strict and never too loose.
+    pub fn behind_the_edge(headers: &HeaderMap, gateway_saw: Option<&str>) -> Self {
         let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
-        Address(all.iter().rev().nth(1).map_or_else(|| "unknown".into(), |a| a.to_string()))
+        let ip = |text: &str| text.parse::<IpAddr>().ok().map(|a| a.to_canonical());
+        let caller = match all.as_slice() {
+            [.., caller, edge] if ip(edge).is_some() && ip(edge) == gateway_saw.and_then(ip) => ip(caller),
+            _ => None,
+        };
+        Address(caller.map_or_else(|| UNKNOWN.into(), |a| a.to_string()))
+    }
+
+    /// Says yes or no to a caller who asks whether they are counted as the address they name.
+    /// It never says which address it is instead.
+    pub fn is_it(&self, asked: &HeaderMap) -> Option<HeaderValue> {
+        let named = asked.get(COUNTED_AS)?.to_str().ok()?;
+        Some(HeaderValue::from_static(if named == self.0 { "yes" } else { "no" }))
     }
 }
 
