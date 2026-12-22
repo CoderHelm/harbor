@@ -238,18 +238,13 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             if !body.rehearsal {
                 left_open(tx, &about, "people", &ids).await?;
             }
-            let company: Option<String> = sqlx::query_scalar(
-                "SELECT w.name FROM platform.who_pays($1) w JOIN platform.who_pays($1) o ON o.membership_id = w.membership_id JOIN memberships.membership m ON m.id = w.membership_id
-                 WHERE w.company_id IS NOT NULL AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND o.person_id = ANY($2) ORDER BY 1 LIMIT 1",
-            )
-            .bind(club)
-            .bind(&ids)
-            .fetch_optional(&mut **tx)
-            .await?;
-            if let Some(name) = company.filter(|_| !body.rehearsal) {
-                return Err(Error::conflict(format!(
-                    "{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club."
-                )));
+            if let Some(o) = joins::pays_from_outside(tx, club, &ids).await?.filter(|_| !body.rehearsal) {
+                let name = o.name;
+                return Err(Error::conflict(if o.company {
+                    format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
+                } else {
+                    format!("{name} pays for these people too. Bring {name} along.")
+                }));
             }
             let short: Vec<String> = joins::payers(tx, club, id)
                 .await?
@@ -601,10 +596,12 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
     Ok(sqlx::query_as(
         "WITH ours AS (
            SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans
-           FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
+           FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
            WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
-               ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL) END
+               -- Somebody who came earlier may pay a part for a member who comes only now.
+               ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL)
+                 OR NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = own.person_id AND h.club_id = $2 AND h.ended_at IS NULL) END
            GROUP BY 1, 2, 3, 4),
          elsewhere AS (
            SELECT w.payer, string_agg(DISTINCT CASE WHEN w.own THEN '' ELSE 'a part of ' END || c.name || ' at ' || b.name, ', ') AS stays
@@ -672,6 +669,14 @@ pub async fn confirm(
         return Err(Error::conflict("Harbor does not bill these people, so there is nothing to confirm."));
     }
     if now.confirmed_at.is_none() {
+        if now.what == "people" {
+            let people: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1").bind(at).fetch_all(&mut **tx).await?;
+            if let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await? {
+                return Err(Error::conflict(format!(
+                    "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
+                )));
+            }
+        }
         let listed = off_payers(tx, &about, &now).await?.len() as i64;
         let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
         if due > 0 {

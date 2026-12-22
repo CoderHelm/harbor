@@ -438,6 +438,19 @@ CREATE FUNCTION platform.who_pays(club uuid) RETURNS TABLE (membership_id uuid, 
   ) x LEFT JOIN people.person p ON p.id = x.person_id LEFT JOIN people.company co ON co.id = x.company_id
 $$;
 
+-- Every account that pays, or ever paid, a part of what these people have at a club, whoever it belongs to:
+-- their own, a parent's, a company's.
+CREATE FUNCTION platform.pays_for(club uuid, people uuid[]) RETURNS TABLE (account_id uuid) LANGUAGE sql STABLE AS $$
+  WITH theirs AS MATERIALIZED (
+    SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+    WHERE m.club_id = $1 AND (a.person_id = ANY($2) OR EXISTS (SELECT 1 FROM memberships.membership_person p WHERE p.membership_id = m.id AND p.person_id = ANY($2))))
+  SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND a.person_id = ANY($2)
+  UNION SELECT w.account_id FROM platform.who_pays($1) w WHERE w.account_id IS NOT NULL AND w.membership_id IN (SELECT id FROM theirs)
+  UNION SELECT i.account_id FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+    WHERE i.club_id = $1 AND (l.membership_id IN (SELECT id FROM theirs) OR l.person_id = ANY($2))
+  UNION SELECT x.account_id FROM platform.move_part x WHERE x.membership_id IN (SELECT id FROM theirs)
+$$;
+
 -- An import says so in its own transaction. Everything else is a person or a program at work in Harbor.
 CREATE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
 DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';
