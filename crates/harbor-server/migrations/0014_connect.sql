@@ -60,3 +60,67 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+
+-- What the files of an import said about shared bills: `file`, `nothing` when there is no membership, `before` when a file
+-- came once and not this time, `nobody` when none says it, and `changes` when only a part was sent. With the memberships
+-- that payments or bills show with more payers than one. Null when it was checked before Harbor looked at this.
+ALTER TABLE platform.import_batch ADD COLUMN shares jsonb;
+
+-- True from the first rows of a load until its end, also when it stopped half way.
+ALTER TABLE platform.import_batch ADD COLUMN half_written boolean NOT NULL DEFAULT false;
+CREATE INDEX import_batch_half ON platform.import_batch (source) WHERE half_written;
+
+-- Whether an import has begun and not ended at a club that no move protects. Memberships are written before the
+-- people who share them, so a bill made in between would ask one of them for the whole.
+CREATE FUNCTION platform.import_open(club uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM platform.import_batch b WHERE b.half_written AND EXISTS (SELECT 1 FROM platform.import_record r
+      JOIN memberships.membership m ON m.id = r.target_id WHERE r.source = b.source AND r.file = 'memberships' AND m.club_id = $1))
+    AND NOT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = $1 AND area = 'payments' AND activity_id IS NULL)
+$$;
+
+-- The same guard as before, and no bill for a membership is made while an import is open.
+CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payer uuid; r jsonb := to_jsonb(NEW);
+BEGIN
+  IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
+    OR TG_TABLE_NAME = 'payment' AND r ->> 'how' NOT IN ('card', 'bank') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_TABLE_NAME = 'invoice' AND platform.import_open(NEW.club_id) THEN
+    RAISE EXCEPTION 'an import into this club is not finished' USING ERRCODE = 'HB015';
+  END IF;
+  PERFORM platform.steady();
+  SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
+  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- Somebody said in writing that no bill of this system is shared.
+CREATE TABLE platform.nobody_shares (
+  id        uuid PRIMARY KEY,
+  source    text NOT NULL,
+  batch_id  uuid NOT NULL REFERENCES platform.import_batch (id),
+  -- as they signed it
+  name      text NOT NULL CHECK (trim(name) <> ''),
+  actor     jsonb NOT NULL,
+  said_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX nobody_shares_source ON platform.nobody_shares (source, said_at);
+
+-- Why it is still open who shares the bills of a system, or null when it is settled. No club is switched before.
+CREATE FUNCTION platform.shares_open(source text) RETURNS text LANGUAGE sql STABLE AS $$
+  WITH last AS (
+    SELECT b.id, b.finished_at, b.shares ->> 'said' AS said FROM platform.import_batch b WHERE b.source = $1 AND b.state = 'done' AND b.whole ORDER BY b.finished_at DESC, b.id DESC LIMIT 1
+  )
+  SELECT CASE
+    WHEN NOT EXISTS (SELECT 1 FROM last) THEN 'no_import'
+    WHEN (SELECT said FROM last) IS NULL THEN 'not_checked'
+    WHEN (SELECT said FROM last) IN ('file', 'nothing') THEN NULL
+    WHEN EXISTS (SELECT 1 FROM platform.import_batch b JOIN last l ON b.id = l.id OR b.finished_at > l.finished_at
+      WHERE b.source = $1 AND b.state = 'done' AND jsonb_array_length(b.shares -> 'against') > 0) THEN 'shown'
+    WHEN (SELECT said FROM last) = 'before' THEN 'file_missing'
+    WHEN NOT EXISTS (SELECT 1 FROM platform.nobody_shares n WHERE n.source = $1) THEN 'not_said'
+  END
+$$;

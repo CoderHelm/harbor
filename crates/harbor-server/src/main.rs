@@ -412,7 +412,8 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
     for m in &proof.money {
         let write = |n| harbor_core::money::format(n, &m.currency);
         let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
-        println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
+        let whose = m.payer.as_ref().unwrap_or(&m.club);
+        println!("{:<18}{whose:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, write(m.files_minor), write(m.harbor_minor), m.currency);
     }
     if !proof.agrees {
         bail!("Harbor does not agree with the files");

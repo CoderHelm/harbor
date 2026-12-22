@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
-use crate::shares::{self, Question, Seen, Unsettled};
+use crate::shares::{self, Seen, Told, Unsettled};
 
 /// The files of a folder or a zip, by file name.
 pub type Folder = BTreeMap<String, Vec<u8>>;
@@ -77,8 +77,10 @@ pub struct Checked {
     pub problems: Vec<Problem>,
     /// Memberships that nobody would bill, because who pays for them does not add up.
     pub unsettled: Vec<Unsettled>,
-    /// Set when a person has to say whether bills are shared.
-    pub question: Option<Question>,
+    /// Memberships that others pay a part of, about which the files say nothing this time. Their parts stay.
+    pub as_is: HashSet<String>,
+    /// What the files say about shared bills.
+    pub shares: Told,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -176,10 +178,10 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     if let Some(f) = files.iter().find(|f| f.spec.name == "companies") {
         shares::alike(&f.rows, &mut problems);
     }
-    let unsettled = shares::settle(&mut files, &seen, known, own, &mut problems);
+    let (unsettled, as_is) = shares::settle(&mut files, &seen, known, own, &mut problems);
     shares::hints(&files, &seen, known, own, &mut problems);
-    let question = shares::question(&files, known, own, &mut problems);
-    Ok(Checked { source, files, problems, unsettled, question })
+    let shares = shares::told(&files, known, own, &mut problems);
+    Ok(Checked { source, files, problems, unsettled, as_is, shares })
 }
 
 struct FileCheck<'a> {

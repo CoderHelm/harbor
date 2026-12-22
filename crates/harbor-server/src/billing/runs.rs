@@ -31,6 +31,7 @@ use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
+use crate::imports::{HALF_WRITTEN, half_written};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -591,6 +592,11 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .fetch_optional(&mut *tx)
             .await?;
     let Some((club, month, kind)) = row else { return Ok(()) };
+    if half_written(&mut tx, club).await? {
+        sqlx::query("UPDATE billing.run SET state = 'failed', failure = $2, updated_at = now(), version = version + 1 WHERE id = $1").bind(id).bind(HALF_WRITTEN).execute(&mut *tx).await?;
+        tx.commit().await?;
+        return Ok(());
+    }
     let club = settings::club(&mut tx, club).await?;
     let items = match work_out(&mut tx, &club, month, kind == "compare").await {
         Ok(items) => items,
@@ -854,6 +860,8 @@ impl Run<'_> {
     /// Bills everyone in a group in one transaction. None when the run was paused.
     async fn invoice(&self, group: i32) -> Result<Option<Vec<Uuid>>> {
         let mut tx = self.app.pool.begin().await?;
+        // Before anything is held, because an import holds the same rows after this.
+        let half = half_written(&mut tx, self.club.id).await?;
         // Held shared, so a pause waits for the payers being worked on and stops before the next.
         let state: String = sqlx::query_scalar("SELECT state FROM billing.run WHERE id = $1 FOR SHARE").bind(self.id).fetch_one(&mut *tx).await?;
         if state != "running" {
@@ -868,6 +876,12 @@ impl Run<'_> {
         .fetch_all(&mut *tx)
         .await?;
         if items.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        if half {
+            // The preview may have seen the same half, so nothing would look different from it.
+            self.aside(&mut tx, &items, "held", HALF_WRITTEN).await?;
+            tx.commit().await?;
             return Ok(Some(Vec::new()));
         }
         let mut held = HashMap::new();
@@ -1196,6 +1210,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     if first > this + Months::new(1) || first < this - Months::new(if body.compare { 12 } else { 1 }) {
         return Err(Error::invalid("month", "Choose this month, the one before or the next one."));
     }
+    if half_written(tx, club.id).await? {
+        return Err(Error::conflict(HALF_WRITTEN));
+    }
     let actor = caller.actor();
     if !body.compare {
         // Two people asking at once take turns here.
@@ -1410,6 +1427,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve" | "start" | "pause" | "resume" | "drop", _) => return Err(Error::conflict(format!("This cannot be done with a run that is {state}."))),
         _ => return Err(Error::invalid("action", "Choose approve, start, pause, resume or drop.")),
     };
+    if to == "running" && half_written(tx, club).await? {
+        return Err(Error::conflict(HALF_WRITTEN));
+    }
     let actor = caller.actor();
     let few = done == "billing_run.started" && (body.first.is_some() || !body.first_accounts.is_empty());
     if few {

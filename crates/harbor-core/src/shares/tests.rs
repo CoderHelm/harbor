@@ -61,10 +61,12 @@ fn without_the_file_one_payer_pays_all_and_a_question_is_left() {
     let c = with(&[], &Known::new());
     assert_eq!(c.problems, []);
     assert_eq!(first_bills(&c.files)["M1"], [(Payer::Person("ada"), 12_900)]);
-    assert_eq!(c.question, Some(Question { against: vec![] }));
-    assert_eq!(paid(THREE).question, None);
+    assert_eq!(c.shares, Told { said: Said::Nobody, against: vec![] });
+    assert_eq!(paid(THREE).shares.said, Said::File);
     // A blank file is no answer.
-    assert_eq!(paid("").question, Some(Question { against: vec![] }));
+    assert_eq!(paid("").shares.said, Said::Nobody);
+    let all: Vec<_> = BASE.to_vec();
+    assert_eq!(check(&folder(&all), &Known::new()).unwrap().shares.said, Said::Nothing);
 }
 
 #[test]
@@ -177,7 +179,7 @@ fn one_agreement_with_two_payers_is_never_one_of_them() {
 fn a_file_that_does_not_come_again_changes_no_part() {
     let known = Known::from([(SHARED.to_string(), HashSet::from(["M1".to_string()]))]);
     let c = with(&[], &known);
-    assert_eq!((c.refused(), c.question.clone()), (0, None));
+    assert_eq!((c.refused(), c.shares.said, c.as_is.len()), (0, Said::Before, 1));
     assert_eq!(c.problems.len(), 1);
     assert!(c.problems[0].message.contains("says nothing about them now: M1. Harbor keeps the parts as they are"));
 }

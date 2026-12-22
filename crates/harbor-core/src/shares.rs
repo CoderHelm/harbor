@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{Days, Months, NaiveDate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::check::{CheckedFile, Known, Problem, Row, Severity, clip};
@@ -114,14 +114,14 @@ pub fn next_day(membership: &Row) -> Option<NaiveDate> {
 }
 
 /// What a membership costs on a day, with the changes that are known already.
-struct Prices {
-    usual: i64,
+pub struct Prices {
+    pub usual: i64,
     /// First day, last day and price. Without a last day it is the usual price from then on.
-    changes: Vec<(NaiveDate, Option<NaiveDate>, i64)>,
+    pub changes: Vec<(NaiveDate, Option<NaiveDate>, i64)>,
 }
 
 impl Prices {
-    fn on(&self, day: NaiveDate) -> i64 {
+    pub fn on(&self, day: NaiveDate) -> i64 {
         let begun = || self.changes.iter().filter(move |c| c.0 <= day);
         let passing = begun().find(|c| c.1.is_some_and(|to| day <= to));
         passing.or_else(|| begun().filter(|c| c.1.is_none()).max_by_key(|c| c.0)).map_or(self.usual, |c| c.2)
@@ -299,7 +299,7 @@ pub fn written(ppm: i64) -> String {
 
 /// Refuses every membership whose payers cannot be settled, with everything that points at it. Loaded
 /// without them, its own payer would get the whole bill. Runs last, because prices come after payers.
-pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> Vec<Unsettled> {
+pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> (Vec<Unsettled>, HashSet<String>) {
     let has_file = filled(files, FILE);
     let changes = known.contains_key(CHANGES);
     let shared = known.get(SHARED);
@@ -309,8 +309,8 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harb
     // Rows of membership_payers.csv that need no part of their own, and those that are an agreement with a company.
     let mut own_rows: HashSet<String> = HashSet::new();
     let mut agreed: HashSet<String> = HashSet::new();
+    let mut left_as_is: BTreeSet<String> = BTreeSet::new();
     {
-        let mut left_as_is = Vec::new();
         let about = About::read(files);
         for r in rows(files, "memberships") {
             let id = r.id.as_str();
@@ -347,7 +347,7 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harb
                 continue;
             }
             if mine.is_empty() && (!has_file || changes) && shared.is_some_and(|s| s.contains(id)) {
-                left_as_is.push(id);
+                left_as_is.insert(id.into());
             }
             if mine.iter().any(|x| pays_of(x) == Pays::Rest && payer_of(x) != Some(own)) {
                 continue;
@@ -362,7 +362,7 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harb
         if !left_as_is.is_empty() {
             let message = format!(
                 "Others paid a part of these when they were loaded before, and membership_payers.csv says nothing about them now: {}. Harbor keeps the parts as they are. To end one, send its rows with a last day.",
-                named(left_as_is)
+                named(left_as_is.iter().map(String::as_str))
             );
             warned.push(problem(Severity::Warning, "memberships", None, None, message));
         }
@@ -386,7 +386,7 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &Seen, known: &Known, harb
     // On top of the report, before every other row that was refused.
     problems.splice(0..0, found);
     problems.append(&mut warned);
-    unsettled
+    (unsettled, left_as_is.into_iter().collect())
 }
 
 /// Whether Harbor can keep these as an agreement with a company, which bills to the day. That holds one
@@ -431,22 +431,44 @@ fn drop_with(files: &mut [CheckedFile], memberships: &HashSet<&str>, known: &Kno
     }
 }
 
-/// What a person has to answer when no file says who shares a bill: that nobody does.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Question {
+/// What a folder says about who shares a bill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Said {
+    /// membership_payers.csv is there.
+    File,
+    /// There is no membership.
+    Nothing,
+    /// The file came with an earlier import and is missing now.
+    Before,
+    /// No file says it, so a person has to.
+    Nobody,
+    /// Only what changed was sent, which cannot answer it.
+    Changes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    pub said: Said,
     /// Memberships that what was paid or billed before shows with more payers than one. While there
     /// is one, the answer cannot be that nobody shares.
     pub against: Vec<String>,
 }
 
-/// The question, when these files leave it open.
-pub(crate) fn question(files: &[CheckedFile], known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> Option<Question> {
-    let memberships = rows(files, "memberships");
-    let answered = filled(files, FILE) || known.get(SHARED).is_some_and(|s| !s.is_empty());
-    if harbors || answered || memberships.is_empty() || known.contains_key(CHANGES) {
-        return None;
-    }
-    let against = evidence(files);
+pub(crate) fn told(files: &[CheckedFile], known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> Told {
+    let sent = files.iter().any(|f| f.spec.name == "memberships" && f.total > 0);
+    let said = if harbors || filled(files, FILE) {
+        Said::File
+    } else if known.contains_key(CHANGES) {
+        Said::Changes
+    } else if known.get(SHARED).is_some_and(|s| !s.is_empty()) {
+        Said::Before
+    } else if sent {
+        Said::Nobody
+    } else {
+        Said::Nothing
+    };
+    let against = if said == Said::File { BTreeSet::new() } else { evidence(files) };
     if !against.is_empty() {
         let message = format!(
             "Payments or invoices show that somebody else pays a part of these: {}. Say who pays how much in membership_payers.csv.",
@@ -454,7 +476,7 @@ pub(crate) fn question(files: &[CheckedFile], known: &Known, harbors: bool, prob
         );
         problems.push(problem(Severity::Warning, "memberships", None, None, message));
     }
-    Some(Question { against: against.into_iter().collect() })
+    Told { said, against: against.into_iter().collect() }
 }
 
 /// Memberships that two payers paid for in the same days, or whose payer paid less than the price for

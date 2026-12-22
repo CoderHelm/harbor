@@ -88,7 +88,10 @@ nobody pays. A fixed amount is a part of the plan and is not taken again from ex
 leaving early, stays with `payer_person_id`.
 
 Without this file Harbor asks: before a club is switched, a person says in writing that no bill is shared. When the \
-file came once and is missing later, the parts stay as they were.";
+file came once and is missing later, the parts stay as they were.
+
+Once Harbor has billed a membership, no file changes who pays for it, so what somebody owes or has paid never moves \
+to somebody else. The import names those memberships, and the change is made in Harbor.";
 
 /// In loading order: a file only points at files before it.
 pub const FILES: &[File] = &[

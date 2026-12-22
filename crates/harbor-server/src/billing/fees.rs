@@ -20,6 +20,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::imports::{HALF_WRITTEN, half_written};
 
 const KEY: &str = "booking:";
 
@@ -232,6 +233,10 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     caller.need_at("billing.write", fee.club_id)?;
     if fee.reason == "not_billed" {
         return Err(Error::conflict("This fee comes with the next bill by itself."));
+    }
+    // The membership that pays for this person may still be on its way.
+    if half_written(tx, fee.club_id).await? {
+        return Err(Error::conflict(HALF_WRITTEN));
     }
     let club = settings::club(tx, fee.club_id).await?;
     let (line, why) = (fee.line(&club), fee.reason.clone());
