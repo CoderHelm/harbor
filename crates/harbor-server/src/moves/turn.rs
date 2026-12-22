@@ -209,7 +209,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             match live {
                 Some(true) => return Err(Error::conflict("A rehearsal is still open. Go back with it first.")),
                 Some(false) => return Err(Error::conflict("This club is switching already.")),
-                None if !body.rehearsal => closed_gates(tx, &about).await?,
+                None if !body.rehearsal => Box::pin(closed_gates(tx, &about)).await?,
                 None => {}
             }
             about.name.clone()
@@ -342,7 +342,7 @@ struct Work {
 /// Finishes a switch or a way back. Safe to run again, and at the same time as itself: each happens in
 /// one transaction, so it is either done or not begun.
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
-    match run_now(app, id).await {
+    match Box::pin(run_now(app, id)).await {
         Err(Error::Told(p)) => {
             // Something it depends on changed since it was asked for.
             let mut tx = app.pool.begin().await?;
@@ -387,11 +387,11 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             lock_schedule(&mut tx, club).await?;
             changing_hands(&mut tx).await?;
             if work.what == "club" && !work.rehearsal {
-                closed_gates(&mut tx, &about).await?;
+                Box::pin(closed_gates(&mut tx, &about)).await?;
                 left_open(&mut tx, &about, "club", &[]).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
-            let now = handback::snapshot(&mut tx, &scope, &source, None).await?;
+            let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;
             app.files.put(&key, serde_json::to_vec(&now)?).await?;
             if about.keep_files && !work.rehearsal && work.what == "club" {
                 keep_files(app, &mut tx, &about).await?;
@@ -447,12 +447,12 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
                 .await?
                 .ok_or_else(|| Error::conflict("What this club was at the switch cannot be read, so going back is on hold. Nothing is lost."))?;
             let mut before: Snapshot = serde_json::from_slice(&before)?;
-            let now = handback::snapshot(&mut tx, &scope, &source, Some(&before)).await?;
+            let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, Some(&before))).await?;
             handback::known_there(&mut tx, &mut before, &now).await?;
             let mut changes = handback::diff(&before, &now);
             changes.extend(handback::beyond_the_rows(&mut tx, &now).await?);
             handback::keep(&mut tx, work.move_id, id, &source, &changes, &now).await?;
-            handback::hand_over(&mut tx, id, &source, &scope, &now).await?;
+            Box::pin(handback::hand_over(&mut tx, id, &source, &scope, &now)).await?;
             sqlx::query("UPDATE platform.move_turn SET state = 'back', returned_at = now(), failure = NULL WHERE id = $1").bind(id).execute(&mut *tx).await?;
             if work.what == "club" {
                 // The club follows again, so the next export has to be able to change it.
@@ -724,7 +724,7 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
             plan: o.plan,
             from: o.from,
             to: o.to,
-            currency: o.currency,
+            currency: o.lines.first().map(|l| l.currency.clone()).unwrap_or_default(),
             gap: o.gap,
             reason_by: reason.as_ref().and_then(|r| r.1.clone()),
             reason: reason.map(|r| r.0),
