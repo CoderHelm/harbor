@@ -98,9 +98,7 @@ jobs:
         working-directory: web
       - name: In a browser, with the invented demo club
         run: |
-          ./target/debug/harbor migrate
-          ./target/debug/harbor demo "$RUNNER_TEMP/tidewater"
-          ./target/debug/harbor import run "$RUNNER_TEMP/tidewater"
+          ./target/debug/harbor demo
           ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
           curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
           npm --prefix web test

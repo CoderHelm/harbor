@@ -8,17 +8,21 @@ for tool in docker cargo npm; do command -v "$tool" >/dev/null || { echo "Instal
 
 export DATABASE_URL="${DATABASE_URL:-postgres://harbor:harbor@127.0.0.1:54330/harbor}"
 export HARBOR_FILES="${HARBOR_FILES:-data/files}"
-[ "${1:-}" = reset ] && docker compose down --volumes
+if [ "${1:-}" = reset ]; then
+  docker compose down --volumes
+  rm -rf data
+fi
+mkdir -p data
 docker compose up --detach --wait
 
 (cd web && npm ci --silent && npm run --silent build)
 cargo build
 ./target/debug/harbor migrate
-if [ ! -d data/tidewater ] || [ "${1:-}" = reset ]; then
-  rm -rf data/tidewater
-  ./target/debug/harbor demo data/tidewater
+# Once, so that what you change here is still there next time.
+if [ ! -f data/demo-loaded ]; then
+  ./target/debug/harbor demo
+  touch data/demo-loaded
 fi
-./target/debug/harbor import run data/tidewater
 echo
 ./target/debug/harbor sign-in-link you@example.com
 exec ./target/debug/harbor serve
