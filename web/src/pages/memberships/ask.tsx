@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import api, { ask, Failure, once, type Schemas } from "../../api";
-import { date } from "../../format";
+import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, Tick, toast } from "../../ui";
 import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
 import { WhatChanges } from "./effect";
@@ -38,9 +38,9 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   });
   const failed = (save.error ?? (wish ? effect.error : null)) as Error | null;
   const [placed] = useState(() => new Set<string>(["reason", "waive"]));
-  const wrong: Wrong = (field) => { placed.add(field); return failed instanceof Failure && failed.field === field ? failed.message : undefined; };
+  const wrong: Wrong = (field) => { placed.add(field); return failed instanceof Failure && failed.field === field ? local(failed.message) : undefined; };
   const fields = children?.(wrong);
-  const loose = failed && !(failed instanceof Failure && failed.field && placed.has(failed.field)) ? failed.message : undefined;
+  const loose = failed && !(failed instanceof Failure && failed.field && placed.has(failed.field)) ? local(failed.message) : undefined;
   const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(); };
   return (
     <Dialog title={title} wide onClose={onClose}>

@@ -51,7 +51,10 @@ async fn one(app: &App, id: Uuid, now: DateTime<Utc>) -> Result<()> {
     }
     let built = r.built()?;
     let life = &built.life;
-    let version = if r.row.how.is_none() { store::write_brought(&mut tx, &r, life).await? } else { rewrite(&mut tx, &r, &built).await? };
+    let mut due: Vec<_> = r.changes.iter().filter(|c| c.state == "scheduled" && c.effective_on <= r.today).collect();
+    due.sort_by_key(|c| (c.effective_on, c.number));
+    let done: Vec<Uuid> = due.iter().map(|c| c.id).collect();
+    let version = if r.row.how.is_none() { store::write_brought(&mut tx, &r, life).await? } else { rewrite(&mut tx, &r, &built, &done).await? };
     if new && r.changes.is_empty() && life.state_on(r.today).text() == r.row.state {
         // Only its next day was worked out. Nothing about it is different.
         tx.commit().await?;
@@ -59,8 +62,6 @@ async fn one(app: &App, id: Uuid, now: DateTime<Utc>) -> Result<()> {
     }
     let actor = json!({ "kind": "clock", "name": "Harbor" });
     let holder = super::changes::holder(&r, life);
-    let mut due: Vec<_> = r.changes.iter().filter(|c| c.state == "scheduled" && c.effective_on <= r.today).collect();
-    due.sort_by_key(|c| (c.effective_on, c.number));
     // Each day in order, as if this had run every day.
     let mut days: Vec<_> = due.iter().map(|c| c.effective_on).collect();
     let since = r.row.next_on.unwrap_or(r.today);

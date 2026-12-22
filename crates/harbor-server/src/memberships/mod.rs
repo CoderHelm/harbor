@@ -66,7 +66,7 @@ pub(crate) async fn people_became_one(db: &mut PgConnection, memberships: &[Uuid
     for id in memberships {
         let r = store::open(db, *id).await?;
         let built = r.built()?;
-        changes::rewrite(db, &r, &built).await?;
+        changes::rewrite(db, &r, &built, &[]).await?;
     }
     Ok(())
 }

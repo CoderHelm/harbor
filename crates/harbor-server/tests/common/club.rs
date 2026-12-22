@@ -34,6 +34,8 @@ pub fn day(offset: i64) -> String {
 }
 
 pub async fn open(pool: PgPool) -> Club {
+    // A job logs what it could not do and carries on, so a failed test has to show it.
+    let _ = tracing_subscriber::fmt().with_test_writer().with_max_level(tracing::Level::ERROR).try_init();
     let app = super::app(pool.clone());
     let sql = format!(
         "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ('{NORTH}', 'Tidewater North', 'America/New_York', 'USD', 'US'), ('{SOUTH}', 'Tidewater South', 'America/New_York', 'USD', 'US');

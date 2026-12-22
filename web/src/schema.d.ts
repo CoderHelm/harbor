@@ -163,6 +163,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/endless-freezes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memberships whose freeze has no last day. Nobody pays for the plan until somebody ends it. */
+        get: operations["listEndlessFreezes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/exports": {
         parameters: {
             query?: never;
@@ -1327,6 +1344,49 @@ export interface components {
             company_id: string;
             number?: string | null;
         };
+        /** @description A membership that is frozen now, with nothing that says until when. */
+        EndlessFreeze: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /**
+             * Format: int64
+             * @description What is charged for each month of it.
+             */
+            fee_minor: number;
+            /** Format: uuid */
+            membership_id: string;
+            /** @description It came from another system, and was not made in Harbor. */
+            moved_in: boolean;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: date
+             * @description Null when it was moved in as frozen and nothing said since when.
+             */
+            since?: string | null;
+        };
+        EndlessFreezes: {
+            freezes: components["schemas"]["EndlessFreeze"][];
+            /**
+             * Format: int64
+             * @description How many were made in Harbor, for the same club.
+             */
+            made_here: number;
+            /**
+             * Format: int64
+             * @description How many came from another system, for the same club.
+             */
+            moved_in: number;
+            /**
+             * Format: uuid
+             * @description Send this back as `after` for more.
+             */
+            next?: string | null;
+        };
         /** @description A person as they will be in Harbor. */
         Example: {
             details: components["schemas"]["Detail"][];
@@ -1532,6 +1592,8 @@ export interface components {
         };
         HeldPrice: {
             approved_by?: string | null;
+            /** @description The code of the reason, such as `list_price`. */
+            code: string;
             for_a_while: boolean;
             /** Format: date */
             from: string;
@@ -3042,6 +3104,31 @@ export interface operations {
             };
         };
     };
+    listEndlessFreezes: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Only those that came from another system, or only those made in Harbor. */
+                moved_in?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndlessFreezes"];
+                };
+            };
+        };
+    };
     startExport: {
         parameters: {
             query?: never;
@@ -4000,7 +4087,7 @@ export interface operations {
                 club_id?: string;
                 /**
                  * @description `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-                 *     what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.
+                 *     what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
                  */
                 standing?: string;
                 after?: string;

@@ -112,7 +112,7 @@ function TieRow({ tie: t, name }: { tie: Tie; name: string }) {
   const [who, whom] = t.holds ? [name, t.name] : [t.name, name];
   return (
     <tr>
-      <th scope="row"><Link className="link" to={`/members/${t.person_id}`}>{t.name}</Link><small>{t.reads} {name}</small></th>
+      <th scope="row"><Link className="link" to={`/members/${t.person_id}`}>{t.name}</Link><small>{name} is {t.reads.toLowerCase()} {t.name}</small></th>
       <td>{t.rights.length ? <>{who} may {can(t.rights)} for {whom}.</> : <span className="quiet">Nothing</span>}{t.ends_on && <small>Until {date(t.ends_on)}</small>}</td>
       <td className="right"><TextButton aria-label={`Change what ${who} may do for ${whom}`} onClick={() => setChanging(true)}>Change</TextButton>{changing && <ChangeTie tie={t} who={who} whom={whom} onClose={() => setChanging(false)} />}</td>
     </tr>

@@ -160,6 +160,27 @@ fn leaving_early_is_charged_once() {
 }
 
 #[test]
+fn a_planned_end_can_be_moved_or_dropped_before_it_comes() {
+    let start = life("2030-01-01", 10_000);
+    let end = change(1, "2030-03-01", cancel());
+    let extend = |number, on: &str, to: Option<&str>| change(number, on, What::Extend { ends_on: to.map(d) });
+    let with = |more: Change| build(&start, &[end.clone(), more]);
+    let built = with(extend(2, "2030-01-10", Some("2030-05-31"))).unwrap();
+    assert_eq!((built.life.ends_on, built.idle[0].0), (Some(d("2030-05-31")), end.id));
+    assert_eq!(with(extend(2, "2030-01-10", None)).unwrap().life.ends_on, None);
+    assert!(with(extend(2, "2030-01-10", Some("2030-02-28"))).unwrap_err().why.contains("already runs until"));
+    // An end asked for after that counts again.
+    let again = [end.clone(), extend(2, "2030-01-10", None), change(3, "2030-04-01", cancel())];
+    assert_eq!(build(&start, &again).unwrap().life.ends_on, Some(d("2030-03-31")));
+    // One with a last day of its own can end sooner, and then later than either.
+    let mut fixed = start.clone();
+    fixed.ends_on = Some(d("2030-06-30"));
+    fixed.prices[0].to = fixed.ends_on;
+    let l = build(&fixed, &[end.clone(), extend(2, "2030-01-10", Some("2030-08-31"))]).unwrap().life;
+    assert_eq!((l.ends_on, l.price_on(d("2030-08-31"))), (Some(d("2030-08-31")), 10_000));
+}
+
+#[test]
 fn a_price_for_a_while_rides_on_the_one_under_it() {
     let start = life("2030-01-01", 10_000);
     let changes = [change(1, "2030-02-01", price(PLAN, 6_000, Some("2030-04-30"))), change(2, "2030-03-01", price(PLAN, 11_000, None))];
@@ -349,7 +370,7 @@ fn walk(start: &Life, changes: &[Change], days: i64) -> Vec<(Day, State, Uuid, i
 fn random_change(dice: &mut Dice, number: i64, start: &Life) -> Change {
     let on = start.starts_on + Duration::days(1 + dice.roll(300));
     let later = |dice: &mut Dice| on + Duration::days(dice.roll(90));
-    let what = match dice.roll(9) {
+    let what = match dice.roll(10) {
         0 | 1 => {
             What::Freeze { until: (dice.roll(4) > 0).then(|| later(dice)), code: "ordinary".into(), fee_minor: dice.roll(2) * 500, extends: true, note: None }
         }
@@ -366,6 +387,7 @@ fn random_change(dice: &mut Dice, number: i64, start: &Life) -> Change {
             let keep = (dice.roll(2) == 0).then(|| vec![id(ADA)]);
             plan(1 + dice.roll(3) as u128, 1 + dice.roll(3) as u128, 1 + dice.roll(4) as u32, 4_000 + dice.roll(9) * 1_000, keep)
         }
+        9 => What::Extend { ends_on: (dice.roll(2) == 0).then(|| later(dice)) },
         6 | 7 => What::AddPerson { person_id: id(101 + dice.roll(3) as u128), role: "covered".into() },
         _ => What::RemovePerson { person_id: id(101 + dice.roll(3) as u128) },
     };

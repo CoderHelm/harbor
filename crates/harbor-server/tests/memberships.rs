@@ -303,6 +303,11 @@ async fn prices_people_extras_and_free_days(pool: PgPool) {
     c.made(&id, json!({ "kind": "free_days", "on": day(1), "until": day(7) })).await;
     c.made(&id, json!({ "kind": "cancel", "last_day": day(20) })).await;
     c.refused(&id, json!({ "kind": "add_addon", "name": "Towels", "price_minor": 500, "cadence": "monthly", "while_frozen": false, "on": day(25) }), "").await;
+    c.refused(&id, json!({ "kind": "extend", "ends_on": day(20) }), "already runs until").await;
+    let later = c.made(&id, json!({ "kind": "extend", "ends_on": day(40) })).await;
+    assert_eq!(c.row(&id).await.1, Some(day(40)));
+    assert_eq!(c.undo(&later, c.row(&id).await.2.into()).await.status, 200);
+    assert_eq!(c.row(&id).await.1, Some(day(20)), "without it the last day is the one that was planned");
     c.made(&id, json!({ "kind": "extend", "ends_on": null })).await;
     assert_eq!(c.row(&id).await.1, None);
     rows_agree(&c).await;
@@ -479,7 +484,7 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     let done = c.desk.get(&path).await.body;
     assert_eq!((done["state"].as_str(), done["done"].as_i64(), done["refused"].as_i64()), (Some("done"), Some(1), Some(1)), "{done}");
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change WHERE kind = 'price' AND increase_id IS NOT NULL").await, 1);
-    c.settle(40).await;
+    c.settle(75).await;
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership_price_line WHERE amount_minor = 13545").await, 1);
     let r = c.post(&format!("{path}/drop"), Some(done["version"].as_i64().unwrap()), json!({})).await;
     assert_eq!(r.status, 409);
@@ -667,4 +672,20 @@ async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
     }
     c.made(&undated, json!({ "kind": "unfreeze", "on": day(0) })).await;
     assert_eq!(c.desk.get("/v1/endless-freezes").await.body["moved_in"], json!(0));
+}
+
+#[sqlx::test]
+async fn a_change_whose_day_was_missed_is_still_made_up_for_after_another_one(pool: PgPool) {
+    let c = open(pool).await;
+    let id = c.join(FAMILY, ADA, &[], 0).await;
+    c.made(&id, json!({ "kind": "add_person", "person_id": BEN, "on": day(1) })).await;
+    // The day came, nothing ran, and somebody made another change.
+    let mut tx = c.pool.begin().await.unwrap();
+    let body = serde_json::from_value(json!({ "kind": "add_person", "person_id": CAM, "on": day(9), "reason": "Asked at the desk" })).unwrap();
+    let then = chrono::Utc::now() + chrono::Duration::days(2);
+    harbor::memberships::changes::make_at(&mut tx, &json!({ "kind": "staff", "name": "Kai Rowe" }), id.parse().unwrap(), &body, then).await.unwrap();
+    tx.commit().await.unwrap();
+    c.settle(2).await;
+    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change WHERE state = 'done'").await, 1);
+    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change WHERE state = 'scheduled'").await, 1);
 }

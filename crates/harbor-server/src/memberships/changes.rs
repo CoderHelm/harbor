@@ -603,7 +603,7 @@ pub(super) async fn place(db: &mut PgConnection, mut record: Record, before: Bui
 }
 
 /// Makes a change as if it was asked for at another moment. The invented clubs get their past this way.
-pub(crate) async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, now: chrono::DateTime<chrono::Utc>) -> Result<Made> {
+pub async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewChange, now: chrono::DateTime<chrono::Utc>) -> Result<Made> {
     let record = store::open_at(tx, id, now).await?;
     may_touch(&record)?;
     let before = record.built()?;
@@ -695,7 +695,7 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     .bind(stored.made_at)
     .execute(&mut *tx)
     .await?;
-    let version = rewrite(tx, r, &p.after).await?;
+    let version = rewrite(tx, r, &p.after, &[p.id]).await?;
     let (title, text) = describe(&p.worked.what, r, &p.names);
     let person = holder(r, &p.after.life);
     let mut after = facts(r, &p.after.life, on);
@@ -722,8 +722,11 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
 }
 
 /// The rows as they are today, by these changes.
-pub(super) async fn rewrite(tx: &mut PgConnection, r: &Record, built: &Built) -> Result<i32> {
-    let ahead = r.changes.iter().filter(|c| c.state == "scheduled" && c.effective_on > r.today).map(|c| c.effective_on).min();
+/// `now` are the changes that are written down as done with this, when their day has come. Any other
+/// one whose day has come still waits for the daily job, so that day has to stay the next one.
+pub(super) async fn rewrite(tx: &mut PgConnection, r: &Record, built: &Built, now: &[Uuid]) -> Result<i32> {
+    let waits = |c: &&store::Stored| c.state == "scheduled" && (c.effective_on > r.today || !now.contains(&c.id));
+    let ahead = r.changes.iter().filter(waits).map(|c| c.effective_on).min();
     store::write(tx, r.row.id, &r.current(built.life.clone()), ahead, r.today).await
 }
 
@@ -777,7 +780,7 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let version = rewrite(tx, &r, &after).await?;
+    let version = rewrite(tx, &r, &after, &[]).await?;
     let (title, text) = describe(&undone.details.0, &r, &names);
     let kind = undone.details.0.kind();
     let mut now = facts(&r, &after.life, undone.effective_on);

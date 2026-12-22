@@ -44,7 +44,7 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   await box.getByLabel("Kind").selectOption({ label: "Medical" });
   await box.getByRole("button", { name: "2 months" }).click();
   await expect(box.getByRole("heading", { name: "What changes" })).toBeVisible();
-  await expect(box.getByText(/^Frozen, /)).toBeVisible();
+  await expect(box.getByText(/^Frozen, /).first()).toBeVisible();
   await accessible(page);
   // A reason is always asked for.
   await box.getByRole("button", { name: /^Freeze until/ }).click();

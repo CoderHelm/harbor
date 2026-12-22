@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { count, date, local, moment } from "../format";
+import { clock, count, date, dayOf, local, moment, today } from "../format";
 import { Empty, Failed, Loading, More, Page } from "../ui";
 
 type AuditEntry = Schemas["AuditEntry"];
@@ -45,7 +45,7 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
           const changed = e.action === "person.updated" ? Object.keys((e.after ?? {}) as object) : [];
           return (
             <tr key={e.id}>
-              <td><time dateTime={e.occurred_at}>{moment(e.occurred_at)}</time></td>
+              <td><time dateTime={e.occurred_at}>{dayOf(e.occurred_at) === today() ? clock(e.occurred_at) : moment(e.occurred_at)}</time></td>
               <td>
                 {own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e) : sentence(e)}
                 {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}>{e.person_name ?? "someone"}</Link></>}

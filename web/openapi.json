@@ -546,6 +546,64 @@
         }
       }
     },
+    "/v1/endless-freezes": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Memberships whose freeze has no last day. Nobody pays for the plan until somebody ends it.",
+        "operationId": "listEndlessFreezes",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "moved_in",
+            "in": "query",
+            "description": "Only those that came from another system, or only those made in Harbor.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndlessFreezes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/exports": {
       "post": {
         "tags": [
@@ -1925,7 +1983,7 @@
           {
             "name": "standing",
             "in": "query",
-            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.",
+            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -4066,6 +4124,102 @@
           }
         }
       },
+      "EndlessFreeze": {
+        "type": "object",
+        "description": "A membership that is frozen now, with nothing that says until when.",
+        "required": [
+          "membership_id",
+          "club_id",
+          "club",
+          "plan",
+          "moved_in",
+          "fee_minor",
+          "currency"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "fee_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is charged for each month of it."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "moved_in": {
+            "type": "boolean",
+            "description": "It came from another system, and was not made in Harbor."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Null when it was moved in as frozen and nothing said since when."
+          }
+        }
+      },
+      "EndlessFreezes": {
+        "type": "object",
+        "required": [
+          "freezes",
+          "moved_in",
+          "made_here"
+        ],
+        "properties": {
+          "freezes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EndlessFreeze"
+            }
+          },
+          "made_here": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many were made in Harbor, for the same club."
+          },
+          "moved_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many came from another system, for the same club."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send this back as `after` for more."
+          }
+        }
+      },
       "Example": {
         "type": "object",
         "description": "A person as they will be in Harbor.",
@@ -4688,6 +4842,7 @@
         "required": [
           "from",
           "price_minor",
+          "code",
           "reason",
           "for_a_while"
         ],
@@ -4697,6 +4852,10 @@
               "string",
               "null"
             ]
+          },
+          "code": {
+            "type": "string",
+            "description": "The code of the reason, such as `list_price`."
           },
           "for_a_while": {
             "type": "boolean"
