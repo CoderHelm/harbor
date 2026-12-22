@@ -1,17 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test as plain } from "@playwright/test";
-import { link } from "./sign-in";
-
-const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
-  session: [async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await page.goto(link());
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await use(await page.context().storageState());
-    await page.close();
-  }, { scope: "worker" }],
-  storageState: ({ session }, use) => use(session),
-});
+import { expect, type Page } from "@playwright/test";
+import { test } from "./sign-in";
 
 type Run = { id: string; club_id: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; due_minor: number; in_flight: boolean };
