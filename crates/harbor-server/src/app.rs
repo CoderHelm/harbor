@@ -59,6 +59,8 @@ pub enum Job {
     Export(Uuid),
     /// Sends the code of a member's visit to the sign-in page.
     MemberCode(Uuid),
+    /// Writes down that the sign-in page refused somebody.
+    MemberRefused(Uuid, developer::oauth::Refused),
     /// Changes to memberships whose day has come.
     Memberships,
     PriceIncrease(Uuid),
@@ -129,6 +131,7 @@ impl App {
             }
             Job::Export(id) => export::run(self, id).await?,
             Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
+            Job::MemberRefused(id, what) => developer::oauth::note_refused(self, id, what).await?,
             Job::Memberships => {
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(job).await?;

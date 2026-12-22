@@ -8,6 +8,8 @@ use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD as B64};
 use common::members::{BACK, Device, HOME, World, text};
 use common::with_key;
+use harbor::app::Job;
+use harbor::developer::oauth::Refused;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -377,5 +379,65 @@ async fn whatever_ends_a_sign_in_ends_what_stands_on_it(pool: PgPool) {
         sqlx::query(sql).execute(&mut *tx).await.unwrap();
         assert_eq!(live(&mut tx).await, 0, "{sql}");
         tx.rollback().await.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_log_says_who_came_in_who_was_refused_and_who_left(pool: PgPool) {
+    let w = World::new(pool).await;
+    let log = async |action: &'static str| -> Vec<(Value, Value)> {
+        sqlx::query_as(
+            "SELECT actor, after FROM platform.audit_log WHERE action = $1 AND person_id = (SELECT id FROM people.person WHERE first_name = 'Ada') ORDER BY id",
+        )
+        .bind(action)
+        .fetch_all(&w.app.pool)
+        .await
+        .unwrap()
+    };
+    let page = w.open(&[]).await;
+    page.post("/v1/oauth/email", &[("email", "ada@example.com")]).await;
+    let code = page.mailed().await.unwrap();
+    let wrong = if code == "00000000" { "00000001" } else { "00000000" };
+    let id: Uuid = page.attempt.parse().unwrap();
+    // Asked for by a form that was sent before any code was tried, and then once for every wrong one.
+    w.app.run(Job::MemberRefused(id, Refused::Code), None).await.unwrap();
+    assert_eq!(log("member.sign_in_refused").await, vec![]);
+    for _ in 0..2 {
+        assert_eq!(page.post("/v1/oauth/code", &[("code", wrong)]).await.status, 200);
+        w.app.run(Job::MemberRefused(id, Refused::Code), None).await.unwrap();
+    }
+    let refused = json!({ "app": "Tidewater website", "reason": "the code was wrong", "with_id": w.id });
+    assert_eq!(log("member.sign_in_refused").await, vec![(json!({ "kind": "harbor", "name": "Sign-in" }), refused)]);
+
+    // An email nobody has leaves no trace.
+    let nobody = w.open(&[]).await;
+    nobody.post("/v1/oauth/email", &[("email", "nobody@example.com")]).await;
+    nobody.post("/v1/oauth/code", &[("code", wrong)]).await;
+    let before = w.count("SELECT count(*) FROM platform.audit_log").await;
+    w.app.run(Job::MemberRefused(nobody.attempt.parse().unwrap(), Refused::Password), None).await.unwrap();
+    assert_eq!(w.count("SELECT count(*) FROM platform.audit_log").await, before);
+
+    let tokens = w.sign_in("ada@example.com", None).await;
+    let (actor, after) = log("member.signed_in").await.pop().unwrap();
+    assert_eq!((&actor["kind"], &actor["name"], &actor["app_id"]), (&json!("member"), &json!("Ada Moss"), &json!(w.id)));
+    assert_eq!((&after["app"], &after["ways"], &after["with_id"]), (&json!("Tidewater website"), &json!(["email"]), &json!(w.id)));
+    let revoke = [("client_id", w.key.as_str()), ("token", text(&tokens, "refresh_token"))];
+    for _ in 0..2 {
+        assert_eq!(w.call("POST", "/v1/oauth/revoke", &[], Some(&revoke)).await.status, 200);
+    }
+    let out = log("member.signed_out").await;
+    assert_eq!((out.len(), &out[0].0["kind"], &out[0].1["with_id"]), (1, &json!("member"), &json!(w.id)));
+
+    // Whoever is blocked gets no code, and staff see that they tried.
+    w.run("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) SELECT gen_random_uuid(), id, '{sign_in}', 'x', current_date, '{}' FROM people.person WHERE first_name = 'Ada'").await;
+    let kept = w.open(&[]).await;
+    kept.post("/v1/oauth/email", &[("email", "ada@example.com")]).await;
+    assert_eq!(kept.mailed().await, None);
+    assert_eq!(log("member.sign_in_refused").await.pop().unwrap().1["reason"], json!("they are kept from signing in"));
+
+    // Nothing that lets anybody in is in the log.
+    let all: String = sqlx::query_scalar("SELECT string_agg(l::text, ' ') FROM platform.audit_log l").fetch_one(&w.app.pool).await.unwrap();
+    for hidden in [code.as_str(), text(&tokens, "access_token"), text(&tokens, "refresh_token")] {
+        assert!(!all.contains(hidden), "{hidden}");
     }
 }

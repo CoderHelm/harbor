@@ -317,6 +317,6 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .fetch_optional(&mut **tx)
             .await?;
     let person = person.ok_or_else(|| Error::not_found("changed email"))?;
-    audit(tx, &actor, "person.email_settled", ("person", person), Some(person), None, Some(json!({ "how": how }))).await?;
+    audit(tx, &actor, "person.email_settled", ("person", person), Some(person), None, Some(json!({ "reason": how, "with_id": id }))).await?;
     change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: serde_json::Value::Null }).await
 }

@@ -291,8 +291,7 @@ pub async fn end_session(State(app): State<App>, me: Member, Path(id): Path<Uuid
     if !mine {
         return Err(Error::not_found("sign-in"));
     }
-    oauth::end(&mut tx, id, "by_member").await?;
-    audit(&mut tx, &me.actor(), "member.signed_out", ("member_session", id), Some(me.id), None, None).await?;
+    oauth::sign_out(&mut tx, id, "by_member", Some(me.site.id)).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

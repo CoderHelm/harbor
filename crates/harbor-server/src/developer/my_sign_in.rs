@@ -8,6 +8,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -206,7 +207,7 @@ pub struct Act {
 }
 
 /// What came of it: words for the page, what is written down, and what the member is told by email.
-type Done = (&'static str, Option<&'static str>, Option<&'static str>);
+type Done = (&'static str, Option<(&'static str, Option<Value>)>, Option<&'static str>);
 
 pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form: Result<Form<Act>, FormRejection>) -> Result<Response> {
     if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
@@ -227,8 +228,8 @@ pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form
             sqlx::query("DELETE FROM members.visit WHERE id = $1").bind(v.id).execute(&mut *tx).await?;
             page::sorry(200, "Done", "You can close this page.")
         } else {
-            sqlx::query("SELECT members.end_sessions($1, 'by_member')").bind(v.person_id).execute(&mut *tx).await?;
-            oauth::note_way(&mut tx, None, v.person_id, "member.signed_out_everywhere").await?;
+            let ended: i64 = sqlx::query_scalar("SELECT members.end_sessions($1, 'by_member')").bind(v.person_id).fetch_one(&mut *tx).await?;
+            oauth::note_way(&mut tx, None, v.person_id, "member.signed_out_everywhere", Some(json!({ "sign_ins": ended }))).await?;
             page::sorry(200, "You are signed out everywhere", "Every website and app asks you to sign in again. You can close this page.")
         };
         tx.commit().await?;
@@ -238,8 +239,8 @@ pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form
     let done = change(&mut tx, &own, &v, &form, id, &headers).await?;
     let (said, why) = match &done {
         Ok((said, audit, told)) => {
-            if let Some(what) = audit {
-                oauth::note_way(&mut tx, None, v.person_id, what).await?;
+            if let Some((what, after)) = audit {
+                oauth::note_way(&mut tx, None, v.person_id, what, after.clone()).await?;
             }
             if let Some(told) = told {
                 mail::tell_way(&app, &v.email, told).await;
@@ -263,22 +264,26 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
                 .bind(v.person_id)
                 .fetch_one(&mut *tx)
                 .await?;
-            if !mine || oauth::end(tx, id, "by_member").await?.is_none() {
+            if !mine || !oauth::sign_out(tx, id, "by_member", None).await? {
                 return Ok(gone());
             }
             Some(("Signed out there.", None, None))
         }
         "app_end" => {
-            let taken = sqlx::query("DELETE FROM members.consent WHERE person_id = $1 AND app_id = $2").bind(v.person_id).bind(id).execute(&mut *tx).await?;
-            if taken.rows_affected() == 0 {
-                return Ok(gone());
-            }
+            let app: Option<String> = sqlx::query_scalar(
+                "DELETE FROM members.consent c USING members.app a WHERE c.person_id = $1 AND c.app_id = $2 AND a.id = c.app_id RETURNING a.name",
+            )
+            .bind(v.person_id)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(app) = app else { return Ok(gone()) };
             sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'by_member' WHERE person_id = $1 AND app_id = $2 AND ended_at IS NULL")
                 .bind(v.person_id)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            Some(("That app can no longer see anything.", Some("member.app_ended"), None))
+            Some(("That app can no longer see anything.", Some(("member.app_ended", Some(json!({ "app": app, "with_id": id })))), None))
         }
         _ => None,
     };
@@ -291,24 +296,34 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
     let ways = Ways::read(tx).await?;
     Ok(match form.act.as_str() {
         "passkey_add" => {
-            let state: Option<serde_json::Value> = sqlx::query_scalar("SELECT asked FROM members.visit WHERE id = $1").bind(v.id).fetch_one(&mut *tx).await?;
+            let state: Option<Value> = sqlx::query_scalar("SELECT asked FROM members.visit WHERE id = $1").bind(v.id).fetch_one(&mut *tx).await?;
             sqlx::query("UPDATE members.visit SET asked = NULL WHERE id = $1").bind(v.id).execute(&mut *tx).await?;
             let kept = match state.filter(|_| ways.passkeys) {
                 Some(state) => passkeys::keep_new(tx, own, state, v.person_id, &v.email, &oauth::device(headers), &form.credential).await?,
                 None => false,
             };
             if kept {
-                Ok(("Your passkey is added.", Some("member.passkey_added"), Some("A passkey was added to your account.")))
+                Ok((
+                    "Your passkey is added.",
+                    Some(("member.passkey_added", Some(json!({ "device": oauth::device(headers) })))),
+                    Some("A passkey was added to your account."),
+                ))
             } else {
                 Err("That did not work. Try again.".into())
             }
         }
         "passkey_remove" => {
-            let taken = sqlx::query("DELETE FROM members.passkey WHERE id = $1 AND person_id = $2").bind(id).bind(v.person_id).execute(tx).await?;
-            if taken.rows_affected() == 0 {
-                return Ok(gone());
-            }
-            Ok(("That passkey no longer works here.", Some("member.passkey_removed"), Some("A passkey was removed from your account.")))
+            let device: Option<String> = sqlx::query_scalar("DELETE FROM members.passkey WHERE id = $1 AND person_id = $2 RETURNING device")
+                .bind(id)
+                .bind(v.person_id)
+                .fetch_optional(tx)
+                .await?;
+            let Some(device) = device else { return Ok(gone()) };
+            Ok((
+                "That passkey no longer works here.",
+                Some(("member.passkey_removed", Some(json!({ "device": device })))),
+                Some("A passkey was removed from your account."),
+            ))
         }
         "password_set" if ways.password != Mode::Off => {
             if let Some(why) = passwords::weak(&form.password, ways.password, &[&v.name, &v.email, "harbor", "password"]) {
@@ -322,21 +337,30 @@ async fn change(tx: &mut PgConnection, own: &Own, v: &Visit, form: &Act, id: Uui
             .bind(passwords::hash(&form.password).await?)
             .execute(tx)
             .await?;
-            Ok(("Your password is saved.", Some("member.password_set"), Some("The password of your account was changed.")))
+            Ok(("Your password is saved.", Some(("member.password_set", None)), Some("The password of your account was changed.")))
         }
         "password_remove" => {
             let taken = sqlx::query("DELETE FROM members.password WHERE person_id = $1").bind(v.person_id).execute(tx).await?;
             if taken.rows_affected() == 0 {
                 return Ok(gone());
             }
-            Ok(("You have no password any more.", Some("member.password_removed"), Some("The password of your account was removed.")))
+            Ok(("You have no password any more.", Some(("member.password_removed", None)), Some("The password of your account was removed.")))
         }
         "account_remove" => {
-            let taken = sqlx::query("DELETE FROM members.identity WHERE id = $1 AND person_id = $2").bind(id).bind(v.person_id).execute(tx).await?;
-            if taken.rows_affected() == 0 {
-                return Ok(gone());
-            }
-            Ok(("That account no longer signs you in here.", Some("member.account_unlinked"), Some("A linked account was removed from your account.")))
+            let was: Option<(Option<Uuid>, Option<String>)> = sqlx::query_as(
+                "DELETE FROM members.identity i WHERE i.id = $1 AND i.person_id = $2 RETURNING coalesce(i.provider_id, i.app_id),
+                   coalesce((SELECT p.name FROM members.provider p WHERE p.id = i.provider_id), (SELECT a.name FROM members.app a WHERE a.id = i.app_id))",
+            )
+            .bind(id)
+            .bind(v.person_id)
+            .fetch_optional(tx)
+            .await?;
+            let Some((at, account)) = was else { return Ok(gone()) };
+            Ok((
+                "That account no longer signs you in here.",
+                Some(("member.account_unlinked", Some(json!({ "account": account, "with_id": at })))),
+                Some("A linked account was removed from your account."),
+            ))
         }
         _ => Err("This page cannot do that.".into()),
     })

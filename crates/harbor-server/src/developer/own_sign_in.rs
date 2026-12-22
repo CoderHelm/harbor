@@ -309,7 +309,7 @@ pub async fn link(State(app): State<App>, me: Member, headers: HeaderMap, Json(b
             return Err(Error::conflict("That account is linked to another member."));
         }
     } else {
-        oauth::note_way(tx, Some(me.site.id), me.id, "member.account_linked").await?;
+        oauth::note_way(tx, Some(me.site.id), me.id, "member.account_linked", Some(json!({ "account": me.site.name, "with_id": me.site.id }))).await?;
     }
     change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
 }

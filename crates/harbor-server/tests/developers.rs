@@ -1189,7 +1189,7 @@ async fn staff_sign_a_member_out_everywhere(pool: PgPool) {
     }
     assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 200);
     assert_eq!(reads.get(&path).await.body, json!([]));
-    let logged: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'member.signed_out'").fetch_one(&w.app.pool).await.unwrap();
+    let logged: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'member.signed_out_everywhere'").fetch_one(&w.app.pool).await.unwrap();
     assert_eq!(logged, json!({ "sign_ins": 2 }));
     // Nothing to end is no change, and nobody is not found.
     assert_eq!(writes.send("DELETE", &path, None).await.status, 204);

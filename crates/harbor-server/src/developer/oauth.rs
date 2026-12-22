@@ -368,6 +368,7 @@ pub async fn password(
         _ => (None, ""),
     };
     let Some(person) = proven else {
+        app.start(Job::MemberRefused(a.id, Refused::Password)).await?;
         if ways.old_password {
             tokio::time::sleep_until(began + OLD_SYSTEM).await;
         }
@@ -508,7 +509,7 @@ pub async fn passkey(State(app): State<App>, from: Address, headers: HeaderMap, 
             tx.commit().await?;
             return Ok(page::offer(&shown, Some("That did not work. Try once more, or do it another time.")));
         }
-        note_way(&mut tx, a.app_id, person, "member.passkey_added").await?;
+        note_way(&mut tx, a.app_id, person, "member.passkey_added", Some(json!({ "device": device(&headers) }))).await?;
         let response = go_on(&app, &mut tx, &headers, a.id).await?;
         tx.commit().await?;
         mail::tell_way(&app, email, "A passkey was added to your account.").await;
@@ -516,11 +517,17 @@ pub async fn passkey(State(app): State<App>, from: Address, headers: HeaderMap, 
     }
     let who = match state {
         Some(state) => passkeys::read_one(&mut tx, &own, state, &form.credential).await?,
-        None => None,
+        None => Err(None),
     };
-    let Some((person, email)) = who else {
-        tx.commit().await?;
-        return Ok(page::email(&shown, &ways, Some("That passkey does not work here. Sign in with your email."), ""));
+    let (person, email) = match who {
+        Ok(who) => who,
+        Err(whose) => {
+            if let Some(person) = whose {
+                refused(&mut tx, &sign_in(), a.id, person, site.as_ref(), "the passkey was wrong").await?;
+            }
+            tx.commit().await?;
+            return Ok(page::email(&shown, &ways, Some("That passkey does not work here. Sign in with your email."), ""));
+        }
     };
     if !prove(&mut tx, a.id, person, &email, "passkey").await? {
         return Ok(over());
@@ -535,10 +542,76 @@ pub async fn strong(db: &mut PgConnection, person: Uuid, email: &str, ways: &[St
     Ok(sqlx::query_scalar("SELECT members.strong($1, $2, $3)").bind(person).bind(email).bind(ways).fetch_one(db).await?)
 }
 
-pub async fn note_way(tx: &mut PgConnection, app: Option<Uuid>, person: Uuid, what: &'static str) -> Result<()> {
-    let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *tx).await?;
-    let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": app });
-    audit(tx, &actor, what, ("person", person), Some(person), None, None).await
+pub async fn note_way(tx: &mut PgConnection, app: Option<Uuid>, person: Uuid, what: &'static str, after: Option<Value>) -> Result<()> {
+    let actor = member(tx, app, person).await?;
+    audit(tx, &actor, what, ("person", person), Some(person), None, after).await
+}
+
+/// A member, as the one who did something.
+async fn member(tx: &mut PgConnection, app: Option<Uuid>, person: Uuid) -> Result<Value> {
+    let name: String = sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(tx).await?;
+    Ok(json!({ "kind": "member", "id": person, "name": name, "app_id": app }))
+}
+
+/// Whoever tried to sign in is not known, so the page itself says what it refused.
+fn sign_in() -> Value {
+    json!({ "kind": "harbor", "name": "Sign-in" })
+}
+
+/// Writes down that somebody tried to sign in as this person and was refused.
+async fn refused(tx: &mut PgConnection, actor: &Value, attempt: Uuid, person: Uuid, site: Option<&Site>, why: &str) -> Result<()> {
+    let after = json!({ "app": site.map_or("Harbor", |s| &s.name), "reason": why, "with_id": site.map(|s| s.id) });
+    audit(tx, actor, "member.sign_in_refused", ("member_attempt", attempt), Some(person), None, Some(after)).await
+}
+
+/// What a page refused.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Refused {
+    Code,
+    Password,
+    KeptOut,
+}
+
+/// Writes down what a page refused, for everybody who has the email that was typed. Runs apart from the page and
+/// for every email, so how long the page takes tells nobody whether anybody has it. Once for each attempt.
+pub async fn note_refused(app: &App, id: Uuid, what: Refused) -> Result<()> {
+    let row: Option<(String, Option<Uuid>, Option<Uuid>, i32)> =
+        sqlx::query_as("SELECT email, app_id, password_of, tries::int FROM members.attempt WHERE id = $1 AND email IS NOT NULL")
+            .bind(id)
+            .fetch_optional(&app.pool)
+            .await?;
+    let Some((email, site, only, tries)) = row else { return Ok(()) };
+    let why = match what {
+        // A form sent without a code having been asked for is nobody's.
+        Refused::Code if tries == 0 => return Ok(()),
+        Refused::Code => "the code was wrong",
+        Refused::Password => "the password was wrong",
+        Refused::KeptOut => "they are kept from signing in",
+    };
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM members.attempt WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+    let site = match site {
+        Some(site) => Site::with(&mut tx, site).await?,
+        None => None,
+    };
+    let people: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM people.person p WHERE p.status = 'active' AND ($2::uuid IS NULL OR p.id = $2) AND (people.may_sign_in(p) OR people.kept_out(p.id))
+           AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = $1)
+           AND NOT EXISTS (SELECT 1 FROM platform.audit_log l WHERE l.person_id = p.id AND l.subject_id = $3 AND l.action = 'member.sign_in_refused' AND l.after->>'reason' = $4)
+         ORDER BY p.id LIMIT 8",
+    )
+    .bind(&email)
+    .bind(only)
+    .bind(id)
+    .bind(why)
+    .fetch_all(&mut *tx)
+    .await?;
+    for person in people {
+        refused(&mut tx, &sign_in(), id, person, site.as_ref(), why).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 // ----------------------------------------------------------- from proven to signed in
@@ -584,7 +657,9 @@ pub async fn go_on(app: &App, tx: &mut PgConnection, headers: &HeaderMap, id: Uu
         .await?;
         sqlx::query("UPDATE members.attempt SET found = NULL WHERE id = $1").bind(a.id).execute(&mut *tx).await?;
         if linked.rows_affected() == 1 {
-            note_way(tx, a.app_id, person, "member.account_linked").await?;
+            let provider: Option<String> =
+                sqlx::query_scalar("SELECT name FROM members.provider WHERE id = $1::uuid").bind(found["provider"].as_str()).fetch_optional(&mut *tx).await?;
+            note_way(tx, a.app_id, person, "member.account_linked", Some(json!({ "account": provider, "with_id": found["provider"] }))).await?;
             mail::tell_way(app, &email, "Another account can sign in to yours now.").await;
         }
     }
@@ -634,10 +709,9 @@ pub async fn carry_on(State(app): State<App>, headers: HeaderMap, form: Result<F
         "no" => {
             let ended = sqlx::query("UPDATE members.attempt SET ended_at = now() WHERE id = $1 AND ended_at IS NULL").bind(a.id).execute(&mut *tx).await?;
             let own = Own::read_with(&mut tx).await?;
+            let Some(site) = site.as_ref().filter(|_| ended.rows_affected() == 1) else { return Ok(over()) };
+            note_way(&mut tx, a.app_id, person, "member.app_refused", Some(asked_for(site, &a.scopes))).await?;
             tx.commit().await?;
-            if ended.rows_affected() == 0 || site.is_none() {
-                return Ok(over());
-            }
             return answer(&a.redirect, &own, &[("error", "access_denied"), ("error_description", "The member did not agree."), ("state", &a.state)]);
         }
         "yes" => {
@@ -650,13 +724,20 @@ pub async fn carry_on(State(app): State<App>, headers: HeaderMap, form: Result<F
             .bind(&a.scopes)
             .execute(&mut *tx)
             .await?;
-            note_way(&mut tx, a.app_id, person, "member.app_allowed").await?;
+            if let Some(site) = &site {
+                note_way(&mut tx, a.app_id, person, "member.app_allowed", Some(asked_for(site, &a.scopes))).await?;
+            }
         }
         _ => {}
     }
     let response = go_on(&app, &mut tx, &headers, a.id).await?;
     tx.commit().await?;
     Ok(response)
+}
+
+/// Which app asked for what, for the log.
+fn asked_for(site: &Site, scopes: &[String]) -> Value {
+    json!({ "app": site.name, "run_by": site.run_by, "scopes": scopes, "with_id": site.id })
 }
 
 /// The adults with this email. Children are acted for and do not sign in.
@@ -701,6 +782,9 @@ pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
         },
     };
     let known = adults(&mut *app.pool.acquire().await?, &email).await?;
+    if known.is_empty() && kept_out(&mut *app.pool.acquire().await?, &email).await? {
+        return note_refused(app, id, Refused::KeptOut).await;
+    }
     if known.is_empty() && !may_join {
         return Ok(());
     }
@@ -754,6 +838,7 @@ pub async fn code(State(app): State<App>, from: Address, headers: HeaderMap, for
     .fetch_optional(&app.pool)
     .await?;
     if proven != Some(true) {
+        app.start(Job::MemberRefused(a.id, Refused::Code)).await?;
         return Ok(page::code(&shown, &email, Some("That code is not right, or it has run out. Check the newest email, or ask for another code.")));
     }
     let mut tx = app.pool.begin().await?;
@@ -847,7 +932,7 @@ pub async fn person(State(app): State<App>, headers: HeaderMap, form: Result<For
         ("person", id),
         Some(id),
         None,
-        Some(json!({ "first_name": first, "last_name": last, "birth_date": born, "app": site.name })),
+        Some(json!({ "first_name": first, "last_name": last, "birth_date": born, "app": site.name, "with_id": site.id })),
     )
     .await?;
     event(&mut tx, &actor, "person.created", ("person", id), 1, json!({})).await?;
@@ -883,7 +968,16 @@ async fn finish(app: &App, tx: &mut PgConnection, a: &Attempt, email: &str, pers
     // A statement of its own, after the lock: in the one before, the rule would still read the record as it was.
     let may: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person p WHERE p.id = $1 AND people.may_sign_in(p))").bind(person).fetch_one(&mut *tx).await?;
-    let Some(name) = stands.filter(|_| may) else { return Ok(over()) };
+    let Some(name) = stands.filter(|_| may) else {
+        let why = if may { "the email is not theirs any more" } else { "they are kept from signing in" };
+        let site = match a.app_id {
+            Some(site) => Site::with(tx, site).await?,
+            None => None,
+        };
+        refused(tx, &sign_in(), a.id, person, site.as_ref(), why).await?;
+        return Ok(over());
+    };
+    let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": a.app_id });
     // A password from another system says nothing about the mailbox.
     if a.ways.iter().any(|w| w != "old_password") {
         sqlx::query("UPDATE members.email_change SET proved_at = now() WHERE person_id = $1 AND email = $2 AND proved_at IS NULL")
@@ -894,6 +988,8 @@ async fn finish(app: &App, tx: &mut PgConnection, a: &Attempt, email: &str, pers
     }
     if a.app_id.is_none() {
         let strong = strong(tx, person, email, &a.ways).await?;
+        let after = json!({ "app": "Harbor", "device": device(headers), "ways": a.ways });
+        audit(tx, &actor, "member.signed_in", ("person", person), Some(person), None, Some(after)).await?;
         return my_sign_in::arrive(app, tx, person, email, strong).await;
     }
     let site: Option<(String, Vec<String>)> =
@@ -923,8 +1019,8 @@ async fn finish(app: &App, tx: &mut PgConnection, a: &Attempt, email: &str, pers
     .bind(a.id)
     .execute(&mut *tx)
     .await?;
-    let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": a.app_id });
-    audit(tx, &actor, "member.signed_in", ("member_session", id), Some(person), None, Some(json!({ "app": site, "ways": a.ways }))).await?;
+    let after = json!({ "app": site, "device": device(headers), "ways": a.ways, "with_id": a.app_id });
+    audit(tx, &actor, "member.signed_in", ("member_session", id), Some(person), None, Some(after)).await?;
     let own = Own::read_with(&mut *tx).await?;
     answer(&a.redirect, &own, &[("code", &code), ("state", &a.state)])
 }
@@ -1176,8 +1272,8 @@ async fn with_own(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     let scopes: Vec<String> = site.scopes.iter().filter(|s| asked.is_empty() || asked.contains(&s.as_str())).cloned().collect();
     let mut tx = app.pool.begin().await?;
     let who = own_sign_in::read(&mut tx, site, ask.subject_token.as_deref().unwrap_or_default()).await?;
-    let known: Option<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT p.id, p.first_name || ' ' || p.last_name, i.email FROM members.identity i JOIN people.person p ON p.id = i.person_id
+    let known: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, i.email FROM members.identity i JOIN people.person p ON p.id = i.person_id
          WHERE i.app_id = $1 AND i.issuer = $2 AND i.subject = $3 FOR SHARE OF p",
     )
     .bind(site.id)
@@ -1185,7 +1281,7 @@ async fn with_own(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     .bind(&who.subject)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((person, name, email)) = known else {
+    let Some((person, email)) = known else {
         // Used up all the same, so the next try needs a new one.
         tx.commit().await?;
         return Err(refuse(
@@ -1196,11 +1292,14 @@ async fn with_own(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     };
     let may: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person p WHERE p.id = $1 AND people.may_sign_in(p))").bind(person).fetch_one(&mut *tx).await?;
+    // The member said nothing to Harbor here. The app says who it is.
+    let actor = json!({ "kind": "app", "id": site.id, "name": site.name });
+    let id = Uuid::now_v7();
     if !may {
+        refused(&mut tx, &actor, id, person, Some(site), "they are kept from signing in").await?;
         tx.commit().await?;
         return Ok(None);
     }
-    let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO members.session (id, app_id, person_id, email, scopes, device, code_hash, code_expires_at, code_used_at, redirect, challenge, key_print, key_point, ways, proved_at, last_used_at, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now(), '', '', $8, $9, '{own}', $10, now(), now() + interval '90 days')",
@@ -1217,8 +1316,8 @@ async fn with_own(app: &App, site: &Site, ask: &TokenAsk, proof: Option<Proof>, 
     .bind(who.proved_at)
     .execute(&mut *tx)
     .await?;
-    let actor = json!({ "kind": "member", "id": person, "name": name, "app_id": site.id });
-    audit(&mut tx, &actor, "member.signed_in", ("member_session", id), Some(person), None, Some(json!({ "app": site.name, "ways": ["own"] }))).await?;
+    let after = json!({ "app": site.name, "device": device(headers), "ways": ["own"], "with_id": site.id });
+    audit(&mut tx, &actor, "member.signed_in", ("member_session", id), Some(person), None, Some(after)).await?;
     let mut made = issue(&mut tx, id, &scopes, proof.is_some()).await?.0;
     made.issued_token_type = Some("urn:ietf:params:oauth:token-type:access_token".into());
     tx.commit().await?;
@@ -1317,23 +1416,43 @@ async fn issue(tx: &mut PgConnection, session: Uuid, scopes: &[String], tied: bo
 async fn reused(pool: &PgPool, find: &'static str, hash: &str) -> Result<()> {
     let Some((session,)) = sqlx::query_as::<_, (Uuid,)>(find).bind(hash).fetch_optional(pool).await? else { return Ok(()) };
     let mut tx = pool.begin().await?;
-    if let Some(person) = end(&mut tx, session, "reused").await? {
+    if let Some(ended) = end(&mut tx, session, "reused").await? {
         let actor = json!({ "kind": "harbor", "name": "Harbor" });
-        audit(&mut tx, &actor, "member.sign_in_reused", ("member_session", session), Some(person), None, None).await?;
+        let after = json!({ "app": ended.app, "device": ended.device, "reason": "something that works once was used twice", "with_id": ended.app_id });
+        audit(&mut tx, &actor, "member.sign_in_reused", ("member_session", session), Some(ended.person_id), None, Some(after)).await?;
     }
     tx.commit().await?;
     Ok(())
 }
 
+/// A sign-in that has just been ended.
+#[derive(FromRow)]
+struct Ended {
+    person_id: Uuid,
+    app_id: Uuid,
+    app: String,
+    device: String,
+}
+
 /// Ends a sign-in. Every token of it stops at once.
-pub async fn end(tx: &mut PgConnection, session: Uuid, why: &str) -> Result<Option<Uuid>> {
-    let ended: Option<(Uuid,)> =
-        sqlx::query_as("UPDATE members.session SET ended_at = now(), ended_why = $2 WHERE id = $1 AND ended_at IS NULL RETURNING person_id")
-            .bind(session)
-            .bind(why)
-            .fetch_optional(tx)
-            .await?;
-    Ok(ended.map(|e| e.0))
+async fn end(tx: &mut PgConnection, session: Uuid, why: &str) -> Result<Option<Ended>> {
+    Ok(sqlx::query_as(
+        "UPDATE members.session s SET ended_at = now(), ended_why = $2 FROM members.app a WHERE s.id = $1 AND a.id = s.app_id AND s.ended_at IS NULL
+         RETURNING s.person_id, s.app_id, a.name AS app, s.device",
+    )
+    .bind(session)
+    .bind(why)
+    .fetch_optional(tx)
+    .await?)
+}
+
+/// A member ends one of their sign-ins, from `from` when an app asked for it. False when it was over already.
+pub async fn sign_out(tx: &mut PgConnection, session: Uuid, why: &str, from: Option<Uuid>) -> Result<bool> {
+    let Some(ended) = end(tx, session, why).await? else { return Ok(false) };
+    let actor = member(tx, from, ended.person_id).await?;
+    let after = json!({ "app": ended.app, "device": ended.device, "with_id": ended.app_id });
+    audit(tx, &actor, "member.signed_out", ("member_session", session), Some(ended.person_id), None, Some(after)).await?;
+    Ok(true)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -1364,7 +1483,9 @@ pub async fn revoke(State(app): State<App>, from: Address, headers: HeaderMap, f
                 .fetch_optional(&app.pool)
                 .await?;
         if let Some((session,)) = session {
-            end(&mut *app.pool.acquire().await?, session, "signed_out").await?;
+            let mut tx = app.pool.begin().await?;
+            sign_out(&mut tx, session, "signed_out", Some(site.id)).await?;
+            tx.commit().await?;
         }
     }
     Ok(Json(json!({})).into_response())

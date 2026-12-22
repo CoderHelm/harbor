@@ -77,18 +77,18 @@ pub async fn object(State(app): State<App>, from: Address, form: Result<Form<Tok
     }
     let Ok(Form(form)) = form else { return Ok(gone()) };
     let mut tx = app.pool.begin().await?;
-    let person: Option<Uuid> = sqlx::query_scalar(
-        "UPDATE members.email_change SET objected_at = now() WHERE object_hash = $1 AND objected_at IS NULL AND settled_at IS NULL AND made_at > now() - interval '30 days' RETURNING person_id",
+    let row: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE members.email_change SET objected_at = now() WHERE object_hash = $1 AND objected_at IS NULL AND settled_at IS NULL AND made_at > now() - interval '30 days' RETURNING id, person_id",
     )
     .bind(hash(&form.token))
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(person) = person else { return Ok(gone()) };
+    let Some((change, person)) = row else { return Ok(gone()) };
     // Waits for a sign-in that is being finished, so that one ends too.
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
     let ended: i64 = sqlx::query_scalar("SELECT members.end_sessions($1, 'email_objected')").bind(person).fetch_one(&mut *tx).await?;
     let actor = json!({ "kind": "harbor", "name": "Whoever has the old email" });
-    audit(&mut tx, &actor, "person.email_objected", ("person", person), Some(person), None, Some(json!({ "sign_ins": ended }))).await?;
+    audit(&mut tx, &actor, "person.email_objected", ("person", person), Some(person), None, Some(json!({ "sign_ins": ended, "with_id": change }))).await?;
     tx.commit().await?;
     Ok(page::sorry(200, "Thank you", "Nobody can sign in with the new email now. Go to the club or call them, so they can put the right one back."))
 }

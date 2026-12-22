@@ -51,11 +51,12 @@ pub fn ask_for_one(own: &Own) -> Result<(Value, Value)> {
     Ok((serde_json::to_value(ask)?["publicKey"].take(), question(&state, None)?))
 }
 
-/// Whose passkey answered, and the email it stands on. None when anything about the answer is wrong.
-pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &str) -> Result<Option<(Uuid, String)>> {
-    let (Some(state), Some(answer)) = (asked::<DiscoverableAuthentication>(state, None), sent(answer)) else { return Ok(None) };
+/// Whose passkey answered, and the email it stands on. When the answer is wrong, whose passkey it was said to be, if
+/// anybody's.
+pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &str) -> Result<std::result::Result<(Uuid, String), Option<Uuid>>> {
+    let (Some(state), Some(answer)) = (asked::<DiscoverableAuthentication>(state, None), sent(answer)) else { return Ok(Err(None)) };
     let known = here(own)?;
-    let Ok((handle, credential)) = known.identify_discoverable_authentication(&answer) else { return Ok(None) };
+    let Ok((handle, credential)) = known.identify_discoverable_authentication(&answer) else { return Ok(Err(None)) };
     let row: Option<(Uuid, Uuid, String, Value)> = sqlx::query_as(
         "SELECT k.id, k.person_id, k.email, k.passkey FROM members.passkey k JOIN members.handle h ON h.person_id = k.person_id
          WHERE k.credential_id = $1 AND h.handle = $2 FOR UPDATE OF k",
@@ -64,14 +65,14 @@ pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &s
     .bind(handle)
     .fetch_optional(&mut *db)
     .await?;
-    let Some((id, person, email, kept)) = row else { return Ok(None) };
+    let Some((id, person, email, kept)) = row else { return Ok(Err(None)) };
     let mut passkey: Passkey = serde_json::from_value(kept)?;
     let done = match known.finish_discoverable_authentication_v2(&answer, state, &passkey) {
         Ok(done) if done.user_verified() => done,
-        Ok(_) => return Ok(None),
+        Ok(_) => return Ok(Err(Some(person))),
         Err(e) => {
             tracing::warn!(error = %e, "a passkey was refused");
-            return Ok(None);
+            return Ok(Err(Some(person)));
         }
     };
     passkey.update_credential(&done);
@@ -80,7 +81,7 @@ pub async fn read_one(db: &mut PgConnection, own: &Own, state: Value, answer: &s
         .bind(serde_json::to_value(&passkey)?)
         .execute(db)
         .await?;
-    Ok(Some((person, email)))
+    Ok(Ok((person, email)))
 }
 
 /// What to ask a browser for so that somebody gets a new passkey, and what to keep until it answers.
