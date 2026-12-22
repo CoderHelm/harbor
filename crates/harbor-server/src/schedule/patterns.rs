@@ -144,6 +144,7 @@ pub async fn of_offering(db: &mut PgConnection, offering: Uuid) -> Result<Vec<Pa
 /// Saves a pattern and makes its first sessions. The caller holds the club's schedule.
 /// `strict` refuses someone not qualified. Without it they are left off and the dates are listed.
 pub async fn add(tx: &mut PgConnection, actor: &By, site: &Site, n: &NewPattern, strict: bool) -> Result<(Uuid, Vec<NaiveDate>, Vec<Gap>)> {
+    sessions::may_write(tx, actor, site.id, n.activity_id, None).await?;
     let id = save(tx, site, n).await?;
     // Someone not qualified on the first day needs a reason now, and not a gap on every date.
     for a in &n.staff {
@@ -366,14 +367,14 @@ pub struct PatternChange {
 }
 
 async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[Assign]>) -> Result<(Site, Pattern)> {
-    let (club,): (Uuid,) = sqlx::query_as("SELECT club_id FROM bookings.pattern WHERE id = $1")
+    let (club, activity): (Uuid, Uuid) = sqlx::query_as("SELECT club_id, activity_id FROM bookings.pattern WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| Error::not_found("pattern"))?;
     caller.need_at("schedule.write", club)?;
     lock_schedule(tx, club).await?;
-    sessions::may_write(tx, &By::from(caller.actor()), Some(id)).await?;
+    sessions::may_write(tx, &By::from(caller.actor()), club, activity, Some(id)).await?;
     let p = one(tx, id).await?;
     let ids: Vec<Uuid> = p.staff.iter().map(|s| s.instructor_id).chain(staff.into_iter().flatten().map(|a| a.instructor_id)).collect();
     lock_instructors(tx, &ids).await?;

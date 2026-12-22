@@ -77,10 +77,12 @@ CREATE TABLE platform.move_turn (
 );
 CREATE UNIQUE INDEX move_turn_club ON platform.move_turn (move_id) WHERE what = 'club' AND state IN ('switching', 'switched', 'returning');
 
--- People Harbor runs before the rest of their club.
+-- People Harbor runs before the rest of their club, for what they hold at that club. Another club of
+-- theirs stays with whoever runs it, and may still bill them.
 CREATE TABLE platform.person_here (
   turn_id      uuid NOT NULL REFERENCES platform.move_turn (id),
   person_id    uuid NOT NULL REFERENCES people.person (id),
+  club_id      uuid NOT NULL REFERENCES platform.club (id),
   -- why this person comes along, when nobody chose them by name
   why          text,
   since        timestamptz,
@@ -88,7 +90,7 @@ CREATE TABLE platform.person_here (
   ended_at     timestamptz,
   PRIMARY KEY (turn_id, person_id)
 );
-CREATE UNIQUE INDEX person_here_live ON platform.person_here (person_id) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX person_here_live ON platform.person_here (person_id, club_id) WHERE ended_at IS NULL;
 
 -- ------------------------------------------------------------ the steps of it
 
@@ -107,7 +109,7 @@ CREATE TABLE platform.move_ask (
 CREATE TABLE platform.move_reason (
   id          uuid PRIMARY KEY,
   move_id     uuid NOT NULL REFERENCES platform.move (id),
-  about       text NOT NULL CHECK (about IN ('refused', 'billing', 'payer', 'gone')),
+  about       text NOT NULL CHECK (about IN ('refused', 'billing', 'payer', 'gone', 'due')),
   key         text NOT NULL,
   reason      text NOT NULL CHECK (reason <> ''),
   actor       jsonb NOT NULL,
@@ -284,24 +286,26 @@ $$;
 -- Who runs this for a club, and for one person or type of class when given: there, here, or nothing.
 CREATE FUNCTION platform.runner(club uuid, what text, person uuid DEFAULT NULL, activity uuid DEFAULT NULL) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT coalesce(
-    (SELECT 'here' FROM platform.person_here WHERE person_id = person AND ended_at IS NULL AND since IS NOT NULL AND what <> 'classes'),
+    (SELECT 'here' FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND since IS NOT NULL AND what <> 'classes'),
     (SELECT runner FROM platform.run_by WHERE club_id = club AND area = what AND activity_id = activity),
     (SELECT runner FROM platform.run_by WHERE club_id = club AND area = what AND activity_id IS NULL))
 $$;
 
--- The same for what belongs to a person and to no club. The home club decides, and without one any club that is still run there.
+-- The same for what belongs to a person and to no club. The home club decides, and without one any club
+-- of theirs that is still run there.
 CREATE FUNCTION platform.person_runner(person uuid, what text) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT coalesce(
-    (SELECT platform.runner(coalesce(p.home_club_id, '00000000-0000-0000-0000-000000000000'), what, person) FROM people.person p WHERE p.id = person),
-    (SELECT max(r.runner) FROM people.person p JOIN billing.account a ON a.person_id = p.id JOIN platform.run_by r ON r.club_id = a.club_id AND r.area = what
+    (SELECT platform.runner(p.home_club_id, what, person) FROM people.person p WHERE p.id = person AND p.home_club_id IS NOT NULL),
+    (SELECT max(platform.runner(c.club_id, what, person)) FROM people.person p
+       CROSS JOIN LATERAL (SELECT club_id FROM billing.account WHERE person_id = person UNION SELECT club_id FROM platform.person_here WHERE person_id = person AND ended_at IS NULL) c
      WHERE p.id = person AND p.home_club_id IS NULL))
 $$;
 
 -- Whether this payer may be charged by Harbor at this club.
-CREATE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND ended_at IS NULL AND since IS NOT NULL)
-      THEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND ended_at IS NULL AND charge_from <= now())
+    WHEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND since IS NOT NULL)
+      THEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND club_id = club AND ended_at IS NULL AND charge_from <= now())
     ELSE coalesce((SELECT runner = 'here' AND charge_from IS NOT NULL AND charge_from <= now() FROM platform.run_by WHERE club_id = club AND area = 'payments'), true)
   END
 $$;
@@ -317,9 +321,19 @@ BEGIN
   END IF;
 END $$;
 
+-- Who runs what stands still while something is written. Whoever changes it waits for writes that are
+-- under way, so none of them can end after the list of changes was made.
+CREATE FUNCTION platform.steady() RETURNS void LANGUAGE sql AS $$
+  SELECT pg_advisory_xact_lock_shared(hashtextextended('platform.run_by', 0))
+$$;
+CREATE FUNCTION platform.changing_hands() RETURNS void LANGUAGE sql AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended('platform.run_by', 0))
+$$;
+
 CREATE FUNCTION platform.guard_person() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE r jsonb := to_jsonb(NEW); person uuid;
 BEGIN
+  PERFORM platform.steady();
   IF TG_TABLE_NAME = 'person' THEN
     IF TG_OP = 'INSERT' THEN
       -- A new person harms nobody, and rows of another club may need them.
@@ -338,12 +352,14 @@ END $$;
 
 CREATE FUNCTION platform.guard_account() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  PERFORM platform.steady();
   PERFORM platform.guard(platform.runner(a.club_id, TG_ARGV[0], a.person_id), TG_ARGV[0]) FROM billing.account a WHERE a.id = NEW.account_id;
   RETURN NEW;
 END $$;
 
 CREATE FUNCTION platform.guard_membership() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  PERFORM platform.steady();
   PERFORM platform.guard(platform.runner(m.club_id, 'memberships', a.person_id), 'memberships')
     FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = NEW.membership_id;
   RETURN NEW;
@@ -362,10 +378,16 @@ CREATE TRIGGER membership_price_run_by BEFORE INSERT OR UPDATE ON memberships.me
 CREATE TRIGGER payment_method_run_by BEFORE INSERT OR UPDATE ON billing.payment_method FOR EACH ROW EXECUTE FUNCTION platform.guard_account('payments');
 CREATE TRIGGER opening_balance_run_by BEFORE INSERT OR UPDATE ON billing.opening_balance FOR EACH ROW EXECUTE FUNCTION platform.guard_account('payments');
 
--- Whatever makes a bill or asks for money goes through these two tables.
+-- Whatever bills a period or charges a stored way to pay goes through these two tables. A credit note, a
+-- sale at the desk, and cash or a check in the hand charge nobody twice, so staff can always take those.
 CREATE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE payer uuid;
+DECLARE payer uuid; r jsonb := to_jsonb(NEW);
 BEGIN
+  IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
+    OR TG_TABLE_NAME = 'payment' AND r ->> 'how' NOT IN ('card', 'bank') THEN
+    RETURN NEW;
+  END IF;
+  PERFORM platform.steady();
   SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
   IF NOT platform.may_charge(NEW.club_id, payer) THEN
     RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
@@ -377,6 +399,7 @@ END $$;
 CREATE FUNCTION platform.guard_classes() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE r jsonb := to_jsonb(NEW);
 BEGIN
+  PERFORM platform.steady();
   IF NOT r ? 'activity_id' THEN
     IF r ? 'session_id' THEN
       EXECUTE 'SELECT to_jsonb(s) FROM bookings.session s WHERE id = $1' INTO r USING (r ->> 'session_id')::uuid;

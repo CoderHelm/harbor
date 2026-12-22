@@ -15,6 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::choose::{self, Chosen};
+use super::classes;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
@@ -86,6 +87,7 @@ pub fn area_of(file: &str) -> &'static str {
     match file {
         "memberships" | "membership_people" | "freezes" => "memberships",
         "payment_methods" | "balances" => "payments",
+        file if classes::kind(file).is_some() => "classes",
         _ => "people",
     }
 }
@@ -107,38 +109,79 @@ struct Known {
     memberships: HashMap<String, Uuid>,
     /// Who runs each area of a club, and whether it is frozen.
     runs: HashMap<(Uuid, String), Stand>,
-    here: HashSet<Uuid>,
+    classes: Classes,
+    /// People run by Harbor before their club, and for which club.
+    here: HashSet<(Uuid, Uuid)>,
     /// Home club and other clubs of people already in Harbor.
     homes: HashMap<Uuid, (Option<Uuid>, Vec<Uuid>)>,
     /// Club and payer of memberships already in Harbor.
     held: HashMap<Uuid, (Uuid, Option<Uuid>)>,
 }
 
+/// Where a class belongs, from Harbor and by the current system's ids.
+#[derive(Default)]
+struct Classes {
+    /// Types of class that are run apart from their club.
+    apart: HashMap<(Uuid, Uuid), Stand>,
+    types: HashMap<String, Uuid>,
+    sessions: HashMap<String, (Uuid, Uuid)>,
+}
+
+impl Classes {
+    async fn read(db: &mut PgConnection, source: &str) -> Result<Self> {
+        let apart: Vec<(Uuid, Uuid, bool)> =
+            sqlx::query_as("SELECT club_id, activity_id, runner = 'here' FROM platform.run_by WHERE activity_id IS NOT NULL").fetch_all(&mut *db).await?;
+        let sessions: Vec<(String, Uuid, Uuid)> = sqlx::query_as(
+            "SELECT r.source_key, s.club_id, s.activity_id FROM platform.import_record r JOIN bookings.session s ON s.id = r.target_id WHERE r.source = $1 AND r.file = 'class_sessions'",
+        )
+        .bind(source)
+        .fetch_all(&mut *db)
+        .await?;
+        Ok(Self {
+            apart: apart.into_iter().map(|(c, a, here)| ((c, a), if here { Stand::Here } else { Stand::Take })).collect(),
+            types: ids(db, source, "class_types").await?,
+            sessions: sessions.into_iter().map(|(k, c, a)| (k, (c, a))).collect(),
+        })
+    }
+}
+
 impl Known {
+    fn class(&self, club: Option<Uuid>, activity: Option<Uuid>) -> Stand {
+        let apart = club.zip(activity).and_then(|key| self.classes.apart.get(&key)).copied();
+        match (apart, self.at(club, "classes")) {
+            (Some(Stand::Here), _) => Stand::Here,
+            (_, stand) => stand,
+        }
+    }
     fn club(&self, key: &str) -> Option<Uuid> {
         self.clubs.get(key).copied().or_else(|| key.parse().ok())
     }
     fn at(&self, club: Option<Uuid>, area: &str) -> Stand {
         club.and_then(|c| self.runs.get(&(c, area.to_string()))).copied().unwrap_or(Stand::Take)
     }
-    fn is_here(&self, person: Option<&str>) -> bool {
-        person.and_then(|p| self.people.get(p)).is_some_and(|p| self.here.contains(p))
+    /// A person's data at one club.
+    fn of(&self, club: Option<Uuid>, person: Option<Uuid>, area: &str) -> Stand {
+        if club.zip(person).is_some_and(|(c, p)| self.here.contains(&(p, c))) { Stand::Here } else { self.at(club, area) }
     }
 
     /// The same answer as platform.person_runner in the database.
     fn person(&self, key: &str, area: &str, file: &HashMap<&str, (Option<&str>, Vec<&str>)>) -> Stand {
-        if self.is_here(Some(key)) {
-            return Stand::Here;
+        let id = self.people.get(key).copied();
+        let next = file.get(key).and_then(|f| f.0).and_then(|c| self.club(c));
+        let stored = id.and_then(|p| self.homes.get(&p));
+        // Somebody who changes to a club Harbor runs waits for a person here, so that both clubs know.
+        for home in [stored.and_then(|s| s.0), next].into_iter().flatten() {
+            let stand = self.of(Some(home), id, area);
+            if stand != Stand::Take {
+                return stand;
+            }
         }
-        let (home, mut clubs) = match self.people.get(key).and_then(|p| self.homes.get(p)) {
-            Some((home, clubs)) => (*home, clubs.clone()),
-            None => (file.get(key).and_then(|f| f.0).and_then(|c| self.club(c)), Vec::new()),
-        };
-        if home.is_some() {
-            return self.at(home, area);
+        if stored.map_or(next, |s| s.0).is_some() {
+            return Stand::Take;
         }
+        let mut clubs = stored.map(|s| s.1.clone()).unwrap_or_default();
         clubs.extend(file.get(key).into_iter().flat_map(|f| &f.1).filter_map(|c| self.club(c)));
-        let all: Vec<Stand> = clubs.into_iter().map(|c| self.at(Some(c), area)).collect();
+        let all: Vec<Stand> = clubs.into_iter().map(|c| self.of(Some(c), id, area)).collect();
         if all.is_empty() || all.contains(&Stand::Take) {
             Stand::Take
         } else if all.contains(&Stand::Here) {
@@ -153,15 +196,17 @@ impl Known {
 pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uuid>, chosen: Option<&Chosen>) -> Result<Reach> {
     let mut out = Reach::default();
     let runs: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
-        "SELECT r.club_id, r.area, r.runner = 'here',
+        // A club follows one system. What another one sends for it is shown and not applied.
+        "SELECT r.club_id, r.area, r.runner = 'here' OR EXISTS (SELECT 1 FROM platform.move o WHERE o.club_id = r.club_id AND o.state IN ('preparing', 'switched') AND o.source <> $2),
            EXISTS (SELECT 1 FROM platform.move m WHERE m.club_id = r.club_id AND m.state = 'preparing' AND m.frozen_at IS NOT NULL AND m.id IS DISTINCT FROM $1)
          FROM platform.run_by r WHERE r.activity_id IS NULL",
     )
     .bind(last_for)
+    .bind(&checked.source)
     .fetch_all(&mut *db)
     .await?;
-    let here: Vec<Uuid> =
-        sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE ended_at IS NULL AND since IS NOT NULL").fetch_all(&mut *db).await?;
+    let here: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT person_id, club_id FROM platform.person_here WHERE ended_at IS NULL AND since IS NOT NULL").fetch_all(&mut *db).await?;
     let runs: HashMap<(Uuid, String), Stand> = runs
         .into_iter()
         .filter_map(|(club, area, here, frozen)| {
@@ -177,7 +222,8 @@ pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uu
         .collect();
     let rows = |name: &str| checked.files.iter().find(|f| f.spec.name == name).map(|f| f.rows.as_slice()).unwrap_or_default();
 
-    if !(runs.is_empty() && here.is_empty()) {
+    let classes = Classes::read(db, &checked.source).await?;
+    if !(runs.is_empty() && here.is_empty() && classes.apart.is_empty()) {
         let source = checked.source.as_str();
         let own = |name: &str| rows(name).iter().filter_map(|r| Some((r.id.clone(), r.id.parse().ok()?))).collect::<HashMap<String, Uuid>>();
         let (clubs, people, memberships) = if source == HARBOR_SOURCE {
@@ -203,6 +249,7 @@ pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uu
             people,
             memberships,
             runs,
+            classes,
             here: here.into_iter().collect(),
             homes: homes.into_iter().map(|(p, h, c)| (p, (h, c))).collect(),
             held: held.into_iter().map(|(m, c, p)| (m, (c, p))).collect(),
@@ -234,11 +281,10 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
         }
     }
     let mut membership: HashMap<&str, Stand> = HashMap::new();
-    let of_membership = |club: Option<Uuid>, payer_here: bool| if payer_here { Stand::Here } else { known.at(club, "memberships") };
+    let payer = |r: &Row, column: &str| r.text(column).and_then(|p| known.people.get(p).copied());
     for r in rows("memberships") {
-        let new = of_membership(r.text("club_id").and_then(|c| known.club(c)), known.is_here(r.text("payer_person_id")));
-        let old =
-            known.memberships.get(&r.id).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))));
+        let new = known.of(r.text("club_id").and_then(|c| known.club(c)), payer(r, "payer_person_id"), "memberships");
+        let old = known.memberships.get(&r.id).and_then(|m| known.held.get(m)).map(|(c, p)| known.of(Some(*c), *p, "memberships"));
         membership.insert(&r.id, if old.is_some_and(|o| o != Stand::Take) { old.unwrap_or(new) } else { new });
     }
     for r in rows("membership_people") {
@@ -246,9 +292,14 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
             needed.insert(p);
         }
     }
-    let stored = |key: &str| {
-        known.memberships.get(key).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))))
+    let class_of =
+        |r: &Row| known.class(r.text("club_id").and_then(|c| known.club(c)), r.text("class_type_id").and_then(|t| known.classes.types.get(t).copied()));
+    let sessions: HashMap<&str, Stand> = rows("class_sessions").iter().map(|r| (r.id.as_str(), class_of(r))).collect();
+    let of_session = |key: &str| {
+        let stored = known.classes.sessions.get(key).map(|(c, a)| known.class(Some(*c), Some(*a)));
+        stored.or_else(|| sessions.get(key).copied()).unwrap_or(Stand::Take)
     };
+    let stored = |key: &str| known.memberships.get(key).and_then(|m| known.held.get(m)).map(|(c, p)| known.of(Some(*c), *p, "memberships"));
     let person = |r: &Row, column: &str| r.text(column).map_or(Stand::Take, |p| known.person(p, "people", &in_file));
     for f in &checked.files {
         let name = f.spec.name;
@@ -267,9 +318,14 @@ fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
                     r.text("membership_id").and_then(|m| membership.get(m).copied().or_else(|| stored(m))).unwrap_or(Stand::Take)
                 }
                 "payment_methods" | "balances" => {
-                    let payer = r.text(if name == "balances" { "person_id" } else { "payer_person_id" });
-                    if known.is_here(payer) { Stand::Here } else { known.at(r.text("club_id").and_then(|c| known.club(c)), "payments") }
+                    let payer = payer(r, if name == "balances" { "person_id" } else { "payer_person_id" });
+                    known.of(r.text("club_id").and_then(|c| known.club(c)), payer, "payments")
                 }
+                // Made once and Harbor's from then on, so there is nothing to hold back.
+                "class_types" | "rooms" | "coaches" => Stand::Take,
+                "class_series" => class_of(r),
+                "class_sessions" => of_session(&r.id),
+                "class_bookings" => r.text("session_id").map_or(Stand::Take, of_session),
                 _ => person(r, "person_id"),
             };
             (stand != Stand::Take).then(|| (r.id.clone(), stand))
@@ -362,9 +418,10 @@ pub async fn keep_incoming(db: &mut PgConnection, source: &str, file: &str, batc
         "INSERT INTO platform.incoming_change (id, source, file, source_key, club_id, person_id, values, fingerprint, batch_id)
          SELECT gen_random_uuid(), $1, $2, r.key,
            coalesce(club.target_id, (SELECT m.club_id FROM platform.import_record im JOIN memberships.membership m ON m.id = im.target_id WHERE im.source = $1 AND im.file = 'memberships' AND im.source_key = r.membership),
+             (SELECT s.club_id FROM platform.import_record i JOIN bookings.session s ON s.id = i.target_id WHERE i.source = $1 AND i.file = 'class_sessions' AND i.source_key = r.session),
              (SELECT p.home_club_id FROM people.person p WHERE p.id = person.target_id)),
            person.target_id, r.values, r.fingerprint, $3
-         FROM jsonb_to_recordset($4) r(key text, club text, person text, membership text, values jsonb, fingerprint text)
+         FROM jsonb_to_recordset($4) r(key text, club text, person text, membership text, session text, values jsonb, fingerprint text)
          LEFT JOIN platform.import_record club ON club.source = $1 AND club.file = 'clubs' AND club.source_key = r.club
          LEFT JOIN platform.import_record person ON person.source = $1 AND person.file = 'people' AND person.source_key = r.person
          ON CONFLICT (source, file, source_key, fingerprint) DO NOTHING",

@@ -63,11 +63,18 @@ When versioned products arrive, each existing plan becomes version one of a prod
 | `account` | Who pays, at which club | built |
 | `payment_method` | A stored way to pay: the provider's reference and never a card number | built |
 | `ledger_account`, `ledger_entry` | The chart of accounts, and one line of a balanced transaction | built |
-| `invoice`, `invoice_line`, `payment`, `payment_allocation`, `refund`, `dispute` | Bills and the money against them | |
-| `billing_run`, `billing_run_item` | A monthly run, and one membership in it | |
-| `order`, `order_line`, `gift_card`, `installment_plan`, `installment` | Sales and ways of paying over time | |
-| `debt_case`, `debt_step` | An unpaid balance and each step taken | |
-| `tax_rate`, `terminal`, `drawer_count`, `bank_deposit`, `stock_item`, `stock_movement` | The front desk and finance | |
+| `ledger_txn` | What a transaction is for. One thing is posted once | built |
+| `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `accounting_map` | What a club decides about its billing | built |
+| `company`, `split` | A company that pays, and a part of a membership somebody else pays | built |
+| `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it | built |
+| `payment`, `refund`, `dispute` | Money taken, given back and argued about | built |
+| `billed_days` | Days a membership was billed for, by Harbor or by the system before it | built |
+| `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
+| `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
+| `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
+| `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
+| `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
+| `order`, `order_line`, `terminal`, `drawer_count`, `stock_item`, `stock_movement` | Sales at the front desk | |
 
 ### Bookings
 
@@ -132,5 +139,11 @@ These hold even if the program has a bug.
 - A person booked twice into one session.
 - Taking more sessions from a pack than it holds.
 - A cancelled session without a reason.
+- Billing any day of a membership twice, also one another system billed, or a gap in the invoice numbers of a club.
+- An invoice that does not add up, or one settled for more than it comes to.
+- Giving back more than was taken, or spending more credit than there is.
+- Two charges on their way for the same payer.
 
-Append only and balanced ledgers are held by two small triggers, because a role with fewer grants would do part of the same job, but only for clubs that set one up. In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. There are no other triggers.
+Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed. Everything else is a constraint.
+
+In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap.

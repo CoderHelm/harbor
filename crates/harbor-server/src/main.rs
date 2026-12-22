@@ -77,7 +77,7 @@ enum Command {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, billing.read, billing.write, billing.refund
         #[arg(required = true)]
         permissions: Vec<String>,
     },
@@ -190,6 +190,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
             });
+            harbor::billing::runs::carry_on(&app).await?;
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
@@ -208,6 +209,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             db::migrate(&app.pool).await?;
             show_done(demo::fill(&app, people, mistakes).await?)?;
             harbor::schedule::demo::seed(&app).await?;
+            harbor::billing::demo::fill(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

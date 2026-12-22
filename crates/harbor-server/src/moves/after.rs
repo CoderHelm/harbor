@@ -47,7 +47,7 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
     if let Some(day) = first_billing(about) {
         if today <= day {
             left.push(format!("The first bills from Harbor go out on {day}."));
-        } else if joins::first_bills(db, about.club()?, since).await? == Some(0) {
+        } else if joins::first_bills(db, about.club()?, since).await? == 0 {
             left.push(format!("The first billing day was {day}, and Harbor has billed nobody."));
         }
     }

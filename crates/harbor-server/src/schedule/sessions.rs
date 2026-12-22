@@ -20,6 +20,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::moves::owner;
 
 /// Someone who teaches a session.
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug, PartialEq)]
@@ -91,12 +92,16 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Session> {
 pub async fn held(tx: &mut PgConnection, by: &By, id: Uuid) -> Result<Session> {
     sqlx::query("SELECT 1 FROM bookings.session WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
     let s = one(tx, id).await?;
-    may_write(tx, by, s.pattern_id).await?;
+    may_write(tx, by, s.club_id, s.activity_id, s.pattern_id).await?;
     Ok(s)
 }
 
-/// A pattern still kept in another system is changed there. Its copy here only follows.
-pub async fn may_write(tx: &mut PgConnection, by: &By, pattern: Option<Uuid>) -> Result<()> {
+/// Classes and patterns still kept in another system are changed there. Their copies here only follow.
+pub async fn may_write(tx: &mut PgConnection, by: &By, club: Uuid, activity: Uuid, pattern: Option<Uuid>) -> Result<()> {
+    if by.quiet {
+        return Ok(());
+    }
+    owner::may_write(tx, club, "classes", None, Some(activity)).await?;
     let kept: Option<(Option<String>,)> = sqlx::query_as(
         "SELECT (SELECT system FROM bookings.external_ref WHERE kind = 'pattern' AND record_id = p.id LIMIT 1) FROM bookings.pattern p WHERE p.id = $1 AND NOT p.makes",
     )
@@ -104,10 +109,8 @@ pub async fn may_write(tx: &mut PgConnection, by: &By, pattern: Option<Uuid>) ->
     .fetch_optional(tx)
     .await?;
     match kept {
-        Some((system,)) if !by.quiet => {
-            Err(Error::conflict(format!("This class is still kept in {}. Change it there.", system.as_deref().unwrap_or("another system"))))
-        }
-        _ => Ok(()),
+        Some((system,)) => Err(Error::conflict(format!("This class is still kept in {}. Change it there.", system.as_deref().unwrap_or("another system")))),
+        None => Ok(()),
     }
 }
 
@@ -287,7 +290,7 @@ pub async fn make(tx: &mut PgConnection, actor: &By, site: &Site, m: &Make) -> R
             .bind(site.id)
             .fetch_optional(&mut *tx)
             .await?;
-    may_write(tx, actor, m.pattern.map(|p| p.0)).await?;
+    may_write(tx, actor, site.id, m.activity_id, m.pattern.map(|p| p.0)).await?;
     let (offered, name, minutes, mut capacity, mut waitlist, turnover) = usual.ok_or_else(|| Error::invalid("activity_id", "There is no such activity."))?;
     if !offered && !actor.quiet {
         return Err(Error::invalid("activity_id", format!("{name} is not offered at {}.", site.name)));

@@ -14,6 +14,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 ## Protecting data
 
 - Every route checks permission on the server. The screens hide what a person cannot do, and the server refuses it.
+- Payment provider keys are in AWS Secrets Manager. One function reads them, and it cannot reach the database.
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.

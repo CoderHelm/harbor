@@ -2,6 +2,7 @@
 
 pub mod after;
 pub mod choose;
+pub mod classes;
 pub mod feeds;
 pub mod handback;
 pub mod joins;
@@ -102,6 +103,12 @@ impl MoveRow {
 pub(crate) async fn alone(db: &mut PgConnection, with_loads: bool) -> Result<()> {
     let sql = if with_loads { "SELECT pg_advisory_xact_lock_shared($1)" } else { "SELECT pg_advisory_xact_lock($1)" };
     sqlx::query(sql).bind(lock_key("moves")).execute(db).await?;
+    Ok(())
+}
+
+/// Waits for every write under way before Harbor or the current system takes over. Take it after `alone` and the schedule's lock.
+pub(crate) async fn changing_hands(db: &mut PgConnection) -> Result<()> {
+    sqlx::query("SELECT platform.changing_hands()").execute(db).await?;
     Ok(())
 }
 

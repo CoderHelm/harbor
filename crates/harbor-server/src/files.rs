@@ -84,7 +84,7 @@ impl Files {
         }
     }
 
-    /// The keys of all files that start with this, which ends with a slash.
+    /// The keys of all files in a folder and in the folders inside it.
     pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
         match self {
             Files::Within { .. } => bail!("only the whole store is listed"),
@@ -106,7 +106,7 @@ impl Files {
             }
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket } => {
-                let mut pages = client.list_objects_v2().bucket(bucket).prefix(prefix).into_paginator().send();
+                let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
                 let mut out = Vec::new();
                 while let Some(page) = pages.next().await {
                     out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(String::from)));

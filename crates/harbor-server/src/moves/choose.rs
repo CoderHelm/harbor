@@ -9,6 +9,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::classes;
 use super::owner::Stand;
 use crate::error::{Error, Result};
 
@@ -148,6 +149,8 @@ pub fn narrow(checked: &Checked, chosen: &Chosen, out: &mut HashMap<&'static str
                 "memberships" => memberships.contains(r.id.as_str()),
                 "membership_people" | "freezes" => has(&memberships, r.text("membership_id")),
                 "payment_methods" => has(&comes, r.text("payer_person_id")),
+                // Classes come for a whole club, never for some of its members.
+                name if classes::kind(name).is_some() => false,
                 _ => has(&comes, r.text("person_id")),
             };
             if !comes {

@@ -28,6 +28,9 @@ A key names what it may do. Staff roles use the same names.
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
+| `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off |
+| `settings.manage` | Changing how a club bills |
 
 ## Events
 

@@ -67,7 +67,7 @@ fn read_cursor(text: &str) -> Option<Cursor> {
 }
 
 /// Makes a search word safe inside a LIKE pattern.
-fn like(text: &str) -> String {
+pub fn like(text: &str) -> String {
     let escaped = text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
     format!("%{escaped}%")
 }

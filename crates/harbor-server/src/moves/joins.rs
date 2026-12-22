@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{Datelike, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use harbor_core::moving::Facts;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -10,6 +10,9 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::turn::Turn;
+use crate::billing::owed::{self, Owed, Since};
+use crate::billing::settings;
 use crate::error::Result;
 
 // -------------------------------------------------------------------- billing
@@ -24,6 +27,7 @@ pub struct Expected {
 
 #[derive(FromRow)]
 struct Held {
+    membership: Uuid,
     person: Uuid,
     name: String,
     state: String,
@@ -31,18 +35,16 @@ struct Held {
     ends_on: Option<NaiveDate>,
     cadence: String,
     plan: String,
-    minor: i64,
     owed: i64,
     frozen_from: Option<NaiveDate>,
     frozen_to: Option<NaiveDate>,
 }
 
-/// The month as Harbor sees it, worked out from memberships and their prices. Bills nobody.
+/// The month as Harbor would bill it, by the same rules as a billing run. Bills nobody.
 pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<HashMap<Uuid, Expected>> {
     let end = month + Months::new(1);
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT a.person_id AS person, p.first_name || ' ' || p.last_name AS name, m.state, m.starts_on, m.ends_on, c.billing_cadence AS cadence, c.name AS plan,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on < $3 AND (l.ends_on IS NULL OR l.ends_on >= $2)), 0)::bigint AS minor,
+        "SELECT m.id AS membership, a.person_id AS person, p.first_name || ' ' || p.last_name AS name, m.state, m.starts_on, m.ends_on, c.billing_cadence AS cadence, c.name AS plan,
            coalesce((SELECT sum(e.amount_minor) FROM billing.ledger_entry e WHERE e.account_id = a.id AND e.ledger_code = 'receivable'), 0)::bigint AS owed,
            f.starts_on AS frozen_from, f.ends_on AS frozen_to
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
@@ -52,8 +54,13 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
     .bind(club)
     .bind(month)
     .bind(end)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
+    let mut amounts: HashMap<Uuid, i64> = HashMap::new();
+    let prorate = settings::club(db, club).await?.settings.prorate;
+    for o in owed::owed(db, club, month, prorate, Since::Never, None).await? {
+        *amounts.entry(o.membership_id).or_default() += o.amount();
+    }
     let mut out: HashMap<Uuid, Expected> = HashMap::new();
     let mut plans: HashMap<Uuid, Vec<String>> = HashMap::new();
     for h in held {
@@ -63,6 +70,7 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
             minor: 0,
             facts: Facts { owed_minor: h.owed, ..Facts::default() },
         });
+        e.minor += amounts.get(&h.membership).copied().unwrap_or(0);
         let f = &mut e.facts;
         let over = h.starts_on >= end || h.ends_on.is_some_and(|d| d < month) || h.cadence == "once";
         if over {
@@ -85,7 +93,6 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
         let inside = |d: NaiveDate| (d > month && d < end).then_some(d);
         f.part_of_month =
             f.part_of_month.or(inside(h.starts_on)).or(h.ends_on.and_then(inside)).or(h.frozen_from.and_then(inside)).or(h.frozen_to.and_then(inside));
-        e.minor += h.minor;
     }
     for (person, mut plans) in plans {
         plans.dedup();
@@ -96,16 +103,74 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
     Ok(out)
 }
 
-/// Whether Harbor has billed a month for this club, once there is billing to ask.
-pub async fn first_bills(db: &mut PgConnection, club: Uuid, since: chrono::DateTime<chrono::Utc>) -> Result<Option<i64>> {
-    if !exists(db, "billing.invoice").await? {
-        return Ok(None);
-    }
-    Ok(Some(sqlx::query_scalar("SELECT count(*) FROM billing.invoice WHERE club_id = $1 AND created_at >= $2").bind(club).bind(since).fetch_one(db).await?))
+/// How many bills Harbor made for a club since a moment.
+pub async fn first_bills(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM billing.invoice WHERE club_id = $1 AND created_at >= $2").bind(club).bind(since).fetch_one(db).await?)
 }
 
-async fn exists(db: &mut PgConnection, table: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL").bind(table).fetch_one(db).await?)
+/// What these memberships owe that has fallen due and nobody has billed.
+pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -> Result<Vec<Owed>> {
+    let club = settings::club(db, club).await?;
+    let today = Utc::now().date_naive();
+    let owed = owed::owed(db, club.id, today, club.settings.prorate, Since::LastBilled, Some(memberships)).await?;
+    Ok(owed.into_iter().filter(|o| o.from <= today).collect())
+}
+
+/// Records what the previous system billed, where Harbor keeps what it billed itself.
+pub async fn billed_there(tx: &mut PgConnection, membership_id: Uuid, from: NaiveDate, to: NaiveDate, source: &str, why: &str) -> Result<()> {
+    owed::billed_before(tx, owed::Before { membership_id, from, to, billed_by: source, reference: Some(why), amount_minor: None }).await?;
+    Ok(())
+}
+
+/// Days Harbor billed one membership for.
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct BilledHere {
+    pub old_id: Option<String>,
+    pub payer: String,
+    pub plan: String,
+    #[serde(rename = "from")]
+    #[sqlx(rename = "first_day")]
+    pub from: NaiveDate,
+    #[serde(rename = "to")]
+    #[sqlx(rename = "last_day")]
+    pub to: NaiveDate,
+    pub amount_minor: i64,
+    pub currency: String,
+    /// `paid`, `open`, or `on its way` for a bank payment that is not settled.
+    pub state: String,
+}
+
+pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: &Turn) -> Result<Vec<BilledHere>> {
+    Ok(sqlx::query_as(
+        "SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
+           p.first_name || ' ' || p.last_name AS payer, c.name AS plan, d.first_day, d.last_day, coalesce(d.amount_minor, 0)::bigint AS amount_minor, a.currency::text AS currency,
+           CASE WHEN bill.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = bill.id) <= 0 THEN 'paid'
+             WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = bill.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
+         FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account a ON a.id = m.account_id
+         JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
+         LEFT JOIN LATERAL (SELECT i.id FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = m.id AND l.period_start = d.first_day ORDER BY i.id DESC LIMIT 1) bill ON true
+         WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3 AND ($4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = p.id))
+         ORDER BY lower(p.last_name), lower(p.first_name), d.first_day",
+    )
+    .bind(club)
+    .bind(source)
+    .bind(turn.switched_at)
+    .bind(&turn.what)
+    .bind(turn.id)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment.
+pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT p.first_name || ' ' || p.last_name FROM billing.payment y JOIN billing.account a ON a.id = y.account_id JOIN people.person p ON p.id = a.person_id
+         WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $2 AND h.person_id = p.id)) ORDER BY 1",
+    )
+    .bind(club)
+    .bind(turn)
+    .fetch_all(db)
+    .await?)
 }
 
 // ------------------------------------------------------------------- payments
@@ -151,7 +216,7 @@ pub struct ClassKind {
     pub name: String,
     /// `there`, `here`, or empty for a club that never followed another system.
     pub runner: Option<String>,
-    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub since: Option<DateTime<Utc>>,
     /// Weekly times.
     pub series: i64,
     pub sessions: i64,
@@ -165,48 +230,26 @@ pub struct ClassKind {
     pub incoming: i64,
 }
 
-/// Every type of class with something ahead. Nothing when this install has no timetable.
-pub async fn classes(db: &mut PgConnection, club: Uuid) -> Result<Option<Vec<ClassKind>>> {
-    if !exists(db, "bookings.session").await? {
-        return Ok(None);
-    }
-    let coaches = if exists(db, "bookings.session_staff").await? {
-        "count(DISTINCT s.id) FILTER (WHERE NOT EXISTS (SELECT 1 FROM bookings.session_staff i WHERE i.session_id = s.id))"
-    } else {
-        "0::bigint"
-    };
-    let sql = format!(
-        "SELECT a.id AS activity_id, a.name, platform.runner($1, 'classes', NULL, a.id) AS runner,
+/// Every type of class with something ahead, or a weekly time that goes on.
+pub async fn classes(db: &mut PgConnection, club: Uuid, source: Option<&str>) -> Result<Vec<ClassKind>> {
+    Ok(sqlx::query_as(
+        "WITH ahead AS (SELECT * FROM bookings.session WHERE club_id = $1 AND starts_at > now() AND state = 'published' AND offering_id IS NULL),
+           weekly AS (SELECT * FROM bookings.pattern WHERE club_id = $1 AND offering_id IS NULL AND (ends_on IS NULL OR ends_on >= current_date)),
+           late AS (SELECT coalesce(t.target_id, s.activity_id) AS activity_id FROM platform.incoming_change c
+             LEFT JOIN platform.import_record t ON t.source = c.source AND t.file = 'class_types' AND t.source_key = c.values ->> 'class_type_id'
+             LEFT JOIN platform.import_record x ON x.source = c.source AND x.file = 'class_sessions' AND x.source_key = c.values ->> 'session_id'
+             LEFT JOIN bookings.session s ON s.id = x.target_id WHERE c.club_id = $1 AND c.source = $2 AND c.settled_at IS NULL)
+         SELECT a.id AS activity_id, a.name, platform.runner($1, 'classes', NULL, a.id) AS runner,
            (SELECT since FROM platform.run_by r WHERE r.club_id = $1 AND r.area = 'classes' AND (r.activity_id = a.id OR r.activity_id IS NULL) ORDER BY r.activity_id NULLS LAST LIMIT 1) AS since,
-           (SELECT count(*) FROM bookings.pattern p WHERE p.club_id = $1 AND p.activity_id = a.id) AS series, count(DISTINCT s.id) AS sessions, {coaches} AS without_coach,
-           count(DISTINCT s.id) FILTER (WHERE s.space_id IS NULL) AS without_room, count(b.id) FILTER (WHERE b.state = 'booked') AS booked, count(b.id) FILTER (WHERE b.state = 'waiting') AS waiting,
-           (SELECT count(*) FROM platform.incoming_change c WHERE c.club_id = $1 AND c.settled_at IS NULL AND c.values ->> 'activity_id' = a.id::text) AS incoming
-         FROM bookings.activity a JOIN bookings.session s ON s.activity_id = a.id AND s.club_id = $1 AND s.starts_at > now() AND s.state <> 'cancelled'
-         LEFT JOIN bookings.booking b ON b.session_id = s.id GROUP BY a.id, a.name ORDER BY a.name"
-    );
-    Ok(Some(sqlx::query_as(crate::db::fixed(sql)).bind(club).fetch_all(db).await?))
-}
-
-/// The series, sessions ahead and bookings of some types of class, as rows by id.
-pub async fn class_rows(db: &mut PgConnection, club: Uuid, activities: &[Uuid]) -> Result<Vec<(&'static str, Uuid, Map<String, Value>)>> {
-    let mut out = Vec::new();
-    if !exists(db, "bookings.session").await? {
-        return Ok(out);
-    }
-    for (file, sql) in [
-        ("class_series", "SELECT p.id, to_jsonb(p) - 'version' - 'updated_at' FROM bookings.pattern p WHERE p.club_id = $1 AND p.activity_id = ANY($2)"),
-        (
-            "class_sessions",
-            "SELECT s.id, to_jsonb(s) - 'version' - 'updated_at' - 'taken' - 'waiting' FROM bookings.session s WHERE s.club_id = $1 AND s.activity_id = ANY($2) AND s.starts_at > now() - interval '60 days'",
-        ),
-        (
-            "class_bookings",
-            "SELECT b.id, to_jsonb(b) - 'version' - 'updated_at' FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id
-             WHERE s.club_id = $1 AND s.activity_id = ANY($2) AND s.starts_at > now() - interval '60 days'",
-        ),
-    ] {
-        let rows: Vec<(Uuid, Value)> = sqlx::query_as(sql).bind(club).bind(activities).fetch_all(&mut *db).await?;
-        out.extend(rows.into_iter().filter_map(|(id, v)| if let Value::Object(m) = v { Some((file, id, m)) } else { None }));
-    }
-    Ok(out)
+           (SELECT count(*) FROM weekly w WHERE w.activity_id = a.id) AS series, (SELECT count(*) FROM ahead s WHERE s.activity_id = a.id) AS sessions,
+           (SELECT count(*) FROM ahead s WHERE s.activity_id = a.id AND NOT EXISTS (SELECT 1 FROM bookings.session_staff t WHERE t.session_id = s.id AND t.removed_at IS NULL)) AS without_coach,
+           (SELECT count(*) FROM ahead s WHERE s.activity_id = a.id AND s.space_id IS NULL) AS without_room,
+           coalesce((SELECT sum(s.taken) FROM ahead s WHERE s.activity_id = a.id), 0)::bigint AS booked, coalesce((SELECT sum(s.waiting) FROM ahead s WHERE s.activity_id = a.id), 0)::bigint AS waiting,
+           (SELECT count(*) FROM late l WHERE l.activity_id = a.id) AS incoming
+         FROM bookings.activity a WHERE a.id IN (SELECT activity_id FROM ahead UNION SELECT activity_id FROM weekly) ORDER BY lower(a.name), a.id",
+    )
+    .bind(club)
+    .bind(source)
+    .fetch_all(db)
+    .await?)
 }

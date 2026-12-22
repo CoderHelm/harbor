@@ -10,21 +10,20 @@ use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::{joins, owner};
+use super::{classes, owner};
 use crate::db::fixed;
 use crate::error::{Error, Result};
+use crate::schedule::outside::{self, Ref};
 use crate::{export, imports};
 
 /// Rows by file and id, each column as the text of an export. Money is in the smallest unit.
 pub type Snapshot = BTreeMap<String, BTreeMap<String, Map<String, Value>>>;
 
-/// Kinds of rows that only a turn of classes has. The import format has no file for them.
-const CLASS_FILES: [&str; 3] = ["class_series", "class_sessions", "class_bookings"];
-
 /// What a turn covers.
 pub enum Scope {
     Club(Uuid),
-    People(Vec<Uuid>),
+    /// Some people, for what they hold at this club.
+    People(Uuid, Vec<Uuid>),
     Classes(Uuid, Vec<Uuid>),
 }
 
@@ -37,27 +36,26 @@ const BALANCES: &str = "SELECT coalesce(o.id, a.id)::text AS id, a.person_id::te
 /// since, such as a member who changed to another club, because leaving is not the same as being removed.
 pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before: Option<&Snapshot>) -> Result<Snapshot> {
     // People who came before their club have a turn of their own.
-    let (club, people): (Option<Uuid>, Vec<Uuid>) = match scope {
+    let (club, all, people): (Uuid, bool, Vec<Uuid>) = match scope {
         Scope::Club(club) => {
             let sql = "SELECT person_id FROM platform.club_people($1) x JOIN people.person p ON p.id = x.person_id
-                       WHERE (p.home_club_id = $1 OR p.home_club_id IS NULL) AND NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.ended_at IS NULL)";
-            (Some(*club), sqlx::query_scalar(sql).bind(club).fetch_all(&mut *db).await?)
+                       WHERE (p.home_club_id = $1 OR p.home_club_id IS NULL) AND NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $1 AND h.ended_at IS NULL)";
+            (*club, true, sqlx::query_scalar(sql).bind(club).fetch_all(&mut *db).await?)
         }
-        Scope::People(people) => (None, people.clone()),
+        Scope::People(club, people) => (*club, false, people.clone()),
         Scope::Classes(club, activities) => {
             let mut out = Snapshot::new();
-            for (file, id, row) in joins::class_rows(db, *club, activities).await? {
-                out.entry(file.into()).or_default().insert(id.to_string(), row);
-            }
+            add_classes(db, &mut out, *club, Some(activities), before).await?;
             return Ok(out);
         }
     };
     let accounts: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "SELECT a.id, a.person_id, a.club_id FROM billing.account a WHERE a.person_id IS NOT NULL AND (a.person_id = ANY($2) AND $1::uuid IS NULL
-         OR a.club_id = $1 AND NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = a.person_id AND h.ended_at IS NULL))",
+        "SELECT a.id, a.person_id, a.club_id FROM billing.account a WHERE a.club_id = $1 AND a.person_id IS NOT NULL
+         AND CASE WHEN $3 THEN NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = a.person_id AND h.club_id = $1 AND h.ended_at IS NULL) ELSE a.person_id = ANY($2) END",
     )
     .bind(club)
     .bind(&people)
+    .bind(all)
     .fetch_all(&mut *db)
     .await?;
     let pays: BTreeSet<String> = accounts.iter().map(|(_, p, c)| format!("{p} {c}")).collect();
@@ -65,14 +63,20 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
         .bind(accounts.iter().map(|a| a.0).collect::<Vec<_>>())
         .fetch_all(&mut *db)
         .await?;
+    // What belongs to a person and to no club goes with their home club.
+    let people: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = ANY($1) AND (home_club_id = $2 OR home_club_id IS NULL)")
+        .bind(&people)
+        .bind(club)
+        .fetch_all(&mut *db)
+        .await?;
     let texts = |ids: &mut dyn Iterator<Item = Uuid>| ids.map(|i| i.to_string()).collect::<Vec<_>>();
     let people = texts(&mut people.iter().copied());
     let plans = texts(&mut memberships.iter().map(|m| m.1));
     let memberships = texts(&mut memberships.iter().map(|m| m.0));
-    let clubs = texts(&mut club.into_iter());
+    let clubs = texts(&mut Some(club).filter(|_| all).into_iter());
     let pays: Vec<String> = pays.into_iter().collect();
     let mut out = Snapshot::new();
-    for file in FILES {
+    for file in FILES.iter().filter(|f| classes::kind(f.name).is_none()) {
         let (condition, within) = match file.name {
             "clubs" => ("q.id = ANY($1)", &clubs),
             "plans" => ("q.id = ANY($1)", &plans),
@@ -93,7 +97,37 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
         let rows = rows.into_iter().filter_map(|(id, v)| if let Value::Object(m) = v { Some((id, m)) } else { None });
         out.insert(file.name.into(), rows.collect());
     }
+    if all {
+        add_classes(db, &mut out, club, None, before).await?;
+    }
     Ok(out)
+}
+
+/// The weekly times, and the classes and bookings since two months ago. Without `activities` it is every
+/// type of class that is not run apart from the club.
+async fn add_classes(db: &mut PgConnection, out: &mut Snapshot, club: Uuid, activities: Option<&[Uuid]>, before: Option<&Snapshot>) -> Result<()> {
+    const MINE: &str = "x.club_id = $1 AND (x.activity_id = ANY($2) OR $2::uuid[] IS NULL AND NOT EXISTS (SELECT 1 FROM platform.run_by r
+        WHERE r.club_id = $1 AND r.area = 'classes' AND r.activity_id = x.activity_id AND r.runner = 'here'))";
+    // A class Harbor made from a weekly time, which nobody booked or changed, says nothing new.
+    let session = format!(
+        "{MINE} AND x.starts_at > now() - interval '60 days' AND NOT ($3 AND x.pattern_id IS NOT NULL AND NOT x.by_hand AND x.state = 'published' AND x.taken + x.waiting = 0
+           AND NOT EXISTS (SELECT 1 FROM bookings.external_ref e WHERE e.kind = 'session' AND e.record_id = x.id))"
+    );
+    for (file, sql) in [
+        ("class_series", format!("SELECT x.id::text FROM bookings.pattern x WHERE {MINE} AND $3 IS NOT NULL")),
+        ("class_sessions", format!("SELECT x.id::text FROM bookings.session x WHERE {session}")),
+        ("class_bookings", format!("SELECT b.id::text FROM bookings.booking b JOIN bookings.session x ON x.id = b.session_id WHERE {session}")),
+    ] {
+        let mut ids: Vec<String> = sqlx::query_scalar(fixed(sql)).bind(club).bind(activities).bind(before.is_some()).fetch_all(&mut *db).await?;
+        ids.extend(before.and_then(|b| b.get(file)).into_iter().flat_map(|r| r.keys().cloned()));
+        let rows: Vec<(String, Value)> = sqlx::query_as(fixed(format!("SELECT q.id, to_jsonb(q) FROM ({}) q WHERE q.id = ANY($1)", export::query(file))))
+            .bind(ids)
+            .fetch_all(&mut *db)
+            .await?;
+        let rows = rows.into_iter().filter_map(|(id, v)| if let Value::Object(m) = v { Some((id, m)) } else { None });
+        out.insert(file.into(), rows.collect());
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -110,7 +144,7 @@ pub struct Change {
 pub fn diff(before: &Snapshot, now: &Snapshot) -> Vec<Change> {
     let none = BTreeMap::new();
     let mut out = Vec::new();
-    for file in FILES.iter().map(|f| f.name).chain(CLASS_FILES) {
+    for file in FILES.iter().map(|f| f.name) {
         let (old, new) = (before.get(file).unwrap_or(&none), now.get(file).unwrap_or(&none));
         let change = |id: &str, kind, before, after| Change { file: file.into(), id: id.into(), kind, before, after };
         for (id, row) in new {
@@ -168,8 +202,13 @@ pub async fn keep(db: &mut PgConnection, move_id: Uuid, turn: Uuid, source: &str
 }
 
 /// From here on the current system is in charge again, so what is in Harbor counts as loaded from it.
-pub async fn hand_over(db: &mut PgConnection, source: &str, now: &Snapshot) -> Result<()> {
+pub async fn hand_over(db: &mut PgConnection, source: &str, scope: &Scope, now: &Snapshot) -> Result<()> {
     imports::follow(db).await?;
+    match scope {
+        Scope::Club(club) => classes::give_back(db, *club, None).await?,
+        Scope::Classes(club, activities) => classes::give_back(db, *club, Some(activities)).await?,
+        Scope::People(..) => {}
+    }
     let balances: Vec<Value> = now.get("balances").into_iter().flat_map(|b| b.values()).cloned().map(Value::Object).collect();
     // The ledger already holds every line. This only moves the point the next import counts from.
     sqlx::query(
@@ -261,6 +300,8 @@ fn usual(file: &str, column: &str) -> Option<&'static str> {
         (_, "is_primary" | "is_default") => Some("false"),
         ("household_members", "role") => Some("other"),
         ("membership_people", "role") => Some("holder"),
+        ("class_sessions", "state") => Some("open"),
+        ("class_bookings", "late") => Some("false"),
         _ => None,
     }
 }
@@ -281,6 +322,9 @@ fn natural(file: &str) -> &'static [&'static str] {
         "payment_methods" => &["provider", "token_ref"],
         "balances" => &["person_id", "club_id", "currency"],
         "notes" => &["person_id", "body"],
+        "class_series" => &["class_type_id", "club_id", "weekdays", "at_time"],
+        "class_sessions" => &["class_type_id", "club_id", "starts_at"],
+        "class_bookings" => &["session_id", "person_id"],
         _ => &[],
     }
 }
@@ -431,6 +475,9 @@ pub async fn pair(db: &mut PgConnection, source: &str, file: &str, key: &str, ta
     .await?;
     if made.rows_affected() == 0 {
         return Err(Error::invalid("source_key", format!("{key} already belongs to somebody else in Harbor.")));
+    }
+    if let Some(kind) = classes::kind(file) {
+        outside::link(db, kind, Ref { system: source, value: key }, target).await?;
     }
     Ok(())
 }

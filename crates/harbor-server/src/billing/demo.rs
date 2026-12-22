@@ -1,0 +1,311 @@
+//! Tidewater's money: this month billed and charged, the next one waiting to be looked at,
+//! some people who owe, a company that pays for its staff, and a payout that does not quite match.
+//! Everything goes the way real billing goes. Only a few days are moved back afterwards.
+
+use chrono::{Days, Months, NaiveDate};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::accounts::account_for;
+use super::invoices::{Line, New, hold, issue};
+use super::owed::month_of;
+use super::payments::{ByHand, by_hand};
+use super::provider::{Payout, PayoutLine};
+use super::settings::{self, Club};
+use super::{debts, matching, runs};
+use crate::app::App;
+use crate::error::Result;
+
+/// Fills in what is missing. Clubs that have billed anything are left alone.
+pub async fn fill(app: &App) -> Result<()> {
+    let clubs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.id FROM platform.club c WHERE c.name LIKE 'Tidewater%' AND NOT EXISTS (SELECT 1 FROM billing.run WHERE club_id = c.id)
+         ORDER BY (SELECT count(*) FROM billing.account WHERE club_id = c.id) DESC, c.name",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for (n, id) in clubs.into_iter().enumerate() {
+        let mut tx = app.pool.begin().await?;
+        let club = settings::club(&mut tx, id).await?;
+        decide(&mut tx, &club, n).await?;
+        let (this, _) = month_of(club.today);
+        if n == 0 {
+            // As if this month had not been billed by the old system.
+            sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1 AND billed_through = $3")
+                .bind(id)
+                .bind(this - Days::new(1))
+                .bind(this + Months::new(1) - Days::new(1))
+                .execute(&mut *tx)
+                .await?;
+            behave(&mut tx, id).await?;
+            company(&mut tx, &club).await?;
+        }
+        tx.commit().await?;
+        if n == 0 {
+            let run = a_run(app, id, this).await?;
+            sqlx::query("UPDATE billing.run SET state = 'running', started_by = $2, started_at = now(), version = version + 1 WHERE id = $1")
+                .bind(run)
+                .bind(staff())
+                .execute(&app.pool)
+                .await?;
+            runs::bill(app, run, None).await?;
+            app.publish().await;
+            after(app, &club).await?;
+        }
+        a_run(app, id, this + Months::new(1)).await?;
+    }
+    app.publish().await;
+    Ok(())
+}
+
+fn staff() -> Value {
+    json!({ "kind": "staff", "name": "Petra Holm" })
+}
+
+async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
+    let provider = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.provider_account (id, club_id, provider, key_name, settings, state) VALUES ($1, $2, 'demo', 'demo', '{}', 'on') ON CONFLICT DO NOTHING")
+        .bind(provider)
+        .bind(club.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE billing.club_settings SET legal_name = $2, address = $3, tax_number = '00-0000000', invoice_note = 'Questions about this invoice? Ask at the front desk or write to billing@example.com.',
+           default_tax = 'sales', terms_days = 14 WHERE club_id = $1",
+    )
+    .bind(club.id)
+    .bind(format!("{} LLC", club.name))
+    .bind(["12 Quay Road\nTidewater 10014", "4 Pilot Lane\nTidewater 10022", "88 Tern Avenue\nTidewater 10031", "1 Windlass Court\nTidewater 10040"][n % 4])
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO billing.tax_category (club_id, code, name) VALUES ($1, 'sales', 'Sales tax') ON CONFLICT DO NOTHING")
+        .bind(club.id)
+        .execute(&mut *tx)
+        .await?;
+    for (name, rate) in [("State", 40_000), ("City", 45_000)] {
+        sqlx::query("INSERT INTO billing.tax_rate (id, club_id, category, name, rate_ppm, starts_on) VALUES ($1, $2, 'sales', $3, $4, '2020-01-01')")
+            .bind(Uuid::now_v7())
+            .bind(club.id)
+            .bind(name)
+            .bind(rate)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // Swimming lessons for juniors are not taxed, and are booked on their own.
+    sqlx::query("INSERT INTO billing.ledger_account VALUES ('lessons', 'Lessons', 'income') ON CONFLICT DO NOTHING").execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO billing.club_ledger (club_id, code, name, export_code) VALUES ($1, 'income', 'Membership income', '4000'), ($1, 'lessons', 'Lessons', '4100'), ($1, 'tax', 'Sales tax to pay on', '2200') ON CONFLICT DO NOTHING")
+        .bind(club.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO billing.accounting_map (club_id, plan_id, ledger_code, tax_category) SELECT $1, id, 'lessons', 'none' FROM catalog.plan WHERE name = 'Junior Swim Team' ON CONFLICT DO NOTHING")
+        .bind(club.id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Some cards are out of money, one was stolen, and one answer gets lost.
+async fn behave(tx: &mut PgConnection, club: Uuid) -> Result<()> {
+    sqlx::query(
+        "UPDATE billing.payment_method m SET token_ref = m.token_ref || x.word FROM (
+           SELECT m.id, CASE WHEN n % 29 = 7 THEN '_declined' WHEN n % 97 = 11 THEN '_stolen' WHEN n = 20 THEN '_silent' END AS word
+           FROM (SELECT m.id, row_number() OVER (ORDER BY a.created_at, a.id) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id
+             WHERE a.club_id = $1 AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active' AND s.ends_on IS NULL)) m) x
+         WHERE x.id = m.id AND x.word IS NOT NULL",
+    )
+    .bind(club)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// A company that pays half of what a few of its people pay.
+async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.company (id, name, email, address, tax_number) VALUES ($1, 'Lantern and Sons', 'accounts@example.com', '31 Lantern Street' || chr(10) || 'Tidewater 10014', '00-1111111')")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let account = account_for(tx, club, None, Some(id)).await?;
+    sqlx::query("UPDATE billing.account SET terms_days = 30, po_number = 'PO 2210' WHERE id = $1").bind(account).execute(&mut *tx).await?;
+    let staff: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT m.id FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1 AND m.state = 'active' AND m.ends_on IS NULL AND p.name = 'One Club' ORDER BY m.created_at, m.id LIMIT 6",
+    )
+    .bind(club.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for membership in staff {
+        sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on, note) VALUES ($1, $2, $3, 500000, $4, 'Staff benefit')")
+            .bind(Uuid::now_v7())
+            .bind(membership)
+            .bind(account)
+            .bind(month_of(club.today).0)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn a_run(app: &App, club: Uuid, month: NaiveDate) -> Result<Uuid> {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.run (id, club_id, kind, period_start, period_end, created_by) VALUES ($1, $2, 'bill', $3, $4, $5)")
+        .bind(id)
+        .bind(club)
+        .bind(month)
+        .bind(month_of(month).1)
+        .bind(staff())
+        .execute(&app.pool)
+        .await?;
+    runs::preview(app, id).await?;
+    Ok(id)
+}
+
+fn line(description: &str, amount_minor: i64, ledger_code: &str) -> Line {
+    Line {
+        description: description.into(),
+        detail: None,
+        amount_minor,
+        tax_category: if ledger_code == "lessons" { "none" } else { "sales" }.into(),
+        ledger_code: ledger_code.into(),
+        membership_id: None,
+        plan_id: None,
+        person_id: None,
+        period: None,
+        once_key: None,
+    }
+}
+
+/// What the desk and the office did since the run.
+async fn after(app: &App, club: &Club) -> Result<()> {
+    let actor = staff();
+    let mut tx = app.pool.begin().await?;
+    // People paying at the desk.
+    let some: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id) ORDER BY a.created_at, a.id LIMIT 8",
+    )
+    .bind(club.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let desk = [
+        ("Private swimming lesson", 8_500, "lessons", "cash"),
+        ("Locker for a year", 12_000, "other_income", "check"),
+        ("Guest pass", 3_000, "other_income", "cash"),
+        ("Court hire", 6_000, "other_income", "check"),
+    ];
+    for (n, account) in some.iter().enumerate() {
+        let payer = hold(&mut tx, *account).await?;
+        let (what, amount, code, how) = desk[n % desk.len()];
+        let made = issue(
+            &mut tx,
+            club,
+            &payer,
+            New { lines: vec![line(what, amount, code)], due_on: None, period: None, run_id: None, taxed_on: club.today, actor: &actor },
+        )
+        .await?;
+        if n < 7 && made.open > 0 {
+            let reference = format!("{}", 1041 + n);
+            let paid = ByHand {
+                how,
+                amount: made.open,
+                invoice: Some(made.id),
+                reference: (how == "check").then_some(reference.as_str()),
+                received_on: None,
+                cause: "staff",
+            };
+            by_hand(&mut tx, club, &payer, &paid, &actor).await?;
+        }
+    }
+    // A wire nobody has been found for.
+    let deposit = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.deposit (id, club_id, kind, amount_minor, currency, received_on, reference, state, actor) VALUES ($1, $2, 'wire', 77400, $3, $4, 'Lantern Dec', 'waiting', $5)")
+        .bind(deposit)
+        .bind(club.id)
+        .bind(&club.currency)
+        .bind(club.today)
+        .bind(&actor)
+        .execute(&mut *tx)
+        .await?;
+    let p = super::ledger::Post {
+        club: club.id,
+        kind: "deposit",
+        source: deposit,
+        on: club.today,
+        currency: &club.currency,
+        memo: "Deposit at the bank",
+        actor: &actor,
+    };
+    super::ledger::post(&mut tx, p, &[("bank", None, 77_400), ("unmatched", None, -77_400)]).await?;
+    payout(&mut tx, club).await?;
+    // Debts that are not all from today.
+    sqlx::query(
+        "UPDATE billing.debt_case d SET opened_on = opened_on - (ARRAY[0, 3, 4, 7, 9, 15, 22, 1])[1 + n % 8] FROM (SELECT id, row_number() OVER (ORDER BY id)::int AS n FROM billing.debt_case WHERE club_id = $1) x WHERE x.id = d.id",
+    )
+    .bind(club.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    debts::daily(app, club.id).await?;
+
+    let mut tx = app.pool.begin().await?;
+    let owing: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT id, billing.overdue(account_id, $2) FROM billing.debt_case WHERE club_id = $1 AND state = 'open' ORDER BY opened_on, id")
+            .bind(club.id)
+            .bind(club.today + Days::new(1))
+            .fetch_all(&mut *tx)
+            .await?;
+    for (n, (case, due)) in owing.iter().enumerate() {
+        if n == 1 {
+            sqlx::query("INSERT INTO billing.write_off (id, case_id, amount_minor, currency, reason, asked_by) VALUES ($1, $2, $3, $4, 'Moved abroad and cannot be reached', $5)")
+                .bind(Uuid::now_v7())
+                .bind(case)
+                .bind(due)
+                .bind(&club.currency)
+                .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                .execute(&mut *tx)
+                .await?;
+        }
+        if n % 5 == 3 {
+            sqlx::query("UPDATE billing.debt_case SET promised_on = $2, promised_minor = $3, promise_note = 'Will pay after payday' WHERE id = $1")
+                .bind(case)
+                .bind(club.today + Days::new(3))
+                .bind(due)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The first payout, with one payment short and one nobody knows.
+async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
+    let provider: Uuid =
+        sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1 AND provider = 'demo'").bind(club.id).fetch_one(&mut *tx).await?;
+    let paid: Vec<(String, i64)> =
+        sqlx::query_as("SELECT provider_ref, taken_minor FROM billing.payment WHERE provider_account_id = $1 AND state = 'paid' ORDER BY id LIMIT 60")
+            .bind(provider)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut lines: Vec<PayoutLine> = paid
+        .into_iter()
+        .enumerate()
+        .map(|(n, (provider_ref, amount))| PayoutLine {
+            line_ref: provider_ref.clone(),
+            kind: "payment".into(),
+            provider_ref: Some(provider_ref),
+            gross_minor: if n == 12 { amount - 500 } else { amount },
+            fee_minor: harbor_core::tax::part(amount, 26, 1000) + 10,
+        })
+        .collect();
+    lines.push(PayoutLine {
+        line_ref: "terminal_0041".into(),
+        kind: "payment".into(),
+        provider_ref: Some("terminal_0041".into()),
+        gross_minor: 4_200,
+        fee_minor: 119,
+    });
+    let net_minor = lines.iter().map(|l| l.gross_minor - l.fee_minor).sum();
+    let sent = Payout { provider_ref: format!("demo_po_{}", club.today), arrived_on: club.today, net_minor, currency: club.currency.clone(), lines };
+    matching::arrived(tx, provider, &[sent], None).await
+}

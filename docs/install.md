@@ -45,6 +45,12 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 
 More staff are added in the Cognito console for now, in the user pool named after the install.
 
+## Taking payments
+
+> **No payment provider has been tried with a real account yet.** Try it with a test account of the provider first.
+
+The stack makes an empty secret whose name begins with `harbor-<name>-payments`. Put the provider's keys in it by hand, in AWS Secrets Manager. The update role cannot read it. What to write in it, and how to switch a provider on for a club, is in [Billing](spec/10-billing.md#switching-a-provider-on).
+
 ## Updating
 
 Harbor looks for a release every hour and shows it under **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
