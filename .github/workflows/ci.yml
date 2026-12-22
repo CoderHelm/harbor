@@ -65,11 +65,22 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features aws -- -D warnings
       - run: cargo test --locked --features aws --no-fail-fast
+        if: ${{ !cancelled() }}
       - name: The written format and the API description are current
+        if: ${{ !cancelled() }}
         run: |
           cargo run --locked --features aws -- import format > docs/import-format-v1.md
           cargo run --locked --features aws -- openapi > web/openapi.json
           git diff --exit-code
+      - name: Both as this change makes them
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api
+          path: |
+            web/openapi.json
+            docs/import-format-v1.md
+          retention-days: 7
 
   web:
     name: Web
