@@ -66,6 +66,32 @@ test("two visitors work apart, and each sees what this is", async ({ browser }) 
   await other.close();
 });
 
+test("the schedule opens on a club with classes, whatever day it is", async () => {
+  await page.getByRole("navigation", { name: "Areas" }).getByRole("link", { name: "Schedule" }).click();
+  await expect(page.getByRole("combobox", { name: "Club" }).locator("option:checked")).toHaveText("Tidewater Harbour");
+  const days = page.getByRole("navigation", { name: "Days" }).getByRole("listitem").getByRole("link");
+  await expect(days).toHaveCount(7);
+  const classes = page.getByRole("main").getByRole("table").getByRole("rowheader");
+  await expect(classes.first()).toBeVisible();
+  await works("schedule-first");
+  for (const club of ["Tidewater Harbour", "Tidewater North Shore", "Tidewater Lakeside", "Tidewater Foundry"]) {
+    await page.evaluate(async (name) => {
+      const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
+      localStorage.setItem("harbor-club", clubs.find((c) => c.name === name)!.id);
+    }, club);
+    await page.goto("/schedule");
+    for (let n = 0; n < 7; n++) {
+      await days.nth(n).click();
+      await expect(days.nth(n)).toHaveAttribute("aria-current", "date");
+      await expect(classes.first(), `${club}, day ${n + 1}`).toBeVisible();
+    }
+  }
+  // With all clubs again, it stays with the one used last.
+  await page.getByRole("button", { name: /^Club: / }).click();
+  await page.getByRole("listbox", { name: "Club" }).getByRole("option", { name: "All clubs" }).click();
+  await expect(page.getByRole("combobox", { name: "Club" }).locator("option:checked")).toHaveText("Tidewater Foundry");
+});
+
 test("the invented clubs have a week of classes, and a change is only in the copy it was made in", async ({ browser }) => {
   const timetable = (of: Page) => of.evaluate(async () => {
     const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];

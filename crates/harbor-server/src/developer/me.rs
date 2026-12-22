@@ -363,7 +363,7 @@ pub async fn book(
     me.site.shows(club)?;
     let actor = me.actor();
     let made = parts.book(tx, Asker { person: me.id, actor: &actor }, person, body.class_id, body.or_wait).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
 /// Whether the member may change this booking. When not, there is no such booking.
@@ -390,7 +390,7 @@ pub async fn cancel_booking(
     may_change(tx, &parts, &me, id).await?;
     let actor = me.actor();
     let after = parts.cancel_booking(tx, Asker { person: me.id, actor: &actor }, id).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&after)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &after)?).await
 }
 
 // ---------------------------------------------------------------- documents
@@ -514,7 +514,7 @@ pub async fn payment_page(
     club_today(tx, &me.site, body.club_id).await?;
     let actor = me.actor();
     let page = parts.payment_page(tx, Asker { person: me.id, actor: &actor }, body.club_id, body.purpose, &body.return_url).await?;
-    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&page)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &page)?).await
 }
 
 /// Refuses to send a member anywhere the app does not own.

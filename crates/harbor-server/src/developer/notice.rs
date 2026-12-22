@@ -88,7 +88,7 @@ pub async fn object(State(app): State<App>, from: Address, form: Result<Form<Tok
     sqlx::query("SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
     let ended: i64 = sqlx::query_scalar("SELECT members.end_sessions($1, 'email_objected')").bind(person).fetch_one(&mut *tx).await?;
     let actor = json!({ "kind": "harbor", "name": "Whoever has the old email" });
-    audit(&mut tx, &actor, "person.email_objected", ("person", person), Some(person), None, Some(json!({ "sign_ins": ended, "with_id": change }))).await?;
+    audit(&mut tx, &actor, "person.email_objected", ("person", person), Some(person), None, Some(json!({ "count": ended, "with_id": change }))).await?;
     tx.commit().await?;
     Ok(page::sorry(200, "Thank you", "Nobody can sign in with the new email now. Go to the club or call them, so they can put the right one back."))
 }

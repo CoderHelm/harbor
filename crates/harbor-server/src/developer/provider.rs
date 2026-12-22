@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 use url::Url;
@@ -289,7 +289,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let after = json!({ "name": name, "issuer": issuer, "client_id": client_id });
     audit(tx, &caller.actor(), "member_provider.added", ("member_provider", id), None, None, Some(after)).await?;
     let made: MemberProvider = sqlx::query_as(crate::db::fixed(format!("{ROW} AND p.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    let answer = change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&made)? }).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await?;
     app.ask(asked, Question::Check { provider: id, kind: "openid".into(), issuer, client_id, secret: Some(sealed) }).await?;
     Ok(answer)
 }
@@ -311,7 +311,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     sqlx::query("DELETE FROM members.identity WHERE provider_id = $1").bind(id).execute(&mut **tx).await?;
     audit(tx, &caller.actor(), "member_provider.removed", ("member_provider", id), None, None, None).await?;
-    let answer = change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await?;
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await?;
     app.ask(Uuid::now_v7(), Question::Forget { provider: id }).await?;
     Ok(answer)
 }

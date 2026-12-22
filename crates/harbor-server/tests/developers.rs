@@ -200,7 +200,10 @@ impl World {
 
     async fn me(&self, token: &Value, method: &str, path: &str, body: Option<Value>) -> Reply {
         let bearer = format!("Bearer {}", token["access_token"].as_str().unwrap());
-        self.call(method, path, &[("authorization", &bearer), ("origin", SITE)], body.map(|b| ("application/json", b.to_string()))).await
+        // What each request of the client carries.
+        let key = Uuid::now_v7().to_string();
+        self.call(method, path, &[("authorization", &bearer), ("origin", SITE), ("idempotency-key", &key)], body.map(|b| ("application/json", b.to_string())))
+            .await
     }
 
     async fn person(&self, first: &str) -> Uuid {
@@ -327,7 +330,7 @@ async fn a_publishable_key_opens_only_what_is_public(pool: PgPool) {
         let r = w.public(&path).await;
         assert_eq!((r.status, r.body["status"].as_u64()), (status, Some(status.into())), "{path}: {}", r.text);
     }
-    assert_eq!(w.call("GET", "/v1/public/clubs", &[], None).await.body["type"], "key_needed");
+    assert_eq!(w.call("GET", "/v1/public/clubs", &[], None).await.body["type"], "site_key_needed");
     assert_eq!(w.call("GET", "/v1/public/clubs", &[("x-harbor-key", "hbp_nope")], None).await.body["type"], "key_unknown");
 }
 
@@ -784,7 +787,7 @@ async fn staff_say_who_is_an_adult_when_there_is_no_birth_date(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!((log.len(), &log[0].0), (4, &json!("test")));
-    assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "how": "A parent called" })));
+    assert_eq!((&log[1].1, &log[1].2), (&json!({ "adult_said": true }), &json!({ "adult_said": false, "reason": "A parent called" })));
     let told = with_key(&w.app, &["people.read", "memberships.read"]).await.get(&format!("/v1/people/{gus}/timeline")).await.body;
     let told: Vec<_> = told["past"].as_array().unwrap().iter().filter(|e| e["kind"] == "person").map(|e| (e["title"].clone(), e["text"].clone())).collect();
     assert_eq!(told[0], (json!("Took back whether they are an adult"), json!("Said by mistake")));
@@ -1189,8 +1192,9 @@ async fn staff_sign_a_member_out_everywhere(pool: PgPool) {
     }
     assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 200);
     assert_eq!(reads.get(&path).await.body, json!([]));
-    let logged: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'member.signed_out_everywhere'").fetch_one(&w.app.pool).await.unwrap();
-    assert_eq!(logged, json!({ "sign_ins": 2 }));
+    let logged: Value =
+        sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'member.signed_out_everywhere'").fetch_one(&w.app.pool).await.unwrap();
+    assert_eq!(logged, json!({ "count": 2 }));
     // Nothing to end is no change, and nobody is not found.
     assert_eq!(writes.send("DELETE", &path, None).await.status, 204);
     let nobody = format!("/v1/people/{}/sign-ins", Uuid::now_v7());
@@ -1432,6 +1436,36 @@ async fn joining_freezing_and_leaving_follow_the_plan(pool: PgPool) {
     assert_eq!(w.me(&ada, "POST", &format!("/v1/me/memberships/{id}/changes"), Some(freeze)).await.status, 201);
     let options = w.me(&ada, "GET", &format!("/v1/me/memberships/{id}/options"), None).await.body;
     assert!(options["freeze"].is_null() && options["note"].is_string());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
+    let w = World::new(pool).await;
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let bearer = format!("Bearer {}", ada["access_token"].as_str().unwrap());
+    let plans = w.public(&format!("/v1/public/plans?club_id={}", w.club)).await.body;
+    let join = json!({ "plan_id": plans[0]["id"], "club_id": w.club, "return_url": format!("{SITE}/welcome") }).to_string();
+    let of_members: Vec<_> = harbor::change::NEEDS_KEY.iter().filter(|r| r.1.starts_with("/v1/me/")).collect();
+    assert_eq!(of_members.len(), 3);
+    for (method, path) in of_members {
+        let path = path.replace("{id}", &Uuid::now_v7().to_string());
+        let without = w.call(method, &path, &[("authorization", &bearer)], Some(("application/json", join.clone()))).await;
+        assert_eq!((without.status, without.body["type"].as_str()), (400, Some("key_needed")), "{path}");
+        assert_eq!(w.call(method, &path, &[], Some(("application/json", join.clone()))).await.status, 401, "{path}");
+    }
+    let ask = async || {
+        w.call("POST", "/v1/me/memberships", &[("authorization", &bearer), ("idempotency-key", "join")], Some(("application/json", join.clone()))).await
+    };
+    // The second one is asked while the first is still being answered.
+    let (one, two) = tokio::join!(ask(), ask());
+    assert_eq!((one.status, two.status, &one.text), (201, 201, &two.text));
+    // The same page to pay on as well, so nobody pays on two.
+    assert!(ask().await.body["pay_url"].is_string());
+    let joined: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'membership.joined' AND actor->>'kind' = 'member'")
+        .fetch_one(&w.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(joined, 1);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -229,7 +229,7 @@ pub async fn act(State(app): State<App>, from: Address, headers: HeaderMap, form
             page::sorry(200, "Done", "You can close this page.")
         } else {
             let ended: i64 = sqlx::query_scalar("SELECT members.end_sessions($1, 'by_member')").bind(v.person_id).fetch_one(&mut *tx).await?;
-            oauth::note_way(&mut tx, None, v.person_id, "member.signed_out_everywhere", Some(json!({ "sign_ins": ended }))).await?;
+            oauth::note_way(&mut tx, None, v.person_id, "member.signed_out_everywhere", Some(json!({ "count": ended }))).await?;
             page::sorry(200, "You are signed out everywhere", "Every website and app asks you to sign in again. You can close this page.")
         };
         tx.commit().await?;

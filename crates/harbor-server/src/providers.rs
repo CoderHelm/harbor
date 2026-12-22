@@ -447,7 +447,7 @@ async fn switch(app: App, caller: Caller, id: Uuid, headers: HeaderMap, action: 
     event(&mut c.tx, &caller.actor(), &format!("sign_in.{}", action.replace('.', "_")), ("sign_in_provider", id), was.row.version + 1, json!({})).await?;
     if action == "provider.removed" {
         sqlx::query("DELETE FROM platform.group_rule WHERE provider_id = $1").bind(id).execute(&mut *c.tx).await?;
-        let answer = c.finish(&app, Answer { status: StatusCode::OK, version: None, body: json!({}) }).await?;
+        let answer = c.finish(&app, Answer::unversioned(StatusCode::OK, &json!({}))?).await?;
         app.ask(Uuid::now_v7(), Question::Forget { provider: id }).await?;
         return Ok(answer);
     }
