@@ -275,11 +275,12 @@ pub struct NewAgreement {
     pub ends_on: Option<NaiveDate>,
 }
 
-/// Write down what a company agreed to pay, and for whom.
+/// Write down what a company agreed to pay, and for whom. Takes a person who just signed in.
 #[utoipa::path(post, path = "/v1/companies/{id}/agreements", operation_id = "addAgreement", tag = "Companies", params(("id" = Uuid, Path)), request_body = NewAgreement,
     responses((status = 201, body = Company), (status = 422, body = Problem)))]
 pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAgreement>) -> Result<Answer> {
     caller.need("people.write")?;
+    caller.proved_person()?;
     let (name, who) = (words("name", &body.name, "Give the agreement a name")?, words("who_qualifies", &body.who_qualifies, "Say who qualifies")?);
     if !(1..=10_000).contains(&body.basis_points) {
         return Err(Error::invalid("basis_points", "The part the company pays is above 0% and up to 100%."));
@@ -330,7 +331,7 @@ pub struct AgreementChange {
 
 /// Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
 /// for another one, end this and add a new one. Memberships under it lose the company's part on the
-/// day after a new, sooner last day.
+/// day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
 #[utoipa::path(patch, path = "/v1/company-agreements/{id}", operation_id = "changeAgreement", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AgreementChange,
     responses((status = 200, body = Company), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn change_agreement(
@@ -354,18 +355,22 @@ pub async fn change_agreement(
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let row: Option<(Uuid, i32, String, NaiveDate, String)> = sqlx::query_as(
-        "SELECT a.company_id, a.version, a.name, a.starts_on, c.name FROM people.company_agreement a JOIN people.company c ON c.id = a.company_id WHERE a.id = $1 FOR UPDATE",
+    let row: Option<(Uuid, i32, String, NaiveDate, String, i32, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT a.company_id, a.version, a.name, a.starts_on, c.name, a.family_allowed, a.ends_on FROM people.company_agreement a JOIN people.company c ON c.id = a.company_id WHERE a.id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
     .await?;
-    let (company, version, name, starts, company_name) = row.ok_or_else(|| Error::not_found("agreement"))?;
+    let (company, version, name, starts, company_name, family, ends) = row.ok_or_else(|| Error::not_found("agreement"))?;
     if version != expected {
         return Err(Error::stale());
     }
     if body.ends_on.is_some_and(|e| e < starts) {
         return Err(Error::invalid("ends_on", "The last day is before the first."));
+    }
+    let longer = ends.is_some_and(|was| body.ends_on.is_none_or(|e| e > was));
+    if longer || body.family_allowed > family {
+        caller.proved_person()?;
     }
     let actor = caller.actor();
     sqlx::query(

@@ -171,9 +171,17 @@ def handler(event, _context):
             body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
             asked.append(json.loads(body))
     addresses = [a["reader_address"] for a in asked if "reader_address" in a]
+    asked = [a for a in asked if "reader_address" not in a]
+    if not os.environ["DEPLOY_ROLE"]:
+        # A pipeline outside this stack does it, and this function may not touch the stack.
+        by_others = "This Harbor is kept up to date by the people who run it for you."
+        if addresses:
+            write_status(reader_address={"want": addresses[-1], "detail": f"{by_others} Ask them for the address.", "asked_at": now().isoformat(timespec="seconds")})
+        if asked:
+            write_status(state="current", detail=by_others)
+        return
     for want in addresses:
         fix_address(want)
-    asked = [a for a in asked if "reader_address" not in a]
     if addresses and not asked:
         return
     try:

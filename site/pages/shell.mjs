@@ -5,7 +5,7 @@ import { PAGES, SECTIONS, VERSION } from "../lib/pages.mjs";
 export const mark = `<svg class="mark" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><path d="M4 23V11a9 9 0 0 1 18 0v12" fill="none" stroke="currentColor" stroke-width="4"/><path d="M11 23v-9h4v9z" fill="currentColor"/></svg>`;
 
 export function shell({ title, about, path, body, kind = "", asset, robots, front = false, markdown }) {
-  const url = SITE + path, full = front ? title : `${title} · Harbor`, status = path === "/docs/status/";
+  const url = SITE + path, full = front ? title : `${title} · Harbor`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -26,13 +26,13 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 <a class="skip" href="#main">Skip to the text</a>
 <header class="bar"><div class="wrap">
 <a class="home" href="/">${mark}Harbor</a>
-<nav aria-label="Main"><a href="/docs/"${path.startsWith("/docs/") && !status ? ' aria-current="true"' : ""}>Docs</a><a href="/docs/status/"${status ? ' aria-current="page"' : ""}>What works today</a><a href="${REPO}">GitHub</a></nav>
+<nav aria-label="Main"><a href="/docs/"${path.startsWith("/docs/") ? ' aria-current="true"' : ""}>Docs</a><a href="${REPO}">GitHub</a></nav>
 <button class="theme" type="button" hidden>Dark</button>
 </div></header>
 <main id="main" tabindex="-1">${body}</main>
 <footer class="foot"><div class="wrap">
 <p class="home">${mark}Harbor</p>
-<nav aria-label="More"><a href="/docs/">Docs</a><a href="/docs/status/">What works today</a><a href="/docs/roadmap/">Roadmap</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a></nav>
+<nav aria-label="More"><a href="/docs/">Docs</a><a href="/docs/roadmap/">Roadmap</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a></nav>
 <p class="says">Open source under Apache 2.0. Tidewater and everybody in it are invented. This site does not track you.</p>
 </div></footer>
 </body></html>`;

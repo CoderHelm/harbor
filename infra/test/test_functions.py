@@ -189,6 +189,13 @@ class Updater(unittest.TestCase):
             self.it.handler({}, None)
             self.assertEqual(self.it.read_status()["state"], "current")
 
+    def test_without_a_role_of_its_own_it_leaves_the_stack_alone(self):
+        with mock.patch.dict(os.environ, DEPLOY_ROLE="", AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.it.handler({}, None)
+            self.assertIn("people who run it", self.ask("v1.1.0")["detail"])
+            self.assertIn("Ask them for the address", self.fix("on")["detail"])
+        self.assertEqual(self.cfn.mock_calls, [])
+
     def test_the_window_is_in_the_clubs_own_time(self):
         sunday = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
         self.assertTrue(self.it.window_is_open(sunday))
