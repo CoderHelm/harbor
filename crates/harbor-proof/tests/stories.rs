@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
-use harbor_proof::relay::Cut;
+use harbor_proof::relay::{Cut, places};
 use harbor_proof::world::{Member, PRICE, World};
 use serde_json::json;
 
@@ -275,11 +275,6 @@ async fn money_that_leaves_in_a_second_dispute_is_not_overlooked() -> Result<()>
     w.bank(Event::SecondChargeback { payment }).await?;
     w.deliver().await?;
     w.proven().await
-}
-
-/// How many places of a run the power is cut at. The nightly job asks for all of them.
-fn places() -> u64 {
-    std::env::var("PROOF_PLACES").ok().and_then(|p| p.parse().ok()).unwrap_or(12)
 }
 
 #[tokio::test]

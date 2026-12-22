@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::bank::{Event, Next, State};
 use crate::page::{Habits, OnPage};
+use crate::relay::Cut;
 use crate::world::{World, string};
 
 impl World {
@@ -39,6 +40,29 @@ impl World {
             now = self.payer_asks("read", secret).await?;
         }
         Ok(now)
+    }
+
+    /// How many statements it takes until there is a page.
+    pub async fn statements_to_open(&self, secret: &str) -> Result<u64> {
+        let before = self.relay.statements();
+        self.page_behind(secret).await?;
+        Ok(self.relay.statements() - before)
+    }
+
+    /// Presses the button behind a link while the power goes at one of the statements, and starts
+    /// Harbor again. Gives false when the page was there before it came to that statement.
+    pub async fn open_link_through_a_power_cut(&mut self, secret: &str, cut: Cut) -> Result<bool> {
+        self.relay.cut(Some(cut));
+        let off = tokio::select! {
+            off = self.relay.went_off(Duration::from_secs(30)) => off,
+            opened = self.open_link(secret) => {
+                opened?;
+                false
+            }
+        };
+        self.power_cut().await?;
+        self.start().await?;
+        Ok(off)
     }
 
     /// The address of the page behind a link.

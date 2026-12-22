@@ -18,6 +18,11 @@ pub enum Cut {
     After(u64),
 }
 
+/// How many places of some work the power is cut at. The nightly job asks for all of them.
+pub fn places() -> u64 {
+    std::env::var("PROOF_PLACES").ok().and_then(|p| p.parse().ok()).unwrap_or(12)
+}
+
 struct Shared {
     server: String,
     statements: AtomicU64,

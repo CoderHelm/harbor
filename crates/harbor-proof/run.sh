@@ -99,6 +99,6 @@ case ",$features," in
     prove people --test people -- "$story"
     ;;
 esac
-case ",$features," in *,links,*) prove links --test links -- "$story" ;; esac
+case ",$features," in *,links,*) prove links --test links -- "$story" ${PROOF_PATH:+--skip power_was_cut} ;; esac
 echo "==$said"
 case "$said" in *FAILED*) exit 1 ;; esac

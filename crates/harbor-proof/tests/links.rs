@@ -2,12 +2,14 @@
 //! paid on, or unknown, nothing else may take the same money, and no missing answer means that
 //! nobody paid.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
 use harbor_proof::beside::Stop;
 use harbor_proof::page::{CLOSE, Habits, OnPage, PAGE};
 use harbor_proof::person::Press;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::reader::AtReader;
+use harbor_proof::relay::{Cut, places};
+use harbor_proof::world::{Member, PRICE, World, shopper};
 use serde_json::json;
 
 /// The provider says as little as the documentation allows about a payment that was only begun.
@@ -278,5 +280,97 @@ async fn a_person_lets_go_of_a_page_and_a_key_does_not() -> Result<()> {
     ensure!(w.on_page(&page, OnPage::Confirms).await?, "what was begun could not be confirmed");
     w.paid_late(0, PRICE);
     w.deliver().await?;
+    w.proven().await
+}
+
+const DESK: &str = "V400m-100000001";
+
+/// The payer is confirming on the page when they are asked for a card at the desk as well.
+#[tokio::test]
+async fn a_reader_takes_nothing_while_a_page_is_open() -> Result<()> {
+    let (mut w, link) = somebody_owes("card", SILENT).await?;
+    let reader = w.add_reader(DESK).await?;
+    w.at_reader(DESK, vec![AtReader::Pays { shopper: shopper(0) }]).await?;
+    let page = w.page_behind(&link).await?;
+    w.on_page(&page, OnPage::Begins).await?;
+    w.pay_at_reader(&reader, 0, PRICE).await?.went()?;
+    ensure!(w.times_taken().await? == 0, "the reader took the money while a page was open");
+    ensure!(w.on_page(&page, OnPage::Confirms).await?, "what was begun could not be confirmed");
+    w.deliver().await?;
+    w.half_hours(4).await?;
+    w.days(9).await?;
+    ensure!(w.times_taken().await? == 1, "it was not paid once");
+    w.proven().await
+}
+
+/// The other way round: the reader waits for a card when the payer opens the link on their phone.
+#[tokio::test]
+async fn there_is_no_page_while_a_reader_waits_for_a_card() -> Result<()> {
+    let (mut w, link) = somebody_owes("card", OPEN).await?;
+    let reader = w.add_reader(DESK).await?;
+    w.at_reader(DESK, vec![AtReader::Waits]).await?;
+    w.pay_at_reader(&reader, 0, PRICE).await?.went()?;
+    // It may be refused or told to wait. What counts is what the provider was asked for.
+    if let Err(why) = w.open_link(&link).await {
+        eprintln!("the link was not opened: {why:#}");
+    }
+    ensure!(w.book().await?.pages.is_empty(), "there is a page to pay on while the reader waits for a card");
+    w.minutes(2)?;
+    w.bank(Event::FinishAtReader { device: DESK.into(), shopper: shopper(0) }).await?;
+    w.days(9).await?;
+    ensure!(w.times_taken().await? == 1, "it was not paid once");
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_page_is_made_once_when_the_power_was_cut() -> Result<()> {
+    let (w, link) = somebody_owes("card", OPEN).await?;
+    let all = w.statements_to_open(&link).await?;
+    let step = (all / places()).max(1);
+    let (mut cut_off, mut tried) = (0, 0);
+    for at in (1..=all).step_by(usize::try_from(step)?) {
+        for cut in [Cut::Before(at), Cut::After(at)] {
+            tried += 1;
+            let place = || format!("the power was cut {cut:?} of {all}");
+            let (mut w, link) = somebody_owes("card", OPEN).await?;
+            cut_off += u64::from(w.open_link_through_a_power_cut(&link, cut).await.with_context(place)?);
+            // Refused when Harbor already asked for a page, and allowed when it had not come to that.
+            w.charge(0, PRICE, None).await?.went()?;
+            w.minutes(11)?;
+            w.pages_are_asked_about().await?;
+            let now = w.open_link(&link).await.with_context(place)?;
+            ensure!(w.book().await?.pages.len() <= 1, "there are two pages for one bill, and {}", place());
+            if now["state"] == "ready" {
+                w.on_page(now["url"].as_str().unwrap_or_default(), OnPage::Pays).await?;
+            }
+            w.deliver().await?;
+            w.half_hours(5).await?;
+            w.days(9).await?;
+            ensure!(w.times_taken().await? == 1, "it was not paid once, and {}", place());
+            w.proven().await.with_context(place)?;
+        }
+    }
+    // Counting differs a little from one time to the next, so the last places can be missed.
+    ensure!(cut_off * 10 >= tried * 7, "the power went only {cut_off} times of {tried}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_company_pays_its_part_on_a_page_once() -> Result<()> {
+    const PART: i64 = 10_000;
+    let mut w = World::open(vec![Member::card()]).await?;
+    let company = w.company_pays(0, PART, "visa").await?;
+    w.next(company, empty_card(1)).await?;
+    w.bill().await?;
+    let link = w.link_to_pay(company, "card", OPEN).await?;
+    let page = w.page_behind(&link).await?;
+    w.on_page(&page, OnPage::Begins).await?;
+    ensure!(!w.charge(company, PART, None).await?.went()?, "the company's card was charged while its page was open");
+    ensure!(!w.cash(company, PART).await?, "cash was taken for the company while its page was open");
+    ensure!(w.on_page(&page, OnPage::Confirms).await?, "what was begun could not be confirmed");
+    w.comes_back(&link).await?;
+    w.deliver().await?;
+    w.days(9).await?;
+    ensure!(w.times_taken().await? == 2, "the member and the company did not pay once each");
     w.proven().await
 }
