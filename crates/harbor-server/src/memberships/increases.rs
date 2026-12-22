@@ -1,5 +1,6 @@
 //! A new price for everyone on a plan: counted and looked at first, then scheduled one membership at a time.
 
+use std::collections::HashSet;
 use std::time::Instant;
 
 use axum::Json;
@@ -124,7 +125,9 @@ struct Item {
     left_out: Option<String>,
 }
 
-fn work_out(r: &Record, built: &Built, ask: &NewIncrease) -> Item {
+const FOLLOWED: &str = "Another system still runs this membership";
+
+fn work_out(r: &Record, built: &Built, ask: &NewIncrease, here: bool) -> Item {
     let life = &built.life;
     let on = life.renews_on(ask.effective_on.max(r.today), 1);
     let price = life.base_on(on);
@@ -136,8 +139,10 @@ fn work_out(r: &Record, built: &Built, ask: &NewIncrease) -> Item {
         _ => from + ((i128::from(from) * i128::from(ask.amount) + 5_000).div_euclid(10_000)) as i64,
     };
     let term = life.term_on(on);
-    let left_out = if life.state_on(on) == Standing::Ended {
-        Some("Ends before then".to_string())
+    let left_out = if !here {
+        Some(FOLLOWED.to_string())
+    } else if life.state_on(on) == Standing::Ended {
+        Some("Ends before then".into())
     } else if term.plan_id != ask.plan_id {
         Some("Moves to another plan before then".into())
     } else if ask.club_id.is_some_and(|c| c != term.club_id) {
@@ -197,17 +202,17 @@ pub(crate) async fn count(tx: &mut PgConnection, actor: &Value, body: &NewIncrea
         .bind(actor)
         .execute(&mut *tx)
         .await?;
-    let ids: Vec<(Uuid,)> =
-        sqlx::query_as("SELECT id FROM memberships.membership WHERE plan_id = $1 AND state <> 'ended' AND ($2::uuid IS NULL OR club_id = $2) ORDER BY id")
-            .bind(body.plan_id)
-            .bind(body.club_id)
-            .fetch_all(&mut *tx)
-            .await?;
-    let ids: Vec<Uuid> = ids.into_iter().map(|i| i.0).collect();
+    let here = store::run_here(tx).await?;
+    let sql = format!(
+        "SELECT m.id, {here} FROM memberships.membership m WHERE m.plan_id = $1 AND m.state <> 'ended' AND ($2::uuid IS NULL OR m.club_id = $2) ORDER BY m.id"
+    );
+    let found: Vec<(Uuid, bool)> = sqlx::query_as(crate::db::fixed(sql)).bind(body.plan_id).bind(body.club_id).fetch_all(&mut *tx).await?;
+    let followed: HashSet<Uuid> = found.iter().filter(|f| !f.1).map(|f| f.0).collect();
+    let ids: Vec<Uuid> = found.into_iter().map(|f| f.0).collect();
     for chunk in ids.chunks(500) {
         let mut items = Vec::with_capacity(chunk.len());
         for r in store::load(tx, chunk, Utc::now()).await? {
-            let i = work_out(&r, &r.built()?, body);
+            let i = work_out(&r, &r.built()?, body, !followed.contains(&r.row.id));
             items.push(json!({ "membership_id": r.row.id, "effective_on": i.on, "from_minor": i.from, "to_minor": i.to, "currency": r.row.currency,
                 "state": if i.left_out.is_some() { "left_out" } else { "waiting" }, "why": i.left_out }));
         }
@@ -418,6 +423,7 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool>
             .fetch_optional(&app.pool)
             .await?;
     let Some((reason, plan_id, actor)) = about else { return Ok(true) };
+    let here = store::run_here(&mut *app.pool.acquire().await?).await?;
     loop {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Ok(false);
@@ -430,16 +436,23 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool>
         .fetch_optional(&mut *tx)
         .await?;
         let Some((membership, on, from, to)) = next else { break };
-        let made = one(&mut tx, membership, on, from, to, plan_id, &reason, &actor, id).await;
-        let why = match made {
-            Ok(()) => None,
-            Err(Error::Told(p)) => Some(p.detail),
-            Err(e) => return Err(e),
+        let (here,): (bool,) = sqlx::query_as(crate::db::fixed(format!("SELECT {here} FROM memberships.membership m WHERE m.id = $1")))
+            .bind(membership)
+            .fetch_one(&mut *tx)
+            .await?;
+        let (state, why) = if here {
+            match one(&mut tx, membership, on, from, to, plan_id, &reason, &actor, id).await {
+                Ok(()) => ("done", None),
+                Err(Error::Told(p)) => ("refused", Some(p.detail)),
+                Err(e) => return Err(e),
+            }
+        } else {
+            ("left_out", Some(FOLLOWED.into()))
         };
         sqlx::query("UPDATE memberships.price_increase_item SET state = $3, why = $4 WHERE increase_id = $1 AND membership_id = $2")
             .bind(id)
             .bind(membership)
-            .bind(if why.is_some() { "refused" } else { "done" })
+            .bind(state)
             .bind(why)
             .execute(&mut *tx)
             .await?;

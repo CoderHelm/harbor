@@ -141,6 +141,17 @@ struct Brought {
     people: Vec<Cover>,
 }
 
+/// The condition, for a membership `m` and its club, under which Harbor may change it. While another
+/// system still runs a club's memberships, Harbor only follows them.
+pub async fn run_here(db: &mut PgConnection) -> Result<&'static str> {
+    let (known,): (bool,) = sqlx::query_as("SELECT to_regprocedure('platform.runner(uuid,text,uuid,uuid)') IS NOT NULL").fetch_one(db).await?;
+    Ok(if known {
+        "platform.runner(m.club_id, 'memberships', (SELECT person_id FROM billing.account WHERE id = m.account_id)) IS DISTINCT FROM 'there'"
+    } else {
+        "true"
+    })
+}
+
 async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid, Brought>> {
     let mut out: HashMap<Uuid, Brought> = HashMap::new();
     if ids.is_empty() {

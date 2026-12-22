@@ -485,6 +485,55 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     assert_eq!(r.status, 409);
 }
 
+/// Says that another system still runs the memberships of one club, or of none.
+async fn runs_there(c: &Club, club: Option<&str>) {
+    let sql = format!(
+        "CREATE OR REPLACE FUNCTION platform.runner(club uuid, what text, person uuid DEFAULT NULL, activity uuid DEFAULT NULL) RETURNS text LANGUAGE sql STABLE AS
+         $$ SELECT CASE WHEN what = 'memberships' AND club::text = '{}' THEN 'there' END $$",
+        club.unwrap_or_default()
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.pool).await.unwrap();
+}
+
+#[sqlx::test]
+async fn a_club_that_another_system_still_runs_is_left_alone(pool: PgPool) {
+    let c = open(pool).await;
+    let (north, south) = (c.old(FAMILY, ADA, 12900, -30, None).await, c.old(FAMILY, BEN, 12900, -30, None).await);
+    sqlx::query("UPDATE memberships.membership SET club_id = $2::uuid WHERE id = $1::uuid").bind(&south).bind(SOUTH).execute(&c.pool).await.unwrap();
+    for id in [&north, &south] {
+        c.made(id, json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(1), "until": day(5) })).await;
+    }
+    let ask = |amount: i64| json!({ "plan_id": FAMILY, "effective_on": day(40), "how": "by", "amount": amount, "reason": "Yearly review" });
+    let before = c.post("/v1/price-increases", None, ask(500)).await.body;
+    assert_eq!((before["waiting"].as_i64(), before["left_out"].as_i64()), (Some(3), Some(0)), "{before}");
+
+    runs_there(&c, Some(SOUTH)).await;
+    let was = c.row(&south).await;
+    c.settle(1).await;
+    assert_eq!(c.row(&north).await.0, "frozen");
+    assert_eq!(c.row(&south).await, was);
+
+    let left = json!([{ "why": "Another system still runs this membership", "count": 1 }]);
+    let after = c.post("/v1/price-increases", None, ask(700)).await.body;
+    assert_eq!((after["waiting"].as_i64(), &after["left_out_because"]), (Some(2), &left), "{after}");
+    let r =
+        c.post(&format!("/v1/price-increases/{}/members", after["id"].as_str().unwrap()), Some(1), json!({ "membership_id": south, "left_out": false })).await;
+    assert_eq!(r.status, 409, "it is not put in by hand");
+
+    // One that was looked at before the club was followed is left out when its turn comes.
+    let path = format!("/v1/price-increases/{}", before["id"].as_str().unwrap());
+    assert_eq!(c.post(&format!("{path}/commit"), Some(1), json!({})).await.status, 202);
+    assert!(harbor::memberships::increases::run(&c.app, before["id"].as_str().unwrap().parse().unwrap(), None).await.unwrap());
+    let done = c.desk.get(&path).await.body;
+    assert_eq!((done["state"].as_str(), done["done"].as_i64(), &done["left_out_because"]), (Some("done"), Some(2), &left), "{done}");
+    assert_eq!(c.row(&south).await, was);
+
+    // Once Harbor runs the club, the days that passed are made up for.
+    runs_there(&c, None).await;
+    c.settle(1).await;
+    assert_eq!(c.row(&south).await.0, "frozen");
+}
+
 #[sqlx::test]
 async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     use common::{actor, app, folder};

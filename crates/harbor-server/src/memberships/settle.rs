@@ -17,15 +17,13 @@ use crate::error::Result;
 /// Returns whether everything due is done. When it is not, start it again.
 pub async fn run(app: &App, now: DateTime<Utc>, deadline: Option<Instant>) -> Result<bool> {
     let mut last = Uuid::nil();
+    let here = store::run_here(&mut *app.pool.acquire().await?).await?;
+    let sql = format!(
+        "SELECT m.id FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id
+         WHERE m.state <> 'ended' AND m.id > $1 AND (m.next_on IS NULL OR m.next_on <= ($2 AT TIME ZONE c.time_zone)::date) AND {here} ORDER BY m.id LIMIT 200"
+    );
     loop {
-        let ready: Vec<(Uuid,)> = sqlx::query_as(
-            "SELECT m.id FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id
-             WHERE m.state <> 'ended' AND m.id > $1 AND (m.next_on IS NULL OR m.next_on <= ($2 AT TIME ZONE c.time_zone)::date) ORDER BY m.id LIMIT 200",
-        )
-        .bind(last)
-        .bind(now)
-        .fetch_all(&app.pool)
-        .await?;
+        let ready: Vec<(Uuid,)> = sqlx::query_as(crate::db::fixed(sql.clone())).bind(last).bind(now).fetch_all(&app.pool).await?;
         if ready.is_empty() {
             return Ok(true);
         }
