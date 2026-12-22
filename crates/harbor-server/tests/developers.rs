@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::{Browser, actor, app, folder, with_key};
+use harbor::address::Address;
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
@@ -432,8 +433,8 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
         }
         // Not read, wherever it says it comes from.
         let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
-        let from = harbor::developer::door::viewer(r.headers());
-        r.extensions_mut().insert(harbor::hosted::front::Address(from));
+        let from = Address::behind_the_edge(r.headers());
+        r.extensions_mut().insert(from);
         router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
     };
     assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
@@ -449,7 +450,7 @@ async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
     assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
     // With nothing there, everybody counts as one.
     assert_eq!(ask(&[]).await, 200);
-    assert_eq!(harbor::developer::door::viewer(&HeaderMap::new()), "unknown");
+    assert_eq!(Address::behind_the_edge(&HeaderMap::new()).0, "unknown");
 }
 
 // -------------------------------------------------------------------- signing in

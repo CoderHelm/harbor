@@ -5,6 +5,7 @@ pub fn version() -> String {
     std::env::var("HARBOR_VERSION").unwrap_or_else(|_| format!("v{}", env!("CARGO_PKG_VERSION")))
 }
 
+pub mod address;
 pub mod adults;
 pub mod app;
 pub mod auth;
