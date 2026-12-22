@@ -22,12 +22,12 @@ export function MemberPayments({ person }: { person: string }) {
 }
 
 function One({ account: a, many }: { account: Account; many: boolean }) {
-  const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card" | "agreed">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
+  const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card" | "agreed" | "link">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const c = a.currency, close = () => setAsking(undefined);
   const change = useDo((x: { id: string; action: string; instead?: string | null }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead } })), () => { setRemoving(undefined); toast("Saved."); });
   const goes = (e: Schemas["AccountEntry"]) => (e.source_id && ["invoice", "credit_note", "correction"].includes(e.kind) ? `/invoices/${e.source_id}` : undefined);
   const named = (e: Schemas["AccountEntry"]) => `${kinds[e.kind] ?? e.memo ?? e.kind}${e.label ? ` ${e.kind === "payment" ? `by ${how[e.label]?.toLowerCase() ?? e.label}` : e.label}` : ""}`;
-  const actions = <><Menu words="More" items={[{ name: "Give credit", do: () => setAsking("credit") }, { name: "Use a gift card", do: () => setAsking("card") }]} /><Button kind={a.owes_minor > 0 ? "blue" : "plain"} onClick={() => setAsking("pay")}>Take payment</Button></>;
+  const actions = <><Menu words="More" items={[...(a.owes_minor > 0 && a.provider ? [{ name: "Make a link to pay", do: () => setAsking("link") }] : []), { name: "Give credit", do: () => setAsking("credit") }, { name: "Use a gift card", do: () => setAsking("card") }]} /><Button kind={a.owes_minor > 0 ? "blue" : "plain"} onClick={() => setAsking("pay")}>Take payment</Button></>;
   return (
     <>
       <Now label="Balance" problem={a.owes_minor > 0} title={a.owes_minor > 0 ? `Owes ${money(a.owes_minor, c)}` : a.credit_minor > 0 ? `${money(a.credit_minor, c)} in credit` : "Nothing due"} action={actions}>
@@ -66,6 +66,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       </Section>
       {asking === "pay" && <TakePayment account={a} onClose={close} />}
       {asking === "store" && <Store account={a} onClose={close} />}
+      {asking === "link" && <PayLink account={a} onClose={close} />}
       {asking === "agreed" && <Agreed account={a} onClose={close} />}
       {asking === "credit" && <Credit account={a} onClose={close} />}
       {asking === "card" && <GiftCard account={a} onClose={close} />}
@@ -129,6 +130,32 @@ function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Sc
       {choose && <Choose label="Use from now on" value={instead} onChange={(e) => setInstead(e.target.value)}>{others.map((o) => <option key={o.id} value={o.id}>{o.label ?? how[o.kind]}</option>)}<option value="">None</option></Choose>}
       <p>{!m.is_default ? "It is not charged any more." : choose && instead ? "The next bill is charged to it." : "The next bill cannot be charged until a way to pay is chosen."}</p>
     </Sure>
+  );
+}
+
+/** A link with which the payer pays what is due by themselves. */
+function PayLink({ account: a, onClose }: { account: Account; onClose: () => void }) {
+  const [kind, setKind] = useState("card");
+  const make = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/pay-link", { params: { path: { id: a.id } }, headers: key, body: { kind } })));
+  const l = make.data;
+  const copy = () => navigator.clipboard.writeText(l!.url).then(() => toast("Copied."), () => toast("Copy it by hand."));
+  return (
+    <Dialog title="Make a link to pay" onClose={onClose}>
+      {!l ? (
+        <form noValidate onSubmit={(e) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
+          <p>They pay what is due on the day they open it, on the page of the payment provider. While that page is open, nothing else is charged.</p>
+          <Choose label="Pay with" value={kind} onChange={(e) => setKind(e.target.value)}><option value="card">A card</option><option value="bank">A bank account</option></Choose>
+          <Wrong error={make.error} />
+          <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={make.isPending}>Make the link</Button></footer>
+        </form>
+      ) : (
+        <>
+          <p>{money(l.amount_minor, l.currency)} is due now. The link is shown this once and works until {date(l.expires_at.slice(0, 10))}. A link made before stops working.</p>
+          <p className="links-made"><code>{l.url}</code></p>
+          <footer><Button onClick={onClose}>Close</Button><Button kind="main" onClick={copy}>Copy the link</Button></footer>
+        </>
+      )}
+    </Dialog>
   );
 }
 
@@ -235,6 +262,20 @@ export function PretendPage() {
     <Page title="Pretend provider" about="Choose how the card behaves. No real card is stored and no money moves.">
       <Wrong error={store.error} />
       <List label="Cards" rows={cards} id={(r) => r[0]} name={(r) => r[1]} open={(r) => { if (!store.isPending) store.mutate(r[0]); }} columns={[{ name: "What happens", phone: true, cell: (r) => r[2] }]} />
+    </Page>
+  );
+}
+
+/** The pretend provider's page for paying. */
+export function PretendToPay() {
+  const { id = "" } = useParams();
+  const pay = useDo((paid: boolean, key) => ask(api.POST("/v1/payments/{id}/pretend", { params: { path: { id } }, headers: key, body: { paid } })));
+  const answers: [boolean, string, string][] = [[true, "Pay", "The bank says yes"], [false, "Try a card without money", "The bank says no, and another card can be tried"]];
+  return (
+    <Page title="Pretend provider" about="Choose how it goes. No money moves.">
+      <Wrong error={pay.error} />
+      {pay.data?.state === "paid" ? <p role="status">Paid. <Link to="/pay">Back to the link</Link></p> : <List label="Answers" rows={answers} id={(r) => r[1]} name={(r) => r[1]} open={(r) => { if (!pay.isPending) pay.mutate(r[0]); }} columns={[{ name: "What happens", phone: true, cell: (r) => r[2] }]} />}
+      {pay.data && pay.data.state !== "paid" && <p role="status">The bank said no. Choose again.</p>}
     </Page>
   );
 }

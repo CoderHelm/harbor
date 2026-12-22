@@ -49,6 +49,8 @@ pub struct Books {
     pub refunds: Vec<(String, i64)>,
     pub cancels: Vec<String>,
     pub sessions: Vec<Value>,
+    /// How a session went, by its id and what the shopper brought back.
+    pub results: HashMap<(String, String), Value>,
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
@@ -143,8 +145,28 @@ async fn cancel(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json
 
 async fn session(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
     may(&headers)?;
-    books.lock().unwrap().sessions.push(body.clone());
-    Ok((StatusCode::CREATED, Json(json!({ "id": "CS1", "url": "https://test.adyen.link/PL1", "mode": "hosted", "reference": body["reference"] }))))
+    let mut b = books.lock().unwrap();
+    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    if let Some(said) = b.answers.get(&key) {
+        return Ok((StatusCode::CREATED, Json(said.clone())));
+    }
+    b.sessions.push(body.clone());
+    let n = b.sessions.len();
+    let said = json!({ "id": format!("CS{n}"), "url": format!("https://test.adyen.link/PL{n}"), "mode": "hosted", "reference": body["reference"] });
+    b.answers.insert(key, said.clone());
+    Ok((StatusCode::CREATED, Json(said)))
+}
+
+/// How a session went, for whoever has what the shopper brought back.
+async fn session_result(
+    State(books): State<Arc<Mutex<Books>>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Said, Said> {
+    may(&headers)?;
+    let known = q.get("sessionResult").and_then(|r| books.lock().unwrap().results.get(&(id, r.clone())).cloned());
+    known.map(|v| (StatusCode::OK, Json(v))).ok_or_else(|| no(StatusCode::UNPROCESSABLE_ENTITY, "14_0301", "Invalid sessionResult"))
 }
 
 async fn device(
@@ -202,6 +224,7 @@ impl Fake {
             .route("/checkout/v72/payments/{psp}/refunds", post(refund))
             .route("/checkout/v72/cancels", post(cancel))
             .route("/checkout/v72/sessions", post(session))
+            .route("/checkout/v72/sessions/{id}", get(session_result))
             .route("/v1/merchants/{account}/devices/{device}/sync", post(device))
             .route("/reports/download/MerchantAccount/{account}/{file}", get(report))
             .with_state(books.clone());

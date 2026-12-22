@@ -23,7 +23,7 @@ use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, Refund as RefundAsk, RefundOutcome, What};
 use super::settings::{self, Club};
-use super::{debts, failures, harbor, matching, stops, terminals};
+use super::{debts, failures, harbor, matching, pay_links, stops, terminals};
 use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, event};
@@ -229,6 +229,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
     // A question that was refused says nothing about the money.
     let said = match &h.said {
         Said::Refused { why } if h.ask.what.only_asks() => &Said::Unknown { why: why.clone() },
+        // Without a page nobody can pay, so there is nothing to wait for.
+        Said::Unknown { why } if matches!(h.ask.what, What::PayPage(_)) => &Said::Refused { why: why.clone() },
         said => said,
     };
     match (&h.ask.what, said) {
@@ -249,7 +251,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
                 .execute(&mut *tx)
                 .await?;
         }
-        (What::DeskCharge(_) | What::DeskState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
+        (What::DeskCharge(_) | What::DeskState(_) | What::PayPage(_) | What::PayPageState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
         (What::Look(look), said) => proving::heard(&mut tx, subject, h.ask.id, look, said).await?,
         (What::Payouts { until, .. }, Said::Payouts(payouts)) => matching::arrived(&mut tx, h.ask.provider_account, payouts, Some(*until)).await?,
         _ => {}
@@ -306,7 +308,7 @@ pub async fn provider_account(db: &mut PgConnection, id: Uuid) -> Result<Provide
 
 /// The provider account as it was when something was first asked of it. A provider's regions do
 /// not know each other's keys, so the same question at another address could take the money again.
-async fn where_it_was_asked(db: &mut PgConnection, account: Uuid, subject: Uuid) -> Result<ProviderAccount> {
+pub(super) async fn where_it_was_asked(db: &mut PgConnection, account: Uuid, subject: Uuid) -> Result<ProviderAccount> {
     let now = provider_account(&mut *db, account).await?;
     let first: Option<Value> =
         sqlx::query_scalar("SELECT body -> 'settings' FROM billing.provider_ask WHERE subject_id = $1 AND provider_account_id = $2 ORDER BY id LIMIT 1")
@@ -337,6 +339,14 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
     let open: Vec<&str> = if anew { vec!["sent"] } else { vec!["sent", "unknown", "pending"] };
     let pay: Option<Pay> = sqlx::query_as(fixed(sql)).bind(id).bind(&open).fetch_optional(&mut *tx).await?;
     let ask = if let Some(pay) = pay {
+        if pay.cause == "link" {
+            let ask = if pay.state == "sent" { pay_links::state_of(&mut tx, id, None).await? } else { None };
+            tx.commit().await?;
+            return match ask {
+                Some(ask) => send(app, ask).await,
+                None => Ok(()),
+            };
+        }
         if let (Some(terminal), Some(account)) = (pay.terminal_id, pay.provider_account_id) {
             // Nobody waits at the reader any more, so it is only ever asked what became of it.
             let account = where_it_was_asked(&mut tx, account, id).await?;
@@ -520,6 +530,16 @@ async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
     let club = settings::club(tx, pay.club_id).await?;
     let actor = harbor();
     let open = matches!(pay.state.as_str(), "sent" | "unknown");
+    if pay.cause == "link" && pay.state == "sent" {
+        match said {
+            Said::Page { url, provider_ref } => return pay_links::made(tx, id, url, provider_ref).await,
+            Said::Refused { why } => return pay_links::over(tx, id, why, true).await,
+            Said::Charge(Outcome::Never) => return pay_links::over(tx, id, "The page was closed without paying. Nothing was taken.", false).await,
+            // The page lets the payer try once more, so it is not over yet.
+            Said::Charge(Outcome::Declined { .. }) | Said::Unknown { .. } => return Ok(()),
+            _ => {}
+        }
+    }
     let outcome = match said {
         Said::Charge(outcome) => outcome,
         Said::Refused { why } if open => {
@@ -576,6 +596,8 @@ async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
                 ))
             } else if pay.state == "missed" || pay.state == "declined" {
                 Some("The provider took this after it had said it would not.".into())
+            } else if pay.cause == "link" && ledger::owes(tx, payer.id).await? < *amount_minor {
+                Some("They paid with a link, and less was owed by then. The rest is their credit. See whether it has to be given back.".into())
             } else {
                 None
             };

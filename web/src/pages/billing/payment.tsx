@@ -10,14 +10,16 @@ import { how, paymentWord, useDo, wrong, Wrong } from "./shared";
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
 
-const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Taken by staff", installment: "A part that was due", deposit: "Matched by hand" };
+const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Taken by staff", installment: "A part that was due", deposit: "Matched by hand", link: "Paid by link" };
 
 /** What became of a charge, in the words of the bank when it was refused. */
-export function tell(p: { state: string; amount_minor: number; currency: string; decline_text?: string | null }) {
+export function tell(p: { state: string; amount_minor: number; currency: string; decline_text?: string | null; cause?: string }) {
   const sum = money(p.amount_minor, p.currency);
   if (p.state === "paid") return `${sum} paid.`;
   if (p.state === "pending") return `${sum} is on its way from the bank. This takes some days.`;
   if (p.state === "declined") return p.decline_text ?? "The bank said no.";
+  if (p.cause === "link" && p.state === "sent") return `They opened a page to pay ${sum} and have not finished. Nothing else is charged for up to two hours.`;
+  if (p.cause === "link" && p.state === "missed") return p.decline_text ?? "Nothing was paid on the page.";
   if (p.state === "missed") return "It never reached the payment provider. Nothing was taken.";
   return "The payment provider has not answered yet. Harbor keeps asking, and does not charge again meanwhile.";
 }
@@ -90,7 +92,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       {p.look && <p className="problem">{p.look}</p>}
       <Facts rows={[
         ["Status", p.state === "declined" || p.state === "unknown" ? <Problem>{paymentWord[p.state]}</Problem> : paymentWord[p.state] ?? p.state],
-        ["Why", ["declined", "unknown", "missed"].includes(p.state) && tell(p)],
+        ["Why", (["declined", "unknown", "missed"].includes(p.state) || (p.cause === "link" && p.state === "sent")) && tell(p)],
         ["When", moment(p.created_at)], ["Paid with", p.label ?? how[p.how]], ["Reference", p.reference], ["Taken by", causes[p.cause] ?? p.cause],
         ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
         ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" ? "Not yet" : null],

@@ -16,8 +16,9 @@ use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::billing::accounts::{begin_store, origin};
 use crate::billing::agreements::{self, Wording};
-use crate::billing::invoices::hold;
+use crate::billing::invoices::{self, hold};
 use crate::billing::ledger::PAYER;
+use crate::billing::pay_links;
 use crate::billing::payments::send;
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::fixed;
@@ -70,7 +71,7 @@ pub async fn create(
     let mut out = Vec::with_capacity(payers.len());
     for (account_id, payer, email) in payers {
         let secret = auth::secret();
-        sqlx::query("UPDATE billing.method_link SET expires_at = now() WHERE account_id = $1 AND expires_at > now()")
+        sqlx::query("UPDATE billing.method_link SET expires_at = now() WHERE account_id = $1 AND what = 'store' AND expires_at > now()")
             .bind(account_id)
             .execute(&mut *tx)
             .await?;
@@ -114,7 +115,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let sql = format!(
         "SELECT * FROM (SELECT DISTINCT ON (l.account_id) l.id, l.account_id, a.person_id, {PAYER} AS payer, l.kind,
              CASE WHEN s.state = 'done' THEN 'done' WHEN l.expires_at < now() THEN 'expired' WHEN l.opened_at IS NOT NULL THEN 'opened' ELSE 'made' END AS state, l.created_at, l.opened_at, l.expires_at
-           FROM billing.method_link l JOIN billing.account a ON a.id = l.account_id LEFT JOIN billing.method_setup s ON s.id = l.setup_id WHERE a.club_id = $1
+           FROM billing.method_link l JOIN billing.account a ON a.id = l.account_id LEFT JOIN billing.method_setup s ON s.id = l.setup_id WHERE a.club_id = $1 AND l.what = 'store'
            ORDER BY l.account_id, s.state = 'done' DESC NULLS LAST, l.created_at DESC) x ORDER BY state = 'done', payer, id LIMIT 5000"
     );
     Ok(Json(sqlx::query_as(fixed(sql)).bind(id).fetch_all(&app.pool).await?))
@@ -130,20 +131,28 @@ pub struct LinkSecret {
 #[derive(Deserialize, ToSchema)]
 pub struct OpenLink {
     pub secret: String,
-    /// The version of the words on the page, which the payer agrees to by going on.
-    pub agreed: String,
+    /// The version of the words on the page, which the payer agrees to by going on. A link to pay has none.
+    #[serde(default)]
+    pub agreed: Option<String>,
 }
 
 /// What the page behind a link shows. It names the club and nobody else.
 #[derive(Serialize, ToSchema)]
 pub struct LinkPage {
     pub club: String,
+    /// `store` to add a way to pay, or `pay` to pay what is due.
+    pub what: String,
     pub kind: String,
-    /// `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`.
+    /// `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also
+    /// `on_its_way` while a payment has no answer yet, `closing` until it is known whether an
+    /// earlier page was paid, and `settled` when nothing is due.
     pub state: String,
     pub url: Option<Secret>,
-    /// What the payer agrees to by going on.
-    pub words: Wording,
+    /// What the payer agrees to by going on, for a way to pay.
+    pub words: Option<Wording>,
+    /// What is due now, or what the page that is open asks for.
+    pub amount_minor: Option<i64>,
+    pub currency: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -151,6 +160,7 @@ struct Behind {
     id: Uuid,
     account_id: Uuid,
     club: String,
+    what: String,
     kind: String,
     state: Option<String>,
     url: Option<Secret>,
@@ -159,7 +169,7 @@ struct Behind {
 
 async fn behind(db: &mut PgConnection, secret: &str) -> Result<Behind> {
     sqlx::query_as(
-        "SELECT l.id, l.account_id, c.name AS club, l.kind, s.state, s.url, coalesce(s.created_at < now() - interval '30 minutes', false) AS stale FROM billing.method_link l JOIN billing.account a ON a.id = l.account_id
+        "SELECT l.id, l.account_id, c.name AS club, l.what, l.kind, s.state, s.url, coalesce(s.created_at < now() - interval '30 minutes', false) AS stale FROM billing.method_link l JOIN billing.account a ON a.id = l.account_id
          JOIN platform.club c ON c.id = a.club_id LEFT JOIN billing.method_setup s ON s.id = l.setup_id WHERE l.secret_hash = $1 AND (l.expires_at > now() OR s.state = 'done')",
     )
     .bind(auth::hash(secret))
@@ -168,14 +178,31 @@ async fn behind(db: &mut PgConnection, secret: &str) -> Result<Behind> {
     .ok_or_else(|| Error::not_found("link"))
 }
 
-fn page(b: Behind) -> LinkPage {
-    LinkPage { words: agreements::wording(&b.kind, &b.club), club: b.club, kind: b.kind, state: b.state.unwrap_or_else(|| "new".into()), url: b.url }
+async fn page(db: &mut PgConnection, secret: &str) -> Result<LinkPage> {
+    let b = behind(db, secret).await?;
+    if b.what == "pay" {
+        let payer = invoices::payer(db, b.account_id).await?;
+        let now = pay_links::shown(db, b.id, &payer).await?;
+        return Ok(LinkPage {
+            club: b.club,
+            what: b.what,
+            kind: b.kind,
+            state: now.state.into(),
+            url: now.url,
+            words: None,
+            amount_minor: Some(now.amount_minor),
+            currency: Some(now.currency),
+        });
+    }
+    let words = Some(agreements::wording(&b.kind, &b.club));
+    let state = b.state.unwrap_or_else(|| "new".into());
+    Ok(LinkPage { club: b.club, what: b.what, kind: b.kind, state, url: b.url, words, amount_minor: None, currency: None })
 }
 
 /// Read a link. Whoever has it needs no sign in.
 #[utoipa::path(post, path = "/v1/method-links/read", operation_id = "readMethodLink", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<LinkPage>> {
-    Ok(Json(page(behind(&mut *app.pool.acquire().await?, &body.secret).await?)))
+    Ok(Json(page(&mut *app.pool.acquire().await?, &body.secret).await?))
 }
 
 /// Go to the provider's page from a link. Asking twice gives the same page while it is fresh.
@@ -188,10 +215,17 @@ pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { se
     // Read again now that nobody else can open it.
     let link = behind(&mut tx, &secret).await?;
     let mut ask = None;
-    if !matches!((link.state.as_deref(), link.stale), (Some("done"), _) | (Some("asked" | "ready"), false)) {
-        let origin = origin(&app, &headers);
+    let origin = origin(&app, &headers);
+    if link.what == "pay" {
+        ask = pay_links::begin(&mut tx, &payer, link.id, &link.kind, &origin).await?;
+    } else if !matches!((link.state.as_deref(), link.stale), (Some("done"), _) | (Some("asked" | "ready"), false)) {
         let (setup, question) = begin_store(&mut tx, &payer, &link.kind, |_| format!("{origin}/pay")).await?;
-        let by = agreements::Given { version: &agreed, how: "link", headers: &headers, by: json!({ "kind": "link", "id": link.id, "name": "The payer" }) };
+        let by = agreements::Given {
+            version: agreed.as_deref().unwrap_or_default(),
+            how: "link",
+            headers: &headers,
+            by: json!({ "kind": "link", "id": link.id, "name": "The payer" }),
+        };
         agreements::keep(&mut tx, &payer, setup, &link.kind, by).await?;
         sqlx::query("UPDATE billing.method_link SET setup_id = $2, opened_at = coalesce(opened_at, now()) WHERE id = $1")
             .bind(link.id)
@@ -204,6 +238,28 @@ pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { se
     if let Some(ask) = ask {
         send(&app, ask).await?;
     }
-    let shown = page(behind(&mut *app.pool.acquire().await?, &secret).await?);
+    let shown = page(&mut *app.pool.acquire().await?, &secret).await?;
+    Answer::unversioned(StatusCode::OK, &shown)
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct BackFromPage {
+    pub secret: String,
+    /// What the provider added to the address as `sessionResult`.
+    pub result: String,
+}
+
+/// Say that the payer is back from the provider's page. The provider is asked how it went, and nothing else is charged until its answer is there.
+#[utoipa::path(post, path = "/v1/method-links/back", operation_id = "backFromMethodLink", tag = "Moving payments", request_body = BackFromPage,
+    responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn back(State(app): State<App>, Json(BackFromPage { secret, result }): Json<BackFromPage>) -> Result<Answer> {
+    if result.is_empty() || result.len() > 8_000 {
+        return Err(Error::invalid("result", "This is not what the provider gave."));
+    }
+    let link = behind(&mut *app.pool.acquire().await?, &secret).await?;
+    if link.what == "pay" {
+        pay_links::back(&app, link.account_id, result).await?;
+    }
+    let shown = page(&mut *app.pool.acquire().await?, &secret).await?;
     Answer::unversioned(StatusCode::OK, &shown)
 }

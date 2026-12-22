@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{About, Answer, Charge, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
+use super::{About, Answer, Charge, Notice, Outcome, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
 use crate::files::Files;
 
 pub struct Demo<'a> {
@@ -186,6 +186,12 @@ impl Provider for Demo<'_> {
     }
     async fn store_page(&self, page: &StorePage) -> Answer {
         Answer::Page { url: format!("/billing/pretend/{}", page.reference), provider_ref: format!("demo_page_{}", page.reference.simple()) }
+    }
+    async fn pay_page(&self, page: &PayPage) -> Answer {
+        Answer::Page { url: format!("/billing/pretend-pay/{}", page.reference), provider_ref: format!("demo_page_{}", page.reference.simple()) }
+    }
+    async fn pay_page_state(&self, page: &PayPage) -> Answer {
+        if page.is_over() { Answer::Charge(Outcome::Never) } else { Answer::Unknown { why: "The page is still open.".into() } }
     }
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         match self.paid_out(since, until).await {

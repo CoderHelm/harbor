@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import { Activity } from "./pages/activity";
-import { PretendPage, Stored } from "./pages/billing/account";
+import { PretendPage, PretendToPay, Stored } from "./pages/billing/account";
 import { InvoicePage, Invoices } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
 import { Owed } from "./pages/billing/owed";
@@ -57,7 +57,7 @@ export const places: Place[] = [
   { area: "Members", name: "Everyone", to: "/members", page: Members, inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
-  { area: "Billing", name: "Runs", to: "/billing", page: Runs, inner: { ":id": RunPage, "stored/:id": Stored, "pretend/:id": PretendPage }, also: "bill month charge" },
+  { area: "Billing", name: "Runs", to: "/billing", page: Runs, inner: { ":id": RunPage, "stored/:id": Stored, "pretend/:id": PretendPage, "pretend-pay/:id": PretendToPay }, also: "bill month charge" },
   { area: "Billing", name: "Owed", to: "/owed", page: Owed, also: "debt late failed payments declined" },
   { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, inner: { ":id": InvoicePage }, also: "bills credit notes" },
   { area: "Billing", name: "Payments", to: "/payments", page: Payments, also: "charges refunds money" },

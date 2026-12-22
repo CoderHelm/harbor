@@ -1,50 +1,75 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
-import api, { ask, Failure } from "../api";
+import api, { ask, Failure, type Schemas } from "../api";
+import { money } from "../format";
 import { Button, Failed, Loading, Logo } from "../ui";
 import "./moving-payments.css";
 
 const kept = "harbor-pay-link";
 
-/** What follows the # in the link. It is taken out of the address, and kept in this tab for the way back from the provider. */
-function useSecret() {
+/** What follows the # in the link, and what the provider added on the way back. Both are taken out of the address. The first one is kept in this tab for the way back. */
+function useAddress() {
   const location = useLocation();
   const [secret, setSecret] = useState(() => location.hash.slice(1) || sessionStorage.getItem(kept) || "");
+  const [result] = useState(() => new URLSearchParams(location.search).get("sessionResult") ?? "");
   useEffect(() => {
     const given = location.hash.slice(1);
     if (given) { sessionStorage.setItem(kept, given); setSecret(given); }
     if (window.location.hash || window.location.search) window.history.replaceState(null, "", "/pay");
   }, [location]);
-  return secret;
+  return { secret, result };
 }
 
-/** Where a member lands who was sent a link to add a card. It says which club, and nothing about the member. */
+type Link = Schemas["LinkPage"];
+
+/** What the page says before the payer goes on, or once there is nothing left to do. */
+function words(l: Link): { title: string; says: string; more?: string; go?: string } {
+  const what = l.kind === "bank" ? "bank account" : "card", amount = l.currency ? money(l.amount_minor ?? 0, l.currency) : "";
+  if (l.what === "store") {
+    return l.state === "done"
+      ? { title: `Your ${what} is saved`, says: `${l.club} will use it for your next payment. You can close this page.` }
+      : { title: `Add your ${what}`, says: `${l.club} asks you to add a ${what} for your membership. Nothing is charged now.`, more: "You type it on the page of the club's payment provider. The club never sees the full number.", go: "Agree and continue" };
+  }
+  if (l.state === "done") return { title: "Thank you, this is paid", says: `Nothing else is due at ${l.club}. You can close this page.` };
+  if (l.state === "settled") return { title: "Nothing is due", says: `You owe ${l.club} nothing right now. You can close this page.` };
+  if (l.state === "on_its_way") return { title: "Your payment is on its way", says: `${l.club} waits for the bank to confirm ${amount}. Please do not pay again.` };
+  if (l.state === "closing") return { title: "One moment before you pay", says: `The page opened earlier has ended. ${l.club} makes sure that nothing was paid on it, so that you never pay twice. Open this link again in an hour.` };
+  return { title: `Pay ${amount}`, says: `This is what you owe ${l.club} today.`, more: `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`, go: l.state === "ready" ? "Go on to pay" : "Pay" };
+}
+
+/** Where a member lands who was sent a link to add a card or to pay. It says which club, and nothing about the member. */
 export function PayLink() {
-  const secret = useSecret();
-  const open = useMutation({ mutationFn: (agreed: string) => ask(api.POST("/v1/method-links/open", { body: { secret, agreed } })) });
-  const waiting = open.data && !open.data.url && open.data.state === "asked";
-  const link = useQuery({ queryKey: ["pay-link", secret], queryFn: () => ask(api.POST("/v1/method-links/read", { body: { secret } })), enabled: Boolean(secret), refetchInterval: waiting ? 1000 : false });
-  const url = open.data?.url ?? (open.data ? link.data?.url : undefined);
-  useEffect(() => { document.title = "Add a way to pay · Harbor"; }, []);
+  const { secret, result } = useAddress();
+  const key = ["pay-link", secret], client = useQueryClient();
+  const back = useMutation({ mutationFn: () => ask(api.POST("/v1/method-links/back", { body: { secret, result } })), onSettled: () => client.invalidateQueries({ queryKey: key }) });
+  const { mutate: say } = back;
+  useEffect(() => { if (secret && result) say(); }, [secret, result, say]);
+  const open = useMutation({ mutationFn: (agreed?: string) => ask(api.POST("/v1/method-links/open", { body: { secret, agreed } })), onSuccess: (page) => client.setQueryData(key, page) });
+  const link = useQuery({
+    queryKey: key,
+    queryFn: () => ask(api.POST("/v1/method-links/read", { body: { secret } })),
+    enabled: Boolean(secret),
+    refetchInterval: ({ state: { data } }) => (data?.state === "asked" ? 1000 : data?.state === "on_its_way" ? 5000 : false),
+  });
+  const l = link.data, url = open.data ? l?.url : undefined;
+  const waiting = Boolean(open.data) && l?.state === "asked";
+  const said = l && words(l);
+  useEffect(() => { document.title = `${said?.title ?? "Your club"} · Harbor`; }, [said?.title]);
   useEffect(() => { if (url) window.location.assign(url); }, [url]);
-  const what = link.data?.kind === "bank" ? "bank account" : "card";
   const gone = link.error instanceof Failure && link.error.status === 404;
-  const done = link.data?.state === "done";
   return (
     <div className="member-page">
       <div className="bar"><div className="wide"><Logo /></div></div>
       <main>
-        {!secret ? <><h1>Open your link again</h1><p>This page only works from the link your club sent you. If you added a card in another browser, open the link there or here to see that it was saved.</p></> : gone ? <><h1>This link no longer works</h1><p>Ask your club for a new one.</p></> : link.error ? <><h1>Add a way to pay</h1><Failed error={link.error} again={() => link.refetch()} /></> : !link.data ? <Loading rows={3} /> : done ? (
-          <><h1>Your {what} is saved</h1><p>{link.data.club} will use it for your next payment. You can close this page.</p></>
-        ) : (
+        {!secret ? <><h1>Open your link again</h1><p>This page only works from the link your club sent you. If you went on in another browser, open the link there or here to see how it went.</p></> : gone ? <><h1>This link no longer works</h1><p>Ask your club for a new one.</p></> : link.error ? <><h1>Your link</h1><Failed error={link.error} again={() => link.refetch()} /></> : !l || !said || back.isPending ? <Loading rows={3} /> : (
           <>
-            <h1>Add your {what}</h1>
-            <p>{link.data.club} asks you to add a {what} for your membership. Nothing is charged now.</p>
-            <p className="quiet">You type it on the page of the club's payment provider. The club never sees the full number.</p>
-            <p className="agree">{link.data.words.text}</p>
-            {(open.error || link.data.state === "failed") && <Failed error={open.error ?? new Failure("The provider's page could not be opened. Try again in a moment.", 0)} />}
-            <Button kind="main" busy={open.isPending || waiting || Boolean(url)} onClick={() => open.mutate(link.data.words.version)}>Agree and continue</Button>
+            <h1>{said.title}</h1>
+            <p>{said.says}</p>
+            {said.more && <p className="quiet">{said.more}</p>}
+            {said.go && l.words && <p className="agree">{l.words.text}</p>}
+            {said.go && (open.error || l.state === "failed") && <Failed error={open.error ?? new Failure("The provider's page could not be opened. Try again in a moment.", 0)} />}
+            {said.go && <Button kind="main" busy={open.isPending || waiting || Boolean(url)} onClick={() => open.mutate(l.words?.version)}>{said.go}</Button>}
           </>
         )}
       </main>

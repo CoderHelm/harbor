@@ -8,7 +8,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same, send, text,
+    About, Answer, Charge, Keys, Notice, Outcome, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "2026-12-16.endive";
@@ -46,6 +46,34 @@ fn refund_form(r: &Refund) -> Form {
     vec![("payment_intent", r.payment_ref.clone()), ("amount", r.amount_minor.to_string()), ("metadata[harbor_refund]", r.reference.to_string())]
 }
 
+/// What Stripe calls a card, or a debit from a bank account in this currency.
+fn allowed(kind: &str, currency: &str) -> &'static str {
+    match (kind, currency) {
+        ("bank", "USD") => "us_bank_account",
+        ("bank", "GBP") => "bacs_debit",
+        ("bank", "CAD") => "acss_debit",
+        ("bank", _) => "sepa_debit",
+        _ => "card",
+    }
+}
+
+fn pay_form(p: &PayPage) -> Form {
+    let id = p.reference.to_string();
+    vec![
+        ("mode", "payment".into()),
+        ("line_items[0][quantity]", "1".into()),
+        ("line_items[0][price_data][currency]", p.currency.to_lowercase()),
+        ("line_items[0][price_data][unit_amount]", p.amount_minor.to_string()),
+        ("line_items[0][price_data][product_data][name]", "What you owe your club".into()),
+        ("payment_method_types[0]", allowed(&p.kind, &p.currency).into()),
+        ("payment_intent_data[metadata][harbor_payment]", id.clone()),
+        ("metadata[harbor_payment]", id),
+        ("expires_at", p.ends_at().timestamp().to_string()),
+        ("success_url", p.return_url.clone()),
+        ("cancel_url", p.return_url.clone()),
+    ]
+}
+
 fn page_form(p: &StorePage) -> Form {
     let id = p.reference.to_string();
     let mut form = vec![
@@ -56,13 +84,7 @@ fn page_form(p: &StorePage) -> Form {
         ("success_url", p.return_url.clone()),
         ("cancel_url", p.return_url.clone()),
     ];
-    let bank = match p.currency.as_str() {
-        "USD" => "us_bank_account",
-        "GBP" => "bacs_debit",
-        "CAD" => "acss_debit",
-        _ => "sepa_debit",
-    };
-    form.push(("payment_method_types[0]", if p.kind == "bank" { bank } else { "card" }.into()));
+    form.push(("payment_method_types[0]", allowed(&p.kind, &p.currency).into()));
     form.push(match &p.payer {
         Some(payer) => ("customer", payer.clone()),
         None => ("customer_creation", "always".into()),
@@ -172,6 +194,14 @@ fn signed(header: &str, body: &[u8], secret: &str, now: i64) -> bool {
     let expected = hex::encode(hmac_sha256(secret.as_bytes(), &[format!("{at}.").as_bytes(), body].concat()));
     // While a secret is being replaced there is a signature for each one.
     parts.iter().any(|p| p.0 == "v1" && same(p.1.as_bytes(), expected.as_bytes()))
+}
+
+fn page(r: Reply) -> Answer {
+    match (r.status, text(&r.body, "/url"), text(&r.body, "/id")) {
+        (200, Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
+        (200, ..) => Answer::Unknown { why: "Stripe did not give a page.".into() },
+        _ => trouble(&r),
+    }
 }
 
 fn method_label(m: &Value) -> Option<(String, String, Option<NaiveDate>)> {
@@ -352,10 +382,23 @@ impl Provider for Stripe {
     }
 
     async fn store_page(&self, p: &StorePage) -> Answer {
-        or(self.post("/checkout/sessions", &page_form(p), p.reference.to_string()).await, |r| match (r.status, text(&r.body, "/url"), text(&r.body, "/id")) {
-            (200, Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
-            (200, ..) => Answer::Unknown { why: "Stripe did not give a page.".into() },
-            _ => trouble(&r),
+        or(self.post("/checkout/sessions", &page_form(p), p.reference.to_string()).await, page)
+    }
+
+    async fn pay_page(&self, p: &PayPage) -> Answer {
+        or(self.post("/checkout/sessions", &pay_form(p), p.reference.to_string()).await, page)
+    }
+
+    async fn pay_page_state(&self, p: &PayPage) -> Answer {
+        let never = || if p.is_over() { Answer::Charge(Outcome::Never) } else { Answer::Unknown { why: "The page is still open.".into() } };
+        let Some(page) = &p.page_ref else { return never() };
+        or(self.get(&format!("/checkout/sessions/{page}"), &[("expand[]", "payment_intent".into())]).await, |r| {
+            match (r.status, text(&r.body, "/status").as_deref(), r.body.get("payment_intent").filter(|v| v.is_object())) {
+                (200, Some("complete"), Some(paid)) => intent(paid),
+                (200, Some("expired"), _) => Answer::Charge(Outcome::Never),
+                (200, ..) => Answer::Unknown { why: "The page is still open.".into() },
+                _ => trouble(&r),
+            }
         })
     }
 
@@ -381,6 +424,28 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use serde_json::json;
+
+    #[test]
+    fn a_page_to_pay_on_names_the_payment_in_what_it_takes() {
+        let opened_at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let reference = Uuid::from_u128(7);
+        let page = PayPage {
+            reference,
+            amount_minor: 12_900,
+            currency: "USD".into(),
+            country: "US".into(),
+            kind: "bank".into(),
+            return_url: "https://harbor.example.com/pay".into(),
+            opened_at,
+            page_ref: None,
+            result: None,
+        };
+        let form: HashMap<_, _> = pay_form(&page).into_iter().collect();
+        assert_eq!(form["payment_intent_data[metadata][harbor_payment]"], reference.to_string());
+        assert_eq!(form["line_items[0][price_data][unit_amount]"], "12900");
+        assert_eq!(form["payment_method_types[0]"], "us_bank_account");
+        assert_eq!(form["expires_at"], "1800003600");
+    }
 
     fn charge() -> Charge {
         Charge {

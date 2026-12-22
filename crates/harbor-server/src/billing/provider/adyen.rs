@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen, StorePage,
+    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen, StorePage,
     account_print, hmac_sha256, same, send, text,
 };
 
@@ -69,6 +69,17 @@ pub struct Adyen {
 /// Safe inside a path or a query.
 fn escaped(value: &str) -> String {
     value.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// What Adyen calls a card, or a debit from a bank account in this currency.
+fn allowed(kind: &str, currency: &str) -> &'static str {
+    match (kind, currency) {
+        ("bank", "USD") => "ach",
+        ("bank", "GBP") => "directdebit_GB",
+        ("bank", "CAD") => "eft_directdebit_CA",
+        ("bank", _) => "sepadirectdebit",
+        _ => "scheme",
+    }
 }
 
 fn word(v: &str) -> String {
@@ -440,6 +451,17 @@ impl Adyen {
         send(request).await
     }
 
+    async fn page(&self, body: &Value, key: Uuid) -> Answer {
+        match self.post(format!("{}/sessions", self.place.checkout), body, Some(key.to_string()), None).await {
+            Ok(reply) if (200..300).contains(&reply.status) => match (text(&reply.body, "/url"), text(&reply.body, "/id")) {
+                (Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
+                _ => Answer::Unknown { why: "Adyen did not give a page.".into() },
+            },
+            Ok(reply) => trouble(&reply),
+            Err(answer) => answer,
+        }
+    }
+
     /// Everything Adyen holds for one payer in one merchant account.
     async fn held(&self, account: &str, payer: &str) -> Result<Vec<Listed>, Answer> {
         let url = format!("{}/storedPaymentMethods?merchantAccount={}&shopperReference={}", self.place.checkout, escaped(account), escaped(payer));
@@ -629,12 +651,6 @@ impl Provider for Adyen {
     }
 
     async fn store_page(&self, p: &StorePage) -> Answer {
-        let bank = match p.currency.as_str() {
-            "USD" => "ach",
-            "GBP" => "directdebit_GB",
-            "CAD" => "eft_directdebit_CA",
-            _ => "sepadirectdebit",
-        };
         let body = json!({
             "merchantAccount": self.place.merchant_account,
             "amount": { "value": 0, "currency": p.currency },
@@ -646,15 +662,47 @@ impl Provider for Adyen {
             "storePaymentMethodMode": "enabled",
             "mode": "hosted",
             "returnUrl": p.return_url,
-            "allowedPaymentMethods": [if p.kind == "bank" { bank } else { "scheme" }],
+            "allowedPaymentMethods": [allowed(&p.kind, &p.currency)],
         });
-        match self.post(format!("{}/sessions", self.place.checkout), &body, Some(p.reference.to_string()), None).await {
-            Ok(reply) if (200..300).contains(&reply.status) => match (text(&reply.body, "/url"), text(&reply.body, "/id")) {
-                (Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
-                _ => Answer::Unknown { why: "Adyen did not give a page.".into() },
-            },
-            Ok(reply) => trouble(&reply),
-            Err(answer) => answer,
+        self.page(&body, p.reference).await
+    }
+
+    async fn pay_page(&self, p: &PayPage) -> Answer {
+        let body = json!({
+            "merchantAccount": self.place.merchant_account,
+            "amount": { "value": p.amount_minor, "currency": p.currency },
+            "reference": p.reference,
+            "countryCode": p.country,
+            "shopperInteraction": "Ecommerce",
+            "mode": "hosted",
+            "returnUrl": p.return_url,
+            "expiresAt": p.ends_at().to_rfc3339_opts(SecondsFormat::Secs, true),
+            "allowedPaymentMethods": [allowed(&p.kind, &p.currency)],
+        });
+        self.page(&body, p.reference).await
+    }
+
+    /// Adyen tells what became of a page only to whoever has what the payer brought back from it.
+    /// Otherwise its notice says that it was paid, and nothing says that it was not.
+    async fn pay_page_state(&self, p: &PayPage) -> Answer {
+        let not_yet = || if p.is_over() { Answer::Charge(Outcome::Never) } else { Answer::Unknown { why: "Adyen has not said that this was paid.".into() } };
+        let (Some(page), Some(result)) = (&p.page_ref, &p.result) else { return not_yet() };
+        let url = format!("{}/sessions/{}?sessionResult={}", self.place.checkout, escaped(page), escaped(result));
+        let reply = match send(self.http.get(url).header("x-api-key", &self.keys.api_key)).await {
+            Ok(reply) if reply.status == 200 => reply.body,
+            Ok(reply) => return trouble(&reply),
+            Err(answer) => return answer,
+        };
+        // The answer never changes after this, so the notice is what says that it was paid.
+        let taken = reply
+            .get("payments")
+            .and_then(Value::as_array)
+            .and_then(|all| all.iter().find(|v| matches!(text(v, "/resultCode").as_deref(), Some("Authorised" | "Received" | "Pending"))))
+            .and_then(|v| text(v, "/pspReference"));
+        match (text(&reply, "/status").as_deref(), taken) {
+            (Some("completed" | "paymentPending"), Some(provider_ref)) => Answer::Charge(Outcome::Pending { provider_ref }),
+            (Some("expired"), None) => Answer::Charge(Outcome::Never),
+            _ => not_yet(),
         }
     }
 

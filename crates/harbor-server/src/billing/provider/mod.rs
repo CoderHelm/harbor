@@ -49,6 +49,10 @@ pub enum What {
     RefundState(Refund),
     /// The provider's own page for storing a way to pay.
     StorePage(StorePage),
+    /// The provider's own page for paying one amount.
+    PayPage(PayPage),
+    /// What became of such a page.
+    PayPageState(PayPage),
     Payouts {
         since: NaiveDate,
         until: NaiveDate,
@@ -129,6 +133,37 @@ pub struct StorePage {
     /// `card` or `bank`.
     pub kind: String,
     pub return_url: String,
+}
+
+/// A page on which a payer pays one amount by themselves.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PayPage {
+    /// The payment, which every notice about it names.
+    pub reference: Uuid,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub country: String,
+    pub kind: String,
+    pub return_url: String,
+    pub opened_at: DateTime<Utc>,
+    /// How the provider knows the page, once it does.
+    pub page_ref: Option<String>,
+    /// What the payer brought back from the page.
+    pub result: Option<String>,
+}
+
+impl PayPage {
+    /// How long a page can be paid on. Nothing else is charged meanwhile, so it is short.
+    pub const LASTS: chrono::TimeDelta = chrono::TimeDelta::hours(1);
+
+    pub fn ends_at(&self) -> DateTime<Utc> {
+        self.opened_at + Self::LASTS
+    }
+
+    /// When a provider that sends nothing about an unpaid page has had time to say it was paid.
+    fn is_over(&self) -> bool {
+        Utc::now() > self.ends_at() + chrono::TimeDelta::hours(1)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -337,6 +372,8 @@ pub(crate) trait Provider {
     async fn refund(&self, refund: &Refund) -> Answer;
     async fn refund_state(&self, refund: &Refund) -> Answer;
     async fn store_page(&self, page: &StorePage) -> Answer;
+    async fn pay_page(&self, page: &PayPage) -> Answer;
+    async fn pay_page_state(&self, page: &PayPage) -> Answer;
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer;
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
@@ -364,6 +401,8 @@ pub(crate) trait Provider {
             What::Refund(r) => self.refund(r).await,
             What::RefundState(r) => self.refund_state(r).await,
             What::StorePage(p) => self.store_page(p).await,
+            What::PayPage(p) => self.pay_page(p).await,
+            What::PayPageState(p) => self.pay_page_state(p).await,
             What::Payouts { since, until } => self.payouts(*since, *until).await,
             What::Cancel(c) => self.cancel(c).await,
             What::Look(l) => self.look(l).await,
@@ -394,7 +433,7 @@ const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 impl What {
     /// Whether this asks what became of money that may have moved already.
     pub fn only_asks(&self) -> bool {
-        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_))
+        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_) | What::PayPageState(_))
     }
 }
 

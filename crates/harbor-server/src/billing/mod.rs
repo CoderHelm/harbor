@@ -15,6 +15,7 @@ pub mod ledger;
 pub mod matching;
 pub mod overview;
 pub mod owed;
+pub mod pay_links;
 pub mod payments;
 pub mod provider;
 pub mod runs;

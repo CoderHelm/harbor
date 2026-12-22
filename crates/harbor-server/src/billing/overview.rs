@@ -63,7 +63,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
     let waits = sqlx::query_as(
         "SELECT d.debts, d.debts_minor, d.needs_person,
            (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case c ON c.id = w.case_id WHERE c.club_id = $1 AND w.state = 'asked') AS write_offs,
-           (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown'))
+           (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown') AND NOT (cause = 'link' AND state = 'sent'))
              + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1 AND r.state IN ('sent', 'unknown')) AS unanswered,
            (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL) AS look,
            (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1 AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,

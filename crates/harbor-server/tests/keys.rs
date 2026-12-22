@@ -23,6 +23,7 @@ const FREE: &[&str] = &[
     "POST /v1/billing/runs",
     "POST /v1/billing/runs/{id}/comparisons",
     "POST /v1/billing/setups/{id}/pretend",
+    "POST /v1/payments/{id}/pretend",
     "POST /v1/payments/{id}/ask",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",
@@ -66,7 +67,10 @@ const FREE: &[&str] = &[
     "POST /v1/clubs/{id}/proving",
     "POST /v1/clubs/{id}/proving/fix",
     "POST /v1/clubs/{id}/terminals",
+    "POST /v1/method-links/back",
     "POST /v1/method-links/open",
+    // The second one takes the place of the first, and only the provider's answer moves money.
+    "POST /v1/billing/accounts/{id}/pay-link",
     "POST /v1/method-links/read",
     "DELETE /v1/switch-exceptions/{id}",
     "DELETE /v1/terminals/{id}",

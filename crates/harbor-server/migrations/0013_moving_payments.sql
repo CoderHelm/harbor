@@ -159,7 +159,7 @@ ALTER TABLE billing.run_item DROP CONSTRAINT run_item_run_id_account_id_key;
 ALTER TABLE billing.run_item ADD CONSTRAINT run_item_once UNIQUE NULLS NOT DISTINCT (run_id, account_id, method_id);
 
 ALTER TABLE billing.payment DROP CONSTRAINT payment_cause_check;
-ALTER TABLE billing.payment ADD CONSTRAINT payment_cause_check CHECK (cause IN ('run', 'retry', 'staff', 'installment', 'deposit', 'desk', 'history'));
+ALTER TABLE billing.payment ADD CONSTRAINT payment_cause_check CHECK (cause IN ('run', 'retry', 'staff', 'installment', 'deposit', 'desk', 'link', 'history'));
 
 DROP INDEX billing.payment_in_flight;
 CREATE UNIQUE INDEX payment_in_flight ON billing.payment (account_id, method_id) NULLS NOT DISTINCT WHERE state IN ('sent', 'unknown', 'pending');
@@ -435,16 +435,23 @@ CREATE TABLE billing.switch_exception (
 CREATE TABLE billing.method_link (
   id          uuid PRIMARY KEY,
   account_id  uuid NOT NULL REFERENCES billing.account (id),
+  -- store: to add a way to pay. pay: to pay what is due
+  what        text NOT NULL DEFAULT 'store' CHECK (what IN ('store', 'pay')),
   kind        text NOT NULL CHECK (kind IN ('card', 'bank')),
   -- the link itself is shown once and never kept
   secret_hash text NOT NULL UNIQUE,
   setup_id    uuid REFERENCES billing.method_setup (id),
+  -- the last payment begun with it, and the provider's page for that
+  payment_id  uuid REFERENCES billing.payment (id),
+  url         text,
+  page_ref    text,
   opened_at   timestamptz,
   expires_at  timestamptz NOT NULL,
   made_by     jsonb NOT NULL,
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX method_link_account ON billing.method_link (account_id, created_at DESC);
+CREATE UNIQUE INDEX method_link_payment ON billing.method_link (payment_id) WHERE payment_id IS NOT NULL;
 
 -- What a payer agreed to before a way to pay was stored, in the words they saw. It is the proof
 -- a bank asks for, so nothing in it ever changes.

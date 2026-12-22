@@ -351,6 +351,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::setup))
         .routes(routes!(billing::accounts::pretend))
         .routes(routes!(billing::accounts::method))
+        .routes(routes!(billing::pay_links::create))
+        .routes(routes!(billing::pay_links::pretend))
         .routes(routes!(billing::accounts::credit))
         .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))
@@ -392,6 +394,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::links::list, moving_payments::links::create))
         .routes(routes!(moving_payments::links::read))
         .routes(routes!(moving_payments::links::open))
+        .routes(routes!(moving_payments::links::back))
         .routes(routes!(moving_payments::stored_file::to_send))
         .routes(routes!(moving_payments::stored_file::read).layer(DefaultBodyLimit::max(moving_payments::stored_file::MAX_BYTES)))
 }

@@ -587,18 +587,23 @@ pub(crate) fn origin(app: &App, headers: &HeaderMap) -> String {
     origin.unwrap_or("http://127.0.0.1:4600").into()
 }
 
+/// The provider a club uses for cards, or for bank accounts.
+pub(super) async fn provider_for(db: &mut PgConnection, club: Uuid, kind: &str) -> Result<payments::ProviderAccount> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on' AND $2 = ANY(kinds) ORDER BY provider = 'demo', updated_at DESC LIMIT 1",
+    )
+    .bind(club)
+    .bind(kind)
+    .fetch_optional(&mut *db)
+    .await?;
+    let id = id.ok_or_else(|| Error::conflict("This club has no payment provider switched on for this. Choose one in the billing settings."))?;
+    payments::provider_account(db, id).await
+}
+
 /// Begins storing a way to pay, with the question for the provider's page. The payer must be held.
 pub(crate) async fn begin_store(tx: &mut PgConnection, payer: &Payer, kind: &str, back: impl FnOnce(Uuid) -> String) -> Result<(Uuid, Ask)> {
     let club = settings::club(tx, payer.club_id).await?;
-    let provider: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on' AND $2 = ANY(kinds) ORDER BY provider = 'demo', updated_at DESC LIMIT 1",
-    )
-    .bind(club.id)
-    .bind(kind)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let provider = provider.ok_or_else(|| Error::conflict("This club has no payment provider switched on for this. Choose one in the billing settings."))?;
-    let provider = payments::provider_account(tx, provider).await?;
+    let provider = provider_for(tx, club.id, kind).await?;
     let known: Option<String> = sqlx::query_scalar(
         "SELECT payer_ref FROM billing.payment_method WHERE account_id = $1 AND provider = $2 AND payer_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1",
     )

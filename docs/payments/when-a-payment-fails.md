@@ -19,7 +19,7 @@ Open the member and press **Payments**. The balance says why the last payment di
 | --- | --- | --- |
 | Not enough money | Tries again on days 3 and 7. A bank account is tried twice at most, within 30 days | Nothing, unless the member calls |
 | The bank said no | The same | Nothing. If it keeps happening, the member should call their bank |
-| The bank wants the member there | Does not try again for this bill | Take the payment at the desk, or send a link to add another way to pay |
+| The bank wants the member there | Does not try again for this bill | Take the payment at the desk, or open the member's payments and choose **More**, **Make a link to pay** |
 | Expired, closed, lost, stolen, wrong number | Never charges it again | Ask for another way to pay |
 | Tried too often | Lets the card rest for 30 days | Ask for another way to pay |
 | The member did not agree, or stopped the payment | Never charges it again, for everybody who pays with that account | Call the member first. See below |

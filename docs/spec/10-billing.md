@@ -223,7 +223,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | Why it did not work | Days 3 and 7 | Days 0 and 8 say | Handed to a person |
 | --- | --- | --- | --- |
 | No money, the bank said no or was away, a problem at the provider | Charged again, what is owed by then | The bank did not accept it, and when it is tried again | On day 21 |
-| The bank wants the payer there | Nothing is charged | Pay with a link | On day 21 |
+| The bank wants the payer there | Nothing is charged | [Pay with a link](#a-link-to-pay) | On day 21 |
 | Closed, expired, wrong number, tried too often | Nothing is charged | Add another way to pay | On day 21 |
 | No permission, a dispute, a question from the bank, an unknown code | Nothing is charged | What the bank looks into. Never that a payment was declined | At once |
 
@@ -253,9 +253,20 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 
 `billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
 
+## A link to pay
+
+Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Whoever opens it pays what is due on that day, less their credit, on the provider's own page. The link works for 30 days, is shown once, and names the club and nobody.
+
+- Opening it makes the payment and the page, both for one hour. Until the page has ended, no run, no step of a debt and no second tab can start another charge. Staff who take cash meanwhile are told that a page is open.
+- A bank that says no on the page changes nothing. The payer can try another card there.
+- Only the provider says that it was paid. Coming back from the page asks the provider, and from then on the payment is on its way until the notice arrives.
+- An hour after the page has ended without a word, the payment is over and the debt goes on. Should the provider still say later that it was paid, it counts, the part that is not owed any more becomes credit, and it is listed for a person.
+- A link opened after everything is paid says so and starts nothing.
+- No link is made for a payer whom another system still charges.
+
 ## Not here yet
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
-- The import and export files hold balances and stored ways to pay. They do not hold invoices, payments, shared bills, companies, gift cards or credit given in Harbor.
+- The import and export files hold balances and stored ways to pay. Invoices and payments from before come in to be looked at and change no balance. The files do not hold shared bills, companies, gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.
 - Nobody has run a real club's month on it.
