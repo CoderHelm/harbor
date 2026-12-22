@@ -211,7 +211,7 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             println!("Wrote blank files to {}.", folder.display());
         }
         Import::Check { folder } => {
-            let checked = check::check(&imports::read_folder(&folder)?, &Known::new())?;
+            let checked = check::check(&imports::read_own(&folder)?, &Known::new())?;
             show_problems(&checked);
             println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
             for f in checked.summary() {
@@ -223,7 +223,7 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Preview { store, folder, overwrite } => {
             let app = open(&store, Work::Caller).await?;
-            let (checked, counts) = imports::preview_folder(&app, &imports::read_folder(&folder)?, overwrite).await?;
+            let (checked, counts) = imports::preview_folder(&app, &imports::read_own(&folder)?, overwrite).await?;
             show_problems(&checked);
             show_counts(&counts);
         }
@@ -235,7 +235,7 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Reconcile { store, folder } => {
             let app = open(&store, Work::Caller).await?;
-            show_proof(&imports::reconcile_folder(&app, &imports::read_folder(&folder)?).await?)?;
+            show_proof(&imports::reconcile_folder(&app, &imports::read_own(&folder)?).await?)?;
         }
     }
     Ok(())

@@ -1,0 +1,905 @@
+//! From somebody else's tables to a folder in Harbor's format, and what is still to be settled.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc};
+use serde::Serialize;
+
+use super::read::{Sketch, parts};
+use super::{BalanceMeans, DateOrder, FieldKind, Recipe, SKIP, Subject, Table, TableRecipe, choices, field};
+use crate::check::Folder;
+use crate::format::{self, FILES};
+
+/// Where a row came from: the table and the line in it.
+type Place = (String, u64);
+
+pub struct Converted {
+    pub folder: Folder,
+    /// Where each line of each file came from.
+    pub places: HashMap<(String, u64), Place>,
+    /// Rows a person chose to leave behind, with the reason.
+    pub left: Vec<(Place, String)>,
+}
+
+struct Line {
+    cells: BTreeMap<&'static str, String>,
+    place: Option<Place>,
+}
+
+#[derive(Default)]
+struct Sheet {
+    lines: Vec<Line>,
+    ids: HashMap<String, usize>,
+}
+
+struct Club {
+    id: String,
+    currency: String,
+}
+
+struct Making<'a> {
+    recipe: &'a Recipe,
+    today: NaiveDate,
+    out: HashMap<&'static str, Sheet>,
+    /// Clubs by their id and by their name in lower case.
+    clubs: HashMap<String, Club>,
+    /// Plans by their id and by their name in lower case.
+    plans: HashMap<String, String>,
+    /// People by email.
+    emails: HashMap<String, Vec<String>>,
+    left: Vec<(Place, String)>,
+}
+
+/// One of their rows, read through the recipe.
+struct Their<'a> {
+    table: &'a TableRecipe,
+    at: &'a HashMap<&'a str, usize>,
+    row: &'a [String],
+    line: u64,
+}
+
+fn nothing(v: &str) -> bool {
+    matches!(v.to_lowercase().as_str(), "" | "n/a" | "na" | "null" | "none" | "-" | "--" | "nan" | "#n/a" | "unknown")
+}
+
+impl Their<'_> {
+    fn raw(&self, field: &str) -> &str {
+        self.at.get(field).map_or("", |n| self.row[*n].trim())
+    }
+    /// A value where words such as "N/A" mean empty.
+    fn get(&self, field: &str) -> &str {
+        let v = self.raw(field);
+        if nothing(v) { "" } else { v }
+    }
+    fn has(&self, field: &str) -> bool {
+        self.at.contains_key(field)
+    }
+    /// A date as Harbor writes it. One that cannot be read is passed on as it is, and refused with a reason.
+    fn date(&self, field: &str) -> String {
+        let v = self.get(field);
+        match read_date(v, self.table.dates) {
+            // How some systems write "never" and "not known".
+            Some(d) if d.year() >= 2999 || d.year() < 1800 => String::new(),
+            Some(d) => d.to_string(),
+            None if v.starts_with("0000") => String::new(),
+            None => v.into(),
+        }
+    }
+    fn money(&self, field: &str) -> String {
+        let v = self.get(field);
+        money(v).unwrap_or_else(|| v.into())
+    }
+    fn place(&self) -> Place {
+        (self.table.name.clone(), self.line)
+    }
+}
+
+pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted {
+    let mut m = Making { recipe, today, out: HashMap::new(), clubs: HashMap::new(), plans: HashMap::new(), emails: HashMap::new(), left: Vec::new() };
+    // What others point at comes first.
+    for subject in [Subject::Clubs, Subject::Plans, Subject::People, Subject::Memberships, Subject::Balances, Subject::Notes] {
+        for t in recipe.tables.iter().filter(|t| t.subject == subject) {
+            let Some(table) = tables.iter().find(|x| x.name == t.name) else { continue };
+            let at: HashMap<&str, usize> =
+                t.columns.iter().filter_map(|(h, f)| Some((field(subject, f)?.name, table.headings.iter().position(|x| x == h)?))).collect();
+            for (line, row) in &table.rows {
+                let r = Their { table: t, at: &at, row, line: *line };
+                match subject {
+                    Subject::Clubs => m.club_row(&r),
+                    Subject::Plans => m.plan_row(&r),
+                    Subject::People => m.person_row(&r),
+                    Subject::Memberships => {
+                        let person = m.who(&r);
+                        m.membership(&r, &person);
+                    }
+                    Subject::Balances => {
+                        let person = m.who(&r);
+                        m.balance(&r, &person);
+                    }
+                    Subject::Notes => m.note(&r),
+                    Subject::Ignore => {}
+                }
+            }
+        }
+    }
+    m.households();
+    m.finish()
+}
+
+impl Making<'_> {
+    /// Adds a row, or fills the blanks of the one already there with the same id.
+    /// A row that says something else is kept beside it, and the check refuses it.
+    fn add(&mut self, file: &'static str, cells: &[(&'static str, &str)], place: Option<Place>, own: bool) {
+        let sheet = self.out.entry(file).or_default();
+        let id = cells[0].1.to_string();
+        if let Some(n) = sheet.ids.get(&id).filter(|_| !id.is_empty()) {
+            let here = &mut sheet.lines[*n];
+            // For these, only some values have to agree: a member listed once for each pass is one member.
+            let telling: Option<&[&str]> = match file {
+                "people" => Some(&["first_name", "last_name", "birth_date"]),
+                "memberships" => Some(&["plan_id", "club_id", "state", "starts_on", "amount"]),
+                _ => None,
+            };
+            let differs = |c: &(&str, &str)| {
+                let old = here.cells.get(c.0).map_or("", String::as_str);
+                telling.is_none_or(|t| t.contains(&c.0)) && !old.is_empty() && !c.1.is_empty() && !old.eq_ignore_ascii_case(c.1)
+            };
+            if own && !cells.iter().any(differs) {
+                for (c, v) in cells {
+                    if !v.is_empty() && here.cells.get(c).is_none_or(String::is_empty) {
+                        here.cells.insert(c, (*v).into());
+                    }
+                }
+                return;
+            }
+        } else {
+            sheet.ids.insert(id, sheet.lines.len());
+        }
+        sheet.lines.push(Line { cells: cells.iter().map(|(c, v)| (*c, (*v).to_string())).collect(), place });
+    }
+
+    fn choice(&mut self, r: &Their, name: &'static str) -> Option<String> {
+        let v = r.raw(name);
+        if v.is_empty() {
+            return Some(String::new());
+        }
+        let chosen = self.recipe.values.get(name).and_then(|m| m.get(&v.to_lowercase())).map(String::as_str);
+        if chosen == Some(SKIP) {
+            let label = field(r.table.subject, name).map_or(name, |f| f.label);
+            self.left.push((r.place(), format!("Left out, because {} is \"{v}\".", label.to_lowercase())));
+            return None;
+        }
+        Some(chosen.or_else(|| word(name, v)).unwrap_or(v).into())
+    }
+
+    fn club_row(&mut self, r: &Their) {
+        let d = &self.recipe.defaults;
+        let or = |v: &str, usual: &str| if v.is_empty() { usual.to_string() } else { v.to_string() };
+        let name = r.get("name").to_string();
+        let id = or(r.get("club_id"), &slug(&name));
+        let (zone, currency) = (or(r.get("time_zone"), &d.time_zone), or(r.get("currency"), &d.currency).to_uppercase());
+        let country = or(&country(r.get("country")), &d.country);
+        self.add("clubs", &[("id", &id), ("name", &name), ("time_zone", &zone), ("currency", &currency), ("country", &country)], Some(r.place()), true);
+        for key in [id.to_lowercase(), name.to_lowercase()] {
+            self.clubs.entry(key).or_insert(Club { id: id.clone(), currency: currency.clone() });
+        }
+    }
+
+    /// The club a row names, made from its name when there is no list of clubs.
+    fn club(&mut self, value: &str) -> (String, String) {
+        let d = &self.recipe.defaults;
+        let value = if value.is_empty() { d.club.trim() } else { value };
+        if value.is_empty() {
+            let mut all: Vec<_> = self.clubs.values().map(|c| (c.id.clone(), c.currency.clone())).collect();
+            all.sort();
+            all.dedup();
+            return if all.len() == 1 { all.remove(0) } else { (String::new(), d.currency.clone()) };
+        }
+        if let Some(c) = self.clubs.get(&value.to_lowercase()) {
+            return (c.id.clone(), c.currency.clone());
+        }
+        let (id, name, zone, currency, country) = (slug(value), value.to_string(), d.time_zone.clone(), d.currency.to_uppercase(), d.country.to_uppercase());
+        self.add("clubs", &[("id", &id), ("name", &name), ("time_zone", &zone), ("currency", &currency), ("country", &country)], None, true);
+        self.clubs.insert(name.to_lowercase(), Club { id: id.clone(), currency: currency.clone() });
+        (id, currency)
+    }
+
+    fn plan_row(&mut self, r: &Their) {
+        let Some(mut cadence) = self.choice(r, "cadence") else { return };
+        if cadence.is_empty() {
+            cadence = self.recipe.defaults.cadence.clone();
+        }
+        let name = r.get("name").to_string();
+        let id = if r.get("plan_id").is_empty() { slug(&name) } else { r.get("plan_id").to_string() };
+        let whole = |f| r.get(f).split_whitespace().next().unwrap_or_default().to_string();
+        let (months, notice, covered) = (whole("commitment_months"), whole("notice_days"), whole("people_covered"));
+        self.add(
+            "plans",
+            &[
+                ("id", &id),
+                ("name", &name),
+                ("description", r.get("description")),
+                ("billing_cadence", &cadence),
+                ("commitment_months", &months),
+                ("notice_days", &notice),
+                ("people_covered", &covered),
+            ],
+            Some(r.place()),
+            true,
+        );
+        for key in [id.to_lowercase(), name.to_lowercase()] {
+            self.plans.entry(key).or_insert(id.clone());
+        }
+    }
+
+    fn plan(&mut self, name: &str, cadence: &str) -> String {
+        if let Some(id) = self.plans.get(&name.to_lowercase()) {
+            return id.clone();
+        }
+        let cadence = if cadence.is_empty() { self.recipe.defaults.cadence.clone() } else { cadence.to_string() };
+        // One name billed two ways is two plans.
+        let id = format!("{}-{}", slug(name), slug(&cadence));
+        self.add("plans", &[("id", &id), ("name", name), ("billing_cadence", &cadence)], None, true);
+        id
+    }
+
+    fn person_row(&mut self, r: &Their) {
+        let Some(status) = self.choice(r, "status") else { return };
+        let Some(role) = self.choice(r, "family_role") else { return };
+        let (mut first, mut last) = (r.raw("first_name").to_string(), r.raw("last_name").to_string());
+        if first.is_empty() && last.is_empty() {
+            (first, last) = split_name(r.raw("full_name"));
+        }
+        let mut birth = r.date("birth_date");
+        // Two digits of a year can only be in the past for a birth.
+        if let Ok(d) = birth.parse::<NaiveDate>()
+            && d > self.today
+            && parts(r.get("birth_date")).is_some()
+        {
+            birth = d.with_year(d.year() - 100).map_or(birth, |d| d.to_string());
+        }
+        let emails: Vec<String> =
+            ["email", "email_2"].iter().flat_map(|f| r.get(f).split([';', ',', ' '])).filter(|e| !e.is_empty()).map(str::to_lowercase).collect();
+        // With no number of their own, people are known by name, birth date and email.
+        let known = r.has("person_id");
+        let id = if known {
+            r.get("person_id").to_string()
+        } else {
+            slug(&[first.as_str(), last.as_str(), birth.as_str(), emails.first().map_or("", String::as_str)].join(" "))
+        };
+        // Two people with only the same name are not taken for one.
+        let sure = known || !birth.is_empty() || !emails.is_empty();
+        let place = r.place();
+        let club = if r.get("club").is_empty() && self.recipe.defaults.club.is_empty() { String::new() } else { self.club(r.get("club")).0 };
+        let joined = r.date("joined_on");
+        self.add(
+            "people",
+            &[
+                ("id", &id),
+                ("first_name", &first),
+                ("last_name", &last),
+                ("preferred_name", r.get("preferred_name")),
+                ("birth_date", &birth),
+                ("category", r.get("category")),
+                ("home_club_id", &club),
+                ("status", &status),
+                ("joined_on", &joined),
+            ],
+            Some(place.clone()),
+            sure,
+        );
+        if id.is_empty() {
+            return;
+        }
+        for (n, email) in emails.iter().enumerate() {
+            let who = self.emails.entry(email.clone()).or_default();
+            if !who.contains(&id) {
+                who.push(id.clone());
+            }
+            let key = if n == 0 { format!("{id}-email") } else { format!("{id}-email-{}", n + 1) };
+            self.contact(&key, &id, "email", email, if n == 0 { "true" } else { "" }, "", &place);
+        }
+        let mut first_phone = "true";
+        for (field, label) in [("mobile", "mobile"), ("phone", "home"), ("work_phone", "work")] {
+            let v = r.get(field);
+            let own = |f: &str| f != field && digits(r.get(f)) == digits(v);
+            // The same number in two columns is one number.
+            if v.is_empty() || (field != "mobile" && own("mobile")) || (field == "work_phone" && own("phone")) {
+                continue;
+            }
+            self.contact(&format!("{id}-{field}"), &id, "phone", v, first_phone, label, &place);
+            first_phone = "";
+        }
+        if !r.get("line1").is_empty() || !r.get("city").is_empty() {
+            let (key, country) = (format!("{id}-address"), country(r.get("country")));
+            self.add(
+                "contacts",
+                &[
+                    ("id", &key),
+                    ("person_id", &id),
+                    ("kind", "address"),
+                    ("line1", r.get("line1")),
+                    ("line2", r.get("line2")),
+                    ("city", r.get("city")),
+                    ("region", r.get("region")),
+                    ("postal_code", r.get("postal_code")),
+                    ("country", &country),
+                    ("is_primary", "true"),
+                ],
+                Some(place.clone()),
+                true,
+            );
+        }
+        let card = r.get("card_number");
+        if !card.is_empty() {
+            self.add("old_ids", &[("id", &format!("{id}-card-{card}")), ("person_id", &id), ("system", "card"), ("value", card)], Some(place.clone()), true);
+        }
+        let family = r.get("family_id");
+        if !family.is_empty() {
+            self.add(
+                "household_members",
+                &[("id", &format!("{family}-{id}")), ("household_id", family), ("person_id", &id), ("role", &role)],
+                Some(place.clone()),
+                true,
+            );
+            let name = if r.get("family_name").is_empty() { format!("{last} family") } else { r.get("family_name").to_string() };
+            // The head of the family is settled when everyone has been read.
+            let known = self.out.get("households").is_some_and(|h| h.ids.contains_key(family));
+            if !known {
+                self.add("households", &[("id", family), ("name", &name), ("primary_person_id", &id)], Some(place.clone()), true);
+            }
+        }
+        let guardian = r.get("guardian_id");
+        if !guardian.is_empty() && guardian != id {
+            let key = format!("{guardian}-{id}-guardian");
+            self.add("relationships", &[("id", &key), ("from_person_id", guardian), ("to_person_id", &id), ("kind", "guardian")], Some(place.clone()), true);
+        }
+        if r.has("plan") && !r.get("plan").is_empty() {
+            self.membership(r, &id);
+        }
+        if !r.get("balance").is_empty() {
+            self.balance(r, &id);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn contact(&mut self, id: &str, person: &str, kind: &str, value: &str, primary: &str, label: &str, place: &Place) {
+        self.add(
+            "contacts",
+            &[("id", id), ("person_id", person), ("kind", kind), ("value", value), ("label", label), ("is_primary", primary)],
+            Some(place.clone()),
+            true,
+        );
+    }
+
+    /// The person a row is about: by their number, or by an email only one person has.
+    fn who(&self, r: &Their) -> String {
+        let (id, email) = (r.get("person_id"), r.get("email").to_lowercase());
+        if !id.is_empty() {
+            return id.into();
+        }
+        match self.emails.get(&email).map(Vec::as_slice) {
+            Some([one]) => one.clone(),
+            Some([_, _, ..]) => format!("{email}, which several people share"),
+            _ => email,
+        }
+    }
+
+    fn membership(&mut self, r: &Their, person: &str) {
+        let Some(mut state) = self.choice(r, "state") else { return };
+        let Some(cadence) = self.choice(r, "cadence") else { return };
+        let plan = if r.get("plan").is_empty() { String::new() } else { self.plan(r.get("plan"), &cadence) };
+        let (club, currency) = self.club(r.get("club"));
+        let (starts, ends) = (r.date("starts_on"), r.date("ends_on"));
+        if state.is_empty() {
+            let today = self.today.to_string();
+            state = if !ends.is_empty() && ends < today {
+                "ended"
+            } else if starts > today {
+                "pending"
+            } else {
+                "active"
+            }
+            .into();
+        }
+        let id = if r.get("membership_id").is_empty() { slug(&format!("{person} {plan} {starts}")) } else { r.get("membership_id").to_string() };
+        let payer = if r.get("payer_id").is_empty() { person } else { r.get("payer_id") };
+        let (commitment, billed, price) = (r.date("commitment_ends_on"), r.date("billed_through"), r.money("price"));
+        let place = r.place();
+        // The first person listed on a shared membership holds it.
+        let holder = !self.out.get("memberships").is_some_and(|m| m.ids.contains_key(&id));
+        self.add(
+            "memberships",
+            &[
+                ("id", &id),
+                ("plan_id", &plan),
+                ("club_id", &club),
+                ("payer_person_id", payer),
+                ("state", &state),
+                ("starts_on", &starts),
+                ("ends_on", &ends),
+                ("commitment_ends_on", &commitment),
+                ("billed_through", &billed),
+                ("amount", &price),
+                ("currency", &currency),
+            ],
+            Some(place.clone()),
+            true,
+        );
+        let role = if holder { "holder" } else { "covered" };
+        self.add(
+            "membership_people",
+            &[("id", &format!("{id}-{person}")), ("membership_id", &id), ("person_id", person), ("role", role)],
+            Some(place.clone()),
+            true,
+        );
+        let (from, to) = (r.date("frozen_from"), r.date("frozen_to"));
+        if !from.is_empty() {
+            self.add("freezes", &[("id", &format!("{id}-{from}")), ("membership_id", &id), ("starts_on", &from), ("ends_on", &to)], Some(place), true);
+        }
+    }
+
+    fn balance(&mut self, r: &Their, person: &str) {
+        let (club, currency) = self.club(r.get("club"));
+        let mut amount = r.money("balance");
+        if self.recipe.defaults.balance_means == Some(BalanceMeans::Credit) && amount.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+            amount = amount.strip_prefix('-').map_or_else(|| format!("-{amount}"), Into::into);
+        }
+        let as_of = Some(r.date("as_of")).filter(|d| !d.is_empty()).unwrap_or_else(|| self.today.to_string());
+        self.add(
+            "balances",
+            &[("id", &format!("{person}-{club}")), ("person_id", person), ("club_id", &club), ("amount", &amount), ("currency", &currency), ("as_of", &as_of)],
+            Some(r.place()),
+            true,
+        );
+    }
+
+    fn note(&mut self, r: &Their) {
+        let (person, body) = (self.who(r), r.raw("body"));
+        if body.is_empty() {
+            return;
+        }
+        let when = read_time(r.get("written_at"), r.table.dates, &self.recipe.defaults.time_zone);
+        let id = if r.get("note_id").is_empty() {
+            slug(&format!("{person} {when} {}", body.chars().take(60).collect::<String>()))
+        } else {
+            r.get("note_id").to_string()
+        };
+        self.add("notes", &[("id", &id), ("person_id", &person), ("body", body), ("author", r.get("author")), ("written_at", &when)], Some(r.place()), true);
+    }
+
+    /// The head of each family: whoever is marked so, or whose own number is the family's, or the first listed.
+    fn households(&mut self) {
+        let Some(members) = self.out.get("household_members") else { return };
+        let mut heads: HashMap<String, String> = HashMap::new();
+        for m in &members.lines {
+            let (family, person) = (&m.cells["household_id"], &m.cells["person_id"]);
+            if m.cells["role"] == "primary" || family == person {
+                heads.entry(family.clone()).or_insert_with(|| person.clone());
+            }
+        }
+        if let Some(h) = self.out.get_mut("households") {
+            for line in &mut h.lines {
+                if let Some(head) = heads.get(&line.cells["id"]) {
+                    line.cells.insert("primary_person_id", head.clone());
+                }
+            }
+        }
+        let firsts: HashMap<String, String> = self
+            .out
+            .get("households")
+            .map(|h| h.lines.iter().map(|l| (l.cells["id"].clone(), l.cells["primary_person_id"].clone())).collect())
+            .unwrap_or_default();
+        if let Some(m) = self.out.get_mut("household_members") {
+            for line in &mut m.lines {
+                let head = firsts.get(&line.cells["household_id"]) == Some(&line.cells["person_id"]);
+                let role = &line.cells["role"];
+                // Parents may both be marked as head. A family has one.
+                let role = if head {
+                    "primary"
+                } else if role == "primary" {
+                    "partner"
+                } else {
+                    role.as_str()
+                }
+                .to_string();
+                line.cells.insert("role", role);
+            }
+        }
+    }
+
+    fn finish(self) -> Converted {
+        let mut folder = Folder::from([(format::MANIFEST.to_string(), format::manifest(&self.recipe.source).into_bytes())]);
+        let mut places = HashMap::new();
+        for spec in FILES {
+            let Some(sheet) = self.out.get(spec.name) else { continue };
+            let mut csv = csv::Writer::from_writer(spec.header().into_bytes());
+            let mut at = 2;
+            for line in &sheet.lines {
+                let row: Vec<String> =
+                    spec.columns.iter().map(|c| line.cells.get(c.name).map_or_else(String::new, |v| v.replace("\r\n", "\n").replace('\r', "\n"))).collect();
+                if let Some(place) = &line.place {
+                    places.insert((spec.name.to_string(), at), place.clone());
+                }
+                at += 1 + row.iter().map(|v| v.matches('\n').count() as u64).sum::<u64>();
+                // Writing to memory does not fail.
+                let _ = csv.write_record(&row);
+            }
+            folder.insert(format!("{}.csv", spec.name), csv.into_inner().unwrap_or_default());
+        }
+        Converted { folder, places, left: self.left }
+    }
+}
+
+// ------------------------------------------------------------------- values
+
+/// Their word for one of ours, when it is one everybody uses.
+pub(super) fn word(field: &str, value: &str) -> Option<&'static str> {
+    let v = super::fields::plain(value);
+    choices(field).iter().find(|c| c.0 == v || c.2.contains(&v.as_str())).map(|c| c.0)
+}
+
+fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').chars().take(200).collect()
+}
+
+fn digits(v: &str) -> String {
+    v.chars().filter(char::is_ascii_digit).collect()
+}
+
+/// "Moss, Ada" and "Ada Moss" are the same person.
+fn split_name(name: &str) -> (String, String) {
+    let tidy = |v: &str| v.split_whitespace().collect::<Vec<_>>().join(" ");
+    match name.split_once(',') {
+        Some((last, first)) => (tidy(first), tidy(last)),
+        None => name.trim().rsplit_once(' ').map_or_else(|| (tidy(name), String::new()), |(first, last)| (tidy(first), tidy(last))),
+    }
+}
+
+/// "$1,234.50", "(45.00)" and "1.234,50 €" as Harbor writes them.
+pub(super) fn money(text: &str) -> Option<String> {
+    let mut v: String = text.chars().filter(|c| !c.is_whitespace() && !"$€£".contains(*c)).collect();
+    let letters = v.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    if letters == 3 {
+        v.retain(|c| !c.is_ascii_alphabetic());
+    }
+    let mut negative = false;
+    if let Some(inside) = v.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+        (negative, v) = (true, inside.into());
+    } else if let Some(rest) = v.strip_prefix('-').or_else(|| v.strip_suffix('-')) {
+        (negative, v) = (true, rest.into());
+    }
+    let cents = match (v.rfind('.'), v.rfind(',')) {
+        (Some(p), Some(c)) => Some(p.max(c)),
+        (Some(p), None) => (v.matches('.').count() == 1).then_some(p),
+        (None, Some(c)) => (v.matches(',').count() == 1 && v.len() - c <= 3).then_some(c),
+        (None, None) => None,
+    };
+    let (whole, cents) = cents.map_or((v.as_str(), ""), |n| (&v[..n], &v[n + 1..]));
+    let whole: String = whole.chars().filter(|c| !".,'".contains(*c)).collect();
+    if (whole.is_empty() && cents.is_empty()) || !whole.bytes().chain(cents.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole = if whole.is_empty() { "0" } else { &whole };
+    Some(format!("{}{whole}{}{cents}", if negative { "-" } else { "" }, if cents.is_empty() { "" } else { "." }))
+}
+
+pub(super) fn read_date(text: &str, order: DateOrder) -> Option<NaiveDate> {
+    let v = text.trim();
+    if v.is_ascii() && v.len() >= 10 && v[..4].bytes().all(|b| b.is_ascii_digit()) {
+        let day = v[..10].replace('/', "-");
+        return NaiveDate::parse_from_str(&day, "%Y-%m-%d").ok();
+    }
+    if v.len() == 8 && v.bytes().all(|b| b.is_ascii_digit()) {
+        return NaiveDate::parse_from_str(v, "%Y%m%d").ok();
+    }
+    if let Some((a, b)) = parts(v) {
+        let year = v.split_whitespace().next()?.rsplit(['/', '-', '.']).next()?;
+        let year: i32 = match (year.len(), year.parse::<i32>().ok()?) {
+            (2, y) => y + if y < 70 { 2000 } else { 1900 },
+            (4, y) => y,
+            _ => return None,
+        };
+        let (month, day) = if order == DateOrder::MonthFirst { (a, b) } else { (b, a) };
+        return NaiveDate::from_ymd_opt(year, month, day);
+    }
+    let words = v.replace(['-', ','], " ").split_whitespace().take(3).collect::<Vec<_>>().join(" ");
+    ["%b %d %Y", "%B %d %Y", "%d %b %Y", "%d %B %Y"].iter().find_map(|f| NaiveDate::parse_from_str(&words, f).ok())
+}
+
+/// A time in the club's own zone when it names none.
+fn read_time(text: &str, order: DateOrder, zone: &str) -> String {
+    let out = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
+    if let Ok(t) = DateTime::parse_from_rfc3339(text) {
+        return out(t.with_timezone(&Utc));
+    }
+    let Some(day) = read_date(text, order) else { return text.into() };
+    let clock = text.split_once([' ', 'T']).map_or("", |c| c.1).trim().to_uppercase();
+    let clock = clock.split('.').next().unwrap_or_default();
+    let time =
+        ["%H:%M:%S", "%H:%M", "%I:%M:%S %p", "%I:%M %p", "%I:%M%p"].iter().find_map(|f| NaiveTime::parse_from_str(clock, f).ok()).unwrap_or(NaiveTime::MIN);
+    let zone: chrono_tz::Tz = zone.parse().unwrap_or(chrono_tz::UTC);
+    zone.from_local_datetime(&day.and_time(time)).earliest().map_or_else(|| text.into(), |t| out(t.with_timezone(&Utc)))
+}
+
+fn country(v: &str) -> String {
+    let known = match v.trim().to_lowercase().trim_end_matches('.') {
+        "usa" | "u.s.a" | "u.s" | "united states" | "united states of america" | "america" => "US",
+        "canada" | "can" => "CA",
+        "mexico" | "méxico" => "MX",
+        "united kingdom" | "uk" | "great britain" | "england" | "scotland" | "wales" => "GB",
+        "ireland" => "IE",
+        "france" => "FR",
+        "germany" | "deutschland" => "DE",
+        "spain" | "españa" => "ES",
+        "portugal" => "PT",
+        "italy" | "italia" => "IT",
+        "netherlands" | "the netherlands" | "holland" => "NL",
+        "belgium" => "BE",
+        "switzerland" => "CH",
+        "austria" => "AT",
+        "denmark" => "DK",
+        "sweden" => "SE",
+        "norway" => "NO",
+        "finland" => "FI",
+        "poland" => "PL",
+        "australia" => "AU",
+        "new zealand" => "NZ",
+        "brazil" | "brasil" => "BR",
+        "india" => "IN",
+        "japan" => "JP",
+        "china" => "CN",
+        "singapore" => "SG",
+        "south africa" => "ZA",
+        "israel" => "IL",
+        "united arab emirates" => "AE",
+        _ => return v.trim().into(),
+    };
+    known.into()
+}
+
+// ------------------------------------------------------------------- review
+
+/// Something still to be settled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct Need {
+    /// The table it is about. Empty for the whole move.
+    pub table: String,
+    /// The field or the setting.
+    pub field: String,
+    pub message: String,
+    /// Nothing can be checked before this is settled.
+    pub must: bool,
+}
+
+/// One of their words that Harbor does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct Unknown {
+    pub field: String,
+    pub value: String,
+    pub rows: usize,
+}
+
+/// A person as they will be in Harbor.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct Example {
+    pub name: String,
+    pub details: Vec<Detail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct Detail {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct Review {
+    pub needs: Vec<Need>,
+    pub unknown: Vec<Unknown>,
+    pub examples: Vec<Example>,
+}
+
+/// Tries a recipe on the first rows of each table, without the files.
+pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review {
+    let mut needs = Vec::new();
+    let mut need = |table: &str, field: &str, must: bool, message: &str| {
+        needs.push(Need { table: table.into(), field: field.into(), message: message.into(), must });
+    };
+    let mut unknown: Vec<Unknown> = Vec::new();
+    let used: Vec<(&TableRecipe, &Sketch)> =
+        recipe.tables.iter().filter(|t| t.subject != Subject::Ignore).filter_map(|t| Some((t, sketches.iter().find(|s| s.name == t.name)?))).collect();
+    let has = |t: &TableRecipe, f: &str| t.columns.values().any(|v| v == f);
+    let any = |s: Subject| used.iter().any(|(t, _)| t.subject == s);
+
+    let source = &recipe.source;
+    if source.is_empty() || source == "harbor" || source.len() > 60 || !source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        need("", "source", true, "Say what you call the old system.");
+    }
+    if used.is_empty() {
+        need("", "tables", true, "Say what at least one of the files is.");
+    }
+    let (mut selling, mut owing, mut clubs_named) = (false, false, true);
+    for (t, sketch) in &used {
+        let mut ask = |field: &str, message: &str| {
+            if !has(t, field) {
+                need(&t.name, field, true, message);
+            }
+        };
+        let sells = t.subject == Subject::Memberships || (t.subject == Subject::People && has(t, "plan"));
+        match t.subject {
+            Subject::People if !has(t, "full_name") => {
+                ask("first_name", "Which column is the first name?");
+                ask("last_name", "Which column is the last name?");
+            }
+            Subject::Plans | Subject::Clubs => ask("name", "Which column is the name?"),
+            Subject::Balances => ask("balance", "Which column is the balance?"),
+            Subject::Notes => {
+                ask("body", "Which column is the note?");
+                ask("written_at", "Which column says when it was written?");
+            }
+            _ => {}
+        }
+        if sells {
+            ask("plan", "Which column is the plan?");
+            ask("starts_on", "Which column is the day a membership started?");
+            ask("price", "Which column is the price?");
+        }
+        if t.subject == Subject::People && !has(t, "person_id") {
+            need(
+                &t.name,
+                "person_id",
+                false,
+                "No column is a member number, so people are told apart by name, birth date and email. If one of these changes, the next import sees a new person.",
+            );
+        }
+        if matches!(t.subject, Subject::Memberships | Subject::Balances | Subject::Notes) && !has(t, "person_id") && !has(t, "email") {
+            need(&t.name, "person_id", true, "Which column says whose it is? A member number is best, and an email works too.");
+        }
+        selling |= sells && !has(t, "cadence") && !used.iter().any(|(p, _)| p.subject == Subject::Plans && has(p, "cadence"));
+        owing |= has(t, "balance");
+        clubs_named &= has(t, "club") || !(sells || has(t, "balance"));
+        for (column, name) in &t.columns {
+            let (Some(field), Some(c)) = (field(t.subject, name), sketch.columns.iter().find(|c| c.heading == *column)) else { continue };
+            if field.kind == FieldKind::Choice {
+                let settled = recipe.values.get(name);
+                for (value, rows) in &c.few {
+                    if settled.is_some_and(|s| s.contains_key(&value.to_lowercase())) || word(name, value).is_some() {
+                        continue;
+                    }
+                    match unknown.iter_mut().find(|u| u.field == *name && u.value.eq_ignore_ascii_case(value)) {
+                        Some(u) => u.rows += rows,
+                        None => unknown.push(Unknown { field: name.clone(), value: value.clone(), rows: *rows }),
+                    }
+                }
+            }
+            let numbers = |r: &Vec<String>| sketch.columns.iter().position(|x| x.heading == *column).is_some_and(|n| parts(&r[n]).is_some());
+            if field.kind == FieldKind::Date && c.dates.is_none() && sketch.head.iter().any(numbers) && !needs_has(&t.name, sketch, t) {
+                need(&t.name, "dates", false, "Nothing in this file proves whether the day or the month comes first. Look at the dates in the example.");
+            }
+        }
+    }
+    let d = &recipe.defaults;
+    let lists = |f: &str| used.iter().any(|(t, _)| t.subject == Subject::Clubs && has(t, f));
+    if used.iter().any(|(t, _)| t.subject != Subject::Clubs) || any(Subject::Clubs) {
+        if d.club.is_empty() && !clubs_named && !any(Subject::Clubs) {
+            need("", "club", true, "What is your club called?");
+        }
+        if !lists("time_zone") && d.time_zone.parse::<chrono_tz::Tz>().is_err() {
+            need("", "time_zone", true, "Which time zone are you in?");
+        }
+        if !lists("currency") && !(d.currency.len() == 3 && d.currency.bytes().all(|b| b.is_ascii_alphabetic())) {
+            need("", "currency", true, "Which currency do you charge in?");
+        }
+        if !lists("country") && !(d.country.len() == 2 && d.country.bytes().all(|b| b.is_ascii_alphabetic())) {
+            need("", "country", true, "Which country are you in?");
+        }
+    }
+    if selling && !["once", "monthly", "yearly"].contains(&d.cadence.as_str()) {
+        need("", "cadence", true, "How often are memberships billed? The files do not say.");
+    }
+    if owing && d.balance_means.is_none() {
+        need("", "balance_means", true, "Does a balance of 50.00 mean the member owes you, or that they have credit?");
+    }
+    // Each table is asked about its dates once.
+    let mut seen = HashSet::new();
+    needs.retain(|n| seen.insert((n.table.clone(), n.field.clone())));
+    unknown.sort_by(|a, b| a.field.cmp(&b.field).then(b.rows.cmp(&a.rows)));
+    Review { needs, unknown, examples: examples(sketches, recipe, today) }
+}
+
+fn needs_has(_: &str, sketch: &Sketch, t: &TableRecipe) -> bool {
+    // Another date column of the same file may prove the order for all of them.
+    sketch.columns.iter().any(|c| c.dates.is_some() && t.columns.get(&c.heading).and_then(|f| field(t.subject, f)).is_some_and(|f| f.kind == FieldKind::Date))
+}
+
+fn examples(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Vec<Example> {
+    let tables: Vec<Table> = sketches
+        .iter()
+        .map(|s| Table {
+            name: s.name.clone(),
+            headings: s.columns.iter().map(|c| c.heading.clone()).collect(),
+            rows: s.head.iter().enumerate().map(|(n, r)| (n as u64, r.clone())).collect(),
+        })
+        .collect();
+    let made = convert(&tables, recipe, today);
+    let rows = |file: &str| -> Vec<HashMap<String, String>> {
+        made.folder
+            .get(&format!("{file}.csv"))
+            .map(|b| csv::Reader::from_reader(b.as_slice()).deserialize().filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    };
+    let (contacts, memberships, covered, plans, clubs, balances) =
+        (rows("contacts"), rows("memberships"), rows("membership_people"), rows("plans"), rows("clubs"), rows("balances"));
+    let (families, homes, ties) = (rows("household_members"), rows("households"), rows("relationships"));
+    let people = rows("people");
+    let name_of = |all: &[HashMap<String, String>], id: &str| all.iter().find(|r| r["id"] == id).map_or_else(|| id.to_string(), |r| r["name"].clone());
+    let person_of = |id: &str| people.iter().find(|r| r["id"] == id).map_or_else(|| id.to_string(), |p| format!("{} {}", p["first_name"], p["last_name"]));
+    let numbered = recipe.tables.iter().any(|t| t.subject == Subject::People && t.columns.values().any(|f| f == "person_id"));
+    let mut out: Vec<Example> = people
+        .iter()
+        .map(|p| {
+            let id = &p["id"];
+            let mut details: Vec<Detail> = Vec::new();
+            let mut say = |label: &str, value: String| {
+                if !value.is_empty() {
+                    details.push(Detail { label: label.into(), value });
+                }
+            };
+            // One made up from a name would only puzzle people.
+            if numbered {
+                say("Member number", id.clone());
+            }
+            say("Birth date", p["birth_date"].clone());
+            say("Joined", p["joined_on"].clone());
+            say("Club", if p["home_club_id"].is_empty() { String::new() } else { name_of(&clubs, &p["home_club_id"]) });
+            for c in contacts.iter().filter(|c| c["person_id"] == *id) {
+                match c["kind"].as_str() {
+                    "email" => say("Email", c["value"].clone()),
+                    "phone" => say("Phone", c["value"].clone()),
+                    _ => say(
+                        "Address",
+                        ["line1", "line2", "city", "region", "postal_code"]
+                            .iter()
+                            .map(|k| c[*k].as_str())
+                            .filter(|v| !v.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                }
+            }
+            for f in families.iter().filter(|f| f["person_id"] == *id) {
+                say("Family", name_of(&homes, &f["household_id"]));
+            }
+            for t in ties.iter().filter(|t| t["to_person_id"] == *id) {
+                say("Parent", person_of(&t["from_person_id"]));
+            }
+            for m in memberships.iter().filter(|m| covered.iter().any(|c| c["membership_id"] == m["id"] && c["person_id"] == *id)) {
+                say("Membership", name_of(&plans, &m["plan_id"]));
+                say("Status", choices("state").iter().find(|c| c.0 == m["state"]).map_or_else(|| m["state"].clone(), |c| c.1.to_string()));
+                say("From", m["starts_on"].clone());
+                say("To", m["ends_on"].clone());
+                say("Price", format!("{} {}", m["amount"], m["currency"]).trim().to_string());
+            }
+            for b in balances.iter().filter(|b| b["person_id"] == *id) {
+                match b["amount"].strip_prefix('-') {
+                    Some(credit) => say("In credit", format!("{credit} {}", b["currency"])),
+                    None => say("Owes", format!("{} {}", b["amount"], b["currency"])),
+                }
+            }
+            Example { name: person_of(id), details }
+        })
+        .collect();
+    // The fullest ones show the most.
+    out.sort_by_key(|e| std::cmp::Reverse(e.details.len()));
+    out.truncate(5);
+    out
+}

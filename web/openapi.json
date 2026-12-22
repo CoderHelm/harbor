@@ -423,6 +423,184 @@
         }
       }
     },
+    "/v1/imports/{id}/mapping": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "What the files hold and what Harbor takes each column to be.",
+        "operationId": "readMapping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mapping"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Save what the files are and check every row. Read the import again until it is `ready`.",
+        "operationId": "saveMapping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Recipe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/imports/{id}/mapping.json": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The answers as a file. Kept beside the next export, it lets a move run by itself.",
+        "operationId": "mappingFile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recipe"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/imports/{id}/mapping/try": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Try answers without saving them. Shows people as they will be in Harbor.",
+        "operationId": "tryMapping",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Recipe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/imports/{id}/problems": {
       "get": {
         "tags": [
@@ -1123,6 +1301,14 @@
           }
         }
       },
+      "BalanceMeans": {
+        "type": "string",
+        "description": "What a positive number in a balance column means.",
+        "enum": [
+          "owed",
+          "credit"
+        ]
+      },
       "Club": {
         "type": "object",
         "required": [
@@ -1328,6 +1514,88 @@
           }
         }
       },
+      "DateOrder": {
+        "type": "string",
+        "description": "The order a date such as 03/04/2030 is written in.",
+        "enum": [
+          "month_first",
+          "day_first"
+        ]
+      },
+      "Defaults": {
+        "type": "object",
+        "description": "What the files do not say.",
+        "properties": {
+          "balance_means": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BalanceMeans"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cadence": {
+            "type": "string",
+            "description": "How often memberships are billed.",
+            "default": ""
+          },
+          "club": {
+            "type": "string",
+            "description": "The club of rows that name none.",
+            "default": ""
+          },
+          "country": {
+            "type": "string",
+            "default": ""
+          },
+          "currency": {
+            "type": "string",
+            "default": ""
+          },
+          "time_zone": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "additionalProperties": false
+      },
+      "Detail": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "Example": {
+        "type": "object",
+        "description": "A person as they will be in Harbor.",
+        "required": [
+          "name",
+          "details"
+        ],
+        "properties": {
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Detail"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Export": {
         "type": "object",
         "required": [
@@ -1370,6 +1638,36 @@
             "description": "Where to get the zip, once it is done. Good for a day."
           }
         }
+      },
+      "FieldChoice": {
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FieldKind"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "FieldKind": {
+        "type": "string",
+        "enum": [
+          "text",
+          "date",
+          "money",
+          "email",
+          "phone",
+          "choice"
+        ]
       },
       "FileProof": {
         "type": "object",
@@ -1519,6 +1817,7 @@
           "rows_total",
           "rows_done",
           "warnings",
+          "mapped",
           "created_at"
         ],
         "properties": {
@@ -1548,6 +1847,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "mapped": {
+            "type": "boolean",
+            "description": "The files were in another system's shape, so there is a mapping to look at."
           },
           "name": {
             "type": "string"
@@ -1594,7 +1897,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`receiving`, `checking`, `ready`, `loading`, `done` or `failed`."
+            "description": "`receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`."
           },
           "warnings": {
             "type": "integer",
@@ -1643,6 +1946,20 @@
           "severity": {
             "type": "string",
             "description": "`refused` or `warning`."
+          },
+          "their_file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the row is in the file you sent, when that was not in Harbor's format."
+          },
+          "their_line": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -1664,6 +1981,55 @@
           "overwrite": {
             "type": "boolean",
             "description": "Replace records that were changed in Harbor since they were loaded."
+          }
+        }
+      },
+      "Mapping": {
+        "type": "object",
+        "required": [
+          "tables",
+          "recipe",
+          "remembered",
+          "review",
+          "kinds",
+          "words"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableKind"
+            },
+            "description": "What a table can be, and what its columns can be."
+          },
+          "recipe": {
+            "$ref": "#/components/schemas/Recipe"
+          },
+          "remembered": {
+            "type": "boolean",
+            "description": "The answers of an earlier import from the same files are filled in."
+          },
+          "review": {
+            "$ref": "#/components/schemas/Review"
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Sketch"
+            }
+          },
+          "words": {
+            "type": "object",
+            "description": "Harbor's words for each field that has only a few.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/WordChoice"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -1819,6 +2185,33 @@
           }
         }
       },
+      "Need": {
+        "type": "object",
+        "description": "Something still to be settled.",
+        "required": [
+          "table",
+          "field",
+          "message",
+          "must"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The field or the setting."
+          },
+          "message": {
+            "type": "string"
+          },
+          "must": {
+            "type": "boolean",
+            "description": "Nothing can be checked before this is settled."
+          },
+          "table": {
+            "type": "string",
+            "description": "The table it is about. Empty for the whole move."
+          }
+        }
+      },
       "NewImport": {
         "type": "object",
         "required": [
@@ -1830,7 +2223,7 @@
             "items": {
               "$ref": "#/components/schemas/NewImportFile"
             },
-            "description": "The CSV files and harbor.json, or one zip of them."
+            "description": "Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either."
           }
         }
       },
@@ -2398,6 +2791,45 @@
           }
         }
       },
+      "Recipe": {
+        "type": "object",
+        "required": [
+          "source",
+          "tables"
+        ],
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/Defaults"
+          },
+          "source": {
+            "type": "string",
+            "description": "A short name for the old system. Use the same one every time."
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableRecipe"
+            }
+          },
+          "values": {
+            "type": "object",
+            "description": "Their words for ours, by field: `{\"state\": {\"paused\": \"frozen\"}}`. `skip` leaves the row out.",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "Reconcile": {
         "type": "object",
         "required": [
@@ -2487,6 +2919,34 @@
           }
         }
       },
+      "Review": {
+        "type": "object",
+        "required": [
+          "needs",
+          "unknown",
+          "examples"
+        ],
+        "properties": {
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Example"
+            }
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            }
+          },
+          "unknown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Unknown"
+            }
+          }
+        }
+      },
       "SendTo": {
         "type": "object",
         "required": [
@@ -2549,6 +3009,153 @@
           }
         }
       },
+      "Sketch": {
+        "type": "object",
+        "description": "What is kept of a table to show it on screen and to try a recipe on.",
+        "required": [
+          "name",
+          "rows",
+          "columns",
+          "head"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SketchColumn"
+            }
+          },
+          "head": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SketchColumn": {
+        "type": "object",
+        "required": [
+          "heading",
+          "filled",
+          "few"
+        ],
+        "properties": {
+          "dates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateOrder",
+                "description": "The order its dates are in, when the values prove it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "few": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            },
+            "description": "Every value and how often it is used, for a column with only a few."
+          },
+          "filled": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "heading": {
+            "type": "string"
+          }
+        }
+      },
+      "Subject": {
+        "type": "string",
+        "description": "What the rows of a table are.",
+        "enum": [
+          "people",
+          "memberships",
+          "plans",
+          "clubs",
+          "balances",
+          "notes",
+          "ignore"
+        ]
+      },
+      "TableKind": {
+        "type": "object",
+        "required": [
+          "subject",
+          "label",
+          "about",
+          "fields"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChoice"
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        }
+      },
+      "TableRecipe": {
+        "type": "object",
+        "required": [
+          "name",
+          "subject"
+        ],
+        "properties": {
+          "columns": {
+            "type": "object",
+            "description": "What each of their columns is, by its heading. A column left out is not brought over.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "dates": {
+            "$ref": "#/components/schemas/DateOrder"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "additionalProperties": false
+      },
       "Totals": {
         "type": "object",
         "required": [
@@ -2584,6 +3191,27 @@
           "people": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Unknown": {
+        "type": "object",
+        "description": "One of their words that Harbor does not know.",
+        "required": [
+          "field",
+          "value",
+          "rows"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "value": {
+            "type": "string"
           }
         }
       },
@@ -2641,6 +3269,21 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "WordChoice": {
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
           }
         }
       }

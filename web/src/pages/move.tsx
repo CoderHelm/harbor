@@ -3,13 +3,14 @@ import { type DragEvent, Fragment, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../api";
 import { ago, count, many, money, size } from "../format";
+import { Match } from "./match";
 import { Button, Empty, Failed, Icon, LinkButton, Loading, Page, Panel } from "../ui";
 
 type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
 const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce((n, c) => n + c[of], 0);
-const words: Record<string, [string, string]> = { receiving: ["wait", "Not finished"], checking: ["wait", "Checking"], ready: ["cool", "Ready to load"], loading: ["wait", "Loading"], done: ["good", "Loaded"], failed: ["bad", "Stopped"] };
+const words: Record<string, [string, string]> = { receiving: ["wait", "Not finished"], checking: ["wait", "Checking"], mapping: ["wait", "Waiting for you"], ready: ["cool", "Ready to load"], loading: ["wait", "Loading"], done: ["good", "Loaded"], failed: ["bad", "Stopped"] };
 const Progress = ({ of }: { of: string }) => <span className={`state ${words[of]?.[0] ?? "off"}`}>{words[of]?.[1] ?? of}</span>;
 
 async function send(files: File[], onPart: (done: number) => void) {
@@ -74,9 +75,9 @@ function Bring() {
           <>
             <Icon name="up" size={28} />
             <p><strong>Drop your files here</strong></p>
-            <p className="sub">The CSV files with harbor.json, or one zip of them.</p>
+            <p className="sub">Whatever your old system exports: Excel, CSV, or one zip of them. As they are.</p>
             <Button kind="main" onClick={() => picker.current?.click()}>Choose files</Button>
-            <input ref={picker} type="file" multiple accept=".csv,.json,.zip" hidden data-testid="files" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
+            <input ref={picker} type="file" multiple accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xls,.xlsb,.ods,.json,.zip" hidden data-testid="files" onChange={(e) => { choose(e.target.files); e.target.value = ""; }} />
           </>
         )}
       </div>
@@ -105,13 +106,13 @@ function TakeOut() {
   );
 }
 
-const steps = ["Send", "Check", "Load", "Prove"];
-const reached: Record<string, number> = { receiving: 0, checking: 1, ready: 2, loading: 2, done: 4, failed: 1 };
+const reached: Record<string, string> = { receiving: "Send", mapping: "Match", checking: "Check", ready: "Load", loading: "Load", failed: "Check" };
 
 export function Import() {
   const { id = "" } = useParams();
   const client = useQueryClient();
   const [overwrite, setOverwrite] = useState(false);
+  const [again, setAgain] = useState(false);
   const q = useQuery({ queryKey: ["import", id], queryFn: () => ask(api.GET("/v1/imports/{id}", { params: { path: { id } } })), refetchInterval: (x) => (["checking", "loading"].includes(x.state.data?.state ?? "") ? 1000 : false) });
   const load = useMutation({
     mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite } })),
@@ -121,7 +122,9 @@ export function Import() {
   if (q.error) return <>{back}<Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page></>;
   if (!q.data) return <>{back}<Page title="Import"><Loading rows={10} /></Page></>;
   const i = q.data;
-  const at = i.state === "failed" && i.rows_done > 0 ? 2 : reached[i.state] ?? 0;
+  const steps = i.mapped ? ["Send", "Match", "Check", "Load", "Prove"] : ["Send", "Check", "Load", "Prove"];
+  const matching = i.state === "mapping" || (again && i.state === "ready");
+  const at = i.state === "done" ? steps.length : steps.indexOf(matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
   const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept");
   return (
@@ -129,24 +132,28 @@ export function Import() {
       {back}
       <Page title={i.name} about={<>{i.source && `From ${i.source}. `}{i.started_by}, {ago(i.created_at)}</>}>
         <ol className="steps" aria-label="Progress">{steps.map((s, n) => <li key={s} className={n < at ? "done" : n === at ? "now" : ""} aria-current={n === at ? "step" : undefined}><span>{n < at ? <Icon name="check" size={14} /> : n + 1}</span>{s}</li>)}</ol>
+        {matching && <Match id={id} onSaved={(saved) => { setAgain(false); client.setQueryData(["import", id], saved); }} />}
         {i.state === "checking" && <Working text="Reading every row and every link between files." />}
         {i.state === "loading" && <Working text={`${count(i.rows_done)} of ${count(i.rows_total)} rows. You can leave this page.`} value={i.rows_done} max={i.rows_total} />}
         {i.state === "receiving" && <Empty title="The files did not all arrive" action={<LinkButton kind="main" to="/move">Send them again</LinkButton>} />}
         {i.state === "failed" && <div className="notice stop" role="alert"><Icon name="alert" /><div><p>{i.failure}</p></div>{i.rows_done > 0 ? <Button busy={load.isPending} onClick={() => load.mutate()}>Carry on</Button> : <LinkButton to="/move">Send files again</LinkButton>}</div>}
         {load.error && <Failed error={load.error} />}
-        {i.state === "ready" && (
+        {i.state === "ready" && !matching && (
           <div className="verdict">
             <div>
               <h2>{fresh + changed === 0 ? "There is nothing new to load" : refused ? `${many(fresh + changed, "row is", "rows are")} ready, ${count(refused)} ${refused === 1 ? "is" : "are"} refused` : `All ${count(fresh + changed + same + kept)} rows are good`}</h2>
               <p>{[fresh && `${count(fresh)} new`, changed && `${count(changed)} changed`, same && `${count(same)} the same as before`, kept && `${count(kept)} changed in Harbor since`].filter(Boolean).join(", ")}.{refused > 0 && " Refused rows are listed below with the reason. Fix them in your old system's export and send it again, or load the rest now."}</p>
               {kept > 0 && <label className="tick"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />Replace the {many(kept, "record")} that staff changed in Harbor</label>}
             </div>
+            <div className="actions">
+            {i.mapped && <Button onClick={() => setAgain(true)}>Change the matching</Button>}
             {fresh + changed + (overwrite ? kept : 0) > 0 && <Button kind="main" busy={load.isPending} onClick={() => load.mutate()}>Load {many(fresh + changed + (overwrite ? kept : 0), "row")}</Button>}
+            </div>
           </div>
         )}
         {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
-        {counts.length > 0 && <Panel title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Panel>}
-        {(refused > 0 || i.warnings > 0) && i.state !== "checking" && <Problems import={i} />}
+        {counts.length > 0 && !matching && <Panel title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Panel>}
+        {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
       </Page>
     </>
   );
@@ -206,7 +213,7 @@ function Problems({ import: i }: { import: Import }) {
   return (
     <Panel title="Rows to look at" aside={<a href={`/v1/imports/${i.id}/problems.csv`} download>Download as a spreadsheet</a>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
-        <ul className="problems">{rows.map((p) => <li key={p.id} className={p.severity}><Icon name={p.severity === "refused" ? "stop" : "info"} /><div><p>{p.message}</p><p className="sub">{p.severity === "refused" ? "Refused" : "Loaded, worth knowing"}. {p.file.includes(".") ? p.file : `${p.file}.csv`}{p.line != null && `, line ${count(p.line)}`}{p.old_id && <>, <span className="code">{p.old_id}</span></>}</p></div></li>)}</ul>
+        <ul className="problems">{rows.map((p) => <li key={p.id} className={p.severity}><Icon name={p.severity === "refused" ? "stop" : "info"} /><div><p>{p.message}</p><p className="sub">{p.severity === "refused" ? "Refused" : "Loaded, worth knowing"}. {p.their_file ?? (p.file.includes(".") ? p.file : `${p.file}.csv`)}{(p.their_line ?? p.line) != null && `, line ${count(p.their_line ?? p.line!)}`}{p.old_id && <>, <span className="code">{p.old_id}</span></>}</p></div></li>)}</ul>
       )}
       {q.hasNextPage && <div className="more"><Button busy={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>Show more</Button></div>}
     </Panel>

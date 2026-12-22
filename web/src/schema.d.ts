@@ -189,6 +189,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/mapping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the files hold and what Harbor takes each column to be. */
+        get: operations["readMapping"];
+        /** Save what the files are and check every row. Read the import again until it is `ready`. */
+        put: operations["saveMapping"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/mapping.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The answers as a file. Kept beside the next export, it lets a move run by itself. */
+        get: operations["mappingFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/imports/{id}/mapping/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try answers without saving them. Shows people as they will be in Harbor. */
+        post: operations["tryMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/problems": {
         parameters: {
             query?: never;
@@ -421,6 +473,11 @@ export interface components {
             /** Format: uuid */
             next?: string | null;
         };
+        /**
+         * @description What a positive number in a balance column means.
+         * @enum {string}
+         */
+        BalanceMeans: "owed" | "credit";
         Club: {
             currency: string;
             /** Format: uuid */
@@ -491,6 +548,41 @@ export interface components {
             person_id: string;
             role: string;
         };
+        /**
+         * @description The order a date such as 03/04/2030 is written in.
+         * @enum {string}
+         */
+        DateOrder: "month_first" | "day_first";
+        /** @description What the files do not say. */
+        Defaults: {
+            /** @default null */
+            balance_means: components["schemas"]["BalanceMeans"] | null;
+            /**
+             * @description How often memberships are billed.
+             * @default
+             */
+            cadence: string;
+            /**
+             * @description The club of rows that name none.
+             * @default
+             */
+            club: string;
+            /** @default  */
+            country: string;
+            /** @default  */
+            currency: string;
+            /** @default  */
+            time_zone: string;
+        };
+        Detail: {
+            label: string;
+            value: string;
+        };
+        /** @description A person as they will be in Harbor. */
+        Example: {
+            details: components["schemas"]["Detail"][];
+            name: string;
+        };
         Export: {
             /** Format: date-time */
             created_at: string;
@@ -505,6 +597,13 @@ export interface components {
             /** @description Where to get the zip, once it is done. Good for a day. */
             url?: string | null;
         };
+        FieldChoice: {
+            kind: components["schemas"]["FieldKind"];
+            label: string;
+            name: string;
+        };
+        /** @enum {string} */
+        FieldKind: "text" | "date" | "money" | "email" | "phone" | "choice";
         FileProof: {
             file: string;
             /**
@@ -565,6 +664,8 @@ export interface components {
             finished_at?: string | null;
             /** Format: uuid */
             id: string;
+            /** @description The files were in another system's shape, so there is a mapping to look at. */
+            mapped: boolean;
             name: string;
             overwrite: boolean;
             preview?: components["schemas"]["Counts"][] | null;
@@ -576,7 +677,7 @@ export interface components {
             /** @description The old system, from harbor.json. */
             source?: string | null;
             started_by: string;
-            /** @description `receiving`, `checking`, `ready`, `loading`, `done` or `failed`. */
+            /** @description `receiving`, `checking`, `mapping` (say what the files are), `ready`, `loading`, `done` or `failed`. */
             state: string;
             /** Format: int64 */
             warnings: number;
@@ -592,6 +693,10 @@ export interface components {
             old_id?: string | null;
             /** @description `refused` or `warning`. */
             severity: string;
+            /** @description Where the row is in the file you sent, when that was not in Harbor's format. */
+            their_file?: string | null;
+            /** Format: int64 */
+            their_line?: number | null;
         };
         LinkSignIn: {
             /** @description The code from the link. */
@@ -600,6 +705,19 @@ export interface components {
         LoadChoice: {
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
+        };
+        Mapping: {
+            /** @description What a table can be, and what its columns can be. */
+            kinds: components["schemas"]["TableKind"][];
+            recipe: components["schemas"]["Recipe"];
+            /** @description The answers of an earlier import from the same files are filled in. */
+            remembered: boolean;
+            review: components["schemas"]["Review"];
+            tables: components["schemas"]["Sketch"][];
+            /** @description Harbor's words for each field that has only a few. */
+            words: {
+                [key: string]: components["schemas"]["WordChoice"][];
+            };
         };
         Membership: components["schemas"]["MembershipTerms"] & {
             freezes: components["schemas"]["Freeze"][];
@@ -645,8 +763,18 @@ export interface components {
             /** Format: int64 */
             started: number;
         };
+        /** @description Something still to be settled. */
+        Need: {
+            /** @description The field or the setting. */
+            field: string;
+            message: string;
+            /** @description Nothing can be checked before this is settled. */
+            must: boolean;
+            /** @description The table it is about. Empty for the whole move. */
+            table: string;
+        };
         NewImport: {
-            /** @description The CSV files and harbor.json, or one zip of them. */
+            /** @description Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either. */
             files: components["schemas"]["NewImportFile"][];
         };
         NewImportFile: {
@@ -801,6 +929,18 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        Recipe: {
+            defaults?: components["schemas"]["Defaults"];
+            /** @description A short name for the old system. Use the same one every time. */
+            source: string;
+            tables: components["schemas"]["TableRecipe"][];
+            /** @description Their words for ours, by field: `{"state": {"paused": "frozen"}}`. `skip` leaves the row out. */
+            values?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+        };
         Reconcile: {
             /** @description Every row is accounted for and all money agrees. */
             agrees: boolean;
@@ -826,6 +966,11 @@ export interface components {
             notes?: string;
             version: string;
         };
+        Review: {
+            examples: components["schemas"]["Example"][];
+            needs: components["schemas"]["Need"][];
+            unknown: components["schemas"]["Unknown"][];
+        };
         SendTo: {
             name: string;
             /** @description Send the file here with PUT within 15 minutes. */
@@ -842,6 +987,43 @@ export interface components {
             client_id?: string | null;
             sign_out_url?: string | null;
             token_url?: string | null;
+        };
+        /** @description What is kept of a table to show it on screen and to try a recipe on. */
+        Sketch: {
+            columns: components["schemas"]["SketchColumn"][];
+            head: string[][];
+            name: string;
+            rows: number;
+        };
+        SketchColumn: {
+            dates?: components["schemas"]["DateOrder"] | null;
+            /** @description Every value and how often it is used, for a column with only a few. */
+            few: [
+                string,
+                number
+            ][];
+            filled: number;
+            heading: string;
+        };
+        /**
+         * @description What the rows of a table are.
+         * @enum {string}
+         */
+        Subject: "people" | "memberships" | "plans" | "clubs" | "balances" | "notes" | "ignore";
+        TableKind: {
+            about: string;
+            fields: components["schemas"]["FieldChoice"][];
+            label: string;
+            subject: components["schemas"]["Subject"];
+        };
+        TableRecipe: {
+            /** @description What each of their columns is, by its heading. A column left out is not brought over. */
+            columns?: {
+                [key: string]: string;
+            };
+            dates?: components["schemas"]["DateOrder"];
+            name: string;
+            subject: components["schemas"]["Subject"];
         };
         Totals: {
             /** Format: int64 */
@@ -860,6 +1042,12 @@ export interface components {
             /** Format: int64 */
             people: number;
         };
+        /** @description One of their words that Harbor does not know. */
+        Unknown: {
+            field: string;
+            rows: number;
+            value: string;
+        };
         UpdateTo: {
             /** @description The release you looked at. Refused when a newer one has come out since. */
             version: string;
@@ -875,6 +1063,10 @@ export interface components {
             /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
+        };
+        WordChoice: {
+            label: string;
+            value: string;
         };
     };
     responses: never;
@@ -1182,6 +1374,130 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mapping"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Recipe"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mappingFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Recipe"];
+                };
+            };
+        };
+    };
+    tryMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Recipe"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

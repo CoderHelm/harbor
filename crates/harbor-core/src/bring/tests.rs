@@ -1,0 +1,246 @@
+use chrono::NaiveDate;
+
+use super::*;
+use crate::check::{Checked, Folder, Known, check};
+
+fn today() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2030, 6, 15).unwrap()
+}
+fn files(list: &[(&str, &str)]) -> Folder {
+    list.iter().map(|(n, t)| (n.to_string(), t.as_bytes().to_vec())).collect()
+}
+fn sketches(folder: &Folder) -> (Vec<Table>, Vec<Sketch>) {
+    let tables = read(folder).unwrap();
+    let sketches = tables.iter().map(sketch).collect();
+    (tables, sketches)
+}
+fn settled(mut r: Recipe) -> Recipe {
+    r.defaults = Defaults {
+        club: "Tidewater".into(),
+        time_zone: "America/New_York".into(),
+        currency: "USD".into(),
+        country: "US".into(),
+        cadence: "monthly".into(),
+        balance_means: Some(BalanceMeans::Owed),
+    };
+    r
+}
+fn through(tables: &[Table], recipe: &Recipe) -> (Converted, Checked) {
+    let made = convert(tables, recipe, today());
+    let checked = check(&made.folder, &Known::new()).unwrap();
+    (made, checked)
+}
+fn rows(c: &Checked, file: &str) -> usize {
+    c.files.iter().find(|f| f.spec.name == file).map_or(0, |f| f.rows.len())
+}
+
+const WIDE: &str = "Tidewater member list\nPrinted 06/15/2030\n\n\
+Member ID,First Name,Last Name,DOB,Email Address,Cell Phone,Address 1,City,State,Zip,Barcode,Household ID,Relationship,Emergency Contact Phone,Membership Type,Membership Status,Start Date,Expiration Date,Monthly Dues,Account Balance\n\
+1001,Ada,Moss,02/03/1980,Ada@Example.com,(555) 010-1234,1 Quay St,Tidewater,NY,10001,B-77,H1,Self,555 010 9999,Family,Active,01/15/2029,,\"$1,129.00\",$45.10\n\
+1002,Ben,Moss,05/26/2016,,,1 Quay St,Tidewater,NY,10001,,H1,Son,555 010 9999,Junior,On Hold,03/01/2030,12/31/9999,$40.00,(5.00)\n\
+1003,Cy,Reed,7/4/75,cy@example.com,5550103333,,,,,,,,,Single,Cancelled,01/01/2028,01/01/2029,$80,0\n\
+1004,Di,Ito,12/1/1990,n/a,,,,,,,,,,,,,,,\n";
+
+#[test]
+fn one_wide_list_becomes_people_families_plans_memberships_and_balances() {
+    let (tables, sketches) = sketches(&files(&[("Members Export 2030.csv", WIDE)]));
+    let recipe = guess(&sketches);
+    let t = &recipe.tables[0];
+    assert_eq!(t.subject, Subject::People);
+    for (heading, field) in [
+        ("State", "region"),
+        ("Membership Status", "state"),
+        ("Relationship", "family_role"),
+        ("Barcode", "card_number"),
+        ("Expiration Date", "ends_on"),
+        ("Monthly Dues", "price"),
+        ("DOB", "birth_date"),
+    ] {
+        assert_eq!(t.columns.get(heading).map(String::as_str), Some(field), "{heading}");
+    }
+    assert!(!t.columns.contains_key("Emergency Contact Phone"));
+    assert_eq!((t.dates, recipe.defaults.currency.as_str()), (DateOrder::MonthFirst, "USD"));
+
+    let recipe = settled(recipe);
+    let found = review(&sketches, &recipe, today());
+    assert!(found.needs.is_empty() && found.unknown.is_empty(), "{:?} {:?}", found.needs, found.unknown);
+    assert_eq!(found.examples[0].name, "Ada Moss");
+
+    let (made, checked) = through(&tables, &recipe);
+    assert_eq!(checked.problems, []);
+    assert_eq!(
+        ["people", "households", "household_members", "plans", "memberships", "balances", "old_ids", "clubs"].map(|f| rows(&checked, f)),
+        [4, 1, 2, 3, 3, 3, 1, 1]
+    );
+    // Ada: email, phone, address. Ben: address. Cy: email, phone. Di: nothing.
+    assert_eq!(rows(&checked, "contacts"), 6);
+    let file = |n: &str| checked.files.iter().find(|f| f.spec.name == n).unwrap();
+    let m = &file("memberships").rows;
+    assert_eq!(
+        m.iter().map(|r| (r.text("state").unwrap(), r.values["amount"].as_i64().unwrap())).collect::<Vec<_>>(),
+        [("active", 112_900), ("frozen", 4_000), ("ended", 8_000)]
+    );
+    assert_eq!(m[1].text("ends_on"), None);
+    assert_eq!(file("people").rows[2].text("birth_date"), Some("1975-07-04"));
+    assert_eq!(file("balances").rows.iter().map(|r| r.values["amount"].as_i64().unwrap()).collect::<Vec<_>>(), [4_510, -500, 0]);
+    // A problem can be shown at the line in the file they sent.
+    assert_eq!(made.places[&("people".into(), 2)], ("Members Export 2030.csv".into(), 5));
+}
+
+#[test]
+fn short_forms_and_other_words_are_understood() {
+    let folder = files(&[
+        (
+            "Client List.csv",
+            "Client #,Client Name,Contact,Cell,Emergency Email,Acct Bal,T-Shirt\n1,\"Moss, Ada\",ada@example.com,(555) 010-1234,x@example.com,45.00,S\n2,\"Reed, Cy\",cy@example.com,(555) 010-1235,y@example.com,0.00,M\n3,\"Ito, Di\",di@example.com,(555) 010-1236,z@example.com,0.00,L\n",
+        ),
+        (
+            "Active Contracts.csv",
+            "Contract No,Client #,Package,Commenced,Expires,Contract Status,Monthly Rate,Sales Rep\nK1,1,All Access,01/15/2029,,Active,89.00,Desk\nK2,2,Swim,03/01/2030,,Lapsed,49.00,Desk\n",
+        ),
+    ]);
+    let (_, sketches) = sketches(&folder);
+    let recipe = guess(&sketches);
+    let got = |n: usize| recipe.tables[n].columns.iter().map(|(h, f)| (h.as_str(), f.as_str())).collect::<Vec<_>>();
+    assert_eq!((recipe.tables[0].subject, recipe.tables[1].subject), (Subject::Memberships, Subject::People));
+    assert_eq!(
+        got(0),
+        [
+            ("Client #", "person_id"),
+            ("Commenced", "starts_on"),
+            ("Contract No", "membership_id"),
+            ("Contract Status", "state"),
+            ("Expires", "ends_on"),
+            ("Monthly Rate", "price"),
+            ("Package", "plan")
+        ]
+    );
+    assert_eq!(got(1), [("Acct Bal", "balance"), ("Cell", "mobile"), ("Client #", "person_id"), ("Client Name", "full_name"), ("Contact", "email")]);
+}
+
+#[test]
+fn several_files_are_joined_by_number_or_by_email() {
+    let folder = files(&[
+        (
+            "customers.csv",
+            "Customer ID;Name;E-mail;Date of Birth;Created\nC1;Moss, Ada;ada@example.com;13/02/1980;01/06/2029\nC2;Ben Moss;ben@example.com;26/05/2016;02/06/2029\n",
+        ),
+        (
+            "subscriptions.csv",
+            "Agreement Number;Customer Email;Product;Location;Begin Date;Billing Frequency;Price;Agreement Status\nA1;ADA@example.com;Swim;North;13/02/2030;Annual;1.200,50 €;Live\nA2;nobody@example.com;Swim;North;13/02/2030;Annual;10,00 €;Live\n",
+        ),
+        ("comments.csv", "Customer ID;Comment;Entered On;Staff\nC1;Likes lane 4;14/02/2030 3:45 PM;Lee\n"),
+        ("locations.csv", "Location Name;Time Zone;Country\nNorth;Europe/Lisbon;Portugal\n"),
+    ]);
+    let (tables, sketches) = sketches(&folder);
+    let mut recipe = guess(&sketches);
+    assert_eq!(recipe.tables.iter().map(|t| t.subject).collect::<Vec<_>>(), [Subject::Notes, Subject::People, Subject::Clubs, Subject::Memberships]);
+    assert!(recipe.tables.iter().filter(|t| t.subject != Subject::Clubs).all(|t| t.dates == DateOrder::DayFirst));
+    assert_eq!(recipe.defaults.currency, "EUR");
+    assert_eq!(review(&sketches, &recipe, today()).needs, []);
+    recipe.defaults.time_zone = "Europe/Lisbon".into();
+    let (_, checked) = through(&tables, &recipe);
+    assert_eq!(["people", "memberships", "notes", "clubs", "plans"].map(|f| rows(&checked, f)), [2, 1, 1, 1, 1]);
+    let m = &checked.files.iter().find(|f| f.spec.name == "memberships").unwrap().rows[0];
+    assert_eq!((m.text("payer_person_id"), m.values["amount"].as_i64(), m.text("starts_on")), (Some("C1"), Some(120_050), Some("2030-02-13")));
+    let n = &checked.files.iter().find(|f| f.spec.name == "notes").unwrap().rows[0];
+    assert_eq!(n.text("written_at"), Some("2030-02-14T15:45:00Z"));
+    assert!(checked.problems.iter().any(|p| p.message.contains("nobody@example.com")));
+}
+
+#[test]
+fn their_own_words_are_asked_about_and_can_leave_a_row_out() {
+    let (tables, sketches) =
+        sketches(&files(&[("people.csv", "id,first name,last name,member status\n1,Ada,Moss,Active\n2,Ben,Moss,Prospect\n3,Cy,Reed,VIP\n4,Di,Ito,Active\n")]));
+    let mut recipe = settled(guess(&sketches));
+    let unknown = review(&sketches, &recipe, today()).unknown;
+    assert_eq!(unknown.iter().map(|u| u.value.as_str()).collect::<Vec<_>>(), ["Prospect", "VIP"]);
+    // Not settled: refused with a reason, never guessed.
+    assert_eq!(through(&tables, &recipe).1.refused(), 2);
+    recipe.values.insert("status".into(), [("prospect".to_string(), SKIP.to_string()), ("vip".into(), "active".into())].into());
+    let (made, checked) = through(&tables, &recipe);
+    assert_eq!((rows(&checked, "people"), checked.refused(), made.left.len()), (3, 0, 1));
+    assert_eq!(made.left[0], (("people.csv".into(), 3), "Left out, because person status is \"Prospect\".".into()));
+}
+
+#[test]
+fn a_person_on_two_rows_is_one_and_two_people_with_one_number_are_refused() {
+    let text = "Member ID,First Name,Last Name,Email,Plan,Start,Price\n1,Ada,Moss,,Swim,2030-01-01,10\n1,Ada,Moss,ada@example.com,Gym,2030-02-01,20\n2,Ben,Moss,,,,\n2,Cy,Reed,,,,\n";
+    let (tables, sketches) = sketches(&files(&[("members.csv", text)]));
+    let (_, checked) = through(&tables, &settled(guess(&sketches)));
+    assert_eq!((rows(&checked, "people"), rows(&checked, "memberships"), rows(&checked, "contacts"), checked.refused()), (2, 2, 1, 1));
+}
+
+#[test]
+fn two_people_with_only_the_same_name_are_not_taken_for_one() {
+    let (tables, sketches) = sketches(&files(&[("members.csv", "First Name,Last Name,Phone\nAda,Moss,5550101234\nAda,Moss,5550104321\n")]));
+    let recipe = settled(guess(&sketches));
+    assert!(review(&sketches, &recipe, today()).needs.iter().any(|n| n.field == "person_id" && !n.must));
+    let (_, checked) = through(&tables, &recipe);
+    assert_eq!((rows(&checked, "people"), checked.files.iter().find(|f| f.spec.name == "people").unwrap().total), (1, 2));
+}
+
+#[test]
+fn old_encodings_and_secrets() {
+    let mut old = b"id,first name,last name,password,card on file\n1,Zo\xeb,Mu\xf1oz,hunter2,4111 1111 1111 1111\n".to_vec();
+    let folder = Folder::from([("members.csv".to_string(), old.clone())]);
+    let (tables, sketches) = sketches(&folder);
+    assert_eq!(tables[0].rows[0].1[1..3], ["Zoë", "Muñoz"]);
+    let kept = serde_json::to_string(&sketches).unwrap();
+    assert!(!kept.contains("hunter2") && !kept.contains("4111"), "{kept}");
+    old.clear();
+    let wide: Vec<u8> = [0xff, 0xfe].into_iter().chain("id\tname\n1\tAda Moss\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    assert_eq!(read(&Folder::from([("m.txt".to_string(), wide)])).unwrap()[0].rows[0].1, ["1", "Ada Moss"]);
+}
+
+#[test]
+fn a_recipe_is_used_again_for_next_months_files() {
+    let (_, first) = sketches(&files(&[("members 2030-05.csv", "id,who,mail\n1,Ada Moss,a@example.com\n")]));
+    let mut recipe = settled(guess(&first));
+    recipe.source = "tidewater-old".into();
+    recipe.tables[0].subject = Subject::People;
+    recipe.tables[0].columns = [("id", "person_id"), ("who", "full_name"), ("mail", "email")].map(|(a, b)| (a.to_string(), b.to_string())).into();
+    let (_, next) = sketches(&files(&[("members 2030-06.csv", "id,who,mail,extra\n1,Ada Moss,a@example.com,x\n")]));
+    let again = reuse(&recipe, guess(&next), &next).unwrap();
+    assert_eq!(
+        (again.source.as_str(), &again.tables[0].columns, again.tables[0].name.as_str()),
+        ("tidewater-old", &recipe.tables[0].columns, "members 2030-06.csv")
+    );
+    let (_, other) = sketches(&files(&[("visits.csv", "when,door\n2030-01-01,North\n")]));
+    assert!(reuse(&recipe, guess(&other), &other).is_none());
+}
+
+#[test]
+fn amounts_and_dates_as_people_write_them() {
+    use super::convert::{money, read_date};
+    for (text, wanted) in [
+        ("$1,234.50", "1234.50"),
+        ("(45.00)", "-45.00"),
+        ("1.234,50 €", "1234.50"),
+        ("12,5", "12.5"),
+        ("1,234", "1234"),
+        ("USD 80", "80"),
+        ("-3", "-3"),
+        ("£.50", "0.50"),
+    ] {
+        assert_eq!(money(text).as_deref(), Some(wanted), "{text}");
+    }
+    assert_eq!(money("free"), None);
+    let day = NaiveDate::from_ymd_opt(2030, 3, 4);
+    for text in [
+        "2030-03-04",
+        "2030/03/04",
+        "03/04/2030",
+        "3/4/30",
+        "20300304",
+        "Mar 4, 2030",
+        "4-Mar-2030",
+        "March 4 2030",
+        "2030-03-04 10:22:00",
+        "3/4/2030 12:00 AM",
+    ] {
+        assert_eq!(read_date(text, DateOrder::MonthFirst), day, "{text}");
+    }
+    assert_eq!(read_date("04.03.2030", DateOrder::DayFirst), day);
+    assert_eq!(read_date("13/40/2030", DateOrder::MonthFirst), None);
+}
