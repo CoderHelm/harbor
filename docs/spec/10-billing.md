@@ -143,7 +143,7 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 
 **Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when it is a second try. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
 
-**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make is noted and changes nothing.
+**Notices** from the provider arrive at `/v1/payments/notices/{account}`. The signature is checked before anything is read. The same notice twice counts once, and they may come in any order: a dispute that arrives before its payment waits for it. A notice about a payment Harbor did not make is noted and changes nothing. Each account with the pretend provider has a random key of its own for its notices. It is made with the account, and no screen, answer or export shows it.
 
 ### On AWS
 

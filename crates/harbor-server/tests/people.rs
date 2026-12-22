@@ -4,6 +4,7 @@
 mod common;
 
 use common::club::*;
+use common::with_key;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -159,6 +160,27 @@ async fn a_company_pays_its_part_for_who_qualifies(pool: PgPool) {
         let held = c.read(m["id"].as_str().unwrap()).await;
         assert!(held["shares"][0]["to"].is_string() && held["ahead"].to_string().contains("No longer on the list"), "{held}");
     }
+}
+
+#[sqlx::test]
+async fn only_a_person_makes_a_company_pay_more(pool: PgPool) {
+    let mut c = open(pool).await;
+    let (co, path) = company(&c, 1, Some(day(20))).await;
+    let agreement = |family: i64, ends: Option<String>| json!({ "who_qualifies": "Payroll", "family_allowed": family, "ends_on": ends });
+    let new = json!({ "name": "All of it", "who_qualifies": "Payroll", "basis_points": 10_000, "starts_on": day(0) });
+    let (add, change) = (format!("{path}/agreements"), format!("/v1/company-agreements/{}", co["agreements_list"][0]["id"].as_str().unwrap()));
+    let person = std::mem::replace(&mut c.desk, with_key(&c.app, harbor::auth::PERMISSIONS).await);
+    let version = v(&co["agreements_list"][0]);
+    no(&c, "POST", &add, None, new.clone(), "person").await;
+    for more in [agreement(2, Some(day(20))), agreement(1, Some(day(21))), agreement(1, None)] {
+        no(&c, "PATCH", &change, version, more, "person").await;
+    }
+    let less = ok(&c, "PATCH", &change, version, agreement(0, Some(day(10)))).await;
+
+    c.desk = person;
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&c.pool).await.unwrap();
+    no(&c, "POST", &add, None, new, "prove_again").await;
+    no(&c, "PATCH", &change, v(&less["agreements_list"][0]), agreement(1, Some(day(10))), "prove_again").await;
 }
 
 #[sqlx::test]

@@ -545,10 +545,13 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     assert_eq!(stored(&main).len(), files.len());
 
     // A notice reaches the copy its sender is in, and nobody else's.
-    let pretend: Uuid =
-        sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1 AND provider = 'demo'").bind(club).fetch_one(&of_a.pool).await.unwrap();
+    let (pretend, signs_with): (Uuid, String) = sqlx::query_as("SELECT id, pretend_key FROM billing.provider_account WHERE club_id = $1 AND provider = 'demo'")
+        .bind(club)
+        .fetch_one(&of_a.pool)
+        .await
+        .unwrap();
     let notice = json!({ "id": "one", "kind": "other", "about": "other" }).to_string();
-    let signed = vec![("x-demo-signature".to_string(), harbor::billing::provider::sign_demo_notice(notice.as_bytes()))];
+    let signed = vec![("x-demo-signature".to_string(), harbor::billing::provider::sign_demo_notice(&signs_with, notice.as_bytes()))];
     let mut stranger = Visitor::new(&demo, "192.0.2.3");
     stranger.extra = signed.clone();
     let path = format!("/v1/payments/notices/{pretend}");

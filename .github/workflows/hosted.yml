@@ -1,0 +1,86 @@
+name: Hosted
+
+# Puts a release on the Harbor that is hosted for others, once the demo has run that same version
+# and somebody could visit it. When it does not answer afterwards, the version before goes back in
+# and this run is red. See docs/running/from-github.md for the roles and how to turn this on.
+on:
+  # Nothing of the run that started this is used. The demo itself is asked what it runs.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Demo]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  demo:
+    name: The demo runs it
+    if: contains(vars.DEPLOYS, 'hosted') && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: demo
+    permissions:
+      contents: read
+      actions: read # whether CI was green
+    outputs:
+      version: ${{ steps.ask.outputs.version }}
+    steps:
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HOST: ${{ secrets.HARBOR_HOST }}
+        run: |
+          version=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          [ -n "$version" ] || { echo "There is no release yet."; exit 0; }
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The newest release is not a version"; exit 1; }
+          runs=$(curl --proto =https -fsS --max-time 60 --retry 3 "https://$HOST/v1/health" | jq -r .version)
+          [ "$runs" = "$version" ] || { echo "The demo does not run $version, so there is nothing to do."; exit 0; }
+          commit=$(gh api "repos/$GH_REPO/commits/$version" --jq .sha)
+          green=$(gh run list --workflow ci.yml --commit "$commit" --event push --status success --limit 1 --json databaseId --jq length)
+          [ "$green" = 1 ] || { echo "::error::CI is not green for $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy
+    needs: demo
+    if: needs.demo.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: hosted
+    concurrency:
+      group: deploy-hosted
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the role in AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The release, signed by its own workflow
+        run: infra/fetch-release.sh "$VERSION" dist
+        env:
+          VERSION: ${{ needs.demo.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          role-duration-seconds: 7200
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - env:
+          HOST: ${{ secrets.HARBOR_HOST }}
+          ZONE: ${{ secrets.HARBOR_ZONE }}
+          EMAIL: ${{ secrets.HARBOR_EMAIL }}
+          SERVICE_ROLE: ${{ secrets.HARBOR_SERVICE_ROLE }}
+          BOUNDARY: ${{ secrets.HARBOR_BOUNDARY }}
+        run: |
+          node infra/deploy-hosted.mjs --yes --dist dist --host "$HOST" --role "$SERVICE_ROLE" --boundary "$BOUNDARY" \
+            ${EMAIL:+--email "$EMAIL"} ${ZONE:+--zone "$ZONE"}

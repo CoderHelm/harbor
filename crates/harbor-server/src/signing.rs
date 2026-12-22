@@ -1095,6 +1095,12 @@ mod tests {
             handed: handed.into(),
             sent_to: to.map(Into::into),
             made_by: json!({ "name": "Marta Quill" }),
+            purpose: "sign".into(),
+            asks_code: false,
+            proven: false,
+            code_sent_to: None,
+            electronic_at: None,
+            electronic: None,
         };
         assert_eq!(link("email", Some("ada@example.com")).how(), "With a link that Harbor sent to ada@example.com, asked for by Marta Quill");
         assert!(link("by_hand", None).how().contains("Marta Quill passed on by hand"));
