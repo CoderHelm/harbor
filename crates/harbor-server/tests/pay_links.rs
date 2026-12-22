@@ -405,7 +405,7 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(pool: PgPool) {
     let made = m.done("POST", &make, json!({ "kind": "card" })).await;
     let secret = made["url"].as_str().unwrap().split_once('#').unwrap().1.to_string();
     let open = async || Client::new(&m.app).send("POST", "/v1/method-links/open", Some(json!({ "secret": secret }))).await;
-    let back = async || m.lead.send("POST", &format!("{turn}/back"), Some(json!({ "reason": "The desk is not ready" }))).await;
+    let back = async || billing_help::send(&m.lead, "POST", &format!("{turn}/back"), json!({ "reason": "The desk is not ready" }), None).await;
     assert_eq!(open().await.body["state"], "ready");
     for (status, down) in [("active", false), ("paymentPending", false), ("paymentPending", true), ("active", false)] {
         says(&m, status);
@@ -427,6 +427,55 @@ async fn nobody_goes_back_to_the_old_system_with_a_page_open(pool: PgPool) {
     assert_eq!(open().await.status, StatusCode::CONFLICT, "the old system charges now");
     harbor::billing::daily(&m.app).await;
     assert_eq!((m.fake.books.lock().unwrap().pages.len(), m.fake.taken().len()), (1, 0));
+}
+
+/// Somebody pays a part for a member of the first group, and has a page open to pay for a locker.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_a_company_has_open_holds_up_everybody_it_pays_for(pool: PgPool) {
+    let m = moved(app(pool), files(3), 3).await;
+    m.proved().await;
+    let id = async |key: &'static str| -> Uuid {
+        sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source_key = $1").bind(key).fetch_one(&m.pool).await.unwrap()
+    };
+    let mut turns = Vec::new();
+    for key in ["P1", "P2", "P3"] {
+        let turn = m.turn(json!({ "what": "people", "who": { "people": [id(key).await] } })).await;
+        assert_eq!(m.confirm(&turn).await.status, StatusCode::OK);
+        turns.push(turn);
+    }
+    let payer = m.account(2).await;
+    let part = json!({ "membership_id": id("M1").await, "person_id": id("P2").await, "share_ppm": 300_000, "starts_on": "2020-01-01" });
+    m.done("POST", "/v1/billing/splits", part).await;
+    m.done("POST", "/v1/invoices", json!({ "account_id": payer, "lines": [{ "description": "Locker", "amount_minor": 5_000 }] })).await;
+    let made = m.done("POST", &format!("/v1/billing/accounts/{payer}/pay-link"), json!({ "kind": "card" })).await;
+    let secret = made["url"].as_str().unwrap().split_once('#').unwrap().1.to_string();
+    let open = Client::new(&m.app).send("POST", "/v1/method-links/open", Some(json!({ "secret": secret }))).await;
+    assert_eq!(open.body["state"], "ready", "{}", open.body);
+    // The same payer as a company, which is in no group.
+    let company = "WITH c AS (INSERT INTO people.company (id, name) VALUES (gen_random_uuid(), 'Quayside Books') RETURNING id)
+      UPDATE billing.account a SET person_id = NULL, company_id = c.id FROM c WHERE a.id = $1";
+    sqlx::query(company).bind(payer).execute(&m.pool).await.unwrap();
+
+    let back = async |turn: &str| billing_help::send(&m.lead, "POST", &format!("{turn}/back"), json!({ "reason": "The desk is not ready" }), None).await;
+    let waits = |r: &common::Reply| {
+        let says = r.body["detail"].as_str().unwrap_or_default().starts_with("Payments are still on their way for Quayside Books.");
+        r.status == StatusCode::CONFLICT && says
+    };
+    let some = back(&turns[0]).await;
+    assert!(waits(&some), "{}", some.body);
+    let other = back(&turns[2]).await;
+    assert_eq!(other.status, StatusCode::ACCEPTED, "the company pays nothing for them: {}", other.body);
+    m.app.run(harbor::app::Job::Turn(turns[2].rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+
+    pay_links::close_all(&m.app, m.club).await.unwrap();
+    let closing = back(&turns[0]).await;
+    assert!(waits(&closing), "it may be paid until it is known to be closed: {}", closing.body);
+    let whole = m.turn(json!({ "what": "club" })).await;
+    let club = back(&whole).await;
+    assert!(waits(&club), "{}", club.body);
+    later(&m.app, 31).await;
+    let after = back(&whole).await;
+    assert!(!waits(&after), "{}", after.body);
 }
 
 /// A member whose card never has money, and who owes for a locker since today.

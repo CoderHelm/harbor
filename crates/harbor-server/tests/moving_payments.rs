@@ -14,7 +14,7 @@ use chrono::{Days, Months};
 use common::app;
 use harbor::billing::owed::{Before, Since, billed_before, owed};
 use harbor::billing::{payments, runs};
-use harbor::moving_payments::proving;
+use harbor::moving_payments::{proving, ready};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -1314,7 +1314,7 @@ async fn before_the_switch_harbor_says_what_the_notices_leave_out(pool: PgPool) 
 }
 
 async fn unseen(m: &adyen_help::Mover) -> Option<String> {
-    sqlx::query_scalar("SELECT billing.unseen_open($1)").bind(m.club).fetch_one(&m.pool).await.unwrap()
+    ready::unseen_open(&mut m.pool.acquire().await.unwrap(), m.club, false, None).await.unwrap()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1324,11 +1324,14 @@ async fn payments_do_not_move_while_the_old_system_could_charge_unseen(pool: PgP
     assert_eq!(unseen(&m).await, None);
     let old = |psp: &str, more: Value| item("AUTHORISATION", psp, "", "old-system-9", PRICE, true, json!({ "additionalData": more }));
     let waits = || [("old_charges_unseen".to_string(), 1, 0)];
+    // The confirmation has to refuse this by itself, whatever was asked in the steps before it.
+    let refused = "Harbor cannot charge these members yet. One thing about their payments is still to be looked at.";
 
     // Nothing heard, then one that does not say who paid, then one that does not say how.
     sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
     assert!(unseen(&m).await.unwrap().starts_with("No notice about a payment of the old system came from Adyen"));
-    assert_eq!((m.blockers().await, m.take_over().await.status), (waits().to_vec(), StatusCode::CONFLICT));
+    let no = m.take_over().await;
+    assert_eq!((m.blockers().await, no.status, no.body["detail"].as_str()), (waits().to_vec(), StatusCode::CONFLICT, Some(refused)), "{}", no.body);
     for (psp, more, says) in [("OLD1", json!({}), "does not say who paid"), ("OLD2", json!({ "shopperReference": "SHOP1" }), "does not say how somebody paid")]
     {
         assert_eq!(m.notice(&[old(psp, more)]).await, StatusCode::OK);
@@ -1403,7 +1406,7 @@ async fn what_is_taken_on_for_one_group_is_asked_again_for_the_next_and_for_the_
     m.proved().await;
     sqlx::query("DELETE FROM billing.provider_notice").execute(&m.pool).await.unwrap();
     let open = async |what: &'static str, turn: Option<Uuid>| -> bool {
-        sqlx::query_scalar("SELECT billing.unseen_open($1, $2, $3) IS NOT NULL").bind(m.club).bind(what).bind(turn).fetch_one(&m.pool).await.unwrap()
+        ready::unseen_open(&mut m.pool.acquire().await.unwrap(), m.club, what == "people", turn).await.unwrap().is_some()
     };
     let person = async |key: &'static str| -> Uuid {
         sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = 'people' AND source_key = $1").bind(key).fetch_one(&m.pool).await.unwrap()

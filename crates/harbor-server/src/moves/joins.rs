@@ -255,7 +255,8 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
 }
 
 /// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment. For some people it
-/// is everyone who pays a part of what they have, also a company or a parent who is not one of them.
+/// is everyone who pays a part of what they have, also a company or a parent who is not one of them. A page to pay
+/// on is such a charge from before the provider is asked for it until it is known to be closed.
 pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT DISTINCT coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.payment y JOIN billing.account a ON a.id = y.account_id

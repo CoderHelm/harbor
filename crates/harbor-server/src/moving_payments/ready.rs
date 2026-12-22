@@ -178,6 +178,17 @@ pub(super) async fn need_another(db: &mut PgConnection, club: Uuid) -> Result<Ve
     Ok(members.iter().filter(|m| m.problem().is_some_and(|p| NEEDS_ANOTHER.contains(&p))).map(|m| m.account_id).collect())
 }
 
+/// Why Harbor may not see whom the old system goes on charging, or nothing once that is seen or somebody took it on.
+/// What was taken on for some people counts for their turn alone. Before the turn is saved there is none to name.
+pub async fn unseen_open(db: &mut PgConnection, club: Uuid, some_people: bool, turn: Option<Uuid>) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT billing.unseen_open($1, $2, $3)")
+        .bind(club)
+        .bind(if some_people { "people" } else { "club" })
+        .bind(turn)
+        .fetch_one(db)
+        .await?)
+}
+
 /// The people a turn of the guided move brings over early. None for a turn of a whole club.
 pub async fn payers_of(db: &mut PgConnection, turn: Uuid) -> Result<Option<Vec<Uuid>>> {
     let what: String = sqlx::query_scalar("SELECT what FROM platform.move_turn WHERE id = $1")
