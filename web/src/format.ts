@@ -15,8 +15,13 @@ const monthShort = new Intl.DateTimeFormat(undefined, { month: "short", timeZone
 const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
 
-const momentFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-export const moment = (text: string) => momentFormat.format(new Date(text));
+/** A moment by the clock of a club, or of this device without one. The year is left out when it is this one, and no line breaks inside the time. */
+export function moment(text: string, timeZone?: string) {
+  const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+  const time = parts.findIndex((p) => p.type === "hour");
+  return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
+}
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 function inZone(zone: string | undefined, options: Intl.DateTimeFormatOptions) {
