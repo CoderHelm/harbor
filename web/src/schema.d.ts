@@ -1556,6 +1556,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/nobody-shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.
+         * @description It counts for every club that comes from the same system.
+         */
+        post: operations["sayNobodyShares"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/problems": {
         parameters: {
             query?: never;
@@ -5627,6 +5647,7 @@ export interface components {
             rows_done: number;
             /** Format: int32 */
             rows_total: number;
+            shared_bills?: components["schemas"]["WhoShares"] | null;
             /** @description The old system, from harbor.json. */
             source?: string | null;
             started_by: string;
@@ -6259,12 +6280,14 @@ export interface components {
         MoneyProof: {
             club: string;
             currency: string;
-            /** @description `memberships` for prices, `balances` for what is owed. */
+            /** @description `memberships` for prices, `balances` for what is owed, and `membership_payers` for the next bill of everybody who pays. */
             file: string;
             /** Format: int64 */
             files_minor: number;
             /** Format: int64 */
             harbor_minor: number;
+            /** @description The one payer whose bill is not the same. Empty for a whole club. */
+            payer?: string | null;
         };
         Month: {
             /** Format: int64 */
@@ -6961,6 +6984,14 @@ export interface components {
             since?: string | null;
             /** @description The next delivery has to hold everything. */
             whole: boolean;
+        };
+        NobodyShares: {
+            /** @description The name as it was typed. */
+            name: string;
+            /** Format: date-time */
+            said_at: string;
+            /** @description Who was signed in. */
+            signed_in: string;
         };
         Note: {
             author?: string | null;
@@ -8235,6 +8266,10 @@ export interface components {
             /** @description Why this member was picked. */
             why: string[];
         };
+        SayNobodyShares: {
+            /** @description The name of whoever says it, as a signature. */
+            name: string;
+        };
         /** @description One thing the terms say about it. */
         Says: {
             /** @description False when the change goes against it, and saving needs `waive`. */
@@ -8751,7 +8786,7 @@ export interface components {
          * @description What the rows of a table are.
          * @enum {string}
          */
-        Subject: "people" | "memberships" | "plans" | "clubs" | "balances" | "notes" | "ignore";
+        Subject: "people" | "memberships" | "plans" | "clubs" | "companies" | "payers" | "balances" | "notes" | "ignore";
         Sum: {
             /** Format: int64 */
             amount_minor: number;
@@ -9292,6 +9327,16 @@ export interface components {
              * @description The last day the previous system billed. Left out when it did not bill these days and Harbor should.
              */
             through?: string | null;
+        };
+        WhoShares: {
+            /** @description Memberships that payments or bills show with more payers than one. With any of these, nobody can say that no bill is shared. */
+            against: string[];
+            nobody_shares?: components["schemas"]["NobodyShares"] | null;
+            /**
+             * @description `file` when membership_payers.csv is there, `nothing` when there is no membership, `before` when the file came
+             *     earlier and is missing now, `nobody` when no file says it, and `changes` when only what changed was sent.
+             */
+            said: string;
         };
         Whose: {
             /** Format: uuid */
@@ -12583,6 +12628,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Review"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayNobodyShares: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SayNobodyShares"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {

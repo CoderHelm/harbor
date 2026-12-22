@@ -4927,6 +4927,66 @@
         }
       }
     },
+    "/v1/imports/{id}/nobody-shares": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say in writing that no bill of this system is shared, so everybody pays the whole price of their memberships.",
+        "description": "It counts for every club that comes from the same system.",
+        "operationId": "sayNobodyShares",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SayNobodyShares"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/imports/{id}/problems": {
       "get": {
         "tags": [
@@ -17513,6 +17573,17 @@
             "type": "integer",
             "format": "int32"
           },
+          "shared_bills": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WhoShares",
+                "description": "Set once the files were checked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "type": [
               "string",
@@ -19488,7 +19559,7 @@
           },
           "file": {
             "type": "string",
-            "description": "`memberships` for prices, `balances` for what is owed."
+            "description": "`memberships` for prices, `balances` for what is owed, and `membership_payers` for the next bill of everybody who pays."
           },
           "files_minor": {
             "type": "integer",
@@ -19497,6 +19568,13 @@
           "harbor_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The one payer whose bill is not the same. Empty for a whole club."
           }
         }
       },
@@ -21486,6 +21564,28 @@
           "whole": {
             "type": "boolean",
             "description": "The next delivery has to hold everything."
+          }
+        }
+      },
+      "NobodyShares": {
+        "type": "object",
+        "required": [
+          "name",
+          "signed_in",
+          "said_at"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name as it was typed."
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "signed_in": {
+            "type": "string",
+            "description": "Who was signed in."
           }
         }
       },
@@ -25461,6 +25561,18 @@
           }
         }
       },
+      "SayNobodyShares": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of whoever says it, as a signature."
+          }
+        }
+      },
       "Says": {
         "type": "object",
         "description": "One thing the terms say about it.",
@@ -27233,6 +27345,8 @@
           "memberships",
           "plans",
           "clubs",
+          "companies",
+          "payers",
           "balances",
           "notes",
           "ignore"
@@ -28867,6 +28981,37 @@
             ],
             "format": "date",
             "description": "The last day the previous system billed. Left out when it did not bill these days and Harbor should."
+          }
+        }
+      },
+      "WhoShares": {
+        "type": "object",
+        "required": [
+          "said",
+          "against"
+        ],
+        "properties": {
+          "against": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Memberships that payments or bills show with more payers than one. With any of these, nobody can say that no bill is shared."
+          },
+          "nobody_shares": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NobodyShares",
+                "description": "Who said in writing that no bill of this system is shared, and when."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "said": {
+            "type": "string",
+            "description": "`file` when membership_payers.csv is there, `nothing` when there is no membership, `before` when the file came\nearlier and is missing now, `nobody` when no file says it, and `changes` when only what changed was sent."
           }
         }
       },

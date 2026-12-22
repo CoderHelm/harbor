@@ -5,6 +5,7 @@ import api, { ask, Failure, once, type Schemas } from "../api";
 import { ago, count, many, money, size } from "../format";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
+import { SharedBills } from "./shared-bills";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
@@ -14,6 +15,7 @@ type Import = Schemas["Import"];
 type Counts = Schemas["Counts"];
 const title = (file: string) => (file.charAt(0).toUpperCase() + file.slice(1)).replaceAll("_", " ");
 const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce((n, c) => n + (c[of] ?? 0), 0);
+const compared: Record<string, string> = { memberships: "Membership prices", balances: "Balances owed", membership_payers: "The next bill of everybody who pays" };
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
 
 export function MoveData() {
@@ -143,6 +145,7 @@ export function Import() {
         </Now>
       )}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
+      {["ready", "done"].includes(i.state) && !matching && <SharedBills import={i} />}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>
@@ -156,10 +159,13 @@ function Working({ text, value, max }: { text: string; value?: number; max?: num
 function Proof({ import: i, refused }: { import: Import; refused: number }) {
   const r = i.reconcile!;
   const off = r.files.filter((f) => f.unaccounted > 0);
+  const unbilled = sum(i.counts.filter((c) => c.file === "memberships"), "refused");
   return (
     <>
       <div role="status">
-        {r.agrees
+        {unbilled > 0
+          ? <Now problem title={`${many(unbilled, "membership")} did not come in`}><p>Harbor would not bill {unbilled === 1 ? "it" : "them"}. The reasons are listed below. Fix {unbilled === 1 ? "it" : "them"} in your old system's export and send the files again.</p></Now>
+          : r.agrees
           ? <Now title={`Every row is accounted for${r.money.length > 0 ? " and all money agrees" : ""}`} action={<LinkButton to="/members">See your members</LinkButton>}><p>{refused ? `${many(refused, "row was", "rows were")} refused. They are listed below.` : "Nothing was refused."}</p></Now>
           : <Now problem title="Harbor does not agree with your files"><p>{off.map((f) => `${title(f.file)}: ${many(f.unaccounted, "row")} missing. `)}Load again, and ask for help if it stays.</p></Now>}
       </div>
@@ -169,9 +175,9 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
             <thead><tr><th scope="col">Club</th><th scope="col" className="right">Your files</th><th scope="col" className="right">Harbor</th><th scope="col"><span className="hidden">Result</span></th></tr></thead>
             <tbody>
               {r.money.map((m, n) => (
-                <Fragment key={m.file + m.club + m.currency}>
-                  {m.file !== r.money[n - 1]?.file && <tr className="group"><th scope="rowgroup" colSpan={4}>{m.file === "balances" ? "Balances owed" : "Membership prices"}</th></tr>}
-                  <tr><th scope="row">{m.club}</th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>}</td></tr>
+                <Fragment key={m.file + m.club + m.currency + (m.payer ?? "")}>
+                  {m.file !== r.money[n - 1]?.file && <tr className="group"><th scope="rowgroup" colSpan={4}>{compared[m.file] ?? title(m.file)}</th></tr>}
+                  <tr><th scope="row">{m.payer ?? m.club}{m.payer && <small>{m.club}</small>}</th><td className="right">{money(m.files_minor, m.currency)}</td><td className="right">{money(m.harbor_minor, m.currency)}</td><td>{m.files_minor === m.harbor_minor ? "Agrees" : <Problem>Off by {money(Math.abs(m.files_minor - m.harbor_minor), m.currency)}</Problem>}</td></tr>
                 </Fragment>
               ))}
             </tbody>
