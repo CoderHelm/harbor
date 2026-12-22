@@ -8,6 +8,7 @@ What Harbor does by itself, what waits for you, and what to say to the member. F
 - A card or account that is finished is never charged again. The member has to add another one.
 - When a member disputes a payment or says that they did not agree, Harbor stops charging that way to pay at once. You decide what comes next.
 - A reason that Harbor does not know waits for you.
+- Harbor tries a card or account by itself once a day, so when a try for an older debt was made in the night before a billing run, that member's dues are charged the next day.
 
 ## Find out what happened
 

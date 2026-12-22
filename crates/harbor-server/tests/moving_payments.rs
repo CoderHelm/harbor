@@ -833,6 +833,8 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
         let (_, saved) = post(true).await;
         let open: Vec<&str> = saved["open"].as_array().unwrap().iter().map(|o| o["found"].as_str().unwrap()).collect();
         assert_eq!((saved["stored"].as_i64(), open), (Some(2), vec!["skipped", "nobody"]), "{saved}");
+        let why: Vec<&str> = saved["open"].as_array().unwrap().iter().map(|o| o["message"].as_str().unwrap()).collect();
+        assert_eq!(why, ["The provider did not bring this one in. It says: Card expired", "Harbor does not know the number NOBODY. The card may be fine."]);
         assert_eq!(m.texts(tokens).await, ["adyen NEW1", "adyen NEW2", "otherpay TOK3"]);
     }
 

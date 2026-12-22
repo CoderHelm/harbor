@@ -528,3 +528,52 @@ async fn a_run_charges_first_on_the_day_a_step_is_due(pool: PgPool) {
     assert_eq!(w.number(TRIES).await, 2);
     w.sound().await;
 }
+
+/// Every step of a debt is due by now, and none was taken because a payment was in the way.
+async fn all_steps_are_late(pool: PgPool) -> World {
+    let w = for_a_locker(pool).await;
+    let secret = link(&w).await;
+    on_page(&w, "open", &secret).await;
+    pass(&w, 21).await;
+    pass(&w, 0).await;
+    assert_eq!(w.number(STEPS).await, 0);
+    assert_eq!(followed(&w).await, [0, 0, 0]);
+    minutes_later(&w, 61).await;
+    minutes_later(&w, 31).await;
+    w
+}
+
+const STEPS: &str = "SELECT count(*) FROM billing.debt_step_done d JOIN billing.debt_step s ON s.id = d.step_id WHERE s.club_id = $1";
+
+/// How often they were kept out, listed for a person and told that they still owe.
+async fn followed(w: &World) -> [i64; 3] {
+    [
+        w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'account.blocked' AND $1::uuid IS NOT NULL").await,
+        w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'debt.needs_a_person' AND $1::uuid IS NOT NULL").await,
+        w.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'debt.message_due' AND data ->> 'message' = 'still_owed' AND $1::uuid IS NOT NULL")
+            .await,
+    ]
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_follows_the_last_step_comes_after_a_real_try(pool: PgPool) {
+    let w = all_steps_are_late(pool).await;
+    pass(&w, 0).await;
+    assert_eq!((w.number(TRIES).await, followed(&w).await), (1, [0, 0, 0]), "both tries became one, and its answer comes first");
+    pass(&w, 0).await;
+    assert_eq!((w.number(TRIES).await, followed(&w).await), (1, [1, 1, 1]));
+    assert_eq!(w.number("SELECT count(*) FROM billing.debt_case WHERE club_id = $1 AND state = 'open'").await, 1, "the debt goes on");
+    days_after(&w, 3).await;
+    assert_eq!((w.number(TRIES).await, followed(&w).await), (1, [1, 1, 1]));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nothing_follows_when_the_late_try_works(pool: PgPool) {
+    let w = all_steps_are_late(pool).await;
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good'").execute(&w.pool).await.unwrap();
+    days_after(&w, 3).await;
+    assert_eq!((w.number(TRIES).await, followed(&w).await, w.owes(0).await), (1, [0, 0, 0], 0));
+    assert_eq!(w.text("SELECT state FROM billing.debt_case WHERE club_id = $1").await, ["settled"]);
+    w.sound().await;
+}

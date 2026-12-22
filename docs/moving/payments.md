@@ -50,7 +50,7 @@ Card numbers go from the old provider to the new one, and never through you or H
 1. Load the people, the memberships and the old list of agreements, as in A.
 2. Download **the list to send**. It has a reference for each payer and for each stored card, the last four digits, and no names, addresses or card numbers.
 3. Ask the old provider to export the cards to the new one, with your list. Both have a team for this, and they exchange the file encrypted. Ask for the payer reference to be the first column of your list, and for the second column to be sent along untouched. Adyen calls these `shopperReference` and `echodata`.
-4. The new provider gives you a file with its own references. Read it under **Read a file from the provider**. Harbor first shows what it would store: who was matched, who was skipped and why, and who is not in the file.
+4. The new provider gives you a file with its own references. Read it under **Read a file from the provider**. Harbor first shows what it would store: who was matched, who was skipped and why, and who is not in the file. A row with a number that Harbor does not know is listed as such. That says nothing about the card: the payer may not be loaded yet, or belong to another club.
 5. Go on with [Proving it](#proving-it). The file says a card was brought in. Only the lookup shows that it is there.
 
 Plan some weeks for this. Bank debits often cannot be moved this way, because the payer agreed to be charged by a named company. Ask the new provider.

@@ -377,7 +377,10 @@ async fn a_promise_holds_the_steps_back_until_it_is_broken(pool: PgPool) {
     debts::daily(&app, w.club).await.unwrap();
     assert_eq!(w.number("SELECT count(*) FROM billing.debt_step_done d JOIN billing.debt_case c ON c.id = d.case_id WHERE c.club_id = $1").await, 0);
     sqlx::query("UPDATE billing.debt_case SET promised_on = promised_on - 6").execute(&w.pool).await.unwrap();
-    debts::daily(&app, w.club).await.unwrap();
+    // What follows a try comes after its answer.
+    for _ in 0..2 {
+        debts::daily(&app, w.club).await.unwrap();
+    }
     let debt = w.get("/v1/billing/debts?filter=person").await["debts"][0].clone();
     assert_eq!((debt["promises_broken"].as_i64(), debt["needs_person"].as_bool(), debt["promised_on"].is_null()), (Some(1), Some(true), true));
     // One charge a day is enough, however many tries were due.

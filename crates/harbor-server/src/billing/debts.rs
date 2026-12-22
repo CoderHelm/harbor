@@ -175,35 +175,41 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
     .bind(case)
     .fetch_all(&mut *tx)
     .await?;
-    // After days without this work, several tries can be due. One charge a day is enough.
-    let last_try = due.iter().rposition(|s| s.1 == "retry");
-    let mut asks = Vec::new();
-    // A run that is at work charges them first.
-    let in_a_run: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = $1 AND r.state = 'running' AND i.state IN ('new', 'invoiced'))",
+    // Whoever may be paying, or is about to be charged by a run, is not told, listed or kept out.
+    let being_charged: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending'))
+           OR EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = $1 AND r.state = 'running' AND i.state IN ('new', 'invoiced'))",
     )
     .bind(account)
     .fetch_one(&mut *tx)
     .await?;
-    for (n, (step, action, message)) in due.iter().enumerate() {
+    if being_charged {
+        tx.commit().await?;
+        return Ok(());
+    }
+    let mut ask = None;
+    for (step, action, message) in &due {
         let mut payment = None;
         match action.as_str() {
-            "retry" if last_try == Some(n) && payer.collect == "charge" => {
+            "retry" if ask.is_none() && payer.collect == "charge" => {
                 let amount = overdue(&mut tx, account, club.today + Days::new(1)).await?;
                 if amount > 0 {
                     let want = Want { amount, invoice: None, run_item: None, cause: "retry", method: None, actor: &actor };
-                    let began = if in_a_run { Began::No(ON_ITS_WAY) } else { begin_charge(&mut tx, &payer, want).await? };
-                    match began {
-                        Began::Asked(id, ask) => {
+                    match begin_charge(&mut tx, &payer, want).await? {
+                        Began::Asked(id, asked) => {
                             payment = Some(id);
-                            asks.push(*ask);
+                            ask = Some(*asked);
                         }
-                        // Nothing was tried, so the step is not used up and stays due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY) => continue,
+                        // Nothing was tried, so this step and all that follow it stay due.
+                        Began::No(ON_ITS_WAY | TRIED_TODAY) => break,
                         Began::No(_) => {}
                     }
                 }
             }
+            // After days without this work, several tries can be due. They count as the one that is made.
+            "retry" => {}
+            // What follows a try waits for its answer.
+            _ if ask.is_some() => continue,
             "block" => {
                 sqlx::query("UPDATE billing.account SET blocked_since = coalesce(blocked_since, $2), version = version + 1 WHERE id = $1")
                     .bind(account)
@@ -235,7 +241,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
         stops::here().await;
     }
     tx.commit().await?;
-    for ask in asks {
+    if let Some(ask) = ask {
         send(app, ask).await?;
     }
     Ok(())
