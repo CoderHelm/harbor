@@ -11,6 +11,12 @@ const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 /** What is wrong with one field, by its name in the API. */
 export type Wrong = (field: string) => string | undefined;
 
+/** A row that is named by its date says nothing here, so only the others are named. */
+function moreBelow(below: string[]) {
+  const names = below.filter((name) => !/\d/.test(name)).map((name) => name.toLowerCase());
+  return names.length ? `More below: ${list.format(names)}` : "More below";
+}
+
 /** The rows of an outcome that are out of sight below the buttons, by name. */
 function useBelow(form: RefObject<HTMLFormElement | null>, shown: unknown) {
   const [below, setBelow] = useState<string[]>([]);
@@ -76,7 +82,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
         </div>
         {shown?.needs_waiver && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
         <footer>
-          {below.length > 0 && <TextButton onClick={() => form.current!.querySelector(".outcome dl > div:last-child")!.scrollIntoView({ block: "nearest" })}>More below: {list.format(below.map((name, n) => (n ? name[0]!.toLowerCase() + name.slice(1) : name)))}</TextButton>}
+          {below.length > 0 && <TextButton onClick={() => form.current!.querySelector(".outcome dl > div:last-child")!.scrollIntoView({ block: "nearest" })}>{moreBelow(below)}</TextButton>}
           <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{button}</Button>
         </footer>
       </form>
