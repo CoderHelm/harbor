@@ -93,9 +93,32 @@ A membership that was moved in and never changed in Harbor has no start of its o
 
 ### Bookings
 
-`activity_group`, `activity`, `resource`, `season`, `offering`, `offering_part`, `session_series`, `session`, `enrollment`, `booking`, `waitlist_entry`, `instructor`, `qualification`, `instructor_availability`, `session_staff`, `level`, `person_level`, `team`, `team_member`, `resource_hold`. None are built yet.
+| Table | One row is | |
+| --- | --- | --- |
+| `activity_group`, `activity_kind`, `activity` | A part of the schedule, a kind of activity, and what is offered, described once for all clubs | built |
+| `activity_club` | Only what one club does differently: length, places, waitlist, booking rule, or not offered there | built |
+| `space_kind`, `space`, `spot` | A room, court, rink or pool, and a bike or mat in it | built |
+| `booking_rule` | When booking opens and closes, until when it can be cancelled, what a late cancellation or a missed session costs, when the waitlist stops moving | built |
+| `pattern`, `pattern_staff`, `pattern_gap` | A weekly pattern, who teaches it, and a date it could not fill with the reason | built |
+| `session`, `session_staff` | One date with its time, room and places, and who leads, assists or covers it with the pay agreed that day | built |
+| `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
+| `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
+| `pack`, `booking_block`, `document_on_file` | Sessions paid for ahead, a stop on booking, a paper handed in. These stand in until the catalog and documents modules own them | built |
+| `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |
+| `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
+| `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |
+| `pay_rate`, `cover_request` | A dated rate, and a session offered to those who can take it | built |
+| `season_kind`, `season`, `offering`, `offering_part` | A term, camp or league season, what people enroll in, and a week or a choice inside it | built |
+| `enrolment`, `enrolment_part` | One person in one offering, and the parts chosen | built |
+| `level`, `person_level` | A level in a group, and who passed it, when and with which coach | built |
+| `external_ref` | The id a pattern, session, booking, room, coach or blocked time has in another system | built |
+| `team`, `team_member` | A team, and a player who is invited, plays or left | built |
 
-A weekly pattern (`session_series`) makes dated sessions. A course, a camp or a league season is an `offering` that people enroll in. A room held for upkeep is a `resource_hold`, so nobody needs to invent a fake class to block a room.
+A weekly pattern makes dated sessions a set number of weeks ahead and keeps doing so. It holds the time on the wall, so a class at 18:00 stays at 18:00 when the clocks change. A date it cannot fill is kept as a gap with the reason and tried again.
+
+A club that is moving can keep its classes in its old system for a while and have them copied here. A copy is found again by its outside id, so sending it twice changes nothing. Nobody is told and nothing is charged. A copied pattern has `makes` off: Harbor makes no sessions from it and staff cannot change them. Turning it on is the moment Harbor takes over, and the pattern carries on after the last copied session. The functions for this are in `schedule/outside.rs`. No import uses them yet.
+
+A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
 
 ### Access and documents
 
@@ -132,5 +155,11 @@ These hold even if the program has a bug.
 - An invoice that does not add up, or one settled for more than it comes to.
 - Giving back more than was taken, or spending more credit than there is.
 - Two charges on their way for the same payer.
+- Two things in one room at one time, counting the minutes kept free after a session.
+- An instructor in two places at one time, at any club, or teaching while away.
+- One place, one waitlist place or one spot more than there is.
+- A person booked twice into one session.
+- Taking more sessions from a pack than it holds.
+- A cancelled session without a reason.
 
-Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed. Everything else is a constraint.
+Rules about more than one row, such as an even ledger, are held by small triggers. They are used only for money and for records that are never changed, and in the bookings schema for two things: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. Everything else is a constraint.

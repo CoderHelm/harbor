@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{billing, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, updates, web};
+use crate::{billing, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -57,6 +57,7 @@ pub enum Job {
     Bill(Uuid),
     /// An answer from a payment provider.
     Heard(Uuid),
+    Schedule,
 }
 
 impl App {
@@ -116,6 +117,7 @@ impl App {
                     self.queue(Job::Memberships).await?;
                 }
                 billing::daily(self).await;
+                self.keep_schedule(deadline).await?;
             }
             Job::Preview(id) => billing::runs::preview(self, id).await?,
             Job::Bill(id) => {
@@ -124,8 +126,16 @@ impl App {
                 }
             }
             Job::Heard(id) => billing::payments::heard_file(self, id).await?,
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
+        Ok(())
+    }
+
+    async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
+        if !schedule::upkeep(self, deadline).await? {
+            self.queue(Job::Schedule).await?;
+        }
         Ok(())
     }
 }
@@ -276,6 +286,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal))
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
+        .merge(schedule::routes())
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {

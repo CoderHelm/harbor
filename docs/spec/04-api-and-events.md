@@ -29,6 +29,9 @@ A key names what it may do. Staff roles use the same names.
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off |
 | `settings.manage` | Changing how a club bills |
+| `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
+| `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
+| `bookings.write` | Booking, cancelling, checking in and enrolling |
 
 ## Events
 
@@ -67,6 +70,21 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 | `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
 
 A reader that keeps its own copy of members needs `person.merged`.
+
+### What the schedule tells
+
+| Event | Written when |
+| --- | --- |
+| `session.created`, `session.published`, `session.changed`, `session.cancelled` | A session is planned, opened, moved or called off |
+| `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
+| `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
+| `booking.attended`, `booking.missed` | Somebody came or did not |
+| `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` | The same for a program |
+| `cover.asked`, `cover.taken`, `cover.withdrawn` | A session is offered to those who can take it, and who took it |
+| `instructor.qualification_expiring` | A qualification runs out soon. Written once |
+| `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
+
+Harbor does not send messages yet. These events are what a message will start from.
 
 ### Webhooks
 
