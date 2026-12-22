@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use common::{Browser, Client, app, with_key};
+use common::{Browser, Client, app};
 use harbor::app::{App, Job, router};
 use harbor::files::Files;
 use rcgen::{CertifiedKey, generate_simple_self_signed};
@@ -111,7 +111,7 @@ async fn place(pool: PgPool) -> Place {
 /// Harbor on one side, following a system that is already there on the other.
 async fn beside(pool: PgPool, source: &str, recipe: &str, desk: Desk, database: String, user: String) -> Place {
     let app = app(pool.clone());
-    let staff = with_key(&app, &["imports.run"]).await;
+    let staff = common::someone(&app, &["imports.run"]).await;
     let feed = json!({ "every_minutes": 15, "full_every_days": 1, "shrink_percent": 20, "chosen": null, "stopped": false });
     assert_eq!(staff.send("PUT", &format!("/v1/feeds/{source}"), Some(feed)).await.status, 200);
     let made = staff.send("POST", &format!("/v1/feeds/{source}/key"), None).await;

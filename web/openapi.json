@@ -15566,7 +15566,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts)."
+            "description": "`open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts).\nFor `debts`, what a company or somebody outside the group owes on a bill of Harbor: `harbor` stays owed here, and `theirs`\nwas given to that system, which takes it off Harbor's books."
           },
           "version": {
             "type": "integer",

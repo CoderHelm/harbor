@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { count, many, money, month, today } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, List, Loading, More, Now, Problem, Section, Sum, TextButton } from "../../ui";
 import { addMonths } from "../../ui/dates";
@@ -21,7 +21,7 @@ export function Billing({ move: m }: { move: Move }) {
   const [shown, setShown] = useState<string>();
   const [about, setAbout] = useState<Cause>();
   const now = q.data?.find((p) => p.id === shown) ?? q.data?.[0];
-  const say = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "billing", key: lasting(about!) ? about!.key : `${about!.key} ${now!.month}`, reason } })), () => setAbout(undefined));
+  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "billing", key: lasting(about!) ? about!.key : `${about!.key} ${now!.month}`, reason } })), () => setAbout(undefined));
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
   const gate = m.gates.find((g) => g.key === "billing");
@@ -121,7 +121,7 @@ function Payers({ move: m }: { move: Move }) {
   const q = useQuery({ queryKey: ["move", m.id, "payers"], queryFn: () => ask(api.GET("/v1/moves/{id}/payers", { params: { path: { id: m.id } } })), enabled: Boolean(m.club_id) });
   const [most, setMost] = useState(10);
   const [about, setAbout] = useState<Schemas["PayerReady"]>();
-  const say = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "payer", key: about!.id, reason } })), () => setAbout(undefined));
+  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "payer", key: about!.id, reason } })), () => setAbout(undefined));
   if (!m.club_id) return null;
   const all = q.data ?? [], excused = all.filter((p) => p.reason), invoiced = all.filter((p) => !p.reason && p.state === "invoice"), open = all.filter((p) => !p.reason && !["matched", "invoice"].includes(p.state));
   const words: Record<string, string> = { unproven: "Not checked with the payment provider", missing: "No way to pay", matched: "Matched", invoice: "By invoice" };

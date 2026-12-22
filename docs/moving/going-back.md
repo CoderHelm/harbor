@@ -12,12 +12,12 @@ Decide on the first evening. After a week the list of changes is long, and after
 
 ## What happens
 
-1. You press **Go back** and write why. If you signed in more than ten minutes ago, Harbor asks you to do it again. If several people pay one bill together, Harbor first shows [who pays what](#bills-that-several-people-pay).
+1. You press **Go back** and write why. Only a person can do this, never a program with a key. If you signed in more than ten minutes ago, Harbor asks you to do it again. If several people pay one bill together, Harbor first shows [who pays what](#bills-that-several-people-pay).
 2. At once, staff can no longer change these members in Harbor, and Harbor charges nobody.
 3. Harbor compares everything with how it was at the switch. That is the list of changes.
 4. Your old system is in charge again, and Harbor follows it as before.
 
-If a payment is still on its way to the bank, Harbor asks you to wait for it. If it did not, the old system could take the same money again.
+If a payment is still on its way to the bank, Harbor names the payer and asks you to wait for it. If it did not, the old system could take the same money again. This also counts when only a few members go back and the payment is from their company, or from a parent who does not go back with them.
 
 ## Bills that several people pay
 
@@ -78,6 +78,17 @@ Do this on the same day, in this order:
 5. Look at the next run there before it goes out.
 
 Its billing has been off since the morning of the switch, so do not leave this for next week. Nobody is billed twice if the paid through dates are right. This is the one place where Harbor cannot check for you.
+
+### What others still owe
+
+A company, or a parent who does not go back with the members they pay for, may still owe something on a bill Harbor made. Their balance does not go along, so Harbor lists each bill under **Still owed to Harbor**, and a person says who collects it:
+
+| You say | What happens |
+| --- | --- |
+| **It stays owed to Harbor** | The bill stays open here. Harbor charges no card for it while your old system bills them, so take the money at the desk. Do not enter it in your old system |
+| **Our current system collects it** | Harbor takes it off its books with a credit note, and it joins the list to type in. This cannot be undone |
+
+Only one of the two ever collects it. If somebody has paid a part of it since, it stays in Harbor.
 
 ## Practise it
 

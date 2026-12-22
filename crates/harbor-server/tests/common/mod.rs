@@ -107,6 +107,18 @@ pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
     Client::new(app).with("x-api-key", &key)
 }
 
+/// Somebody who signed in a moment ago and may do these things.
+pub async fn someone(app: &App, permissions: &[&str]) -> Client {
+    let name = format!("p{}", uuid::Uuid::now_v7().simple());
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
+    let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;
+    Client::new(app)
+        .with("cookie", &format!("harbor={}", browser.token()))
+        .with("x-harbor-request", "1")
+        .with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605")
+        .with("idempotency-key", A_NEW_KEY)
+}
+
 /// Someone in a browser: keeps cookies, and sends the header Harbor's own page sends.
 pub struct Browser {
     pub client: Client,

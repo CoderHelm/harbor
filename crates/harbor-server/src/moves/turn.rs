@@ -15,9 +15,10 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, hold, joins, no_load, one, payers, shares, steps};
+use super::{MoveRow, alone, changing_hands, choose, classes, csv_file, decides, hold, joins, no_load, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
@@ -189,7 +190,8 @@ async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
 #[utoipa::path(post, path = "/v1/moves/{id}/turns", operation_id = "switchToHarbor", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewTurn, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewTurn>) -> Result<Answer> {
     caller.need("imports.run")?;
-    if !body.rehearsal && body.what != "classes" {
+    caller.person()?;
+    if !body.rehearsal {
         caller.just_proved()?;
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns"));
@@ -240,18 +242,13 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 left_open(tx, &about, "people", &ids).await?;
                 payers::settled(tx, &about, Some(&ids)).await?;
             }
-            let company: Option<String> = sqlx::query_scalar(
-                "SELECT w.name FROM platform.who_pays($1) w JOIN platform.who_pays($1) o ON o.membership_id = w.membership_id JOIN memberships.membership m ON m.id = w.membership_id
-                 WHERE w.company_id IS NOT NULL AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND o.person_id = ANY($2) ORDER BY 1 LIMIT 1",
-            )
-            .bind(club)
-            .bind(&ids)
-            .fetch_optional(&mut **tx)
-            .await?;
-            if let Some(name) = company.filter(|_| !body.rehearsal) {
-                return Err(Error::conflict(format!(
-                    "{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club."
-                )));
+            if let Some(o) = joins::pays_from_outside(tx, club, &ids).await?.filter(|_| !body.rehearsal) {
+                let name = o.name;
+                return Err(Error::conflict(if o.company {
+                    format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
+                } else {
+                    format!("{name} pays for these people too. Bring {name} along.")
+                }));
             }
             let short: Vec<String> = joins::payers(tx, club, id)
                 .await?
@@ -324,6 +321,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/stop", operation_id = "stopSwitch", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, body = Turn), (status = 409, body = Problem)))]
 pub async fn stop(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Json<Turn>> {
     caller.need("imports.run")?;
+    caller.person()?;
     let mut tx = app.pool.begin().await?;
     alone(&mut tx, false).await?;
     hold(&mut tx, &caller, "imports.run", id).await?;
@@ -481,6 +479,7 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             handback::known_there(&mut tx, &mut before, &now).await?;
             let mut changes = handback::diff(&before, &now);
             changes.extend(handback::beyond_the_rows(&mut tx, &now).await?);
+            changes.extend(handback::owed_from_outside(&mut tx, id).await?);
             handback::keep(&mut tx, work.move_id, id, &source, &changes, &now).await?;
             Box::pin(handback::hand_over(&mut tx, id, &source, &scope, &now)).await?;
             sqlx::query("UPDATE platform.move_turn SET state = 'back', returned_at = now(), failure = NULL WHERE id = $1").bind(id).execute(&mut *tx).await?;
@@ -537,7 +536,7 @@ pub struct GoBack {
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/back", operation_id = "switchBack", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = GoBack, responses((status = 202, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<GoBack>) -> Result<Answer> {
     caller.need("imports.run")?;
-    caller.just_proved()?;
+    decides(&caller)?;
     let why = super::Why { reason: body.reason.clone() }.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/back"));
     let tx = &mut change.tx;
@@ -607,10 +606,12 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
     Ok(sqlx::query_as(
         "WITH ours AS (
            SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans
-           FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
+           FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account own ON own.id = m.account_id
            WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)
              AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
-               ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL) END
+               -- Somebody who came earlier may pay a part for a member who comes only now.
+               ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL)
+                 OR NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = own.person_id AND h.club_id = $2 AND h.ended_at IS NULL) END
            GROUP BY 1, 2, 3, 4),
          elsewhere AS (
            SELECT w.payer, string_agg(DISTINCT CASE WHEN w.own THEN '' ELSE 'a part of ' END || c.name || ' at ' || b.name, ', ') AS stays
@@ -668,7 +669,7 @@ pub async fn confirm(
     Json(body): Json<Confirm>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
-    caller.just_proved()?;
+    decides(&caller)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     alone(tx, false).await?;
@@ -679,6 +680,13 @@ pub async fn confirm(
     }
     if now.confirmed_at.is_none() {
         shares::settled(tx, &about).await?;
+        if let Some(people) = payers::people(tx, &now).await? {
+            if let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await? {
+                return Err(Error::conflict(format!(
+                    "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
+                )));
+            }
+        }
         let listed = off_payers(tx, &about, &now).await?.len() as i64;
         let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
         if due > 0 {
@@ -858,6 +866,7 @@ pub async fn who_billed(
     Json(body): Json<WhoBilled>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
+    decides(&caller)?;
     let why = body.reason.trim();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say how you know."));
@@ -972,6 +981,8 @@ pub struct ChangeBack {
     pub before: Value,
     pub after: Value,
     /// `open`, `entered` (an export has it now), `harbor` (that system has no place for it) or `theirs` (its own value counts).
+    /// For `debts`, what a company or somebody outside the group owes on a bill of Harbor: `harbor` stays owed here, and `theirs`
+    /// was given to that system, which takes it off Harbor's books.
     pub state: String,
     pub settled_by: Option<String>,
     pub version: i32,
@@ -1049,7 +1060,9 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
         .await?
         .into_iter()
         .collect();
-    let all = changes_of(&mut db, id, at).await?;
+    let mut all = changes_of(&mut db, id, at).await?;
+    // What stays owed to Harbor must not be typed in there as well.
+    all.retain(|c| c.file != handback::DEBTS || c.state == "theirs");
     let rows = all.iter().flat_map(|c| {
         let number = c.person_id.and_then(|p| numbers.get(&p).cloned()).unwrap_or_default();
         c.lines.iter().map(move |l| {
@@ -1079,6 +1092,36 @@ pub struct SettleBack {
     pub source_key: Option<String>,
 }
 
+/// Takes a bill off the books here, because the current system collects it from now on.
+async fn collected_there(tx: &mut PgConnection, caller: &Caller, about: &MoveRow, change: &ChangeBack) -> Result<()> {
+    let invoice = change.harbor_id;
+    let account: Uuid = sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1").bind(invoice).fetch_one(&mut *tx).await?;
+    let payer = invoices::hold(tx, account).await?;
+    if payments::may_charge(tx, account).await? {
+        return Err(Error::conflict("Harbor charges them again. Keep it in Harbor."));
+    }
+    let (open, on_its_way): (i64, bool) = sqlx::query_as(
+        "SELECT open_minor, EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $2 AND state IN ('sent', 'unknown', 'pending')) FROM billing.invoice_standing WHERE id = $1",
+    )
+    .bind(invoice)
+    .bind(account)
+    .fetch_one(&mut *tx)
+    .await?;
+    if on_its_way {
+        return Err(Error::conflict("A payment from them is still on its way. Wait for its answer first."));
+    }
+    let listed = change.after["amount"].as_i64().unwrap_or_default();
+    if open < listed {
+        let left = harbor_core::money::format(open.max(0), &payer.currency);
+        return Err(Error::conflict(format!("Some of it was paid to Harbor since, and {left} {} is left. Keep it in Harbor.", payer.currency)));
+    }
+    let club = settings::club(tx, about.club()?).await?;
+    invoices::limit(caller, &club, listed)?;
+    let why = "Collected by the system that bills this club again";
+    invoices::credit_note(tx, &club, &payer, invoice, listed, why, &caller.actor()).await?;
+    debts::look(tx, &club, payer.id).await
+}
+
 /// Deal with a change. Harbor marks it entered by itself once an export from the current system has it.
 #[utoipa::path(put, path = "/v1/moves/{id}/changes/{change}", operation_id = "settleChangeBack", tag = "Moving data", params(("id" = Uuid, Path), ("change" = Uuid, Path)), request_body = SettleBack, responses((status = 200, body = ChangeBack), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(
@@ -1101,7 +1144,21 @@ pub async fn settle(
     if expected_version(&headers)? != before.version {
         return Err(Error::stale());
     }
-    let no_row = before.file == handback::MEMBERSHIP_CHANGES;
+    let debt = before.file == handback::DEBTS;
+    if debt {
+        caller.need("billing.write")?;
+        decides(&caller)?;
+        if before.state == "theirs" {
+            return Err(Error::conflict("This was given to your current system already."));
+        }
+        if !matches!(body.state.as_str(), "open" | "harbor" | "theirs") || body.source_key.is_some() {
+            return Err(Error::invalid("state", "Say harbor when it stays owed to Harbor, or theirs when your current system collects it."));
+        }
+        if body.state == "theirs" {
+            collected_there(tx, &caller, &about, &before).await?;
+        }
+    }
+    let no_row = debt || before.file == handback::MEMBERSHIP_CHANGES;
     // No export has a file for these.
     let by_hand = before.file.starts_with("class_") || no_row;
     match body.state.as_str() {

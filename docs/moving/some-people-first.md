@@ -29,6 +29,8 @@ Use this to look at a small group closely, before you load thousands.
 
 ![Who comes along, and why](images/people.png)
 
+**A company moves only with the whole club.** If one pays a part for somebody you chose, Harbor names it and asks you to leave that member out for now. The same holds later: if you share a bill in Harbor with somebody your current system still charges, Harbor does not let you confirm before that part has ended or that payer has moved.
+
 **Harbor charges none of them before you confirm.** Your current system can not tell Harbor that it stopped, so a person has to. If somebody was added in the meantime, the number on your list is another one, and Harbor asks you to look again.
 
 If a payer has something at another club that has not moved, the list says what your current system must go on billing.

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { send } from "../send";
@@ -100,7 +100,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
 function Refusals({ move: m }: { move: Move }) {
   const q = useQuery({ queryKey: ["move", m.id, "refused"], queryFn: () => ask(api.GET("/v1/moves/{id}/refused", { params: { path: { id: m.id } } })) });
   const [about, setAbout] = useState<Refused>();
-  const say = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "refused", key: about!.key, reason } })), () => setAbout(undefined));
+  const say = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/reasons", { params: { path: { id: m.id } }, headers: key, body: { about: "refused", key: about!.key, reason } })), () => setAbout(undefined));
   return (
     <Section title="Refused rows">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">None in the last complete import.</p> : (
