@@ -6,7 +6,7 @@ import { dayName } from "./data";
 
 type Props = {
   days: string[]; timetable: Timetable; rooms: Map<string, string>; may: (s: Session) => boolean; open?: string;
-  onOpen: (s: Session) => void; onMove: (s: Session, to: Place) => void; onEmpty: (local: string) => void; say: (day: string) => string;
+  onOpen: (s: Session) => void; onMove: (s: Session, to: Place) => void; onEmpty?: (local: string) => void; say: (day: string) => string;
 };
 type Grip = ReturnType<typeof useMove>["grip"];
 
@@ -63,13 +63,13 @@ export function Hours({ days, timetable: t, rooms, may, open, onOpen, onMove, on
   );
 }
 
-type CellProps = { at: string; sessions?: Session[]; grip: Grip; may: (s: Session) => boolean; now: string; open?: string; held: Held | null; target: boolean; onOpen: (s: Session) => void; onEmpty: (local: string) => void };
+type CellProps = { at: string; sessions?: Session[]; grip: Grip; may: (s: Session) => boolean; now: string; open?: string; held: Held | null; target: boolean; onOpen: (s: Session) => void; onEmpty?: (local: string) => void };
 
 /** Kept apart, so that while something is dragged only the cells it leaves and enters are drawn again. */
 const Cell = memo(function Cell({ at, sessions, grip, may, now, open, held, target, onOpen, onEmpty }: CellProps) {
   return (
     <td data-hour={at} className={target ? (held?.clash ? "target no" : "target") : undefined}>
-      <button type="button" className="hours-empty" tabIndex={-1} aria-hidden="true" onClick={() => { if (!grip.wasDrag()) onEmpty(`${at}:00`); }} />
+      {onEmpty && <button type="button" className="hours-empty" tabIndex={-1} aria-hidden="true" onClick={() => { if (!grip.wasDrag()) onEmpty(`${at}:00`); }} />}
       {sessions?.map((s) => <Block key={s.id} s={s} grip={grip} may={may} past={endOf(s) <= minutesOf(now)} look={held?.session.id === s.id ? "lifted" : held?.clash?.with === s.id ? "clashing" : open === s.id ? "open" : ""} onOpen={onOpen} />)}
       {target && held && (
         <div className="landing" aria-hidden="true">

@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, date, every, many, money, today } from "../../format";
+import { everywhere, useMay, useSession } from "../../session";
 import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, Search, Section, TextButton, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { price, seen, usePlans } from "./data";
@@ -17,9 +18,10 @@ const standing = (r: Row) => (r.state === "done" && r.effective_on <= today() ? 
 
 export function Increases() {
   const [adding, setAdding] = useState(false);
+  const writes = useMay("memberships.write");
   const q = useQuery({ queryKey: ["increases"], queryFn: () => ask(api.GET("/v1/price-increases")) });
   return (
-    <Page title="Price increases" about="A new price for everyone on a plan. You see who it is for before anything changes." actions={<Button kind="main" onClick={() => setAdding(true)}>New price increase</Button>}>
+    <Page title="Price increases" about="A new price for everyone on a plan. You see who it is for before anything changes." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>New price increase</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <Empty title="No price increases yet" /> : (
         <List label="Price increases" first="Plan" rows={q.data} id={(r) => r.id} to={(r) => `/price-increases/${r.id}`} name={(r) => r.plan} sub={(r) => r.club ?? "Every club"} columns={[
           { name: "Increase", cell: how }, { name: "From", phone: true, cell: (r) => <>{date(r.effective_on)}<small className="only-small">{standing(r)}</small></> }, { name: "Status", cell: standing }, { name: "Members", right: true, cell: (r) => count(r.waiting + r.done) },
@@ -35,7 +37,8 @@ function New({ onClose }: { onClose: () => void }) {
   const { clubs, id } = useClub();
   const plans = usePlans();
   const [planId, setPlan] = useState("");
-  const [club, setClub] = useState(id);
+  const all = everywhere(useSession().data, "memberships.write");
+  const [club, setClub] = useState(id || (all ? "" : clubs[0]?.id ?? ""));
   const [kind, setKind] = useState("to");
   const [minor, setMinor] = useState<number | null>(null);
   const [percent, setPercent] = useState("");
@@ -53,7 +56,7 @@ function New({ onClose }: { onClose: () => void }) {
     <Ask title="New price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
       <div className="two">
         <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.usual_minor != null && p.currency ? `, ${price(p.usual_minor, p.currency, p.billing_cadence)}` : ""}</option>)}</Choose>
-        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}><option value="">Every club</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">Every club</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
       </div>
       <div className="two">
         <Choose label="How" value={kind} onChange={(e) => setKind(e.target.value)}><option value="to">A new price</option><option value="by">A sum more</option><option value="percent">A percentage more</option></Choose>
@@ -70,6 +73,7 @@ const states: Record<string, string> = { waiting: "Pays more", done: "Planned", 
 
 export function Increase() {
   const { id = "" } = useParams();
+  const writes = useMay("memberships.write");
   const [text, setText] = useState("");
   const search = useDeferredValue(text.trim());
   const [state, setState] = useState("");
@@ -84,7 +88,7 @@ export function Increase() {
   const move = useSave((key, v: { membership_id: string; left_out: boolean }) => ask(api.POST("/v1/price-increases/{id}/members", { params: seen(id, q.data!.version), headers: key, body: v })));
   if (q.error) return <Page title="Price increase"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Price increase"><Loading rows={8} /></Page>;
-  const r = q.data, currency = r.currency ?? "USD", draft = r.state === "draft";
+  const r = q.data, currency = r.currency ?? "USD", draft = writes && r.state === "draft";
   const rows = people.data?.pages.flat() ?? [];
   const error = commit.error ?? drop.error ?? move.error;
   return (

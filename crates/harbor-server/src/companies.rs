@@ -34,10 +34,11 @@ pub struct CompanyRow {
     pub agreements: i64,
 }
 
+/// `$1` holds the clubs whose people and memberships are counted. A company itself has no club.
 const ROWS: &str = "SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
-    (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL) AS employees,
-    (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND person_id IS NOT NULL) AS members,
-    (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.company_id = c.id AND m.state <> 'ended'
+    (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND people.at_clubs(person_id, $1)) AS employees,
+    (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND person_id IS NOT NULL AND people.at_clubs(person_id, $1)) AS members,
+    (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.company_id = c.id AND m.state <> 'ended' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))
        AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) AS shares,
     (SELECT count(*) FROM people.company_agreement WHERE company_id = c.id AND (ends_on IS NULL OR ends_on >= current_date)) AS agreements
   FROM people.company c";
@@ -93,40 +94,48 @@ pub struct FindCompany {
 
 #[utoipa::path(get, path = "/v1/companies", operation_id = "listCompanies", tag = "Companies", params(FindCompany), responses((status = 200, body = [CompanyRow])))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<FindCompany>) -> Result<Json<Vec<CompanyRow>>> {
-    caller.need("people.read")?;
+    let clubs = caller.clubs("people.read")?;
+    let mut db = app.pool.acquire().await?;
+    let person = match q.person_id {
+        Some(id) => Some(people::known_at(&mut db, id, &clubs).await?),
+        None => None,
+    };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     let sql = format!(
-        "{ROWS} WHERE ($1::text IS NULL OR strpos(lower(c.name), $1) > 0) AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM people.company_employee e WHERE e.company_id = c.id AND e.left_on IS NULL
-           AND (e.person_id = $2 OR e.person_id IN (SELECT them.person_id FROM people.household_member me JOIN people.household_member them ON them.household_id = me.household_id AND them.left_on IS NULL
-             WHERE me.person_id = $2 AND me.left_on IS NULL)))) ORDER BY lower(c.name) LIMIT 500"
+        "{ROWS} WHERE ($2::text IS NULL OR strpos(lower(c.name), $2) > 0) AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM people.company_employee e WHERE e.company_id = c.id AND e.left_on IS NULL
+           AND (e.person_id = $3 OR e.person_id IN (SELECT them.person_id FROM people.household_member me JOIN people.household_member them ON them.household_id = me.household_id AND them.left_on IS NULL
+             WHERE me.person_id = $3 AND me.left_on IS NULL)))) ORDER BY lower(c.name) LIMIT 500"
     );
-    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(search).bind(q.person_id).fetch_all(&app.pool).await?))
+    Ok(Json(sqlx::query_as(crate::db::fixed(sql)).bind(clubs).bind(search).bind(person).fetch_all(&mut *db).await?))
 }
 
-async fn show(db: &mut PgConnection, id: Uuid) -> Result<Company> {
-    let about: CompanyRow = sqlx::query_as(crate::db::fixed(format!("{ROWS} WHERE c.id = $1")))
+async fn show(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Result<Company> {
+    let about: CompanyRow = sqlx::query_as(crate::db::fixed(format!("{ROWS} WHERE c.id = $2")))
+        .bind(clubs)
         .bind(id)
         .fetch_optional(&mut *db)
         .await?
         .ok_or_else(|| Error::not_found("company"))?;
     let agreements_list = sqlx::query_as(
         "SELECT a.id, a.version, a.name, a.who_qualifies, a.plan_id, p.name AS plan, a.basis_points, a.family_allowed, a.starts_on, a.ends_on,
-           (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.agreement_id = a.id AND m.state <> 'ended'
+           (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.agreement_id = a.id AND m.state <> 'ended' AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
              AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) AS used_by
          FROM people.company_agreement a LEFT JOIN catalog.plan p ON p.id = a.plan_id WHERE a.company_id = $1 ORDER BY a.ends_on DESC NULLS FIRST, a.starts_on DESC, a.id",
     )
     .bind(id)
+    .bind(clubs)
     .fetch_all(&mut *db)
     .await?;
     let people = sqlx::query_as(
         "SELECT e.id, e.version, e.person_id, coalesce(p.first_name || ' ' || p.last_name, e.name) AS name, e.email, e.number, e.added_on, m.plan
          FROM people.company_employee e LEFT JOIN people.person p ON p.id = e.person_id
-         LEFT JOIN LATERAL (SELECT pl.name AS plan FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id AND ms.state <> 'ended'
+         LEFT JOIN LATERAL (SELECT pl.name AS plan FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id AND ms.state <> 'ended' AND ($2::uuid[] IS NULL OR ms.club_id = ANY($2))
            JOIN memberships.membership_share s ON s.membership_id = ms.id AND s.company_id = e.company_id AND (s.ends_on IS NULL OR s.ends_on >= current_date)
            JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = e.person_id LIMIT 1) m ON true
-         WHERE e.company_id = $1 AND e.left_on IS NULL ORDER BY lower(coalesce(p.last_name, e.name)), e.id LIMIT 5000",
+         WHERE e.company_id = $1 AND e.left_on IS NULL AND people.at_clubs(e.person_id, $2) ORDER BY lower(coalesce(p.last_name, e.name)), e.id LIMIT 5000",
     )
     .bind(id)
+    .bind(clubs)
     .fetch_all(db)
     .await?;
     Ok(Company { about, agreements_list, people })
@@ -135,9 +144,9 @@ async fn show(db: &mut PgConnection, id: Uuid) -> Result<Company> {
 #[utoipa::path(get, path = "/v1/companies/{id}", operation_id = "readCompany", tag = "Companies", params(("id" = Uuid, Path)),
     responses((status = 200, body = Company), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Company>> {
-    caller.need("people.read")?;
+    let clubs = caller.clubs("people.read")?;
     let mut db = app.pool.acquire().await?;
-    Ok(Json(show(&mut db, id).await?))
+    Ok(Json(show(&mut db, id, &clubs).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -213,7 +222,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         .map_err(taken)?;
     told(tx, &actor, "company.added", id, None, "Company added", c.name).await?;
     event(tx, &actor, "company.added", ("company", id), 1, json!({})).await?;
-    let answer = Answer::new(StatusCode::CREATED, 1, &show(tx, id).await?)?;
+    let answer = Answer::new(StatusCode::CREATED, 1, &show(tx, id, &None).await?)?;
     change.finish(&app, answer).await
 }
 
@@ -250,7 +259,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let actor = caller.actor();
     told(tx, &actor, "company.changed", id, None, "Company changed", c.name).await?;
     let version = changed(tx, &actor, id, json!({})).await?;
-    let answer = Answer::new(StatusCode::OK, version, &show(tx, id).await?)?;
+    let answer = Answer::new(StatusCode::OK, version, &show(tx, id, &None).await?)?;
     change.finish(&app, answer).await
 }
 
@@ -308,7 +317,7 @@ pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .await?;
     told(tx, &actor, "company.agreed", id, None, "Agreement added", name).await?;
     let version = changed(tx, &actor, id, json!({ "agreement_id": agreement })).await?;
-    let answer = Answer::new(StatusCode::CREATED, version, &show(tx, id).await?)?;
+    let answer = Answer::new(StatusCode::CREATED, version, &show(tx, id, &None).await?)?;
     change.finish(&app, answer).await
 }
 
@@ -383,7 +392,7 @@ pub async fn change_agreement(
     let until = body.ends_on.map_or("with no end date".to_string(), |d| format!("until {d}"));
     told(tx, &actor, "company.agreement_changed", company, None, "Agreement changed", format!("{name}, {until}.")).await?;
     let version = changed(tx, &actor, company, json!({ "agreement_id": id })).await?;
-    let answer = Answer::new(StatusCode::OK, version, &show(tx, company).await?)?;
+    let answer = Answer::new(StatusCode::OK, version, &show(tx, company, &None).await?)?;
     change.finish(&app, answer).await
 }
 
@@ -487,7 +496,7 @@ pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<U
     }
     let version = changed(tx, &actor, id, json!({ "people_added": added })).await?;
     told(tx, &actor, "company.list_added", id, None, "People added to the list", format!("{added} added, {already} there already.")).await?;
-    let answer = Answer::new(StatusCode::OK, version, &ListAdded { company: show(tx, id).await?, added, matched, already })?;
+    let answer = Answer::new(StatusCode::OK, version, &ListAdded { company: show(tx, id, &None).await?, added, matched, already })?;
     change.finish(&app, answer).await
 }
 
@@ -545,6 +554,6 @@ pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Pat
     }
     told(tx, &actor, "company.person_removed", company, person, "Off a company's list", format!("No longer with {name}.")).await?;
     let version = changed(tx, &actor, company, json!({ "employee_id": id })).await?;
-    let answer = Answer::new(StatusCode::OK, version, &show(tx, company).await?)?;
+    let answer = Answer::new(StatusCode::OK, version, &show(tx, company, &None).await?)?;
     change.finish(&app, answer).await
 }

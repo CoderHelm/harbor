@@ -580,12 +580,12 @@ pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SessionChange,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SessionChange>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, body.staff.as_deref()).await?;
-    caller.need_at("schedule.write", site.id)?;
+    caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
     if before.version != expected {
         return Err(Error::stale());
@@ -625,12 +625,12 @@ pub async fn call_off(tx: &mut PgConnection, actor: &By, s: &Session, reason: &s
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/cancel", operation_id = "cancelSession", tag = "Schedule", params(("id" = Uuid, Path)), request_body = Cancelling,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Cancelling>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let reason = filled("reason", &body.reason)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let site = lock_for(tx, id, None).await?;
-    caller.need_at("schedule.write", site.id)?;
+    caller.need_of("schedule.write", site.id, "session")?;
     let before = held(tx, &actor, id).await?;
     call_off(tx, &actor, &before, &reason).await?;
     let after = one(tx, id).await?;
@@ -769,10 +769,10 @@ pub struct SessionDetail {
 #[utoipa::path(get, path = "/v1/schedule/sessions/{id}", operation_id = "readScheduledSession", tag = "Schedule", params(("id" = Uuid, Path)),
     responses((status = 200, body = SessionDetail), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need("schedule.read")?;
+    caller.need_any(&["schedule.read", "schedule.own"])?;
     let mut db = app.pool.acquire().await?;
     let session = one(&mut db, id).await?;
-    caller.need_at("schedule.read", session.club_id)?;
+    super::need_session(&mut db, &caller, "schedule.read", session.club_id, id).await?;
     let terms = super::rules::terms(&mut db, session.activity_id, session.club_id).await?;
     let (picks_spot, club): (bool, String) =
         sqlx::query_as("SELECT a.picks_spot, c.name FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")

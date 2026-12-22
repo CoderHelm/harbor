@@ -1,0 +1,63 @@
+# Adding a route
+
+Every route says which permission it takes, and at which clubs. The server checks both. A screen that hides a button is only being polite.
+
+## 1. Register it with `routes!`
+
+A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.routes(routes!(...))`. That puts it in the description of the API, and from there into the test below. A route added with `.route(...)` is in neither, and a test refuses it unless it is listed with the reason.
+
+## 2. Ask for the permission first
+
+The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.
+
+| The route is about | Ask with |
+| --- | --- |
+| All clubs, such as settings or something every club shares | `caller.need("x.write")?` |
+| A club named in the body or the query | `caller.need_at("x.write", body.club_id)?` |
+| A record that belongs to a club | `caller.need_any(&["x.write"])?`, then read the record, then at once `caller.need_of("x.write", record.club_id, "session")?` |
+| A person | `let id = people::known_at(tx, id, &caller.clubs("x.write")?).await?`. They are known at their home club, where they pay, and where they hold a membership |
+| A list | `let clubs = caller.clubs("x.read")?` and filter by it in the SQL. `None` is every club |
+
+`need_of` answers `404` with the words of a record that is not there. So nobody learns which ids exist, and nothing else is said about the record before it, such as that it was cancelled.
+
+Four mistakes to look for:
+
+- `need_any` alone is never enough. It says that someone may do this somewhere, and not here.
+- A change checks the club the record has now as well as the club it is moved to.
+- A record at several clubs needs the permission at each of them before what they share is changed.
+- An id in the body is a record too. A person, a plan or a room named there has to be one the caller can reach, or a caller learns about another club through it. For a person ask `people::seen`, or `people::known_at` with the clubs where they may be changed. Both follow the rule that opens the page of a person, so whoever staff can see they can book, and nobody else.
+
+Something that cannot be undone, or that gives access or money away, also asks `caller.just_proved()?`, which wants a sign in from the last ten minutes. A key passes that, so where a key must never do it, ask `caller.person()?` as well.
+
+A new permission goes in `PERMISSIONS` in `auth.rs`, in the table in [the API page](spec/04-api-and-events.md), in the roles of a migration where it belongs, and with words people understand in `web/src/pages/settings/rights.ts`.
+
+## 3. Give it a line in `tests/routes`
+
+Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its file and names it in `mod.rs`. A line is the operation, what it asks for, and a body the handler can read. For a GET it is the query.
+
+```rust
+("addSpace", May("schedule.write", Named), json!({ "club_id": NOBODY, "kind": "x", "name": "x" })),
+("cancelSession", May("schedule.write", Its), json!({ "reason": "x" })),
+("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
+```
+
+`cargo test --test roles` fails for a route without a line. For each line it signs in and asks as
+
+- someone who is not signed in, and someone without a role
+- someone with every permission but this one
+- someone with this permission at every club
+- someone with this permission at one club
+
+| Written as | Someone with it at one club |
+| --- | --- |
+| `Every` | Is refused |
+| `Named` | Is refused, as the line names another club. Put `NOBODY` where the club goes |
+| `Its` | Gets past the first question. The record decides the rest |
+
+## 4. Prove the club of a record
+
+The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy. For a list, check that nothing of the second club is in it, counts and totals included.
+
+## 5. Show it to those who may use it
+
+A page names what it `needs` in `web/src/areas.tsx`. A button inside a page asks `useMay("x.write")`, or `everywhere(session, "x.write")` for what every club shares.
