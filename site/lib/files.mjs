@@ -37,7 +37,7 @@ export function store(dist) {
   };
 
   /**
-   * A picture of the product. `x-light.webp` finds `x-dark.webp` beside it, and `x-wide-light.webp` finds `x-phone-light.webp`.
+   * A picture of the product. `x-light.webp` or `x.webp` finds `x-dark.webp` beside it, and `x-wide-light.webp` finds `x-phone-light.webp`.
    * It is a link to itself, so it opens larger without a script as well.
    */
   const picture = (path, alt) => {
@@ -50,7 +50,7 @@ export function store(dist) {
       const half = (n) => Math.round(n / 2);
       return `<a class="shot${cls}" href="${url}"><picture>${small ? `<source media="(max-width: 640px)" srcset="${small.url}" width="${half(small.size[0])}" height="${half(small.size[1])}">` : ""}<img src="${url}" width="${half(w)}" height="${half(h)}" alt="${esc(alt)}" loading="lazy" decoding="async"></picture></a>`;
     };
-    const dark = other(/-light(\.\w+)$/, "-dark$1");
+    const dark = path.includes("-dark.") ? null : other(/(?:-light)?(\.\w+)$/, "-dark$1");
     return `<figure>${dark ? one(path, " on-light") + one(dark, " on-dark") : one(path, "")}</figure>`;
   };
   return { keep, file, picture };

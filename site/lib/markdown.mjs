@@ -36,8 +36,31 @@ export const codeBlock = (code, info = "") => {
   return `<div class="code" data-copy>${title ? `<p class="named">${esc(title)}</p>` : ""}<pre tabindex="0"><code>${paint(code.trimEnd(), lang)}</code></pre></div>`;
 };
 
+/** A plan over weeks: a name and a bar on each row, so that it can be read at any width. */
+function weeks(code, count) {
+  const DAY = 864e5, rows = [], ends = new Map();
+  for (const line of code.split("\n").map((l) => l.trim()).filter(Boolean).slice(1)) {
+    if (/^(dateFormat|axisFormat|title|tickInterval)\b/.test(line)) continue;
+    if (line.startsWith("section ")) { rows.push({ section: line.slice(8) }); continue; }
+    const at = line.lastIndexOf(":"), rest = line.slice(at + 1).split(",").map((x) => x.trim());
+    const kind = /^(active|crit|done)$/.test(rest[0]) ? rest.shift() : "", length = rest.pop().match(/^(\d+)([dw])$/), start = rest.pop();
+    const from = start.startsWith("after ") ? ends.get(start.slice(6)) : Date.parse(`${start}T00:00:00Z`);
+    if (at < 0 || !length || !Number.isFinite(from)) throw new Error(`This line of a plan cannot be drawn: ${line}`);
+    const to = from + length[1] * (length[2] === "w" ? 7 : 1) * DAY;
+    if (rest[0]) ends.set(rest[0], to);
+    rows.push({ name: line.slice(0, at).trim(), kind, from, to });
+  }
+  const bars = rows.filter((r) => r.name), first = Math.min(...bars.map((r) => r.from)), total = Math.ceil((Math.max(...bars.map((r) => r.to)) - first) / DAY / 7);
+  const place = (t) => Math.round(((t - first) / DAY / 7 / total) * 1e4) / 10;
+  const when = (r) => { const a = Math.floor((r.from - first) / DAY / 7) + 1, b = Math.ceil((r.to - first) / DAY / 7); return a === b ? `week ${a}` : `weeks ${a} to ${b}`; };
+  const row = (r) => r.section ? `<p class="weeks-part">${esc(r.section)}</p>`
+    : `<p class="weeks-row"><span>${esc(r.name)}</span><svg viewBox="0 0 1000 10" preserveAspectRatio="none" role="img" aria-label="${when(r)}"><rect width="1000" height="10"/><rect class="${r.kind || "plain"}" x="${place(r.from)}" width="${Math.max(12, place(r.to) - place(r.from))}" height="10"/></svg></p>`;
+  return `<div class="weeks" role="group" aria-label="Plan ${count}, in weeks"><p class="weeks-row weeks-top" aria-hidden="true"><span>Week</span><span>${Array.from({ length: total }, (_, i) => `<i>${i + 1}</i>`).join("")}</span></p>${rows.map(row).join("")}</div>`;
+}
+
 /** Drawn while building, top to bottom so that it fits a phone, with the page's own colors and no script. */
 function diagram(code, count) {
+  if (/^\s*gantt\b/.test(code)) return weeks(code.trim(), count);
   let svg = renderMermaidSVG(code.replace(/^flowchart \w+/, "flowchart TD"));
   const [, w, h] = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
   svg = svg.replace(/<style>[\s\S]*?<\/style>/, "").replace(/^<svg[^>]*>/, `<svg viewBox="0 0 ${w} ${h}" width="${Math.ceil(w)}" height="${Math.ceil(h)}" role="img" aria-label="Diagram. The text around it says the same.">`)
@@ -99,7 +122,9 @@ export function page(source, file, { picture }) {
     if (t.type === "tbody_open") inBody = true;
     if (t.type === "tr_open") cell = 0;
     if (t.type === "th_open") heads.push(plain(md.renderer.render(next.children, md.options, {})));
-    if (t.type === "td_open" && inBody) { const name = heads[cell++]; if (name) t.attrSet("data-name", name); }
+    if (t.type === "td_open" && inBody) { const name = heads[cell++]; if (name) t.attrSet("data-name", name);
+      // A time or a short number stays on one line, and an empty cell is one to write in once the page is printed.
+      if (next.content.length < 10) t.attrSet("class", next.content.trim() ? "short" : "blank"); }
     if (t.type === "inline" && tokens[n - 2]?.type === "list_item_open" && /^\[[ xX]\] /.test(t.content)) {
       tokens[n - 2].attrJoin("class", "box");
       t.children[0].content = t.children[0].content.replace(/^\[[ xX]\] /, "");

@@ -92,7 +92,7 @@ test("notes, steps, boxes to tick, tabs and named columns are understood", () =>
   assert.equal(out.match(/class="tabs"/g).length, 1);
   assert.equal(out.match(/data-tab="/g).length, 2);
   assert.match(out, /<span class="k">await<\/span> fetch\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
-  assert.match(out, /<td data-name="What">b/);
+  assert.match(out, /<td data-name="What" class="short">b/);
   assert.throws(() => render("[a](nowhere.md)", "docs/x.md", {}), /no such file/);
 });
 
@@ -107,6 +107,12 @@ test("a picture has a dark twin, a size and words, or it stops the build", () =>
   assert.throws(() => picture(join(at, "a-light.png"), " "), /needs words/);
   assert.throws(() => picture(join(at, "b.png"), "b"), /no picture/);
   rmSync(at, { recursive: true });
+});
+
+test("a plan over weeks becomes rows with bars, and a line it cannot read stops the build", () => {
+  const plan = (last) => render("# T\n\n```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  section Desk\n  Old system :a, 2030-01-07, 28d\n  Harbor :active, b, after a, " + last + "\n```\n", "docs/costs.md", {}).html;
+  assert.match(plan("3w"), /Harbor<\/span><svg[^>]*aria-label="weeks 5 to 7">.*class="active" x="571.4" width="428.6"/);
+  assert.throws(() => plan("soon"), /cannot be drawn/);
 });
 
 test("security.txt has not run out", () => {
