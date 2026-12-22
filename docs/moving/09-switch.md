@@ -37,7 +37,12 @@ For each membership, do one of these:
 - **Change the price** on the membership, from the first day that is not billed.
 - Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
 
-**Nobody would be billed** stands beside a membership that is not in Harbor, because your files do not say clearly who pays for it. That happens when the parts do not come to the price, or when it is there twice with two payers. The import names the payers and the rows. Correct them and load again, or say why nobody has to pay. Until then the club cannot switch, and Harbor charges nobody.
+**Nobody would be billed** stands beside a membership that is not in Harbor, because its rows were refused: a price that cannot be read, a plan that is not there, no payer, or two payers. Your current system is paid for it, and after the switch nobody would be. The list has the name, the plan, the price and the line in your file.
+
+- **Correct the file and load it again.** When many have one cause, the list says so above. That is most likely one thing to correct.
+- **Say why nobody pays**, for what should stay out. That is one membership at a time.
+
+Until each is corrected or has a reason, the club cannot switch, and Harbor charges nobody. A membership that is free or has ended is not on the list. One whose row is too broken to tell counts as paid.
 
 A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
 

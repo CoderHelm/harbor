@@ -158,7 +158,8 @@ flowchart TD
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
 - Two loads from the same source cannot run at once.
-- A membership whose payers do not come to its price is refused, with everything that points at it. So is one that is there twice with two payers. Loaded without them, one payer would get the whole bill. Such a membership is on the list of who pays how much as one that nobody would be billed for, and the club cannot switch before it is corrected or a person has said why.
+- A membership whose payers do not come to its price is refused, with everything that points at it. So is one that is there twice with two payers. Loaded without them, one payer would get the whole bill.
+- Every membership of the files that is paid for and was refused, for whatever reason, is on the list of who pays how much as one that nobody would bill. The club cannot switch before each is corrected or a person has said why for that one. One request can answer for one of them only. A row that does not say clearly whether it is paid counts as paid. So each paid membership is billed by Harbor, or a person has decided about it.
 - When the payers of a membership change, all its parts are written again, because their order counts. Parts that Harbor billed or somebody changed in Harbor stay, and the import says so.
 - What a payer owes never moves to somebody else through a file. The import asks `billing.days_to_settle` which days Harbor may still correct, as the billing run does.
 - An import that stopped halfway bills nobody. Until it is finished, Harbor makes no run, no preview and no membership invoice at the clubs it is for. In a move, who runs the payments decides instead.

@@ -1930,6 +1930,11 @@ fn export(payer: &str, next: chrono::NaiveDate, amount: &str) -> Folder {
     ])
 }
 
+async fn step(boss: &Client, id: &str, key: &str) -> Value {
+    let all = boss.get(&format!("/v1/moves/{id}")).await.body;
+    all["steps"].as_array().unwrap().iter().find(|s| s["key"] == key).unwrap().clone()
+}
+
 /// A row of memberships.csv at North.
 fn row_of(membership: &str, payer: &str) -> String {
     format!("{membership},solo,N,{payer},active,2020-01-01,{},80.00,USD\n", month(0) - chrono::Days::new(1))
@@ -1951,20 +1956,17 @@ async fn nobody_is_switched_while_a_member_listed_with_two_payers_would_be_bille
     pass(&boss, &north).await;
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM memberships.membership").fetch_one(&pool).await.unwrap(), 4);
 
-    // One refusal with both payers and both rows.
-    let refused = boss.get(&format!("/v1/moves/{north}/refused")).await.body;
-    let refused: Vec<&Value> = refused.as_array().unwrap().iter().filter(|r| r["file"] == "memberships").collect();
-    assert_eq!((refused.len(), &refused[0]["rows"], &refused[0]["lines"]), (1, &json!(2), &json!([6, 7])), "{refused:?}");
-    assert!(refused[0]["message"].as_str().unwrap().contains("they do not name the same payer: cy or fay."), "{refused:?}");
-
+    // Both payers and both rows, on one list and not beside the other refused rows as well.
     let open = who_pays(&boss, &north).await;
     assert_eq!((open.len(), &open[0]["says"], &open[0]["old_id"], &open[0]["payer"]), (1, &json!("nobody"), &json!("m5"), &json!("Cy Moss or Fay Lund")));
     assert_eq!((&open[0]["membership_id"], &open[0]["from"], &open[0]["import_minor"]), (&json!(null), &json!(month(0)), &json!(8_000)), "{open:?}");
+    assert_eq!(open[0]["rows"], json!([{ "file": "memberships", "line": 6 }, { "file": "memberships", "line": 7 }]));
+    assert!(open[0]["why"].as_str().unwrap().contains("they do not name the same payer: cy or fay."), "{open:?}");
+    assert_eq!(boss.get(&format!("/v1/moves/{north}/refused")).await.body, json!([]));
+    assert_eq!(step(&boss, &north, "check").await["evidence"], "1 membership would be billed by nobody.");
 
-    // Every gate was passed over, and a reason for the refused rows is not an answer to this.
-    let why = json!({ "about": "refused", "key": refused[0]["key"], "reason": "We know about these rows" });
-    assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/reasons"), Some(why)).await.status, 201);
-    let says = "Solo of Cy Moss or Fay Lund (m5): the import does not say clearly who pays, so it is not in Harbor and nobody would be billed the 80.00 USD.";
+    // Every gate was passed over, and that is not an answer to this.
+    let says = "One membership is paid for in your current system and not in Harbor, so nobody would be billed. Solo of Cy Moss or Fay Lund (m5), memberships line 6, memberships line 7:";
     let path = format!("/v1/moves/{north}/turns");
     let (fay, cy) = (id(&pool, "people", "fay").await, id(&pool, "people", "cy").await);
     for body in [json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [fay] } }), json!({ "what": "people", "who": { "people": [cy] } })] {
@@ -1972,8 +1974,7 @@ async fn nobody_is_switched_while_a_member_listed_with_two_payers_would_be_bille
         assert_eq!(no.status, 409, "{}", no.body);
         assert!(no.body["detail"].as_str().unwrap().contains(says), "{}", no.body);
     }
-    let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
-    let way = steps.as_array().unwrap().iter().find(|s| s["key"] == "switch").unwrap()["in_the_way"].clone();
+    let way = step(&boss, &north, "switch").await["in_the_way"].clone();
     assert!(way.as_array().unwrap().iter().any(|w| w["step"] == "who_pays" && w["message"].as_str().unwrap().contains(says)), "{way}");
 
     // An answer counts for these payers only.
@@ -1986,6 +1987,76 @@ async fn nobody_is_switched_while_a_member_listed_with_two_payers_would_be_bille
 
     // Corrected in the files, it is loaded and billed like any other.
     load(&app, &with_rows(&[row_of("m5", "fay")])).await;
+    nobody_shares(&boss, &north).await;
+    assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
+    assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_decided(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let good = |id: &str| row_of(id, "fay");
+    let rows = [
+        good("p1").replace(",solo,", ",gold,"),
+        good("p2").replace(",solo,", ",gold,"),
+        good("p3").replace(",solo,", ",gold,"),
+        good("e1").replace(",80.00,", ",eighty,"),
+        good("w1").replace(",fay,", ",zed,"),
+        good("f1").replace(",80.00,", ",0.00,").replace(",solo,", ",gold,"),
+        good("o1").replace(",active,", ",ended,"),
+        "x1,solo\n".into(),
+        // At the other club, so its own move has it.
+        good("s1").replace(",N,", ",S,").replace(",solo,", ",gold,"),
+    ];
+    load(&app, &with_rows(&rows)).await;
+    pass(&boss, &north).await;
+
+    let open = who_pays(&boss, &north).await;
+    let ids = |all: &[Value]| {
+        let mut ids: Vec<String> = all.iter().map(|a| a["old_id"].as_str().unwrap().to_string()).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(&open), ["e1", "p1", "p2", "p3", "w1", "x1"], "{open:?}");
+    let of = |id: &str| open.iter().find(|a| a["old_id"] == id).unwrap();
+    assert!(open.iter().all(|a| a["says"] == "nobody"));
+    assert_eq!((&of("p1")["cause"], &of("p1")["plan"], &of("p1")["import_minor"]), (&of("p3")["cause"], &json!("Plan gold"), &json!(8_000)));
+    assert!(of("p1")["why"].as_str().unwrap().contains("gold"), "{:?}", of("p1"));
+    assert_eq!((&of("e1")["import_minor"], &of("e1")["rows"][0]["line"], &of("e1")["payer"]), (&json!(null), &json!(9), &json!("Fay Lund")));
+    assert_eq!((&of("w1")["payer"], &of("x1")["payer"]), (&json!("Number zed"), &json!("Nobody it names")));
+    // Each refused row is on one of the two lists.
+    let others = boss.get(&format!("/v1/moves/{north}/refused")).await.body;
+    let mut lines: Vec<i64> = others.as_array().unwrap().iter().flat_map(|r| r["lines"].as_array().unwrap()).map(|l| l.as_i64().unwrap()).collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [11, 12, 14], "{others}");
+
+    let path = format!("/v1/moves/{north}/turns");
+    let no = boss.send("POST", &path, Some(json!({ "what": "club" }))).await;
+    assert_eq!(no.status, 409, "{}", no.body);
+    let told = no.body["detail"].as_str().unwrap();
+    assert!(
+        told.contains("6 memberships are paid for")
+            && told.contains("3 for one cause, such as Plan gold of Fay Lund (p1), memberships line 6: plan_id points at"),
+        "{told}"
+    );
+
+    // Not all at once, and not all but one.
+    let say = |keys: Vec<&Value>| json!({ "keys": keys, "reason": "They pay at the desk of the hotel" });
+    let together = boss.send("POST", &format!("/v1/moves/{north}/who-pays"), Some(say(vec![&of("p1")["key"], &of("p2")["key"]]))).await;
+    assert_eq!((together.status, &together.body["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("keys")), "{}", together.body);
+    for a in &open[1..] {
+        assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/who-pays"), Some(say(vec![&a["key"]]))).await.status, 200);
+    }
+    assert_eq!(boss.send("POST", &path, Some(json!({ "what": "club" }))).await.status, 409);
+    // The same rows at other lines are the same question, and a corrected one is none.
+    let moved: Vec<String> = [good("n1")].into_iter().chain(rows.iter().cloned()).collect();
+    load(&app, &with_rows(&moved)).await;
+    nobody_shares(&boss, &north).await;
+    let left: Vec<Value> = who_pays(&boss, &north).await.into_iter().filter(|a| a["reason"].is_null()).collect();
+    assert!(left.iter().all(|a| a["old_id"] == open[0]["old_id"] || a["old_id"] == "x1"), "{left:?}");
+    load(&app, &with_rows(&[good("n1"), good("p1"), good("p2"), good("p3"), good("e1")])).await;
     nobody_shares(&boss, &north).await;
     assert_eq!(who_pays(&boss, &north).await, Vec::<Value>::new());
     assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
@@ -2386,9 +2457,15 @@ async fn the_example_in_the_guide_goes_as_the_guide_says(pool: PgPool) {
     };
     assert_eq!((state("match").await, state("trial").await), ("done".into(), "done".into()));
 
-    // The birth date that is none, the agreement that goes with it, and the one that belongs to nobody.
+    // The agreement of somebody whose birth date is none, and the one that belongs to nobody. Nobody would bill either.
+    let nobody = who_pays(&boss, north.rsplit('/').next().unwrap()).await;
+    assert_eq!(nobody.iter().map(|a| a["says"].as_str().unwrap()).collect::<Vec<_>>(), ["nobody", "nobody"], "{nobody:?}");
+    for a in &nobody {
+        let said = json!({ "keys": [a["key"]], "reason": "Explained in the guide." });
+        assert_eq!(boss.send("POST", &format!("{north}/who-pays"), Some(said)).await.status, 200);
+    }
     let refused = boss.get(&format!("{north}/refused")).await.body;
-    assert_eq!(refused.as_array().unwrap().iter().map(|r| r["rows"].as_i64().unwrap()).sum::<i64>(), 3, "{refused}");
+    assert_eq!(refused.as_array().unwrap().iter().map(|r| r["rows"].as_i64().unwrap()).sum::<i64>(), 1, "{refused}");
     for r in refused.as_array().unwrap() {
         let said = json!({ "about": "refused", "key": r["key"], "reason": "Explained in the guide." });
         assert_eq!(boss.send("POST", &format!("{north}/reasons"), Some(said)).await.status, 201);

@@ -32,6 +32,7 @@ use crate::moves::choose::Chosen;
 use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
 use crate::moves::owner::{Reach, Stand, ids, keep_incoming, reach};
+use crate::moves::payers::{LeftOut, SentRow};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
@@ -1217,6 +1218,12 @@ struct Origin {
 }
 
 impl Origin {
+    /// The file and the line that was sent, for a line of one of Harbor's own files.
+    fn sent(&self, file: &str, line: u64) -> (String, u64) {
+        let own = (file.to_string(), line);
+        self.places.get(&own).cloned().unwrap_or(own)
+    }
+
     fn mark(&self, mut problem: Value) -> Value {
         let line = problem["line"].as_u64().unwrap_or_default();
         if let Some((file, line)) = self.places.get(&(problem["file"].as_str().unwrap_or_default().to_string(), line)) {
@@ -1300,8 +1307,6 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     );
     save_problems(&mut tx, batch, &problems).await?;
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
-    let mut shares = json!(checked.shares);
-    shares["unsettled"] = json!(checked.unsettled);
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
            failure = NULL, shares = $5, updated_at = now() WHERE id = $1 AND state = 'checking'",
@@ -1310,7 +1315,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     .bind(&checked.source)
     .bind(json!(preview))
     .bind(total as i32)
-    .bind(shares)
+    .bind(json!(checked.shares))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1482,6 +1487,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         around.open.seen_gone(&mut tx, &checked).await?;
     }
     keep_payers(&mut tx, batch, &checked).await?;
+    let left_out = left_out(&mut tx, batch, &checked, &origin).await?;
     let proof = reconcile(&mut tx, &checked, &around.stands).await?;
     // Everything there was makes up for a load of the same system that was given up before.
     sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")
@@ -1491,11 +1497,12 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
+        "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, shares = shares || jsonb_build_object('unbilled', $4::jsonb), failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
     )
     .bind(batch)
     .bind(json!(all))
     .bind(json!(proof))
+    .bind(json!(left_out))
     .execute(&mut *tx)
     .await?;
     let sum = |f: fn(&Counts) -> i64| all.iter().map(f).sum::<i64>();
@@ -1691,6 +1698,48 @@ pub(crate) async fn held_parts(db: &mut PgConnection, memberships: &[Uuid]) -> R
         held.entry(p.membership_id).or_default().push(Part { who: p.payer, pays, from: Some(p.starts_on), to: p.ends_on });
     }
     Ok(held)
+}
+
+/// The paid memberships of the files that this import could not bring, with the row that was sent and what is wrong with it.
+async fn left_out(db: &mut PgConnection, batch: Uuid, checked: &Checked, origin: &Origin) -> Result<Vec<LeftOut>> {
+    let mut said: HashMap<(String, u64), String> = HashMap::new();
+    let mut whole = None;
+    for p in checked.problems.iter().filter(|p| p.severity == Severity::Refused) {
+        // The first thing wrong with a row is the cause of the others.
+        said.entry(origin.sent(&p.file, p.line.unwrap_or_default())).or_insert_with(|| p.message.clone());
+        if p.file == "memberships" && p.old_id.is_none() && p.line == Some(1) {
+            whole.get_or_insert(&p.message);
+        }
+    }
+    let late: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT line, message FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = 'memberships' AND line IS NOT NULL ORDER BY id",
+    )
+    .bind(batch)
+    .fetch_all(&mut *db)
+    .await?;
+    for (line, message) in &late {
+        said.entry(origin.sent("memberships", *line as u64)).or_insert_with(|| message.clone());
+    }
+    let late: HashSet<u64> = late.iter().map(|l| l.0 as u64).collect();
+    let all = checked.unbilled.iter().cloned().chain(shares::not_saved(&checked.files, &late));
+    Ok(all
+        .map(|mut it| {
+            let rows: Vec<SentRow> = it.lines.iter().map(|l| origin.sent("memberships", *l)).map(|(file, line)| SentRow { file, line }).collect();
+            let why = rows.iter().find_map(|r| said.get(&(r.file.clone(), r.line))).or(whole);
+            let why = why.map_or("Harbor could not read it.", String::as_str).to_string();
+            it.cause = Some(it.cause.take().unwrap_or_else(|| in_common(&why)));
+            LeftOut { it, why, rows }
+        })
+        .collect())
+}
+
+/// A refusal without the value it names, which is another one in every row.
+fn in_common(message: &str) -> String {
+    let parts: Vec<&str> = message.split('"').collect();
+    if parts.len() % 2 == 0 {
+        return message.into();
+    }
+    parts.iter().enumerate().map(|(n, p)| if n % 2 == 1 { "\"...\"" } else { p }).collect()
 }
 
 /// Keeps who pays for what by a complete import, so that it can be held against Harbor long after the files are gone.
