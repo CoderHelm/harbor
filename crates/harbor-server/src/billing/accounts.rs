@@ -18,7 +18,7 @@ use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What, sign_demo_notice};
-use super::{agreements, settings};
+use super::{agreements, elsewhere, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
@@ -452,6 +452,7 @@ pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, J
     if own_currency != club.currency {
         return Err(Error::conflict("This membership is billed in another currency than the club's, so it cannot be shared."));
     }
+    elsewhere::refuse(tx, club.id, own, elsewhere::Payer::Account(account)).await?;
     let others: (i64, i64) = sqlx::query_as(
         "SELECT coalesce(sum(share_ppm), 0)::bigint, count(*) FILTER (WHERE account_id = $2) FROM billing.split WHERE membership_id = $1 AND daterange(starts_on, ends_on, '[]') && daterange($3, $4, '[]')",
     )

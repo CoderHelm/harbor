@@ -465,7 +465,7 @@ export interface paths {
         };
         /**
          * Payments that did not work or came back, and what follows from each. The latest 500, with
-         *     the soonest deadline first.
+         *     the soonest deadline first. One the provider had time to collect and did not is due from the end of that time.
          */
         get: operations["listPaymentFailures"];
         put?: never;
@@ -5963,8 +5963,8 @@ export interface components {
         };
         Decide: {
             /**
-             * @description `allow` to charge this way to pay again, or `not_collected` for a payment the provider
-             *     could not collect and will not try again.
+             * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
+             *     `collected` when it did after all, or `not_collected` when it will not try again.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -6560,11 +6560,6 @@ export interface components {
             /** @description It is for something else than billed days. When neither is said, Harbor asks before it corrects any. */
             something_else?: boolean;
         };
-        GoBack: {
-            reason: string;
-            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
-            shares?: string | null;
-        };
         GivenAgreement: {
             /** Format: date-time */
             agreed_at?: string | null;
@@ -6588,6 +6583,11 @@ export interface components {
             /** @description Exactly what they read. Another system's words stay there. */
             words?: string | null;
             words_version?: string | null;
+        };
+        GoBack: {
+            reason: string;
+            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
+            shares?: string | null;
         };
         Grant: {
             /** @description Null for every club. */
@@ -7253,7 +7253,11 @@ export interface components {
         LeftOver: {
             /** Format: uuid */
             account_id: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description For days that were not billed, what they cost by what is known now, whoever pays it and without tax that is
+             *     added. A year that nobody was billed for counts whole.
+             */
             amount_minor: number;
             /**
              * Format: uuid
@@ -7265,6 +7269,8 @@ export interface components {
              * @description The days of the month nobody was billed for.
              */
             days: number;
+            /** @description Who else pays a part and keeps all of it from being billed. The payer of this row can do nothing about it. */
+            in_the_way: components["schemas"]["OtherPayer"][];
             /** Format: uuid */
             membership_id: string;
             note?: string | null;
@@ -8536,38 +8542,6 @@ export interface components {
             system: string;
             value: string;
         };
-        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
-        OpenPart: {
-            /** Format: uuid */
-            account_id: string;
-            /** Format: int64 */
-            amount_minor: number;
-            /** @description What the answer rested on that somebody else's part was billed there. */
-            because: string;
-            currency: string;
-            /** Format: date */
-            from: string;
-            /** Format: uuid */
-            id: string;
-            /** Format: uuid */
-            invoice_id?: string | null;
-            /** Format: uuid */
-            membership_id: string;
-            payer: string;
-            /**
-             * Format: uuid
-             * @description Nothing for a company.
-             */
-            person_id?: string | null;
-            plan: string;
-            /** @description Why it was let go. */
-            reason?: string | null;
-            settled_by?: string | null;
-            /** @description `open`, `billed` or `waived`. */
-            state: string;
-            /** Format: date */
-            to: string;
-        };
         /** @description A bill the old system made. */
         OldInvoice: {
             /** Format: int64 */
@@ -8690,6 +8664,38 @@ export interface components {
             agreed?: string | null;
             secret: string;
         };
+        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
+        OpenPart: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description What the answer rested on that somebody else's part was billed there. */
+            because: string;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoice_id?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why it was let go. */
+            reason?: string | null;
+            settled_by?: string | null;
+            /** @description `open`, `billed` or `waived`. */
+            state: string;
+            /** Format: date */
+            to: string;
+        };
         OpenSession: {
             /** @description The browser and the kind of machine. */
             device: string;
@@ -8712,6 +8718,25 @@ export interface components {
             /** Format: date-time */
             starts_at: string;
             starts_local: string;
+        };
+        /** @description Somebody who pays a part of a membership and keeps all of it from being billed. */
+        OtherPayer: {
+            /**
+             * Format: uuid
+             * @description None for a person.
+             */
+            company_id?: string | null;
+            name: string;
+            /**
+             * Format: uuid
+             * @description None for a company.
+             */
+            person_id?: string | null;
+            /**
+             * @description `other_system` when the current system still charges them, or `paid_there` when it took a payment beside
+             *     Harbor that nobody has explained yet.
+             */
+            reason: string;
         };
         /** @description Where a membership stands, before or after a change. */
         Outlook: {
@@ -9022,6 +9047,12 @@ export interface components {
             cause: string;
             /** Format: uuid */
             club_id: string;
+            /**
+             * Format: date-time
+             * @description Until when the provider can still collect it, after it could not at first. From then on somebody has to
+             *     decide, and marking it as looked at is not enough.
+             */
+            collects_until?: string | null;
             /** Format: date-time */
             created_at: string;
             currency: string;
@@ -18499,6 +18530,14 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

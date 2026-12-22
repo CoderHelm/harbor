@@ -195,3 +195,76 @@ async fn after_ten_days_a_payment_that_was_not_collected_needs_no_confirmation(p
     assert_eq!(stand(&w).await, (PRICE, 0));
     w.sound().await;
 }
+
+/// Eleven days after the provider said that it could not collect a payment, without another word.
+async fn time_is_over(pool: &PgPool, name: &str) -> (World, Uuid) {
+    let (w, payment) = taken(pool, name, "card").await;
+    told(&w, named(payment, "capture", PRICE, "open")).await;
+    sqlx::query("UPDATE billing.dispute SET created_at = created_at - interval '11 days' WHERE payment_id = $1").bind(payment).execute(&w.pool).await.unwrap();
+    (w, payment)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_said_of_a_payment_that_was_not_collected_goes_with_the_time(pool: PgPool) {
+    let (w, payment) = taken(&pool, "words", "card").await;
+    let looked = format!("/v1/payments/{payment}/looked");
+    let to_look_at = format!("/v1/payments?club_id={}&state=look", w.club);
+    told(&w, named(payment, "capture", PRICE, "open")).await;
+    let early = look(&w, payment).await;
+    assert!(early.contains("until") && early.contains("do not charge it again"), "{early}");
+    w.done("POST", &looked, json!({})).await;
+    assert_eq!(look(&w, payment).await, "");
+    assert_eq!(w.get(&to_look_at).await["payments"], json!([]));
+
+    sqlx::query("UPDATE billing.dispute SET created_at = created_at - interval '10 days'").execute(&w.pool).await.unwrap();
+    let late = look(&w, payment).await;
+    let reference = format!("demo_{}", payment.simple());
+    assert!(late.contains("ask the provider") && late.contains(&reference), "{late}");
+    assert!(!late.contains("do not charge it again"), "{late}");
+    assert_eq!(w.get(&to_look_at).await["payments"][0]["look"], json!(late), "looking at it once is not enough");
+    assert_eq!(w.get(&format!("/v1/billing?club_id={}", w.club)).await["look"], 1);
+    assert_eq!(w.ask("POST", &looked, json!({})).await.status, StatusCode::CONFLICT, "it takes a decision now");
+    let allow = json!({ "action": "allow", "reason": "They asked" });
+    assert_eq!(w.ask("POST", &format!("/v1/billing/failures/{payment}"), allow).await.status, StatusCode::CONFLICT, "nobody knows yet whether it is paid");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_whose_time_is_over_comes_before_a_later_deadline(pool: PgPool) {
+    let w = billing_help::club(app(pool.clone()), "order", &["silent", "silent"]).await;
+    w.billed().await;
+    let (payment, other) = (w.last(0).await.0, w.last(1).await.0);
+    for (id, name) in [(payment, "capture"), (other, "D1")] {
+        told(&w, paid(id, PRICE)).await;
+        told(&w, named(id, name, PRICE, "open")).await;
+    }
+    sqlx::query("UPDATE billing.dispute SET created_at = created_at - interval '11 days' WHERE payment_id = $1").bind(payment).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment_failure SET answer_by = now() + interval '1 day' WHERE payment_id = $1").bind(other).execute(&w.pool).await.unwrap();
+    let list = w.get(&format!("/v1/billing/failures?club_id={}&held=true", w.club)).await;
+    let ids: Vec<&str> = list.as_array().unwrap().iter().map(|f| f["payment_id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [payment.to_string(), other.to_string()]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_notice_after_the_time_is_over_counts_once_before_and_after_the_decision(pool: PgPool) {
+    // What was decided, and what is owed after it and after the money came late.
+    for (decided, owes) in [(None, PRICE), (Some("collected"), 0), (Some("not_collected"), PRICE)] {
+        for news in ["won", "open"] {
+            let case = format!("{} {news}", decided.unwrap_or("nothing"));
+            let (w, payment) = time_is_over(&pool, &case.replace([' ', '_'], "-")).await;
+            let before = w.provider_took().await;
+            assert_eq!(stand(&w).await, (0, 0), "{case}: it is not owed while nobody knows");
+            if let Some(action) = decided {
+                w.done("POST", &format!("/v1/billing/failures/{payment}"), json!({ "action": action, "reason": "Their support says so" })).await;
+                assert_eq!(stand(&w).await, (owes, 0), "{case}");
+            }
+            for _ in 0..2 {
+                told(&w, named(payment, "capture", PRICE, news)).await;
+            }
+            let after = if news == "open" && decided == Some("not_collected") { PRICE } else { 0 };
+            assert_eq!(stand(&w).await, (after, 0), "{case}");
+            harbor::billing::debts::daily(&w.app, w.club).await.unwrap();
+            assert_eq!(w.provider_took().await, before, "{case}: nothing is charged by itself");
+            w.sound().await;
+        }
+    }
+}

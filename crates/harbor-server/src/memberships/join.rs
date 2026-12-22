@@ -18,6 +18,7 @@ use super::{Known, store, terms};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
+use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
 
@@ -164,6 +165,9 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
             _ => vec![],
         },
     };
+    for s in &shares {
+        elsewhere::refuse(db, ask.club_id, account_id, Payer::Company(s.company_id)).await?;
+    }
     let commitment = terms.commitment_from(starts_on);
     let life = Life {
         starts_on,

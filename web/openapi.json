@@ -1402,7 +1402,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Payments that did not work or came back, and what follows from each. The latest 500, with\nthe soonest deadline first.",
+        "summary": "Payments that did not work or came back, and what follows from each. The latest 500, with\nthe soonest deadline first. One the provider had time to collect and did not is due from the end of that time.",
         "operationId": "listPaymentFailures",
         "parameters": [
           {
@@ -10857,6 +10857,15 @@
                 }
               }
             }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -18694,7 +18703,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again, or `not_collected` for a payment the provider\ncould not collect and will not try again."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -20316,24 +20325,6 @@
           }
         }
       },
-      "GoBack": {
-        "type": "object",
-        "required": [
-          "reason"
-        ],
-        "properties": {
-          "reason": {
-            "type": "string"
-          },
-          "shares": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
-          }
-        }
-      },
       "GivenAgreement": {
         "type": "object",
         "required": [
@@ -20404,6 +20395,24 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "GoBack": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "shares": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any."
           }
         }
       },
@@ -22532,7 +22541,8 @@
           "plan",
           "reason",
           "days",
-          "amount_minor"
+          "amount_minor",
+          "in_the_way"
         ],
         "properties": {
           "account_id": {
@@ -22541,7 +22551,8 @@
           },
           "amount_minor": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "For days that were not billed, what they cost by what is known now, whoever pays it and without tax that is\nadded. A year that nobody was billed for counts whole."
           },
           "credit_id": {
             "type": [
@@ -22555,6 +22566,13 @@
             "type": "integer",
             "format": "int64",
             "description": "The days of the month nobody was billed for."
+          },
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OtherPayer"
+            },
+            "description": "Who else pays a part and keeps all of it from being billed. The payer of this row can do nothing about it."
           },
           "membership_id": {
             "type": "string",
@@ -26333,94 +26351,6 @@
           }
         }
       },
-      "OpenPart": {
-        "type": "object",
-        "description": "The part of a bill that one payer still owes, because the previous system billed only somebody else's part.",
-        "required": [
-          "id",
-          "membership_id",
-          "plan",
-          "account_id",
-          "payer",
-          "from",
-          "to",
-          "amount_minor",
-          "currency",
-          "because",
-          "state"
-        ],
-        "properties": {
-          "account_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "because": {
-            "type": "string",
-            "description": "What the answer rested on that somebody else's part was billed there."
-          },
-          "currency": {
-            "type": "string"
-          },
-          "from": {
-            "type": "string",
-            "format": "date"
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "invoice_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "membership_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "payer": {
-            "type": "string"
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Nothing for a company."
-          },
-          "plan": {
-            "type": "string"
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it was let go."
-          },
-          "settled_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "description": "`open`, `billed` or `waived`."
-          },
-          "to": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
       "OldInvoice": {
         "type": "object",
         "description": "A bill the old system made.",
@@ -26771,6 +26701,94 @@
           }
         }
       },
+      "OpenPart": {
+        "type": "object",
+        "description": "The part of a bill that one payer still owes, because the previous system billed only somebody else's part.",
+        "required": [
+          "id",
+          "membership_id",
+          "plan",
+          "account_id",
+          "payer",
+          "from",
+          "to",
+          "amount_minor",
+          "currency",
+          "because",
+          "state"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "because": {
+            "type": "string",
+            "description": "What the answer rested on that somebody else's part was billed there."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
+          },
+          "plan": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was let go."
+          },
+          "settled_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`open`, `billed` or `waived`."
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "OpenSession": {
         "type": "object",
         "required": [
@@ -26834,6 +26852,39 @@
           },
           "starts_local": {
             "type": "string"
+          }
+        }
+      },
+      "OtherPayer": {
+        "type": "object",
+        "description": "Somebody who pays a part of a membership and keeps all of it from being billed.",
+        "required": [
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None for a person."
+          },
+          "name": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "None for a company."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`other_system` when the current system still charges them, or `paid_there` when it took a payment beside\nHarbor that nobody has explained yet."
           }
         }
       },
@@ -27783,6 +27834,14 @@
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "collects_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the provider can still collect it, after it could not at first. From then on somebody has to\ndecide, and marking it as looked at is not enough."
           },
           "created_at": {
             "type": "string",
