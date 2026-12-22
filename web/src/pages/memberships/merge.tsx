@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { date, many, phone } from "../../format";
+import { date, local, many, phone } from "../../format";
 import { Button, Empty, Failed, Field, Finish, Loading, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { seen } from "./data";
 import { useSave, wrongIn } from "./saving";
@@ -44,7 +44,7 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
   const wrong = wrongIn(save);
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
-      {doubts.length > 0 && <div role="note">{doubts.map((d) => <p key={d}><Problem>{d}</Problem></p>)}</div>}
+      {doubts.length > 0 && <div role="note">{doubts.map((d) => <p key={d}><Problem>{local(d)}</Problem></p>)}</div>}
       <div className="scroll">
         <table className="compare">
           <thead><tr><th scope="col"><span className="hidden">Detail</span></th><th scope="col">Stays</th><th scope="col">Joins it</th></tr></thead>
@@ -65,7 +65,7 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
       <p><TextButton onClick={() => go(`/members/${other}/merge?with=${person}`)}>Keep the other record instead</TextButton></p>
       <Section title="What happens">
         <p>Memberships, balances, ways to pay, notes, household and old numbers of both come together. Links and numbers of either record keep working.</p>
-        <div className="narrow"><Field label="How do you know it is one person?" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" /></div>
+        <div className="narrow why"><Field label="How do you know it is one person?" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" /></div>
         {save.error && !wrong("reason") && <Failed error={save.error} />}
       </Section>
       <Finish actions={<><Button onClick={onOther}>Choose another</Button><Button type="submit" kind="blue" busy={save.isPending}>Make one record</Button></>}>This cannot be undone.</Finish>
