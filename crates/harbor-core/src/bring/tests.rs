@@ -193,9 +193,13 @@ fn an_agreement_listed_twice_is_one_only_when_both_rows_agree() {
     let shared = (1, 2, vec![]);
     assert_eq!(through("1,Swim,2030-01-01,2030-12-31,2030-07-31"), shared);
     assert_eq!(through(",Swim,2030-01-01,,"), shared);
-    // Another payer, another end, another day it is paid to.
-    for second in ["2,Swim,2030-01-01,2030-12-31,2030-07-31", "1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31"] {
-        assert_eq!(through(second).2, ["A1"], "{second}");
+    // Nobody knows which of two payers is right, so neither row is taken.
+    let (memberships, _, said) = through("2,Swim,2030-01-01,2030-12-31,2030-07-31");
+    assert_eq!((memberships, said), (0, vec!["A1".to_string(), "A1".to_string()]));
+    // Another end, another day it is paid to: the first may be billed for longer than anybody agreed.
+    for second in ["1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31"] {
+        let (memberships, _, said) = through(second);
+        assert_eq!((memberships, said), (0, vec!["A1".to_string(), "A1".to_string()]), "{second}");
     }
 }
 
@@ -347,4 +351,45 @@ fn nobody_is_taken_for_the_one_who_pays_the_rest() {
     let (_, checked) = through(&tables, &recipe);
     assert_eq!(rows(&checked, "memberships"), 0, "somebody has to say what the company pays");
     assert_eq!(checked.unsettled.len(), 1);
+}
+
+#[test]
+fn a_row_left_out_by_a_word_is_counted_and_a_paid_one_is_not_lost() {
+    let (tables, sketches) = sketches(&files(&[
+        ("members.csv", "Member ID,First Name,Last Name,DOB\n1,Ada,Moss,1980-02-03\n2,Ben,Moss,1981-02-03\n"),
+        (
+            "agreements.csv",
+            "Agreement No,Member ID,Plan,Membership Status,Start,End,Paid To,Price\nA1,1,Swim,Active,2030-01-01,,2030-05-31,50\nA2,2,Swim,Former,2030-01-01,,,50\n\
+             A3,2,Gym,Former,2029-01-01,2030-01-31,,40\nA4,1,Gym,Former,2030-01-01,,,0\nA5,1,Gym,Former,2030-01-01,,,\n",
+        ),
+    ]));
+    let mut recipe = settled(guess(&sketches));
+    recipe.values.insert("state".into(), [("former".to_string(), SKIP.to_string())].into());
+    let (made, checked) = through(&tables, &recipe);
+    assert_eq!((rows(&checked, "memberships"), checked.refused(), made.left.len()), (1, 0, 4));
+    assert_eq!(
+        made.skipped.iter().map(|s| (s.value.as_str(), s.price)).collect::<Vec<_>>(),
+        [("Former", Some(5_000)), ("Former", Some(4_000)), ("Former", Some(0)), ("Former", None)]
+    );
+    // Paid, with no last day. The others are over, free, or name no price.
+    let paid: Vec<_> = made.skipped.iter().filter_map(|s| s.paid.as_ref()).collect();
+    assert_eq!(
+        (paid.len(), paid[0].id.as_str(), paid[0].prices.as_slice(), paid[0].covers.as_slice()),
+        (1, "A2", [5_000].as_slice(), ["2".to_string()].as_slice())
+    );
+}
+
+#[test]
+fn a_person_with_a_price_and_no_plan_is_not_lost() {
+    let (tables, sketches) = sketches(&files(&[(
+        "members.csv",
+        "Member ID,First Name,Last Name,Email,Plan,Start,End,Paid To,Price\n1,Ada,Moss,,Swim,2030-01-01,,2030-05-31,10\n2,Ben,Moss,,,2030-01-01,,,45\n3,Cy,Reed,,,2030-01-01,,,0\n\
+         4,Di,Ito,,,2029-01-01,2030-01-31,,45\n5,Fay,Lund,,,,,,ask at the desk\n6,Gus,Webb,,,,,,\n",
+    )]));
+    let (_, checked) = through(&tables, &settled(guess(&sketches)));
+    assert_eq!((rows(&checked, "people"), rows(&checked, "memberships")), (6, 1));
+    // Not who pays nothing, is long gone, or has no price.
+    let found: Vec<_> = checked.unbilled.iter().map(|u| (u.covers.concat(), u.prices.clone())).collect();
+    assert_eq!(found, [("2".to_string(), vec![4_500]), ("5".to_string(), vec![])]);
+    assert!(checked.problems.iter().any(|p| p.file == "memberships" && p.message == "plan_id is empty."));
 }

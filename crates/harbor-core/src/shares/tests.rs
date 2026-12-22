@@ -76,6 +76,20 @@ fn a_missing_cent_refuses_the_membership_with_its_money_on_top() {
     assert!(told.contains("the parts come to 128.99 USD and the price is 129.00 USD. Say who pays the other 0.01 USD"), "{told}");
     assert!(told.contains("Nobody is billed for it until this is settled. The price is 129.00 USD. Who pays: ada 40.00, quayside 88.99."), "{told}");
     assert_eq!(c.unsettled[0], Unsettled { id: "M1".into(), club: "C1".into(), currency: "USD".into(), amount_minor: 12_900 });
+    let who = |file: &str, key: &str| Listed { file: file.into(), key: key.into() };
+    let left = Unbilled {
+        id: "M1".into(),
+        lines: vec![2],
+        cause: Some("The rows in membership_payers.csv do not settle who pays how much.".into()),
+        club: "C1".into(),
+        plan: "L1".into(),
+        currency: "USD".into(),
+        prices: vec![12_900],
+        payers: vec![who("people", "ada"), who("companies", "quayside")],
+        covers: vec![],
+        from: Some(d("2030-04-01")),
+    };
+    assert_eq!(c.unbilled, [left]);
     let c = paid("S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,,quayside,amount,89.00,USD,,,\n");
     assert_eq!(c.refused(), 0, "{:?}", c.problems);
     let c = paid("S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,,quayside,amount,89.01,USD,,,\n");
@@ -171,8 +185,122 @@ fn a_part_with_no_way_to_pay_is_listed() {
 #[test]
 fn one_agreement_with_two_payers_is_never_one_of_them() {
     let twice = format!("{MEMBERSHIPS}M1,ben,C1,L1,active,129.00,USD,2030-01-01,2030-03-31\n");
-    let c = with(&[("memberships", &twice)], &Known::new());
-    assert!(refusal(&c).contains("payer_person_id is \"ada\" here and \"ben\" in line 3"));
+    let people = "id,membership_id,person_id\nX1,M1,cleo\n";
+    let c = with(&[("memberships", &twice), ("membership_people", people)], &Known::new());
+    assert!(refusal(&c).contains("they do not name the same payer: ada or ben. Harbor does not choose"));
+    // Both rows are refused, each with its line, and both name both payers.
+    let mut rows: Vec<_> = c.problems.iter().filter(|p| p.file == "memberships").map(|p| (p.line, p.column.as_deref(), p.message.as_str())).collect();
+    rows.sort_unstable();
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [Some(2), Some(3)]);
+    assert_eq!((rows[0].1, rows[0].2), (rows[1].1, rows[1].2));
+    // Nobody bills it, and everybody it is about is known.
+    let left = &c.unbilled[0];
+    assert_eq!(left.payers.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(), ["ada", "ben"]);
+    assert_eq!((left.covers.as_slice(), left.from, left.lines.as_slice()), (["cleo".to_string()].as_slice(), Some(d("2030-04-01")), [2, 3].as_slice()));
+    assert_eq!(c.unbilled.len(), 1);
+}
+
+#[test]
+fn every_paid_membership_that_is_refused_is_one_that_nobody_bills() {
+    let row = |change: &[(&str, &str)]| {
+        let mut row = MEMBERSHIPS.lines().nth(1).unwrap().to_string();
+        for (from, to) in change {
+            assert!(row.contains(from), "{from}");
+            row = row.replacen(from, to, 1);
+        }
+        with(
+            &[("memberships", &format!("{}\n{row}\n", MEMBERSHIPS.lines().next().unwrap())), ("membership_people", "id,membership_id,person_id\nX1,M1,cleo\n")],
+            &Known::new(),
+        )
+    };
+    let left = |change: &[(&str, &str)]| {
+        let c = row(change);
+        assert_eq!(rows(&c.files, "memberships").len(), 0, "{change:?}");
+        c.unbilled
+    };
+    assert!(row(&[(",active,", ",active,")]).unbilled.is_empty(), "taken, so Harbor bills it");
+    // The price, the first day, the plan, the payer, and a club that nobody knows.
+    for (change, amount, payers) in [
+        ((",129.00,", ",eighty,"), None, 1),
+        ((",2030-01-01,", ",,"), Some(12_900), 1),
+        ((",L1,", ",L9,"), Some(12_900), 1),
+        ((",ada,", ",,"), Some(12_900), 0),
+        ((",C1,", ",C9,"), Some(12_900), 1),
+        ((",USD,", ",,"), None, 1),
+        // The number of values is wrong, so no column can be trusted.
+        ((",129.00,", ",129,00,"), None, 0),
+    ] {
+        let all = left(&[change]);
+        assert_eq!((all.len(), all[0].id.as_str(), all[0].prices.first().copied(), all[0].payers.len()), (1, "M1", amount, payers), "{change:?}");
+        assert_eq!((all[0].lines.as_slice(), all[0].covers.as_slice()), ([2].as_slice(), ["cleo".to_string()].as_slice()), "{change:?}");
+    }
+    // Free or over, and a state that cannot be read does not make it either.
+    let bad = (",L1,", ",L9,");
+    assert!(left(&[bad, (",129.00,", ",0.00,")]).is_empty());
+    assert!(left(&[bad, (",active,", ",ended,")]).is_empty());
+    assert_eq!(left(&[bad, (",active,", ",gone,")]).len(), 1);
+}
+
+#[test]
+fn a_file_whose_columns_cannot_be_read_holds_only_paid_memberships() {
+    let no_price = "id,payer_person_id,club_id,plan_id,state,currency,starts_on\nM1,ada,C1,L1,active,USD,2030-01-01\nM2,ben,C1,L1,ended,USD,2030-01-01\n";
+    let c = with(&[("memberships", no_price)], &Known::new());
+    assert_eq!(c.unbilled.iter().map(|u| u.lines[0]).collect::<Vec<_>>(), [2, 3], "without the column no row says enough");
+}
+
+#[test]
+fn harbor_never_chooses_between_two_prices_for_one_membership() {
+    let again = |first: &str, price: &str| with(&[("memberships", &format!("{first}M1,ada,C1,L1,active,{price},USD,2030-01-01,2030-03-31\n"))], &Known::new());
+    let taken = |c: &Checked| rows(&c.files, "memberships").len();
+    let c = again(MEMBERSHIPS, "99.00");
+    let mut said: Vec<_> = c.problems.iter().filter(|p| p.file == "memberships").map(|p| (p.line, p.message.as_str())).collect();
+    said.sort_unstable();
+    assert_eq!((taken(&c), said.len(), said[0].0, said[1].0), (0, 2, Some(2), Some(3)));
+    assert_eq!(said[0].1, said[1].1);
+    assert!(said[0].1.contains("they do not have the same price: 129.00 USD or 99.00 USD."), "{}", said[0].1);
+    assert_eq!((c.unbilled.len(), c.unbilled[0].prices.as_slice(), c.unbilled[0].lines.as_slice()), (1, [12_900, 9_900].as_slice(), [2, 3].as_slice()));
+    // One that is free here and not there is a question too, and so is a price that cannot be read.
+    let c = again(&MEMBERSHIPS.replace(",129.00,", ",0.00,"), "99.00");
+    assert_eq!((taken(&c), c.unbilled[0].prices.as_slice()), (0, [0, 9_900].as_slice()));
+    let c = again(MEMBERSHIPS, "eighty");
+    assert_eq!((taken(&c), c.unbilled[0].prices.as_slice()), (0, [12_900].as_slice()));
+    // The same price written in another way is the same, and Harbor bills the first row.
+    let c = again(MEMBERSHIPS, "129");
+    assert_eq!((taken(&c), c.unbilled.len()), (1, 0));
+}
+
+#[test]
+fn harbor_never_chooses_between_two_ends_for_one_membership() {
+    let columns = "id,payer_person_id,club_id,plan_id,state,amount,currency,starts_on,billed_through,ends_on\n";
+    let both = |first: &str, second: &str| with(&[("memberships", &format!("{columns}M1,ada,C1,L1,{first}\nM1,ada,C1,L1,{second}\n"))], &Known::new());
+    let (open, past) = ("active,129.00,USD,2030-01-01,2030-03-31,", "ended,129.00,USD,2030-01-01,2030-03-31,2030-03-31");
+    // The first would go on being billed, or the second would not be.
+    for (first, second) in [(open, past), (past, open), (open, "active,129.00,USD,2030-01-01,2030-04-30,"), (open, "frozen,129.00,USD,2030-01-01,2030-03-31,")]
+    {
+        let c = both(first, second);
+        let said: Vec<_> = c.problems.iter().filter(|p| p.file == "memberships").map(|p| p.message.as_str()).collect();
+        assert_eq!((rows(&c.files, "memberships").len(), said.len(), c.unbilled.len()), (0, 2, 1), "{first} and {second}: {said:?}");
+        assert!(said[0] == said[1] && said[0].contains("they do not have the same state and days: "), "{}", said[0]);
+        assert_eq!(c.unbilled[0].lines, [2, 3]);
+    }
+    let said = both(open, past).problems.iter().find(|p| p.file == "memberships").unwrap().message.clone();
+    assert!(
+        said.contains("active, from 2030-01-01, billed through 2030-03-31; or ended, from 2030-01-01, billed through 2030-03-31, last day 2030-03-31."),
+        "{said}"
+    );
+    // Nobody would be billed by either.
+    let c = both(past, "ended,129.00,USD,2030-01-01,2030-02-28,2030-02-28");
+    assert_eq!((rows(&c.files, "memberships").len(), c.unbilled.len()), (1, 0));
+}
+
+#[test]
+fn a_membership_that_is_over_is_nobodys_only_when_no_row_says_otherwise() {
+    let over = MEMBERSHIPS.replace(",active,", ",ended,");
+    let payers = format!("{HEAD}S1,M1,ben,,amount,200.00,USD,,,\n");
+    let c = with(&[("memberships", &over), ("membership_payers", &payers)], &Known::new());
+    assert_eq!((c.unsettled.len(), c.unbilled.len()), (1, 0));
+    let twice = format!("{over}M1,ben,C1,L1,active,129.00,USD,2030-01-01,2030-03-31\n");
+    assert_eq!(with(&[("memberships", &twice)], &Known::new()).unbilled.len(), 1);
 }
 
 #[test]
@@ -431,6 +559,10 @@ fn an_empty_last_billed_day_is_never_taken_for_nothing_billed() {
     assert!(p.message.contains("Send the last day your current system billed") && p.message.contains("or never"), "{}", p.message);
     assert_eq!((c.unsettled.len(), c.unsettled[0].amount_minor, c.never_billed.len()), (1, 12_900, 0));
     assert_eq!((rows(&c.files, "memberships").len(), rows(&c.files, "membership_people").len()), (0, 0));
+    // Nobody would bill it, so it stands among those that hold a switch.
+    let left = &c.unbilled[0];
+    assert_eq!((c.unbilled.len(), left.id.as_str(), left.prices.as_slice(), left.from), (1, "M1", [12_900].as_slice(), None));
+    assert_eq!((left.cause.as_deref(), left.covers.as_slice()), (Some("billed_through is empty."), ["ada".to_string()].as_slice()));
 
     let free = billed("0.00", "active", "2020-01-01", "", "", &[]);
     assert_eq!((free.problems.len(), rows(&free.files, "memberships").len()), (0, 1), "{:?}", free.problems);
@@ -452,7 +584,7 @@ fn never_billed_is_believed_of_a_new_membership_and_asked_about_an_old_one() {
         assert_eq!((c.problems.len(), m.text("billed_through"), next_day(m)), (0, None, Some(d(new))), "{new}: {:?}", c.problems);
     }
     let old = billed("129.00", "active", "2030-02-11", "", "never", &[]);
-    assert_eq!((old.unsettled.len(), old.never_billed.len()), (1, 1));
+    assert_eq!((old.unsettled.len(), old.never_billed.len(), old.unbilled.len()), (1, 1, 1));
     assert_eq!((old.never_billed[0].payer.as_str(), old.never_billed[0].starts_on), ("Ada Moss", d("2030-02-11")));
     assert!(old.problems[0].message.contains("Ada Moss") && old.problems[0].message.contains("2030-02-11"), "{}", old.problems[0].message);
     // Nobody bills back that far.

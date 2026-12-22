@@ -93,7 +93,8 @@ Without this file Harbor asks: before a club is switched, a person says in writi
 file came once and is missing later, the parts stay as they were.
 
 Once Harbor has billed a membership, no file changes who pays for it, so what somebody owes or has paid never moves \
-to somebody else. The import names those memberships, and the change is made in Harbor.";
+to somebody else. The import names those memberships, and the change is made in Harbor. When a club went back to its \
+old system, the files count again for what comes next.";
 
 /// In loading order: a file only points at files before it.
 pub const FILES: &[File] = &[

@@ -24,6 +24,7 @@ use crate::error::Error;
 use crate::files::Files;
 use crate::hosted::front::{self, Address, Demo};
 use crate::hosted::{Limits, keeper};
+use crate::reader::outside::Outside;
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
 const PASS_LASTS: Duration = Duration::from_secs(600);
@@ -43,6 +44,7 @@ pub async fn run() -> anyhow::Result<()> {
         "payments" => payments().await,
         "keeper" => keeper().await,
         "directory" => directory().await,
+        "reader" => reader().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
     ended.map_err(|e| anyhow::anyhow!("{e}"))
@@ -117,6 +119,8 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         sign_in: Arc::new(serde_json::from_str(&var("HARBOR_SIGN_IN").unwrap_or_else(|_| "{}".into())).context("HARBOR_SIGN_IN could not be read")?),
         // A function outside this network does it.
         directory: None,
+        reader: None,
+        reads_from: var("HARBOR_READER_ADDRESS").ok().filter(|a| !a.is_empty()),
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         place: None,
     })
@@ -245,6 +249,25 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
         for key in keys(&event.payload)? {
             directory.act_on_file(files, &key).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
+/// Reads the databases of other systems. Runs outside the database's network and cannot reach the database.
+async fn reader() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
+    let reader = Outside::new(keep, std::env::temp_dir().join("reading"), false);
+    let (files, reader) = (&files, &reader);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        // One that was cut off may have left files, and the next runs on the same disk.
+        reader.clean()?;
+        for key in keys(&event.payload)? {
+            let left = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default();
+            reader.act_on_file(files, &key, left.saturating_sub(Duration::from_secs(45))).await?;
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))

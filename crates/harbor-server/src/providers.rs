@@ -235,12 +235,21 @@ fn unique(e: sqlx::Error) -> Error {
 /// Seals a secret, making the install's key first when this is the first one ever.
 async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
     let secret = clean("client_secret", secret, "Paste the client secret.")?;
+    when_ready(|| directory::seal(&app.files, provider, &secret), || app.ask(Uuid::now_v7(), Question::Ready)).await
+}
+
+/// Seals something, and wakes whoever makes the key for it when there is none yet.
+pub(crate) async fn when_ready<S, W>(seal: impl Fn() -> S, wake: impl Fn() -> W) -> Result<String>
+where
+    S: Future<Output = anyhow::Result<Option<String>>>,
+    W: Future<Output = Result<()>>,
+{
     for tries in 0..25 {
-        if let Some(sealed) = directory::seal(&app.files, provider, &secret).await? {
+        if let Some(sealed) = seal().await? {
             return Ok(sealed);
         }
         if tries == 0 {
-            app.ask(Uuid::now_v7(), Question::Ready).await?;
+            wake().await?;
         } else {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }

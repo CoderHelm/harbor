@@ -1117,6 +1117,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How Harbor reaches the systems it reads by itself. */
+        get: operations["listConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/connections/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The address to let through a firewall, when there is one that never changes. */
+        get: operations["readReaderAddress"];
+        /** Give the reader an address that never changes, or take it away. It costs money for as long as it is there. */
+        put: operations["fixReaderAddress"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/content": {
         parameters: {
             query?: never;
@@ -1659,6 +1694,25 @@ export interface paths {
         put: operations["saveFeed"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/feeds/{source}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Connect a system's database, or change how. Harbor tries it at once and keeps nothing of what it reads. */
+        put: operations["saveConnection"];
+        /** Try a connection, start reading, or stop. */
+        post: operations["useConnection"];
+        /** Take a connection and its password away. What was brought stays. */
+        delete: operations["forgetConnection"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5041,6 +5095,7 @@ export interface components {
             newer: components["schemas"]["NewerImport"][];
             /** @description Why this list is too old to start charging by. Only for one switch, once somebody has said that all are off there. */
             old?: string | null;
+            skipped: components["schemas"]["SkippedRows"][];
         };
         ApiKey: {
             /** @description Null is every club. */
@@ -5767,6 +5822,25 @@ export interface components {
              */
             payers: number;
         };
+        ConnectTo: {
+            /** @description Certificates to trust besides the public ones, as PEM. Leave it out to keep them, and send nothing in it to remove them. */
+            certificates?: string | null;
+            database: string;
+            engine: components["schemas"]["SourceEngine"];
+            /** @description Only the name of the server, such as reports.example.com. */
+            host: string;
+            /** @description Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is. */
+            password?: string | null;
+            /** Format: int32 */
+            port: number;
+            /** @description What to read there. Without one Harbor looks at the tables and writes a first one. */
+            recipe?: string | null;
+            /** @description Where the club is. A day begins at midnight there. For the first recipe. */
+            time_zone?: string | null;
+            user: string;
+        };
+        /** @enum {string} */
+        ConnectionAct: "try" | "keep" | "read" | "stop";
         Contact: {
             city?: string | null;
             country?: string | null;
@@ -6610,6 +6684,9 @@ export interface components {
             /** @description `open`, `won` or `lost`. */
             state: string;
         };
+        DoConnection: {
+            do: components["schemas"]["ConnectionAct"];
+        };
         DraftLookedAt: {
             /** Format: uuid */
             id: string;
@@ -6954,12 +7031,32 @@ export interface components {
              */
             unaccounted: number;
         };
+        FixAddress: {
+            on: boolean;
+        };
         /** @description Something staff should know or do. */
         Flag: {
             code: string;
             /** @description `stop`, `warn` or `info`. */
             level: string;
             text: string;
+        };
+        FoundFile: {
+            file: string;
+            /** Format: int64 */
+            rows: number;
+        };
+        /** @description What a read found there. */
+        FoundThere: {
+            /**
+             * Format: date-time
+             * @description The moment the data is from.
+             */
+            at: string;
+            files: components["schemas"]["FoundFile"][];
+            /** @description The other system said so itself. Otherwise `at` is only when it was read. */
+            refreshed: boolean;
+            whole: boolean;
         };
         Freeze: {
             /** Format: date */
@@ -9265,14 +9362,17 @@ export interface components {
              */
             state: string;
         };
-        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says. */
+        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says, or nobody. */
         PayersApart: {
+            /** @description What several refused ones have in common. Nothing when it was not refused. */
+            cause?: string | null;
             currency: string;
             /**
              * Format: date
-             * @description The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
+             * @description The first day that is not billed yet on which the two differ. Both sides are worked out for that day. Nothing when it
+             *     was refused and does not say.
              */
-            from: string;
+            from?: string | null;
             /** @description By Harbor, from its own price. */
             harbor: components["schemas"]["WhoPays"][];
             /**
@@ -9280,7 +9380,7 @@ export interface components {
              * @description What Harbor charges on that day for a whole period.
              */
             harbor_minor: number;
-            /** @description `pending`, `active`, `frozen` or `ended` on that day in Harbor. */
+            /** @description `pending`, `active`, `frozen` or `ended` on that day in Harbor, and `missing` when Harbor does not have it. */
             harbor_state: string;
             /** @description By the import, from its own price. Empty when it does not say. */
             import: components["schemas"]["WhoPays"][];
@@ -9295,11 +9395,14 @@ export interface components {
             import_state?: string | null;
             /** @description Names it when somebody says that Harbor is right. It is another one as soon as either side changes. */
             key: string;
-            /** Format: uuid */
-            membership_id: string;
+            /**
+             * Format: uuid
+             * @description Nothing when it is not in Harbor.
+             */
+            membership_id?: string | null;
             /** @description The membership's number in the current system. */
             old_id: string;
-            /** @description The membership's own payer in Harbor. */
+            /** @description The membership's own payer in Harbor. Everybody the import names when it is not in Harbor. */
             payer: string;
             /**
              * Format: uuid
@@ -9307,17 +9410,24 @@ export interface components {
              */
             person_id?: string | null;
             plan: string;
+            /** @description Every price those rows name. Empty when none can be read. */
+            prices: number[];
             /** @description Why Harbor is right, once somebody has said so. */
             reason?: string | null;
             reason_by?: string | null;
+            /** @description Its rows that were refused. */
+            rows: components["schemas"]["SentRow"][];
             /**
              * @description Everything that is not the same from the first open day on: `payer`, `price` or `currency`. `starts` when it begins on
              *     another day, `frozen_there` or `frozen_here` when only one of them has a freeze, `ended` when it has ended in the
              *     import, and `ends_here_only` when it ends in Harbor and the import still charges it. By itself: `unclear` when the
-             *     import does not say clearly who pays, `unread` when it has the membership and Harbor could not read it, and
-             *     `missing` when it does not have it.
+             *     import does not say clearly who pays, `unread` when it has the membership and Harbor could not read it, `missing`
+             *     when it does not have it, and `nobody` when its rows were refused and Harbor does not have it, so that nobody would
+             *     be billed.
              */
             says: string[];
+            /** @description Why this one was refused. */
+            why?: string | null;
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -9985,6 +10095,16 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        /** @description Where the reader calls from. */
+        ReaderAddress: {
+            /** @description The address to let in. Nothing while it is another one each time. */
+            address?: string | null;
+            /** @description Only an install on AWS can have an address that never changes. */
+            can: boolean;
+            /** @description AWS is still making it or taking it away. */
+            changing: boolean;
+            problem?: string | null;
+        };
         Receiving: {
             files: components["schemas"]["SendTo"][];
             /** Format: uuid */
@@ -10529,6 +10649,12 @@ export interface components {
             name: string;
             url?: components["schemas"]["Secret"] | null;
         };
+        /** @description A row of a file as it was sent. */
+        SentRow: {
+            file: string;
+            /** Format: int64 */
+            line: number;
+        };
         Session: {
             email: string;
             /** Format: date-time */
@@ -10919,6 +11045,60 @@ export interface components {
             filled: number;
             heading: string;
         };
+        /** @description Rows of the last complete import that were left out because of a word somebody said to leave out, at all clubs. */
+        SkippedRows: {
+            /**
+             * Format: int64
+             * @description How many of them have a price.
+             */
+            priced: number;
+            /** Format: int64 */
+            rows: number;
+            /** @description Those prices together. */
+            sums: components["schemas"]["SkippedSum"][];
+            /** @description Their word in it. */
+            value: string;
+            /** @description What the column is, such as `membership status`. */
+            what: string;
+        };
+        /** @description A sum in one currency. */
+        SkippedSum: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+        };
+        SourceConnection: {
+            /** @description It has certificates of its own to trust. */
+            certificates: boolean;
+            database: string;
+            /** @description `trying`, `reading` or `quiet`. */
+            doing: string;
+            /** @description `postgres` or `mysql`. */
+            engine: string;
+            found?: components["schemas"]["FoundThere"] | null;
+            host: string;
+            /** @description Harbor reads there again and again by itself. */
+            keeps: boolean;
+            /** @description The user could change data there, though Harbor only reads. Null when Harbor could not tell. */
+            may_write?: boolean | null;
+            /** Format: date-time */
+            next_at?: string | null;
+            /** Format: int32 */
+            port: number;
+            problem?: string | null;
+            /** @description A first recipe Harbor wrote from the tables there, for a person to correct and save. */
+            proposed?: string | null;
+            /** Format: date-time */
+            read_at?: string | null;
+            recipe?: string | null;
+            /** @description The short name of the system. */
+            source: string;
+            user: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @enum {string} */
+        SourceEngine: "postgres" | "mysql";
         Space: {
             /** Format: uuid */
             club_id: string;
@@ -14197,6 +14377,83 @@ export interface operations {
             };
         };
     };
+    listConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceConnection"][];
+                };
+            };
+        };
+    };
+    readReaderAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderAddress"];
+                };
+            };
+        };
+    };
+    fixReaderAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FixAddress"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderAddress"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listContent: {
         parameters: {
             query?: {
@@ -15341,6 +15598,131 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectTo"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceConnection"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    useConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DoConnection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceConnection"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    forgetConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

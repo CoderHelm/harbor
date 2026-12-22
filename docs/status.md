@@ -36,6 +36,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 ## Being built, or still to come
 
 - Updating on AWS, which is written and has not been tried there.
+- Reading your current system's database, which is written and has not been tried with a real one or on AWS.
 - Webhooks.
 - People joining by themselves online.
 - Selling by the freezing, cancelling and other rules you publish. The price of a sale is the published one already.

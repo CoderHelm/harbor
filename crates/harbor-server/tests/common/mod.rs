@@ -10,6 +10,7 @@ use axum::http::{Request, StatusCode};
 use harbor::app::{App, Work, router};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor_core::check::Folder;
 use harbor_core::format::{MANIFEST, manifest};
@@ -21,6 +22,7 @@ use tower::ServiceExt;
 pub fn app(pool: PgPool) -> App {
     let dir = tempfile::tempdir().unwrap().keep();
     let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
+    let reader = Outside::new(Keep::Folder(dir.join("secrets/connections")), dir.join("reading/work"), true);
     App {
         pool,
         files: Files::Folder(dir),
@@ -28,6 +30,8 @@ pub fn app(pool: PgPool) -> App {
         secure_cookie: false,
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader)),
+        reads_from: None,
         may_call: Arc::default(),
         place: None,
     }

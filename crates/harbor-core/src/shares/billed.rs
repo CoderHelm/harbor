@@ -7,7 +7,7 @@ use chrono::{Days, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{About, Unsettled, day, drop_with, minor, named, problem, rows};
+use super::{About, Seen, Unbilled, Unsettled, covered, day, drop_with, minor, named, problem, rows, unbilled};
 use crate::check::{CheckedFile, Known, Problem, Row, Severity};
 
 /// In `billed_through`, for a membership that nobody was ever billed for.
@@ -46,7 +46,7 @@ pub struct Never {
 
 /// Refuses every membership that costs something and does not say what was billed, and every one that was never
 /// billed and should have been, until a person answers for it.
-pub(crate) fn settle(files: &mut [CheckedFile], known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> (Vec<Unsettled>, Vec<Never>) {
+pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, harbors: bool, problems: &mut Vec<Problem>) -> (Vec<Unsettled>, Vec<Never>) {
     let made: Option<NaiveDate> = known.get(MADE).and_then(|d| d.iter().next()).and_then(|d| d.parse().ok());
     let answered = known.get(ANSWERED);
     let (mut gone, mut asked, mut found) = (Vec::new(), Vec::new(), Vec::new());
@@ -59,7 +59,7 @@ pub(crate) fn settle(files: &mut [CheckedFile], known: &Known, harbors: bool, pr
             if prices.usual == 0 && prices.changes.iter().all(|c| c.2 == 0) {
                 continue;
             }
-            let reason = match r.text("billed_through") {
+            let (cause, reason) = match r.text("billed_through") {
                 Some(NEVER) => {
                     let starts = day(r, "starts_on").unwrap_or_default();
                     let over = |made: NaiveDate| {
@@ -84,16 +84,22 @@ pub(crate) fn settle(files: &mut [CheckedFile], known: &Known, harbors: bool, pr
                         amount_minor: minor(r),
                         currency: r.text("currency").unwrap_or_default().into(),
                     });
-                    message
+                    ("billed_through says never, and nobody has said that this is right.", message)
                 }
                 Some(_) => continue,
                 None if r.text("state") == Some("ended") => {
                     ended.insert(r.id.clone());
                     continue;
                 }
-                None => "billed_through is empty, so Harbor cannot know which days were paid. Send the last day your current system billed for this membership, or never if nobody was ever billed for it.".into(),
+                None => ("billed_through is empty.", "billed_through is empty, so Harbor cannot know which days were paid. Send the last day your current system billed for this membership, or never if nobody was ever billed for it.".into()),
             };
             found.push(problem(Severity::Refused, "memberships", Some(r), Some("billed_through"), reason));
+            let from = if r.text("billed_through") == Some(NEVER) { day(r, "starts_on") } else { None };
+            // A price that begins later is as good as one now.
+            if prices.usual == 0 {
+                seen.priced.insert(r.id.clone());
+            }
+            seen.broken.push(Unbilled { cause: Some(cause.into()), from, ..unbilled(&about, r) });
             gone.push(Unsettled {
                 id: r.id.clone(),
                 club: r.text("club_id").unwrap_or_default().into(),
@@ -111,6 +117,8 @@ pub(crate) fn settle(files: &mut [CheckedFile], known: &Known, harbors: bool, pr
     }
     if !gone.is_empty() {
         let ids: HashSet<&str> = gone.iter().map(|u| u.id.as_str()).collect();
+        // Their rows go with them, and whom they cover is still told.
+        seen.covered.extend(covered(files).filter(|(membership, _)| ids.contains(membership)).map(|(m, p)| (m.into(), p.into())));
         drop_with(files, &ids, known, &mut found);
     }
     for r in files.iter_mut().filter(|f| f.spec.name == "memberships").flat_map(|f| &mut f.rows) {

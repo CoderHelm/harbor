@@ -333,7 +333,7 @@ pub struct NewMemberPrices {
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-pub struct AtClub {
+pub struct NewMembersAtClub {
     /// Leave out for every club you look after.
     pub club_id: Option<Uuid>,
 }
@@ -427,17 +427,17 @@ fn cannot_publish(caller: &Caller, d: &Stored) -> Option<String> {
 }
 
 /// The draft prices for new members, with where each number comes from.
-#[utoipa::path(get, path = "/v1/prices-for-new-members", operation_id = "listPricesForNewMembers", tag = "Content", params(AtClub),
+#[utoipa::path(get, path = "/v1/prices-for-new-members", operation_id = "listPricesForNewMembers", tag = "Content", params(NewMembersAtClub),
     responses((status = 200, body = NewMemberPrices), (status = 404, body = Problem)))]
-pub async fn new_member_prices(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<NewMemberPrices>> {
+pub async fn new_member_prices(State(app): State<App>, caller: Caller, Query(q): Query<NewMembersAtClub>) -> Result<Json<NewMemberPrices>> {
     let clubs = asked(&caller, q.club_id)?;
     Ok(Json(view(&mut *app.pool.acquire().await?, &caller, clubs.as_deref()).await?))
 }
 
 /// How many plans have a price for new members, in words and numbers, and which have none.
-#[utoipa::path(get, path = "/v1/prices-for-new-members/step", operation_id = "readPricesForNewMembersStep", tag = "Content", params(AtClub),
+#[utoipa::path(get, path = "/v1/prices-for-new-members/step", operation_id = "readPricesForNewMembersStep", tag = "Content", params(NewMembersAtClub),
     responses((status = 200, body = NewMemberPricesStep), (status = 404, body = Problem)))]
-pub async fn read_new_member_prices_step(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<NewMemberPricesStep>> {
+pub async fn read_new_member_prices_step(State(app): State<App>, caller: Caller, Query(q): Query<NewMembersAtClub>) -> Result<Json<NewMemberPricesStep>> {
     let clubs = asked(&caller, q.club_id)?;
     Ok(Json(new_member_prices_step(&mut *app.pool.acquire().await?, clubs.as_deref()).await?))
 }
@@ -495,6 +495,6 @@ pub async fn publish_new_member_prices(State(app): State<App>, caller: Caller, h
     go(tx, &caller, &set, None, None, Some(together)).await?;
     audit(tx, &actor, "prices.published_together", ("prices", together), None, None, Some(json!({ "part_of": together, "count": set.len() }))).await?;
     let made = view(tx, &caller, sees(&caller).as_deref()).await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&made)? };
+    let answer = Answer::unversioned(StatusCode::OK, &made)?;
     change.finish(&app, answer).await
 }

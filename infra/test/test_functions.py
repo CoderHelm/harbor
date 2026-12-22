@@ -137,6 +137,30 @@ class Updater(unittest.TestCase):
         self.assertEqual(made["RollbackConfiguration"]["MonitoringTimeInMinutes"], 10)
         self.cfn.execute_change_set.assert_called_once()
 
+    def fix(self, want):
+        self.aws["s3"].files[("files", "updates/requests/2.json")] = json.dumps({"reader_address": want, "by": "Ada"}).encode()
+        note = {"Records": [{"s3": {"object": {"key": "updates/requests/2.json"}}}]}
+        self.it.handler({"Records": [{"body": json.dumps(note)}]}, None)
+        return self.it.read_status()["reader_address"]
+
+    def test_the_address_of_the_reader_changes_that_one_setting_and_nothing_else(self):
+        current = self.cfn.describe_stacks.return_value["Stacks"][0]
+        current["Parameters"].append({"ParameterKey": "ReaderAddress", "ParameterValue": "off"})
+        self.assertEqual((self.fix("on")["want"], self.fix("on")["detail"]), ("on", ""))
+        made = self.cfn.create_change_set.call_args.kwargs
+        self.assertEqual(made["Parameters"], [{"ParameterKey": "AdminEmail", "UsePreviousValue": True}, {"ParameterKey": "ReaderAddress", "ParameterValue": "on"}])
+        self.assertTrue(made["UsePreviousTemplate"])
+        self.assertNotIn("TemplateURL", made)
+        # Not there after AWS was done, so it was taken back.
+        self.it.handler({}, None)
+        self.assertIn("AWS did not go through", self.it.read_status()["reader_address"]["detail"])
+        self.cfn.create_change_set.reset_mock()
+        current["Parameters"][1]["ParameterValue"] = "on"
+        self.assertEqual(self.fix("on")["detail"], "")
+        self.cfn.create_change_set.assert_not_called()
+        current["StackStatus"] = "UPDATE_IN_PROGRESS"
+        self.assertIn("already changing", self.fix("off")["detail"])
+
     def test_a_changed_template_is_refused(self):
         self.latest["sha256"] = "0" * 64
         status = self.ask("v1.1.0")

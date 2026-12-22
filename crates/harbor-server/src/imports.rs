@@ -11,10 +11,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::bring::{self, Converted};
+use harbor_core::bring::{self, Converted, Skipped};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
-use harbor_core::shares::{self, Part, Payer, Pays, Prices, billed};
+use harbor_core::shares::{self, Part, Payer, Pays, Prices, Unbilled, billed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, Row as _};
@@ -32,6 +32,7 @@ use crate::moves::choose::Chosen;
 use crate::moves::classes;
 use crate::moves::handback::{Merge, Open, entered};
 use crate::moves::owner::{Reach, Stand, ids, keep_incoming, reach};
+use crate::moves::payers::{LeftOut, SentRow, SkippedRows, SkippedSum};
 use crate::moves::{self, feeds};
 use crate::schedule::outside::Ref;
 
@@ -1232,9 +1233,16 @@ struct Origin {
     places: HashMap<(String, u64), (String, u64)>,
     /// Rows left out or not kept, with the reason.
     told: Vec<((String, u64), String)>,
+    skipped: Vec<Skipped>,
 }
 
 impl Origin {
+    /// The file and the line that was sent, for a line of one of Harbor's own files.
+    fn sent(&self, file: &str, line: u64) -> (String, u64) {
+        let own = (file.to_string(), line);
+        self.places.get(&own).cloned().unwrap_or(own)
+    }
+
     fn mark(&self, mut problem: Value) -> Value {
         let line = problem["line"].as_u64().unwrap_or_default();
         if let Some((file, line)) = self.places.get(&(problem["file"].as_str().unwrap_or_default().to_string(), line)) {
@@ -1272,8 +1280,8 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             })
         });
         match made.await.map_err(|e| Error::Broken(e.into()))?.map_err(told)? {
-            Ok(Converted { folder: own, places, left, differing }) => {
-                (folder, origin) = (own, Origin { places, told: [left, differing].concat() });
+            Ok(Converted { folder: own, places, left, skipped, differing }) => {
+                (folder, origin) = (own, Origin { places, told: [left, differing].concat(), skipped });
                 folder.extend(beside);
             }
             Err(sketches) => return Ok(Found::Theirs(sketches)),
@@ -1504,6 +1512,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         around.open.seen_gone(&mut tx, &checked).await?;
     }
     keep_payers(&mut tx, batch, &checked).await?;
+    let left_out = left_out(&mut tx, batch, &checked, &origin).await?;
     let proof = reconcile(&mut tx, &checked, &around.stands).await?;
     // Everything there was makes up for a load of the same system that was given up before.
     sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")
@@ -1514,11 +1523,13 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         .await?;
     let prices = crate::content::write_new_member_prices(&mut tx, &actor, batch).await?;
     sqlx::query(
-        "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
+        "UPDATE platform.import_batch SET state = 'done', counts = $2, reconcile = $3, shares = shares || jsonb_build_object('unbilled', $4::jsonb, 'skipped', $5::jsonb), failure = NULL, finished_at = now(), updated_at = now() WHERE id = $1",
     )
     .bind(batch)
     .bind(json!(all))
     .bind(json!(proof))
+    .bind(json!(left_out))
+    .bind(json!(by_word(&origin.skipped)))
     .execute(&mut *tx)
     .await?;
     let sum = |f: fn(&Counts) -> i64| all.iter().map(f).sum::<i64>();
@@ -1720,6 +1731,78 @@ pub(crate) async fn held_parts(db: &mut PgConnection, memberships: &[Uuid]) -> R
         held.entry(p.membership_id).or_default().push(Part { who: p.payer, pays, from: Some(p.starts_on), to: p.ends_on });
     }
     Ok(held)
+}
+
+/// The paid memberships of the files that this import could not bring, with the row that was sent and what is wrong with it.
+async fn left_out(db: &mut PgConnection, batch: Uuid, checked: &Checked, origin: &Origin) -> Result<Vec<LeftOut>> {
+    let mut said: HashMap<(String, u64), String> = HashMap::new();
+    let mut whole = None;
+    for p in checked.problems.iter().filter(|p| p.severity == Severity::Refused) {
+        // The first thing wrong with a row is the cause of the others.
+        said.entry(origin.sent(&p.file, p.line.unwrap_or_default())).or_insert_with(|| p.message.clone());
+        if p.file == "memberships" && p.old_id.is_none() && p.line == Some(1) {
+            whole.get_or_insert(&p.message);
+        }
+    }
+    let late: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT line, message FROM platform.import_problem WHERE batch_id = $1 AND severity = 'refused' AND file = 'memberships' AND line IS NOT NULL ORDER BY id",
+    )
+    .bind(batch)
+    .fetch_all(&mut *db)
+    .await?;
+    for (line, message) in &late {
+        said.entry(origin.sent("memberships", *line as u64)).or_insert_with(|| message.clone());
+    }
+    let late: HashSet<u64> = late.iter().map(|l| l.0 as u64).collect();
+    let all = checked.unbilled.iter().cloned().chain(shares::not_saved(&checked.files, &late));
+    let mut out: Vec<LeftOut> = all
+        .map(|mut it| {
+            let rows: Vec<SentRow> = it.lines.iter().map(|l| origin.sent("memberships", *l)).map(|(file, line)| SentRow { file, line }).collect();
+            let why = rows.iter().find_map(|r| said.get(&(r.file.clone(), r.line))).or(whole);
+            let why = why.map_or("Harbor could not read it.", String::as_str).to_string();
+            it.cause = Some(it.cause.take().unwrap_or_else(|| in_common(&why)));
+            LeftOut { it, why, rows }
+        })
+        .collect();
+    // Somebody chose to leave these out by a word, and may not have seen that they are paid for.
+    let taken = checked.files.iter().find(|f| f.spec.name == "memberships").map(|f| f.rows.as_slice()).unwrap_or_default();
+    let mut met: HashSet<String> = taken.iter().map(|r| r.id.clone()).chain(out.iter().map(|o| o.it.id.clone())).collect();
+    for s in &origin.skipped {
+        let Some(it) = s.paid.clone().filter(|it| it.id.is_empty() || met.insert(it.id.clone())) else { continue };
+        let why = format!("Left out, because {} is \"{}\", and it has a price and no last day that has passed.", s.what, s.value);
+        out.push(LeftOut { it: Unbilled { cause: Some(why.clone()), ..it }, why, rows: vec![SentRow { file: s.place.0.clone(), line: s.place.1 }] });
+    }
+    Ok(out)
+}
+
+/// How many rows were left out for each word, and what those with a price cost.
+fn by_word(skipped: &[Skipped]) -> Vec<SkippedRows> {
+    let mut all: Vec<SkippedRows> = Vec::new();
+    for s in skipped {
+        let n = all.iter().position(|w| w.what == s.what && w.value.eq_ignore_ascii_case(&s.value)).unwrap_or_else(|| {
+            all.push(SkippedRows { what: s.what.clone(), value: s.value.clone(), rows: 0, priced: 0, sums: Vec::new() });
+            all.len() - 1
+        });
+        let w = &mut all[n];
+        w.rows += 1;
+        let Some(price) = s.price.filter(|p| *p != 0) else { continue };
+        w.priced += 1;
+        match w.sums.iter_mut().find(|m| m.currency == s.currency) {
+            Some(m) => m.amount_minor = m.amount_minor.saturating_add(price),
+            None => w.sums.push(SkippedSum { amount_minor: price, currency: s.currency.clone() }),
+        }
+    }
+    all.sort_by_key(|w| std::cmp::Reverse((w.priced, w.rows)));
+    all
+}
+
+/// A refusal without the value it names, which is another one in every row.
+fn in_common(message: &str) -> String {
+    let parts: Vec<&str> = message.split('"').collect();
+    if parts.len() % 2 == 0 {
+        return message.into();
+    }
+    parts.iter().enumerate().map(|(n, p)| if n % 2 == 1 { "\"...\"" } else { p }).collect()
 }
 
 /// Keeps who pays for what by a complete import, so that it can be held against Harbor long after the files are gone.
@@ -2275,15 +2358,10 @@ pub struct SayNobodyShares {
 /// It counts for every club that comes from the same system.
 #[utoipa::path(post, path = "/v1/imports/{id}/nobody-shares", operation_id = "sayNobodyShares", tag = "Moving data", params(("id" = Uuid, Path)), request_body = SayNobodyShares,
     responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn nobody_shares(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<SayNobodyShares>,
-) -> Result<Answer> {
+pub async fn nobody_shares(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SayNobodyShares>) -> Result<Answer> {
     caller.need("imports.run")?;
-    crate::moves::decides(&caller)?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/nobody-shares"));
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {

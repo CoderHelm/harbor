@@ -3,6 +3,7 @@
 pub mod after;
 pub mod choose;
 pub mod classes;
+pub mod connections;
 pub mod demo;
 pub mod feeds;
 pub mod handback;
