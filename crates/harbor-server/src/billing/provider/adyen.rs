@@ -11,13 +11,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen, StorePage, hmac_sha256,
-    same, send, text,
+    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen, StorePage,
+    account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
-/// Reasons for which the same card or account will not work later either.
-const FINAL: &[&str] = &["5", "6", "8", "10", "11", "14", "20", "22", "23", "25", "26", "31", "34", "35", "38", "50"];
 /// Bank debits the bank can take back, and nobody can argue with that.
 const DEBITS: &[&str] = &["ach", "sepadirectdebit", "directdebit_GB", "eft_directdebit_CA", "eftpad"];
 /// Waiting for somebody to hold a card to a terminal.
@@ -99,9 +97,19 @@ fn charge_body(account: &str, c: &Charge) -> Value {
 }
 
 fn declined(v: &Value, provider_ref: Option<String>) -> Outcome {
-    let code = text(v, "/refusalReasonCode").unwrap_or_else(|| "refused".into());
     let said = text(v, "/refusalReason").unwrap_or_else(|| "The bank said no.".into());
-    Outcome::Declined { provider_ref, try_again: !FINAL.contains(&code.as_str()), code, text: said }
+    Outcome::Declined { provider_ref, code: codes(v), text: said }
+}
+
+/// Every code there is for why a payment was refused. The bank's own is only there when the
+/// club switched it on at Adyen, and one that says how the payment was approved is no reason.
+fn codes(v: &Value) -> String {
+    let own = text(v, "/refusalReasonCode").or_else(|| extra(v, "refusalReasonCode")).filter(|c| c != "0");
+    let first = |t: String| t.split([' ', ':']).next().filter(|c| !c.is_empty() && *c != "00").map(Into::into);
+    let raw = extra(v, "refusalCodeRaw").or_else(|| extra(v, "refusalReasonRaw")).and_then(first).map(|c: String| format!("raw:{c}"));
+    let advice = extra(v, "merchantAdviceCode").and_then(first).map(|c| format!("advice:{c}"));
+    let all: Vec<String> = [own, raw, advice].into_iter().flatten().collect();
+    if all.is_empty() { "refused".into() } else { all.join(" ") }
 }
 
 /// What the answer to a charge says about the money.
@@ -116,12 +124,9 @@ fn paid(v: &Value) -> Answer {
         },
         (Some("Received" | "Pending"), Some(provider_ref)) => Outcome::Pending { provider_ref },
         (Some("Refused" | "Cancelled"), provider_ref) => declined(v, provider_ref),
-        (Some("RedirectShopper" | "ChallengeShopper" | "IdentifyShopper"), provider_ref) => Outcome::Declined {
-            provider_ref,
-            code: "authentication_required".into(),
-            text: "The bank wants the card holder to confirm this in person.".into(),
-            try_again: false,
-        },
+        (Some("RedirectShopper" | "ChallengeShopper" | "IdentifyShopper"), provider_ref) => {
+            Outcome::Declined { provider_ref, code: "authentication_required".into(), text: "The bank wants the card holder to confirm this in person.".into() }
+        }
         // "Error" is Adyen's word for a payment that ended without an answer from the bank.
         _ => return unread("Adyen could not say what became of this."),
     })
@@ -159,6 +164,7 @@ fn stored_method(v: &Value) -> Option<Listed> {
         expires_on: month.as_deref().and_then(expiry),
         // Without a list there is nothing to say it may not be used.
         recurring: models.is_none_or(|m| m.iter().any(|x| x == "Subscription")),
+        same_account: None,
     })
 }
 
@@ -205,7 +211,7 @@ fn dispute(item: &Value, second: bool, state: &str) -> About {
     };
     // The money can leave a second time after a dispute was won, so that is a dispute of its own.
     let provider_ref = if second { format!("{provider_ref}-second") } else { provider_ref };
-    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: text(item, "/reason") }
+    About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: text(item, "/reason"), code: extra(item, "chargebackReasonCode") }
 }
 
 /// What a notice is about, when the notice itself says it all.
@@ -220,9 +226,10 @@ fn about(item: &Value) -> About {
     let failed = |code: &str, provider_ref: String| About::Charge {
         reference,
         provider_ref: provider_ref.clone(),
-        outcome: Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: reason(), try_again: false },
+        outcome: Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: reason() },
     };
     let debit = text(item, "/paymentMethod").is_some_and(|m| DEBITS.contains(&m.as_str()));
+    let status = extra(item, "disputeStatus");
     match kind.as_str() {
         "AUTHORISATION" => match (yes, amount) {
             (true, Some((0, _))) => {
@@ -239,6 +246,7 @@ fn about(item: &Value) -> About {
                             kind: if debit { "bank" } else { "card" }.into(),
                             label: extra(item, "cardSummary").map_or_else(|| brand.clone(), |four| format!("{brand} ending {four}")),
                             expires_on: extra(item, "expiryDate").as_deref().and_then(expiry),
+                            same_account: None,
                         }
                     }
                     _ => About::Other,
@@ -248,16 +256,28 @@ fn about(item: &Value) -> About {
                 About::Charge { reference, provider_ref: provider_ref.clone(), outcome: Outcome::Paid { provider_ref, amount_minor, currency } }
             }
             (false, _) => {
-                let code = extra(item, "refusalReasonRaw").and_then(|r| r.split([' ', ':']).next().map(Into::into)).unwrap_or_else(|| "refused".into());
+                let code = codes(item);
                 About::Charge {
                     reference,
                     provider_ref: provider_ref.clone(),
-                    outcome: Outcome::Declined { provider_ref: Some(provider_ref), code, text: reason(), try_again: true },
+                    outcome: Outcome::Declined { provider_ref: Some(provider_ref), code, text: reason() },
                 }
             }
             _ => About::Other,
         },
-        "CAPTURE_FAILED" => failed("capture_failed", original),
+        // A bank debit is over. For a card, Adyen can try again by itself for ten days.
+        "CAPTURE_FAILED" if debit => failed(&Some(codes(item)).filter(|c| c != "refused").unwrap_or_else(|| "capture_failed".into()), original),
+        "CAPTURE_FAILED" | "CAPTURE" => match amount.filter(|_| yes || kind == "CAPTURE_FAILED") {
+            Some((amount_minor, _)) if !debit => About::Dispute {
+                provider_ref: format!("capture:{original}"),
+                payment_ref: original,
+                amount_minor,
+                state: if kind == "CAPTURE" { "won" } else { "open" }.into(),
+                reason: Some(reason()),
+                code: Some("capture_failed".into()),
+            },
+            _ => About::Other,
+        },
         "CANCELLATION" | "TECHNICAL_CANCEL" if yes => failed("cancelled", original),
         "REFUND" | "REFUND_FAILED" | "REFUNDED_REVERSED" => {
             let outcome = if kind == "REFUND" && yes {
@@ -268,10 +288,25 @@ fn about(item: &Value) -> About {
             About::Refund { reference, provider_ref, outcome }
         }
         // A bank that takes a debit back has the last word. A card payment can still be defended.
-        "CHARGEBACK" => dispute(item, false, if debit { "lost" } else { "open" }),
+        "CHARGEBACK" => dispute(item, false, if debit || matches!(status.as_deref(), Some("Lost" | "Accepted")) { "lost" } else { "open" }),
         "SECOND_CHARGEBACK" => dispute(item, true, "lost"),
-        "CHARGEBACK_REVERSED" => dispute(item, false, "won"),
-        "DISPUTE_DEFENSE_PERIOD_ENDED" | "PREARBITRATION_LOST" => dispute(item, false, "lost"),
+        "CHARGEBACK_REVERSED" => dispute(item, false, if status.as_deref() == Some("Won") { "won" } else { "back" }),
+        "PREARBITRATION_WON" | "SCHEME_ARBITRATION_WON" | "ISSUER_RESPONSE_TIMEFRAME_EXPIRED" => dispute(item, false, "won"),
+        "PREARBITRATION_ISSUER_WITHDRAWN" if status.as_deref() == Some("Won") => dispute(item, false, "won"),
+        "DISPUTE_DEFENSE_PERIOD_ENDED" | "PREARBITRATION_LOST" | "SCHEME_ARBITRATION_LOST" => dispute(item, false, "lost"),
+        "NOTIFICATION_OF_CHARGEBACK" | "NOTIFICATION_OF_FRAUD" | "REQUEST_FOR_INFORMATION" => {
+            let (kind, code) = match kind.as_str() {
+                "NOTIFICATION_OF_FRAUD" => ("fraud_report", "nofReasonCode"),
+                "REQUEST_FOR_INFORMATION" => ("inquiry", "rfiReasonCode"),
+                _ => ("incoming", "chargebackReasonCode"),
+            };
+            About::Warned {
+                payment_ref: original,
+                kind: kind.into(),
+                code: extra(item, code),
+                answer_by: extra(item, "defensePeriodEndsAt").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
+            }
+        }
         _ => About::Other,
     }
 }
@@ -382,7 +417,7 @@ fn at_terminal(v: &Value, currency: &str) -> Answer {
         }
         (Some("Failure"), provider_ref) => {
             let why = field(&coded, "refusalReason").or_else(|| text(v, "/Response/ErrorCondition")).unwrap_or_else(|| "The terminal said no.".into());
-            Answer::Charge(Outcome::Declined { provider_ref, code: "terminal".into(), text: why, try_again: true })
+            Answer::Charge(Outcome::Declined { provider_ref, code: "terminal".into(), text: why })
         }
         _ => Answer::Unknown { why: "The terminal's answer could not be read.".into() },
     }
@@ -408,7 +443,15 @@ impl Adyen {
             return Err(trouble(&reply));
         }
         match reply.body.get("storedPaymentMethods") {
-            Some(Value::Array(list)) => Ok(list.iter().filter_map(stored_method).collect()),
+            Some(Value::Array(list)) => Ok(list
+                .iter()
+                .filter_map(|v| {
+                    let number = text(v, "/iban").or_else(|| text(v, "/bankAccountNumber"));
+                    let bank = text(v, "/bankLocationId").unwrap_or_default();
+                    let same_account = number.map(|n| account_print(&self.keys.notice_secret, &[account, &bank, &n]));
+                    Some(Listed { same_account, ..stored_method(v)? })
+                })
+                .collect()),
             None | Some(Value::Null) if reply.body.is_object() => Ok(Vec::new()),
             _ => Err(Answer::Unknown { why: "Adyen's list could not be read.".into() }),
         }
@@ -458,6 +501,11 @@ impl Adyen {
         // Without the details in the notice, what was stored is asked for.
         let about = match about {
             About::Other if kind == "AUTHORISATION" && item.pointer("/amount/value") == Some(&json!(0)) => self.just_stored(item).await?,
+            About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, .. } if kind == "bank" => {
+                let list = self.held(&self.place.merchant_account, &payer).await?;
+                let same_account = list.into_iter().find(|l| l.token == token).and_then(|l| l.same_account);
+                About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, same_account }
+            }
             other => other,
         };
         Ok(Notice { id, kind, about, seen: seen(item) })
@@ -480,6 +528,7 @@ impl Adyen {
             kind: one.kind.clone(),
             label: one.label.clone(),
             expires_on: one.expires_on,
+            same_account: one.same_account.clone(),
         })
     }
 
@@ -721,8 +770,9 @@ mod tests {
         assert_eq!(read_charge(&ok), Answer::Charge(Outcome::Paid { provider_ref: "R1".into(), amount_minor: 12_900, currency: "USD".into() }));
         let no =
             |code: &str| reply(200, json!({ "resultCode": "Refused", "pspReference": "R2", "refusalReason": "Not enough balance", "refusalReasonCode": code }));
-        assert!(matches!(read_charge(&no("12")), Answer::Charge(Outcome::Declined { try_again: true, .. })));
-        assert!(matches!(read_charge(&no("6")), Answer::Charge(Outcome::Declined { try_again: false, .. })));
+        assert!(matches!(read_charge(&no("12")), Answer::Charge(Outcome::Declined { code, .. }) if code == "12"));
+        let both = json!({ "resultCode": "Refused", "refusalReasonCode": "2", "additionalData": { "refusalReasonRaw": "43 : Pickup card (stolen card)", "merchantAdviceCode": "03 : Do not try again" } });
+        assert!(matches!(read_charge(&reply(200, both)), Answer::Charge(Outcome::Declined { code, .. }) if code == "2 raw:43 advice:03"));
         assert!(matches!(read_charge(&reply(200, json!({ "resultCode": "Received", "pspReference": "R3" }))), Answer::Charge(Outcome::Pending { .. })));
         for unclear in
             [reply(200, json!({ "resultCode": "Error", "pspReference": "R4" })), reply(200, Value::Null), reply(500, Value::Null), reply(429, Value::Null)]
@@ -745,7 +795,8 @@ mod tests {
                 label: "VISA ending 1111".into(),
                 last_four: Some("1111".into()),
                 expires_on: NaiveDate::from_ymd_opt(2030, 3, 31),
-                recurring: true
+                recurring: true,
+                same_account: None,
             })
         );
         let v = json!({ "id": "T2", "type": "ach", "supportedRecurringProcessingModels": ["CardOnFile"] });
@@ -778,10 +829,25 @@ mod tests {
         };
         assert_eq!(state(notice("CHARGEBACK", "ach")), ("lost".into(), "D1".into()));
         assert_eq!(state(notice("CHARGEBACK", "visa")), ("open".into(), "D1".into()));
-        assert_eq!(state(notice("CHARGEBACK_REVERSED", "visa")), ("won".into(), "D1".into()));
+        assert_eq!(state(notice("CHARGEBACK_REVERSED", "visa")), ("back".into(), "D1".into()));
+        assert_eq!(state(notice("ISSUER_RESPONSE_TIMEFRAME_EXPIRED", "visa")), ("won".into(), "D1".into()));
+        assert_eq!(state(notice("CAPTURE_FAILED", "visa")), ("open".into(), "capture:R1".into()));
+        assert_eq!(state(notice("CAPTURE", "visa")), ("won".into(), "capture:R1".into()));
         assert_eq!(state(notice("SECOND_CHARGEBACK", "visa")), ("lost".into(), "D1-second".into()));
         // No money has moved yet.
-        assert_eq!(notice("NOTIFICATION_OF_CHARGEBACK", "visa"), About::Other);
+        assert!(matches!(notice("NOTIFICATION_OF_CHARGEBACK", "ach"), About::Warned { payment_ref, kind, .. } if payment_ref == "R1" && kind == "incoming"));
+        assert!(matches!(notice("NOTIFICATION_OF_FRAUD", "visa"), About::Warned { kind, .. } if kind == "fraud_report"));
+        assert!(matches!(notice("CAPTURE_FAILED", "ach"), About::Charge { outcome: Outcome::Declined { code, .. }, .. } if code == "capture_failed"));
+    }
+
+    #[test]
+    fn the_reason_of_a_return_is_its_code_and_never_its_words() {
+        let back = json!({ "eventCode": "CHARGEBACK", "pspReference": "D1", "originalReference": "R1", "paymentMethod": "ach", "amount": { "value": 100, "currency": "USD" }, "success": "true",
+            "reason": "Duplicate Processing", "additionalData": { "chargebackReasonCode": "R10" } });
+        assert!(matches!(about(&back), About::Dispute { code: Some(code), .. } if code == "R10"));
+        let ask = json!({ "eventCode": "REQUEST_FOR_INFORMATION", "pspReference": "D1", "originalReference": "R1", "paymentMethod": "visa", "amount": { "value": 100, "currency": "USD" },
+            "success": "true", "additionalData": { "rfiReasonCode": "28", "defensePeriodEndsAt": "2026-05-06T22:09:50+02:00" } });
+        assert!(matches!(about(&ask), About::Warned { answer_by: Some(at), .. } if at.to_rfc3339() == "2026-05-06T20:09:50+00:00"));
     }
 
     #[test]

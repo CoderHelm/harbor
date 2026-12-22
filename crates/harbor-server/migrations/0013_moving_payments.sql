@@ -32,7 +32,13 @@ ALTER TABLE billing.payment_method
   -- what the provider said about it when it was last looked up
   ADD COLUMN proof text,
   ADD COLUMN proved_at timestamptz,
-  ADD COLUMN proof_found jsonb;
+  ADD COLUMN proof_found jsonb,
+  -- another: it cannot work again. stop: the payer took the permission back
+  ADD COLUMN finished text CHECK (finished IN ('another', 'stop')),
+  ADD COLUMN finished_cause text,
+  -- the same for every payer with this bank account. The number cannot be read from it
+  ADD COLUMN same_account text;
+CREATE INDEX payment_method_same_account ON billing.payment_method (same_account) WHERE same_account IS NOT NULL;
 
 ALTER TABLE memberships.membership
   ADD COLUMN payment_method_id uuid REFERENCES billing.payment_method (id),
@@ -40,7 +46,7 @@ ALTER TABLE memberships.membership
   ADD COLUMN payment_method_was text;
 
 CREATE FUNCTION billing.usable(m billing.payment_method, day date) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-  SELECT m.ended_at IS NULL AND (m.ended_on IS NULL OR m.ended_on > day) AND (m.expires_on IS NULL OR m.expires_on >= day)
+  SELECT m.ended_at IS NULL AND m.finished IS NULL AND (m.ended_on IS NULL OR m.ended_on > day) AND (m.expires_on IS NULL OR m.expires_on >= day)
     AND coalesce(m.proof, '') NOT IN ('not_found', 'wrong_account', 'not_for_subscriptions')
 $$;
 
@@ -169,6 +175,92 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER one_charge_at_a_time BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state IN ('sent', 'unknown', 'pending')) EXECUTE FUNCTION billing.one_charge_at_a_time();
+
+-- What went wrong with a payment and what follows from it. One row for each payment, however
+-- often and in whatever order the provider tells of it.
+CREATE TABLE billing.payment_failure (
+  id            uuid PRIMARY KEY,
+  payment_id    uuid NOT NULL UNIQUE REFERENCES billing.payment (id),
+  account_id    uuid NOT NULL REFERENCES billing.account (id),
+  method_id     uuid REFERENCES billing.payment_method (id),
+  -- declined: never taken. returned: a bank debit that came back. The others are for a payment
+  -- that was taken: inquiry, fraud_report and incoming come before the money leaves
+  kind          text NOT NULL CHECK (kind IN ('declined', 'returned', 'inquiry', 'fraud_report', 'incoming', 'dispute')),
+  code          text NOT NULL,
+  cause         text NOT NULL,
+  next          text NOT NULL CHECK (next IN ('again', 'nobodys_fault', 'link', 'rest', 'person', 'another', 'stop')),
+  -- until when the provider takes an answer
+  answer_by     timestamptz,
+  -- set when a person said it may go on, or the payer won
+  lifted_at     timestamptz,
+  lifted_by     jsonb,
+  lifted_why    text,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  CHECK (lifted_at IS NULL OR lifted_by IS NOT NULL)
+);
+CREATE INDEX payment_failure_account ON billing.payment_failure (account_id, created_at DESC);
+CREATE INDEX payment_failure_method ON billing.payment_failure (method_id, created_at DESC);
+
+-- The first of the debits that were tried for the same debt.
+ALTER TABLE billing.payment ADD COLUMN retry_of uuid REFERENCES billing.payment (id);
+CREATE INDEX payment_retry ON billing.payment (retry_of) WHERE retry_of IS NOT NULL;
+
+CREATE FUNCTION billing.first_try(payer uuid, method uuid) RETURNS uuid LANGUAGE sql STABLE AS $$
+  SELECT r.id FROM billing.debt_case d JOIN billing.payment_failure f ON f.account_id = d.account_id AND f.created_at >= d.created_at
+    JOIN billing.payment p ON p.id = f.payment_id JOIN billing.payment r ON r.id = coalesce(p.retry_of, p.id)
+  WHERE d.account_id = payer AND d.state = 'open' AND f.method_id = method AND f.next = 'again'
+  ORDER BY r.created_at LIMIT 1
+$$;
+
+-- Why a way to pay may not be charged now, or nothing. A person may charge what is only held for
+-- a person to look at. Nobody may go over the limits: a card fails at most 6 times in 30 days,
+-- where networks fine more than 15, and a returned bank debit is sent again at most twice and
+-- within 30 days of the first.
+CREATE FUNCTION billing.why_not(payer uuid, method uuid, asked_for text) RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE m billing.payment_method; first billing.payment;
+BEGIN
+  SELECT * INTO m FROM billing.payment_method x WHERE x.id = method;
+  IF m.finished IS NOT NULL THEN
+    RETURN m.finished;
+  END IF;
+  IF asked_for IN ('run', 'retry', 'installment') AND EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = method AND f.next = 'person' AND f.lifted_at IS NULL) THEN
+    RETURN 'person';
+  END IF;
+  IF EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = method AND f.next = 'rest' AND f.created_at > now() - interval '30 days') THEN
+    RETURN 'rest';
+  END IF;
+  IF m.kind = 'card' THEN
+    IF (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id
+        WHERE f.method_id = method AND f.kind = 'declined' AND f.next <> 'nobodys_fault' AND p.created_at > now() - interval '30 days') >= 6 THEN
+      RETURN 'rest';
+    END IF;
+  ELSIF asked_for <> 'run' THEN
+    SELECT * INTO first FROM billing.payment x WHERE x.id = billing.first_try(payer, method);
+    IF first.created_at < now() - interval '30 days' OR (SELECT count(*) FROM billing.payment p WHERE p.retry_of = first.id AND p.state <> 'missed') >= 2 THEN
+      RETURN 'bank_limit';
+    END IF;
+  END IF;
+  IF asked_for = 'retry' AND 'link' = (SELECT f.next FROM billing.debt_case d JOIN billing.payment_failure f ON f.account_id = d.account_id AND f.created_at >= d.created_at
+      WHERE d.account_id = payer AND d.state = 'open' AND f.method_id = method ORDER BY f.created_at DESC, f.id DESC LIMIT 1) THEN
+    RETURN 'link';
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE FUNCTION billing.within_the_limits() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE why text := billing.why_not(NEW.account_id, NEW.method_id, NEW.cause);
+BEGIN
+  IF why IS NOT NULL THEN
+    RAISE EXCEPTION 'the way to pay % may not be charged: %', NEW.method_id, why;
+  END IF;
+  IF NEW.cause <> 'run' THEN
+    NEW.retry_of := billing.first_try(NEW.account_id, NEW.method_id);
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER within_the_limits BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (NEW.state = 'sent' AND NEW.method_id IS NOT NULL AND NEW.cause NOT IN ('desk', 'history'))
+  EXECUTE FUNCTION billing.within_the_limits();
 
 -- Bills made before Harbor. Only read. What is owed comes from the opening balance.
 CREATE TABLE billing.old_invoice (

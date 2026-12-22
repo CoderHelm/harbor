@@ -6,6 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::paying::{Next, cause};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
@@ -16,9 +17,9 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::hold;
 use crate::billing::ledger::PAYER;
-use crate::billing::payments;
 use crate::billing::provider::{About, Notice, Outcome, RefundOutcome};
-use crate::change::{Answer, audit, begin_change};
+use crate::billing::{failures, payments};
+use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -102,15 +103,7 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
 
 /// Records a dispute about a payment another system took. While that system still charges, it
 /// also deals with the dispute, and here it is only shown.
-pub async fn disputed(
-    tx: &mut PgConnection,
-    account: Uuid,
-    payment_ref: &str,
-    provider_ref: &str,
-    amount: i64,
-    state: &str,
-    why: Option<&str>,
-) -> Result<bool> {
+pub async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: &str, back: payments::TakenBack<'_>) -> Result<bool> {
     let provider = payments::provider_account(tx, account).await?;
     let old: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT id, account_id FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
         .bind(&provider.provider)
@@ -120,14 +113,40 @@ pub async fn disputed(
     let Some((old, payer)) = old else { return Ok(false) };
     sqlx::query("UPDATE billing.old_payment SET dispute = $2, updated_at = now() WHERE id = $1 AND (dispute IS NULL OR dispute = 'open')")
         .bind(old)
-        .bind(state)
+        .bind(if back.state == "back" { "won" } else { back.state })
         .execute(&mut *tx)
         .await?;
     if payments::may_charge(tx, payer).await? {
         let payment = adopt(tx, old).await?;
         let (payer, pay) = payments::held(tx, payment).await?;
-        payments::dispute_said(tx, &payer, &pay, provider_ref, amount, state, why).await?;
+        payments::dispute_said(tx, &payer, &pay, back).await?;
+    } else if back.state == "lost" {
+        // What the bank says about an account holds for whoever charges it later.
+        let method: Option<(Uuid, String)> =
+            sqlx::query_as("SELECT m.id, m.kind FROM billing.old_payment p JOIN billing.payment_method m ON m.id = p.method_id WHERE p.id = $1")
+                .bind(old)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some((method, kind)) = method.filter(|m| m.1 == "bank") {
+            let cause = cause(&kind, back.code);
+            if matches!(cause.next(), Next::Another | Next::Stop) {
+                failures::finish(tx, method, cause).await?;
+            }
+        }
     }
+    Ok(true)
+}
+
+/// A question about a payment another system took. That system has to answer it.
+pub async fn warned(tx: &mut PgConnection, account: Uuid, payment_ref: &str, kind: &str) -> Result<bool> {
+    let provider = payments::provider_account(tx, account).await?;
+    let old: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
+        .bind(&provider.provider)
+        .bind(payment_ref)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(old) = old else { return Ok(false) };
+    event(tx, &crate::billing::harbor(), "old_payment.questioned", ("old_payment", old), 1, json!({ "kind": kind })).await?;
     Ok(true)
 }
 

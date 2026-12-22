@@ -164,14 +164,17 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
             "method": i.method_id, "finding": finding.code(),
             "found": { "account": h.account, "fits": one, "methods": if finding == Finding::Several { h.methods.as_slice() } else { &[] } },
             "expires_on": same.and_then(|l| l.expires_on), "last_four": same.and_then(|l| l.last_four.clone()), "label": same.map(|l| l.label.clone()),
+            "same_account": same.and_then(|l| l.same_account.clone()),
         }));
     }
     let found = Value::Array(found);
     // The version stays, so that a corrected list from the old system still comes in.
     sqlx::query(
         "UPDATE billing.payment_method m SET proof = r.finding, proved_at = now(), proof_found = r.found, expires_on = coalesce(r.expires_on, m.expires_on), last_four = coalesce(m.last_four, r.last_four),
-           label = coalesce(m.label, r.label), updated_at = now()
-         FROM jsonb_to_recordset($1) r(method uuid, finding text, found jsonb, expires_on date, last_four text, label text) WHERE m.id = r.method",
+           label = coalesce(m.label, r.label), same_account = coalesce(r.same_account, m.same_account), updated_at = now(),
+           finished = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > current_date THEN NULL ELSE m.finished END,
+           finished_cause = CASE WHEN m.finished_cause = 'expired' AND r.expires_on > current_date THEN NULL ELSE m.finished_cause END
+         FROM jsonb_to_recordset($1) r(method uuid, finding text, found jsonb, expires_on date, last_four text, label text, same_account text) WHERE m.id = r.method",
     )
     .bind(&found)
     .execute(&mut *tx)

@@ -213,7 +213,7 @@ async fn a_bank_payment_can_come_back_after_it_cleared(pool: PgPool) {
     assert_eq!(r.status, StatusCode::CONFLICT);
     assert_eq!(w.notice(paid(payment, 5_000), "1").await, StatusCode::OK);
     assert_eq!(w.owes(0).await, 0);
-    let back = Outcome::Declined { provider_ref: None, code: "R01".into(), text: "There was not enough money in the account.".into(), try_again: true };
+    let back = Outcome::Declined { provider_ref: None, code: "R01".into(), text: "There was not enough money in the account.".into() };
     let about = About::Charge { reference: Some(payment), provider_ref: format!("demo_{}", payment.simple()), outcome: back };
     assert_eq!(w.notice(about, "2").await, StatusCode::OK);
     assert_eq!(w.owes(0).await, 5_000);

@@ -5,6 +5,7 @@ pub mod check;
 pub mod compare;
 pub mod debts;
 pub mod demo;
+pub mod failures;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;

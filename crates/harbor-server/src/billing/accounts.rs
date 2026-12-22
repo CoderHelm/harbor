@@ -651,6 +651,7 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             kind: "card".into(),
             label: format!("Visa ending {digits:04}"),
             expires_on: NaiveDate::from_ymd_opt(chrono::Datelike::year(&Utc::now()) + 3, 12, 31),
+            same_account: None,
         },
         seen: Default::default(),
     };

@@ -133,6 +133,28 @@ When the usual way to pay is removed and others are stored, the person removing 
 
 An adapter is one file in `crates/harbor-server/src/billing/provider` that answers the questions in the `Provider` trait: charge, what became of a charge, refund, what became of a refund, a page to store a way to pay, payouts, and reading a notice. An answer that is not a clear yes or no is `Unknown`. The pretend provider next to it can fail in every way, and shows what each answer leads to.
 
+## When a payment does not work
+
+Every provider's code leads to one cause, and the cause to what happens. The list of codes is in `crates/harbor-core/src/paying/after.rs`. The words that come with a code decide nothing. A code that is not known is never charged again by itself, and a person looks at it.
+
+| Cause | For example | Charged again by itself | Staff can charge it | What has to happen |
+| --- | --- | --- | --- | --- |
+| Not enough money, the bank said no, the bank could not be reached | 51, 05, 91, R01, R09 | Yes, on the days of the steps | Yes | Nothing |
+| A problem at the provider | Adyen 4 | Yes, and it does not count against the payer | Yes | Nothing |
+| The bank wants the payer to be there | 1A, Adyen 38 | Not for this debt. The next bill is charged | Yes | Send a link to pay |
+| Tried too often | Adyen 46 | Not for 30 days | No | Ask for another way to pay |
+| Suspected fraud, an unknown code, R06, R17, R31 | 59 | No | Yes | A person looks and allows it |
+| A dispute, a question from the bank, a fraud report | | No, from the moment it is known. Winning allows it again, losing does not | Yes | A person decides |
+| Closed, lost, stolen, frozen, expired, wrong number | 41, 43, 46, R02, R03 | Never | No | Ask for another way to pay |
+| The payer took the permission back, or never gave it | R0, R1, R3, R05, R07, R08, R10, R11, R29, R51 | Never | No | The payer agrees again, and a person writes down how |
+
+- **Bank debits.** One that came back for lack of money is sent again at most twice, within 30 days of the first. Both count for the first debit, also when the debt looked settled in between.
+- **Cards.** One that was refused 6 times in 30 days is not charged again before some of these are older. The tries of runs, steps, installments and staff count together. Card networks fine more than 15.
+- **One account, several payers.** A bank account that is finished is finished for all of them, where the provider says enough to recognize it. Agreeing again counts for one payer.
+- The database checks all of this when a charge is saved, in `billing.why_not`. It is checked once more right before the charge is sent.
+- **A bank return stops a refund that has not gone out.** If the refund went out after all, the payment says that the payer may have the money twice.
+- **A card payment that could not be collected** is held for a person, because the provider can still collect it by itself for ten days. Staff say when it is over.
+
 ## When somebody owes
 
 A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to block, or to hand it to a person. A new club starts with these:
@@ -145,7 +167,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 14 | Block |
 | 21 | Hand it to a person |
 
-- Each step is taken once. A card that was reported stolen is not tried again.
+- Each step is taken once. Whether a step may really charge again depends on why the payment did not work.
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.

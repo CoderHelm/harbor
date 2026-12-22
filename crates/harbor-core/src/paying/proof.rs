@@ -23,6 +23,9 @@ pub struct Listed {
     pub expires_on: Option<NaiveDate>,
     /// Whether it may be charged without the payer being there.
     pub recurring: bool,
+    /// The same for everybody who pays with this bank account. The number cannot be read from it.
+    #[serde(default)]
+    pub same_account: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
@@ -121,6 +124,7 @@ mod tests {
             last_four: Some(last.into()),
             expires_on: Some(d(expires)),
             recurring: true,
+            same_account: None,
         }
     }
     fn code(e: &Expected, listed: &[Listed]) -> &'static str {

@@ -17,26 +17,6 @@ const HOST: &str = "https://api.stripe.com/v1";
 const KEY_LASTS: Duration = Duration::hours(23);
 /// How old a signed notice may be.
 const TOLERANCE: i64 = 300;
-/// Reasons for which a card will not work later either.
-const FINAL: &[&str] = &[
-    "authentication_required",
-    "card_not_supported",
-    "do_not_try_again",
-    "expired_card",
-    "fraudulent",
-    "incorrect_number",
-    "invalid_account",
-    "invalid_number",
-    "lost_card",
-    "no_account",
-    "pickup_card",
-    "restricted_card",
-    "revocation_of_all_authorizations",
-    "revocation_of_authorization",
-    "security_violation",
-    "stolen_card",
-    "stop_payment_order",
-];
 
 pub struct Stripe {
     pub keys: Keys,
@@ -96,8 +76,7 @@ fn our(v: &Value, name: &str) -> Option<Uuid> {
 
 fn declined(error: &Value, provider_ref: Option<String>) -> Outcome {
     let code = text(error, "/decline_code").or_else(|| text(error, "/code")).unwrap_or_else(|| "declined".into());
-    let try_again = !FINAL.contains(&code.as_str());
-    Outcome::Declined { provider_ref, text: text(error, "/message").unwrap_or_else(|| "The bank said no.".into()), code, try_again }
+    Outcome::Declined { provider_ref, text: text(error, "/message").unwrap_or_else(|| "The bank said no.".into()), code }
 }
 
 /// How a PaymentIntent stands.
@@ -114,7 +93,6 @@ fn intent(v: &Value) -> Answer {
             provider_ref: Some(provider_ref),
             code: "authentication_required".into(),
             text: "The bank wants the card holder to confirm this in person.".into(),
-            try_again: false,
         },
         _ => return Answer::Unknown { why: "Stripe has not settled this yet.".into() },
     })
@@ -276,7 +254,15 @@ impl Stripe {
         let (Some(token), Some((kind, label, expires_on))) = (text(method, "/id"), method_label(method)) else {
             return Err(Answer::Unknown { why: "The way to pay that was stored could not be read.".into() });
         };
-        Ok(About::Stored { reference, token, payer: text(session, "/customer"), kind, label, expires_on })
+        Ok(About::Stored {
+            reference,
+            token,
+            payer: text(session, "/customer"),
+            kind,
+            label,
+            expires_on,
+            same_account: text(method, "/us_bank_account/fingerprint"),
+        })
     }
 
     async fn about(&self, kind: &str, object: &Value) -> Result<About, Answer> {
@@ -296,7 +282,15 @@ impl Stripe {
                     Some("won" | "warning_closed" | "prevented") => "won",
                     Some("lost") => "lost",
                     // A warning takes no money yet.
-                    Some("warning_needs_response" | "warning_under_review") => return Ok(About::Other),
+                    Some("warning_needs_response" | "warning_under_review") => {
+                        let answer_by = object.pointer("/evidence_details/due_by").and_then(Value::as_i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0));
+                        return Ok(text(object, "/payment_intent").map_or(About::Other, |payment_ref| About::Warned {
+                            payment_ref,
+                            kind: "inquiry".into(),
+                            code: text(object, "/reason"),
+                            answer_by,
+                        }));
+                    }
                     _ => "open",
                 };
                 match (text(object, "/payment_intent"), text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
@@ -306,6 +300,7 @@ impl Stripe {
                         amount_minor,
                         state: state.into(),
                         reason: text(object, "/reason").map(|r| r.replace('_', " ")),
+                        code: text(object, "/reason"),
                     },
                     _ => About::Other,
                 }
@@ -420,9 +415,9 @@ mod tests {
             402,
             json!({ "error": { "code": "card_declined", "decline_code": "insufficient_funds", "message": "Your card has insufficient funds.", "payment_intent": { "id": "pi_2" } } }),
         );
-        assert!(matches!(no, Answer::Charge(Outcome::Declined { try_again: true, provider_ref: Some(r), .. }) if r == "pi_2"));
+        assert!(matches!(no, Answer::Charge(Outcome::Declined { code, provider_ref: Some(r), .. }) if r == "pi_2" && code == "insufficient_funds"));
         let lost = reply(402, json!({ "error": { "code": "card_declined", "decline_code": "lost_card" } }));
-        assert!(matches!(lost, Answer::Charge(Outcome::Declined { try_again: false, .. })));
+        assert!(matches!(lost, Answer::Charge(Outcome::Declined { code, .. }) if code == "lost_card"));
         assert!(matches!(reply(200, json!({ "id": "pi_3", "status": "processing" })), Answer::Charge(Outcome::Pending { .. })));
         // A clash of keys, a limit or a failure over there says nothing about the money.
         for status in [409, 429, 500, 502] {

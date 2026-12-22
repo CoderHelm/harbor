@@ -155,7 +155,7 @@ fn said(kept: &Kept) -> Answer {
             let stolen = kept.token.contains("stolen");
             let (code, text) =
                 if stolen { ("stolen_card", "The card was reported stolen.") } else { ("insufficient_funds", "There was not enough money in the account.") };
-            Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: text.into(), try_again: !stolen }
+            Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: text.into() }
         }
     })
 }

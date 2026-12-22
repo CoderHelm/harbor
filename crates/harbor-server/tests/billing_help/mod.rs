@@ -258,6 +258,7 @@ pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
         amount_minor,
         state: state.into(),
         reason: Some("not recognized".into()),
+        code: None,
     }
 }
 

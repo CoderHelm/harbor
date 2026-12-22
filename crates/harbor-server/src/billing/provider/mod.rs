@@ -174,7 +174,6 @@ pub enum Outcome {
         provider_ref: Option<String>,
         code: String,
         text: String,
-        try_again: bool,
     },
     /// The provider has never heard of it, so no money moved.
     Never,
@@ -239,9 +238,20 @@ pub enum About {
         payment_ref: String,
         provider_ref: String,
         amount_minor: i64,
-        /// `open`, `won` or `lost`.
+        /// `open`, `won` or `lost`, or `back` when the money came back and the bank can still object.
         state: String,
         reason: Option<String>,
+        #[serde(default)]
+        code: Option<String>,
+    },
+    /// The payer or the bank questions a payment, and no money has left yet.
+    Warned {
+        payment_ref: String,
+        /// `inquiry`, `fraud_report`, or `incoming` for a dispute or return that is on its way.
+        kind: String,
+        code: Option<String>,
+        /// Until when the provider takes an answer.
+        answer_by: Option<DateTime<Utc>>,
     },
     Stored {
         reference: Uuid,
@@ -250,6 +260,9 @@ pub enum About {
         kind: String,
         label: String,
         expires_on: Option<NaiveDate>,
+        /// The same for everybody who pays with this bank account.
+        #[serde(default)]
+        same_account: Option<String>,
     },
     /// A stored way to pay that the provider no longer has.
     Gone {
@@ -521,6 +534,11 @@ async fn send(request: reqwest::RequestBuilder) -> Result<Reply, Answer> {
 /// Compares in the same time whatever is given, so a signature cannot be found letter by letter.
 fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// What a bank account is known by here, so that its number is kept nowhere.
+fn account_print(key: &str, parts: &[&str]) -> String {
+    hex::encode(hmac_sha256(key.as_bytes(), parts.join("\n").as_bytes()))
 }
 
 fn hmac_sha256(key: &[u8], text: &[u8]) -> Vec<u8> {

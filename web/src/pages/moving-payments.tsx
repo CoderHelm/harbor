@@ -26,6 +26,7 @@ const problems: Record<string, [name: string, todo: string]> = {
   other_last_four: ["The provider has other last four digits", "Ask the member which card is right"],
   other_reference: ["The number is not the provider's, and one there fits", "Accept the one that fits"],
   several: ["Several at the provider could be meant", "Choose the right one"],
+  finished: ["No longer works, or the member took back the permission", "Send them a link to add another"],
   not_for_subscriptions: ["May not be charged without the member", "Send them a link to add another"],
   not_found: ["Not known to the provider", "Send them a link to add one"],
   no_payer: ["No reference for the payer", "Ask the provider for a report of stored cards, and read it here"],
@@ -40,7 +41,7 @@ const problems: Record<string, [name: string, todo: string]> = {
   rows_refused: ["Rows of the last files were refused", "Correct them and send the files again"],
 };
 const saying = (problem: string) => problems[problem]?.[0] ?? problem.replaceAll("_", " ");
-const cards = ["unproven", "expired", "expiring", "other_last_four", "other_reference", "several", "not_for_subscriptions", "not_found", "no_payer"];
+const cards = ["unproven", "expired", "finished", "expiring", "other_last_four", "other_reference", "several", "not_for_subscriptions", "not_found", "no_payer"];
 const ofLastRun = ["no_last_run", "missed", "one_too_many", "other_method", "other_amount", "taken_twice"];
 
 export function MovingPayments() {

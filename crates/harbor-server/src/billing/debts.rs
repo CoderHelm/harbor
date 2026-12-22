@@ -179,7 +179,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
         match action.as_str() {
             "retry" if last_try == Some(n) => {
                 let amount = overdue(&mut tx, account, club.today + Days::new(1)).await?;
-                if amount > 0 && worth_trying(&mut tx, account).await? {
+                if amount > 0 {
                     let want = Want { amount, invoice: None, run_item: None, cause: "retry", method: None, actor: &actor };
                     if let Began::Asked(id, ask) = begin_charge(&mut tx, &payer, want).await? {
                         payment = Some(id);
@@ -214,18 +214,6 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
         send(app, ask).await?;
     }
     Ok(())
-}
-
-/// Not when the bank said the card is no good, and it is still the same card.
-async fn worth_trying(db: &mut PgConnection, account: Uuid) -> Result<bool> {
-    let last: Option<(Option<bool>, bool)> = sqlx::query_as(
-        "SELECT p.try_again, p.method_id IS NOT DISTINCT FROM (SELECT id FROM billing.payment_method WHERE account_id = $1 AND is_default AND ended_at IS NULL)
-         FROM billing.payment p WHERE p.account_id = $1 AND p.state IN ('declined', 'missed') ORDER BY p.id DESC LIMIT 1",
-    )
-    .bind(account)
-    .fetch_optional(db)
-    .await?;
-    Ok(!matches!(last, Some((Some(false), true))))
 }
 
 /// Charges the parts of installment plans that are due. A debt that is open already has its own steps.
