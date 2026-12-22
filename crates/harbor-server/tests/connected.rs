@@ -250,6 +250,8 @@ async fn what_was_held_ends_where_somebody_sees_it(pool: PgPool) {
     assert_eq!(told, 1, "whoever asked is told by it");
     assert_eq!(list(&f).await[0]["not_told"], json!(true));
 
+    assert_eq!(ended.words.as_deref(), Some("This was not done. Please try again."));
+
     // Nobody went on with it for a long time.
     hold(&f).await;
     let made = visit(&f).await;
@@ -283,4 +285,45 @@ async fn the_database_refuses_a_second_sending(pool: PgPool) {
     ] {
         assert!(sqlx::query(sql).bind(made.id).execute(&f.pool).await.is_err(), "{sql}");
     }
+}
+
+#[sqlx::test]
+async fn what_was_held_and_sent_is_never_called_refused_while_nobody_knows(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    for fault in [Fault::AnswerLost, Fault::BadGatewayAfter, Fault::Late(8)] {
+        let before = visits(&f).await;
+        hold(&f).await;
+        let made = visit(&f).await;
+        f.next(&[fault]).await;
+        // The switch failed, so it is sent. It is done there, and the answer is lost.
+        later(&f, 61).await;
+        // Long after everything that was never sent was given up.
+        for seconds in [0, 1, 4] {
+            f.pass(seconds).await;
+            let open = f.boss.get(&format!("/v1/requests/{}", made.id)).await.body;
+            assert_eq!((&open["state"], &open["reason"]), (&json!("checking"), &Value::Null), "{fault:?}: {open}");
+            assert_eq!(open["detail"], json!("We are checking whether this went through. Please do not do it again yet."));
+        }
+        later(&f, 700).await;
+        later(&f, 700).await;
+        assert_eq!(now(&f, made.id).await.state, "done", "{fault:?}");
+        assert_eq!(visits(&f).await, before + 1, "{fault:?}");
+        let said: Vec<String> =
+            sqlx::query_scalar("SELECT type FROM platform.outbox_event WHERE subject_id = $1").bind(made.id).fetch_all(&f.pool).await.unwrap();
+        assert_eq!(said, ["request.done"], "nobody ever hears that it was refused");
+    }
+}
+
+#[sqlx::test]
+async fn what_somebody_just_sent_is_not_given_up(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    let made = ask(&f, "visit 1").await;
+    // One program is sending it at the moment another one finds it too old to send.
+    f.pass(300).await;
+    f.next(&[Fault::AnswerLost]).await;
+    let (sent, given_up) = tokio::join!(settled(&f.app, made.id), due(&f.app));
+    sent.unwrap();
+    given_up.unwrap();
+    let ended = now(&f, made.id).await;
+    assert_eq!(ended.sent_at.is_some(), ended.state != "refused", "refused only when nobody sent it: {ended:?}");
 }

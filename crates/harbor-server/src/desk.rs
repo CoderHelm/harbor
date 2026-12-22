@@ -17,6 +17,8 @@ use crate::access::{AtClub, Club, Found, at_desk, facts, may_enter, rule, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit, begun, event};
+use crate::connected::command;
+use crate::connected::door::{self, Asked, EntrySaid, Visit};
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people::{self, age, like};
@@ -299,10 +301,12 @@ pub struct ScanAnswer {
     pub again: bool,
     /// For `unknown`: what to say.
     pub words: Option<String>,
+    /// Who decided, at a club where another system still does.
+    pub said: Option<EntrySaid>,
 }
 
 fn empty(kind: &str) -> ScanAnswer {
-    ScanAnswer { kind: kind.into(), card: None, guest: None, item: None, entry: None, again: false, words: None }
+    ScanAnswer { kind: kind.into(), card: None, guest: None, item: None, entry: None, again: false, words: None, said: None }
 }
 
 struct NewEntry<'a> {
@@ -367,16 +371,17 @@ async fn hold(tx: &mut PgConnection, person: Uuid) -> Result<()> {
     Ok(())
 }
 
-async fn point_at(db: &mut PgConnection, point: Option<Uuid>, club: Uuid) -> Result<()> {
+/// The name of the desk, when one is named.
+async fn point_at(db: &mut PgConnection, point: Option<Uuid>, club: Uuid) -> Result<Option<String>> {
     if let Some(point) = point {
-        let found: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM access.point WHERE id = $1 AND club_id = $2 AND closed_at IS NULL")
+        let found: Option<(String,)> = sqlx::query_as("SELECT name FROM access.point WHERE id = $1 AND club_id = $2 AND closed_at IS NULL")
             .bind(point)
             .bind(club)
             .fetch_optional(db)
             .await?;
-        found.ok_or_else(|| Error::invalid("point_id", "That desk is not at this club."))?;
+        return found.map(|p| Some(p.0)).ok_or_else(|| Error::invalid("point_id", "That desk is not at this club."));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down.
@@ -387,14 +392,27 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if text.is_empty() || text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
+    let mut db = app.pool.acquire().await?;
+    let club = Club::read(&mut db, body.club_id).await?;
+    let place = point_at(&mut db, body.point_id, club.id).await?.unwrap_or_default();
+    drop(db);
+    // Another system may take a second to answer, so it is asked before anything here is held.
+    let asked = door::scan(&app, &club, &place, text).await?;
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/scan");
     let tx = &mut change.tx;
-    let (club, now, actor) = (Club::read(tx, body.club_id).await?, Utc::now(), caller.actor());
-    point_at(tx, body.point_id, club.id).await?;
-    let mut answer = match who(tx, text, club.id, now).await? {
+    let (now, actor, mut visit) = (Utc::now(), caller.actor(), None);
+    let Asked { found, decision, said } = asked;
+    let found = match found {
+        Some(found) => Some(found),
+        None => who(tx, text, club.id, now).await?,
+    };
+    let mut answer = match found {
         Some(Found::Person(person, how)) => {
             hold(tx, person).await?;
             let mut card = card(tx, person, &club, now).await?;
+            if let Some(decision) = decision {
+                card.decision = decision;
+            }
             let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
                 "SELECT id, happened_at FROM access.entry e WHERE person_id = $1 AND club_id = $2 AND let_in AND happened_at > $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY happened_at DESC LIMIT 1",
             )
@@ -418,13 +436,17 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
                         overruled: false,
                         note: None,
                     };
-                    (record(tx, &actor, new).await?, false)
+                    let made = record(tx, &actor, new).await?;
+                    if made.let_in {
+                        visit = door::came_in(tx, &actor, Visit { entry: made.id, club: club.id, person, place: &place, at: made.happened_at }).await?;
+                    }
+                    (made, false)
                 }
             };
             if again {
                 card.last_in = Some(entry.happened_at);
             }
-            ScanAnswer { card: Some(card), entry: Some(entry), again, ..empty("person") }
+            ScanAnswer { card: Some(card), entry: Some(entry), again, said, ..empty("person") }
         }
         Some(Found::Guest(id)) => {
             let guest = guest(tx, id).await?;
@@ -467,8 +489,11 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if let Some(card) = answer.card.as_mut() {
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
     }
-    let answer = Answer::unversioned(StatusCode::OK, &answer)?;
-    change.finish(&app, answer).await
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::OK, &answer)?).await?;
+    if let Some(id) = visit {
+        command::soon(&app, id).await?;
+    }
+    Ok(answer)
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -558,7 +583,10 @@ pub async fn read_card(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, q.club_id).await?;
     let id = at_desk(&mut db, &caller, id).await?;
-    Ok(Json(card(&mut db, id, &club, Utc::now()).await?))
+    let mut card = card(&mut db, id, &club, Utc::now()).await?;
+    drop(db);
+    card.decision = door::ahead(&app, &club, id).await?.or(card.decision);
+    Ok(Json(card))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -637,10 +665,20 @@ pub struct NewDeskEntry {
 pub async fn record_entry(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskEntry>) -> Result<Answer> {
     caller.need_at("desk.use", body.club_id)?;
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    let mut db = app.pool.acquire().await?;
+    let club = Club::read(&mut db, body.club_id).await?;
+    let place = point_at(&mut db, body.point_id, club.id).await?.unwrap_or_default();
+    let whom = match body.person_id {
+        Some(person) => Some(at_desk(&mut db, &caller, person).await?),
+        None => None,
+    };
+    drop(db);
+    let asked = match whom {
+        Some(person) => door::person(&app, &club, &place, person).await?,
+        None => Asked::default(),
+    };
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/entries");
     let tx = &mut change.tx;
-    let club = Club::read(tx, body.club_id).await?;
-    point_at(tx, body.point_id, club.id).await?;
     let (decision, how) = match (body.person_id, body.guest_pass_id) {
         (Some(person), None) => {
             let person = at_desk(tx, &caller, person).await?;
@@ -649,7 +687,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
             if d.reason == "unknown" {
                 return Err(Error::not_found("person"));
             }
-            (d, "no_card")
+            (asked.or(d), "no_card")
         }
         (None, Some(pass)) => (use_pass(tx, pass, &club, body.let_in).await?, "guest"),
         _ => return Err(Error::invalid("person_id", "Name a person or a guest pass.")),
@@ -676,8 +714,17 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         overruled,
         note,
     };
-    let made = record(tx, &caller.actor(), new).await?;
-    change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
+    let actor = caller.actor();
+    let made = record(tx, &actor, new).await?;
+    let visit = match whom.filter(|_| made.let_in) {
+        Some(person) => door::came_in(tx, &actor, Visit { entry: made.id, club: club.id, person, place: &place, at: made.happened_at }).await?,
+        None => None,
+    };
+    let answer = change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await?;
+    if let Some(id) = visit {
+        command::soon(&app, id).await?;
+    }
+    Ok(answer)
 }
 
 /// Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer.

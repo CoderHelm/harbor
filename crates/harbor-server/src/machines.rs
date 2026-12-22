@@ -19,6 +19,8 @@ use crate::access::{Club, Found, MaybeClub, facts, may_enter, rule, signing, who
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
+use crate::connected::command;
+use crate::connected::door::{self, Visit};
 use crate::error::{Error, Problem, Result};
 
 /// A machine that has not been heard from for this long is not connected.
@@ -238,21 +240,23 @@ pub struct AtMachine {
     name: String,
     club: Club,
     point: Uuid,
+    place: String,
 }
 
 impl FromRequestParts<App> for AtMachine {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
         let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(switched_off)?;
-        let row: Option<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(
-            "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id",
+        let row: Option<(Uuid, String, Uuid, Uuid, String)> = sqlx::query_as(
+            "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id,
+               (SELECT p.name FROM access.point p WHERE p.id = point_id)",
         )
         .bind(auth::hash(key))
         .fetch_optional(&app.pool)
         .await?;
-        let (id, name, club, point) = row.ok_or_else(switched_off)?;
+        let (id, name, club, point, place) = row.ok_or_else(switched_off)?;
         let club = Club::read(&mut *app.pool.acquire().await?, club).await?;
-        Ok(Self { id, name, club, point })
+        Ok(Self { id, name, club, point, place })
     }
 }
 
@@ -300,18 +304,23 @@ pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
 #[utoipa::path(post, path = "/v1/machine/check", operation_id = "machineCheck", tag = "Machines", params(("X-Harbor-Machine" = String, Header)), request_body = MachineCheck,
     responses((status = 200, body = MachineAnswer), (status = 401, body = Problem)))]
 pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<MachineCheck>) -> Result<Json<MachineAnswer>> {
-    let (mut db, now) = (app.pool.acquire().await?, Utc::now());
     if body.text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
-    let mut answer = match who(&mut db, &body.text, at.club.id, now).await? {
-        Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
+    let mut asked = door::scan(&app, &at.club, &at.place, &body.text).await?;
+    let (mut db, now) = (app.pool.acquire().await?, Utc::now());
+    let found = match asked.found.take() {
+        Some(found) => Some(found),
+        None => who(&mut db, &body.text, at.club.id, now).await?,
+    };
+    let mut answer = match found {
+        Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: asked.or(may_enter(&mut db, person, at.club.id, now).await?) },
         Some(Found::No(person_id, decision)) => MachineAnswer { person_id, decision },
         Some(Found::Guest(_)) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
         None => MachineAnswer { person_id: None, decision: EntryDecision::no("unknown", "Nothing here has that code.") },
     };
     // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
-    if answer.decision.reason == "blocked" {
+    if matches!(answer.decision.reason.as_str(), "blocked" | "refused_there") {
         answer.decision.words = "Please ask at the desk.".into();
     }
     Ok(Json(answer))
@@ -327,7 +336,7 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
     let mut tx = app.pool.begin().await?;
     // The lock makes two copies of one batch wait for each other.
     let (mut last,): (i64,) = sqlx::query_as("SELECT last_sequence FROM access.machine WHERE id = $1 FOR UPDATE").bind(at.id).fetch_one(&mut *tx).await?;
-    let actor = json!({ "kind": "machine", "id": at.id, "name": at.name });
+    let (actor, mut visits) = (json!({ "kind": "machine", "id": at.id, "name": at.name }), Vec::new());
     for e in body {
         if e.sequence <= last {
             continue;
@@ -357,11 +366,22 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
         .await?;
         let kind = if e.let_in { "entry.let_in" } else { "entry.refused" };
         event(&mut tx, &actor, kind, ("entry", e.id), 1, json!({ "club_id": at.club.id, "person_id": e.person_id, "reason": e.reason })).await?;
+        // A machine may name somebody who is no longer here.
+        if let Some(person) = e.person_id.filter(|_| e.let_in)
+            && let Ok(person) = crate::people::now(&mut tx, person).await
+        {
+            let visit = Visit { entry: e.id, club: at.club.id, person, place: &at.place, at: e.happened_at.min(Utc::now()) };
+            visits.extend(door::came_in(&mut tx, &actor, visit).await?);
+        }
         last = e.sequence;
     }
     sqlx::query("UPDATE access.machine SET last_sequence = $2 WHERE id = $1").bind(at.id).bind(last).execute(&mut *tx).await?;
     tx.commit().await?;
     app.publish().await;
+    // After a long time without a link there are many. The rest goes one after the other.
+    for id in visits.into_iter().take(5) {
+        command::soon(&app, id).await?;
+    }
     Ok(Json(EntriesTaken { sequence: last }))
 }
 
@@ -396,20 +416,23 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     let mut listed: Vec<Listed> = facts
         .into_iter()
         .filter(|(_, f)| !f.closed && f.blocked.is_none() && f.owes.is_none() && f.unsigned.is_empty())
-        .map(|(id, f)| Listed { id, cards: prints.remove(&id).unwrap_or_default(), holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect() })
+        .map(|(id, f)| Listed {
+            id,
+            cards: prints.remove(&id).unwrap_or_default(),
+            phones: vec![],
+            holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect(),
+        })
         .filter(|l| !l.holds.is_empty())
         .collect();
     listed.sort_by_key(|l| l.id);
     let rule = rule(&mut db, at.club.id).await?;
-    let list = AllowList {
-        club: at.club.id,
-        time_zone: at.club.time_zone,
-        issued_at: now,
-        good_until: now + Duration::hours(rule.allow_list_hours.into()),
-        code_seconds: rule.code_seconds.into(),
-        salt,
-        people: listed,
-    };
+    // Where another system decides, the list is a copy, and good for no longer than a copy is.
+    let mut good_until = now + Duration::hours(rule.allow_list_hours.into());
+    if let Some(end) = door::copy_ends(&mut db, at.club.id).await? {
+        good_until = good_until.min(end);
+    }
+    let list =
+        AllowList { club: at.club.id, time_zone: at.club.time_zone, issued_at: now, good_until, code_seconds: rule.code_seconds.into(), salt, people: listed };
     Ok(Json(rules::sign_list(&signing(&mut db).await?.pair, &list)?))
 }
 

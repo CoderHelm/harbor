@@ -16,6 +16,9 @@ CREATE TABLE platform.connected (
   without_answer text NOT NULL DEFAULT 'copy' CHECK (without_answer IN ('copy', 'desk')),
   -- a switch is waiting for the last answers, and new actions are held until then
   holding_until  timestamptz,
+  -- questions in a row that nobody answered, and until when none is asked
+  missed         int NOT NULL DEFAULT 0,
+  quiet_until    timestamptz,
   -- the invented system itself, where that is what the club is connected to
   pretend        jsonb,
   version        int NOT NULL DEFAULT 1,
@@ -49,6 +52,8 @@ CREATE TABLE platform.command (
   decided_at   timestamptz,
   -- when to look for it, and how often that settled nothing
   look_at      timestamptz,
+  -- how often the same was tried before and surely not done
+  tries        int NOT NULL DEFAULT 0,
   looked       int NOT NULL DEFAULT 0,
   -- what a person has to look at there
   by_hand      text,
@@ -124,6 +129,16 @@ CREATE TRIGGER nothing_on_its_way BEFORE INSERT OR UPDATE OF runner ON platform.
   EXECUTE FUNCTION platform.nothing_on_its_way();
 CREATE TRIGGER nothing_on_its_way BEFORE INSERT OR UPDATE OF since ON platform.person_here FOR EACH ROW WHEN (NEW.since IS NOT NULL AND NEW.ended_at IS NULL)
   EXECUTE FUNCTION platform.nothing_on_its_way();
+
+-- What the current system last said about somebody at a door. It is an answer for a few minutes and no record of a visit.
+CREATE TABLE access.asked (
+  club_id    uuid NOT NULL REFERENCES platform.club (id),
+  person_id  uuid NOT NULL REFERENCES people.person (id),
+  allowed    boolean NOT NULL,
+  words      text NOT NULL,
+  asked_at   timestamptz NOT NULL,
+  PRIMARY KEY (club_id, person_id)
+);
 
 -- What a command made there is known by its id in both systems, and came with no delivery.
 ALTER TABLE platform.import_record ALTER COLUMN batch_id DROP NOT NULL,

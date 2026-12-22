@@ -30,6 +30,9 @@ const TOO_LATE_TO_SEND: i64 = 120;
 const HELD_TOO_LONG: i64 = 600;
 /// Seconds between one look and the next.
 const LOOKS: [i64; 6] = [5, 30, 120, 600, 1800, 3600];
+/// How often a visit is written again when the other system surely never got it. That is about a day.
+const MOST_TRIES: i32 = 28;
+const NOT_DONE: &str = "This was not done. Please try again.";
 const LOOK_THERE: &str = "Look for it in the other system.";
 
 #[derive(Clone, Debug, FromRow)]
@@ -52,6 +55,7 @@ pub struct Command {
     pub asked_at: DateTime<Utc>,
     pub sent_at: Option<DateTime<Utc>>,
     pub decided_at: Option<DateTime<Utc>>,
+    pub tries: i32,
     pub looked: i32,
     pub by_hand: Option<String>,
     pub reason: Option<String>,
@@ -60,7 +64,7 @@ pub struct Command {
 
 const COLUMNS: &str =
     "id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, here, actor, member_id, asked_at, sent_at, decided_at,
-  looked, by_hand, reason, words";
+  tries, looked, by_hand, reason, words";
 
 impl Command {
     pub fn is_open(&self) -> bool {
@@ -149,8 +153,22 @@ pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Co
     Err(Error::conflict("This is changing right now. Try again in a moment."))
 }
 
+/// Sends it while nobody waits for the answer.
+pub async fn soon(app: &App, id: Uuid) -> Result<()> {
+    // Should this program end before it is sent, another one goes on.
+    app.wake(Utc::now() + TimeDelta::seconds(15)).await?;
+    let app = app.clone();
+    tokio::spawn(async move {
+        if let Err(e) = send(&app, id).await {
+            tracing::error!(command = %id, error = %e, "a request could not be sent");
+        }
+    });
+    Ok(())
+}
+
 /// Sends it if nobody has, and waits a little for the answer. The sending goes on when the caller has gone.
 pub async fn settled(app: &App, id: Uuid) -> Result<Command> {
+    app.wake(Utc::now() + TimeDelta::seconds(STOPPED_AFTER)).await?;
     let going = tokio::spawn({
         let app = app.clone();
         async move { send(&app, id).await }
@@ -191,7 +209,7 @@ async fn send(app: &App, id: Uuid) -> Result<()> {
         }
         Ended::Said(Came::NotTaken(why)) | Ended::NotReached(why) => {
             tracing::warn!(command = %id, why, "nothing was done in the other system");
-            decide(app, id, nothing_done("The club's system cannot be reached right now. Nothing was done. Try again in a few minutes.")).await
+            decide(app, id, not_done()).await
         }
         Ended::Said(Came::Unclear(why)) | Ended::NotKnown(why) => {
             tracing::warn!(command = %id, why, "nobody knows yet what came of it");
@@ -220,10 +238,13 @@ pub enum End {
     Done(Made),
     /// A stable name for the reason, and words for whoever asked.
     Refused(String, String),
+    /// Nobody sent it, and nobody will. It holds only for what has no mark of a sender yet.
+    NeverSent,
 }
 
-fn nothing_done(words: &str) -> End {
-    End::Refused("not_reachable".into(), words.into())
+/// Certain only when nothing left, when it was turned away unread, or when it can no longer arrive and is not there.
+fn not_done() -> End {
+    End::Refused("not_reachable".into(), NOT_DONE.into())
 }
 
 async fn decide(app: &App, id: Uuid, end: End) -> Result<()> {
@@ -244,7 +265,7 @@ async fn tell(tx: &mut PgConnection, command: &Command, actor: &Value, state: &s
 async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, &str)>) -> Result<()> {
     sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
     let command = locked(&mut *tx, id).await?;
-    if !command.is_open() {
+    if !command.is_open() || (matches!(end, End::NeverSent) && command.sent_at.is_some()) {
         return Ok(());
     }
     let (state, made, reason, words, copy_problem) = match end {
@@ -262,6 +283,7 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
             ("done", Some(serde_json::to_value(made)?), None, None, problem)
         }
         End::Refused(reason, words) => ("refused", None, Some(reason), Some(words), None),
+        End::NeverSent => ("refused", None, Some("not_reachable".to_string()), Some(NOT_DONE.to_string()), None),
     };
     sqlx::query(
         "UPDATE platform.command SET state = $2, decided_at = now(), look_at = NULL, by_hand = NULL, made = $3, reason = $4, words = $5, copy_problem = $6,
@@ -277,14 +299,36 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
     .bind(by.map(|b| b.1))
     .execute(&mut *tx)
     .await?;
+    if reason.as_deref() == Some("not_reachable") && command.kind == "write_visit" && command.tries < MOST_TRIES {
+        return again(tx, &command).await;
+    }
     tell(tx, &command, by.map_or(&command.actor, |b| b.0), state, reason.as_deref()).await
+}
+
+/// Nobody stands there and asks again for a visit to be written, so Harbor does. The one before surely did nothing, and
+/// this is a new request with a mark of its own.
+async fn again(tx: &mut PgConnection, before: &Command) -> Result<()> {
+    seen(&mut *tx, before.id).await?;
+    let wait = LOOKS[usize::try_from(before.tries).unwrap_or(0).min(LOOKS.len() - 1)];
+    sqlx::query(
+        "INSERT INTO platform.command (id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, actor, member_id, tries, look_at)
+         SELECT $1, c.club_id, c.area, c.kind, c.person_id, c.activity_id, c.about, c.subject_id, c.asked, c.act,
+           CASE WHEN x.holding_until > now() THEN 'held' ELSE 'saved' END, c.actor, c.member_id, c.tries + 1, now() + make_interval(secs => $3)
+         FROM platform.command c JOIN platform.connected x ON x.club_id = c.club_id WHERE c.id = $2",
+    )
+    .bind(Uuid::now_v7())
+    .bind(before.id)
+    .bind(wait as f64)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Goes on with everything that is due: what was never sent, what stopped halfway, what nobody knows, and what was held.
 pub async fn due(app: &App) -> Result<()> {
     let ids: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, state FROM platform.command c WHERE (state IN ('sent', 'not_known') AND look_at <= now())
-           OR (state = 'saved' AND asked_at < now() - interval '10 seconds')
+           OR (state = 'saved' AND coalesce(look_at, asked_at + interval '10 seconds') <= now())
            OR (state = 'held' AND NOT EXISTS (SELECT 1 FROM platform.connected x WHERE x.club_id = c.club_id AND x.holding_until > now()))
          ORDER BY asked_at LIMIT 200",
     )
@@ -297,8 +341,8 @@ pub async fn due(app: &App) -> Result<()> {
         }
     }
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT min(CASE WHEN c.state = 'held' THEN x.holding_until ELSE c.look_at END) FROM platform.command c LEFT JOIN platform.connected x ON x.club_id = c.club_id
-         WHERE c.state IN ('held', 'sent', 'not_known')",
+        "SELECT min(CASE WHEN c.state = 'held' THEN x.holding_until ELSE coalesce(c.look_at, c.asked_at + interval '10 seconds') END) FROM platform.command c LEFT JOIN platform.connected x ON x.club_id = c.club_id
+         WHERE c.state IN ('held', 'saved', 'sent', 'not_known')",
     )
     .fetch_one(&app.pool)
     .await?;
@@ -311,10 +355,13 @@ pub async fn due(app: &App) -> Result<()> {
 async fn go_on(app: &App, id: Uuid, state: &str) -> Result<()> {
     match state {
         "held" => release(app, id).await,
-        "saved" if read(&mut *app.pool.acquire().await?, id).await?.age() > TOO_LATE_TO_SEND => {
-            decide(app, id, nothing_done("Harbor stopped before it could ask the club's system. Nothing was done. Ask again.")).await
+        "saved" => {
+            let command = read(&mut *app.pool.acquire().await?, id).await?;
+            if command.age() > TOO_LATE_TO_SEND && command.kind != "write_visit" {
+                return decide(app, id, End::NeverSent).await;
+            }
+            send(app, id).await
         }
-        "saved" => send(app, id).await,
         _ => look(app, id).await,
     }
 }
@@ -348,7 +395,10 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
             if left > 0 {
                 return later(app, id, left + 1, None).await;
             }
-            decide(app, id, nothing_done("The club's system never received this. Nothing was done. Ask again.")).await
+            if command.act.kind().is_money() {
+                return later(app, id, LOOKS[5], Some("Harbor does not find it in the other system. Look there, and say whether it was done.")).await;
+            }
+            decide(app, id, not_done()).await
         }
         Ended::Said(Sight::Unclear(why)) | Ended::NotReached(why) | Ended::NotKnown(why) => {
             tracing::warn!(command = %id, why, "looking for it settled nothing");
@@ -377,13 +427,13 @@ async fn release(app: &App, id: Uuid) -> Result<()> {
     if command.state != "held" {
         return Ok(());
     }
-    if command.age() > HELD_TOO_LONG {
-        drop(tx);
-        return decide(app, id, nothing_done("This waited too long while the club changed its system. Nothing was done. Ask again.")).await;
-    }
     let area = owner_area(&command.area);
     match way(&mut tx, About { club: command.club_id, area, person: command.person_id, activity: command.activity_id }).await? {
         Way::There(link) if link.holding => Ok(()),
+        Way::There(_) if command.age() > HELD_TOO_LONG => {
+            drop(tx);
+            decide(app, id, End::NeverSent).await
+        }
         Way::There(_) => {
             sqlx::query("UPDATE platform.command SET state = 'saved' WHERE id = $1").bind(id).execute(&mut *tx).await?;
             tx.commit().await?;
@@ -438,7 +488,7 @@ pub struct SentRequest {
     pub asked_by: Option<String>,
     /// Why it was refused: a stable name, as in the `type` of a problem.
     pub reason: Option<String>,
-    /// The same in words.
+    /// What to tell whoever asked, in words. While it is being checked, that they should not do it again.
     pub detail: Option<String>,
     /// What somebody has to look at in the other system, because Harbor cannot find out by itself.
     pub by_hand: Option<String>,
@@ -449,7 +499,10 @@ pub struct SentRequest {
 }
 
 const SENT: &str = "SELECT c.id, c.club_id, c.kind AS what, CASE WHEN c.state IN ('done', 'refused') THEN c.state ELSE 'checking' END AS state, c.state = 'held' AS held, c.person_id,
-    p.first_name || ' ' || p.last_name AS person, c.subject_id AS about_id, c.asked_at, c.decided_at, c.actor ->> 'name' AS asked_by, c.reason, c.words AS detail, c.by_hand,
+    p.first_name || ' ' || p.last_name AS person, c.subject_id AS about_id, c.asked_at, c.decided_at, c.actor ->> 'name' AS asked_by, c.reason,
+    CASE c.state WHEN 'held' THEN 'One moment. This goes on by itself.' WHEN 'saved' THEN 'One moment. This goes on by itself.'
+      WHEN 'sent' THEN 'We are checking whether this went through. Please do not do it again yet.'
+      WHEN 'not_known' THEN 'We are checking whether this went through. Please do not do it again yet.' ELSE c.words END AS detail, c.by_hand,
     c.copy_problem, c.decided_at IS NOT NULL AND c.seen_at IS NULL AS not_told
   FROM platform.command c LEFT JOIN people.person p ON p.id = c.person_id";
 

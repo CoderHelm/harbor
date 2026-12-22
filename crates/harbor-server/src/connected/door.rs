@@ -1,0 +1,320 @@
+//! Who may come in while another system decides. A door never waits long: an answer from a moment ago comes first, then
+//! the other system itself, then the copy, and then the desk. No answer is never a no.
+
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, TimeDelta, Utc};
+use harbor_core::access::{EntryDecision, is_code};
+use harbor_core::acting::{Act, Ask, Ended, Kind, Word};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::command::{self, New};
+use super::{About, Link, Way, link, their_id, way, way_now, wire};
+use crate::access::{Club, Found, blocked, who};
+use crate::app::App;
+use crate::error::Result;
+use crate::stock;
+
+/// After so many questions without an answer, nobody waits for one for a while.
+const MISSED: i32 = 3;
+const QUIET_SECONDS: f64 = 30.0;
+/// Where asking writes a visit, the same person at the door again this soon is not asked about twice.
+const SAME_VISIT: TimeDelta = TimeDelta::seconds(60);
+
+/// Who said it, and when that was true.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct EntrySaid {
+    /// `harbor`, `current_system`, or `copy` when that system did not answer and Harbor went by what it last heard.
+    pub by: String,
+    pub as_of: DateTime<Utc>,
+}
+
+/// What was found out before anything is written.
+#[derive(Default)]
+pub struct Asked {
+    /// Who it is, when that was asked here.
+    pub found: Option<Found>,
+    /// Empty when Harbor's own rules decide.
+    pub decision: Option<EntryDecision>,
+    pub said: Option<EntrySaid>,
+}
+
+impl Asked {
+    fn no(decision: EntryDecision, by: &str, as_of: DateTime<Utc>) -> Self {
+        Self { found: None, decision: Some(decision), said: Some(EntrySaid { by: by.into(), as_of }) }
+    }
+    fn here(found: Option<Found>) -> Self {
+        Self { found, decision: None, said: Some(EntrySaid { by: "harbor".into(), as_of: Utc::now() }) }
+    }
+    /// The decision, when it was not left to Harbor.
+    pub fn or(&self, own: EntryDecision) -> EntryDecision {
+        self.decision.clone().unwrap_or(own)
+    }
+}
+
+/// The link, while doors of this club are passed on. A club that switched has none.
+async fn door_link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
+    Ok(match way_now(db, About { club, area: "access", person: None, activity: None }).await {
+        Ok(Way::There(link)) => Some(*link),
+        _ => None,
+    })
+}
+
+/// Finds out whose code or card this is and whether they may come in, at a club where another system decides. Anywhere
+/// else it says nothing, and the rules here decide.
+pub async fn scan(app: &App, club: &Club, place: &str, text: &str) -> Result<Asked> {
+    let mut db = app.pool.acquire().await?;
+    let Some(link) = door_link(&mut db, club.id).await? else { return Ok(Asked::default()) };
+    let until = Instant::now() + Duration::from_millis(u64::try_from(link.door_ms).unwrap_or(1200));
+    let here = who(&mut db, text, club.id, Utc::now()).await?;
+    let about = link.connector.about();
+    let person = match &here {
+        Some(Found::Person(person, _)) => Some(*person),
+        Some(_) => return Ok(Asked { found: here, ..Asked::default() }),
+        // Something from the shelf, and no person.
+        None if stock::by_barcode(&mut db, text, club.id).await?.is_some() => return Ok(Asked::default()),
+        None => None,
+    };
+    // Whoever moved already, or is blocked here, needs nobody else's word.
+    if let Some(person) = person
+        && harbor_decides(&mut db, club, person).await?
+    {
+        return Ok(Asked::here(here));
+    }
+    let copied = person.is_some() && is_copied(&mut db, text).await?;
+    let ask_whose = about.knows_codes && !is_code(text) && !quiet(&mut db, &link).await?;
+    drop(db);
+
+    let whose = async {
+        if !ask_whose {
+            return Ok(None);
+        }
+        match ask(app, &link, &Ask::WhoHas { text: text.into() }, until).await? {
+            Some(Word::Person(id)) => Ok(Some(id)),
+            _ => Ok::<_, crate::error::Error>(None),
+        }
+    };
+    let Some(person) = person else {
+        let Some(Some(theirs)) = whose.await? else { return Ok(Asked::default()) };
+        let Some(person) = our_id(&mut *app.pool.acquire().await?, &link, &theirs).await? else {
+            let words = format!("{} knows this person, and Harbor does not yet. Look them up there.", about.name);
+            return Ok(Asked { found: Some(Found::No(None, EntryDecision::no("not_here_yet", words))), ..Asked::default() });
+        };
+        let asked = decide(app, &link, club, place, person, until).await?;
+        return Ok(Asked { found: Some(Found::Person(person, "code")), ..asked });
+    };
+    // Both are asked at once, so knowing the card here costs nobody any time.
+    let (whose, asked) = tokio::join!(whose, decide(app, &link, club, place, person, until));
+    let theirs = match whose? {
+        None => return Ok(Asked { found: here, ..asked? }),
+        Some(None) if copied => {
+            let no = EntryDecision::no("card_ended", format!("This card is no longer good in {}.", about.name));
+            return Ok(Asked { found: Some(Found::No(Some(person), no)), ..Asked::default() });
+        }
+        // A card that Harbor gave out itself.
+        Some(None) => return Ok(Asked { found: here, ..asked? }),
+        Some(Some(theirs)) => theirs,
+    };
+    if our_id(&mut *app.pool.acquire().await?, &link, &theirs).await? == Some(person) {
+        return Ok(Asked { found: here, ..asked? });
+    }
+    tracing::warn!(club = %club.id, "a card belongs to different people here and there");
+    let no = EntryDecision::no("two_people", "Harbor and the current system name different people for this. Ask who they are.");
+    Ok(Asked { found: Some(Found::No(None, no)), ..Asked::default() })
+}
+
+/// The same for somebody who was found by name and comes in now.
+pub async fn person(app: &App, club: &Club, place: &str, person: Uuid) -> Result<Asked> {
+    match door_link(&mut *app.pool.acquire().await?, club.id).await? {
+        Some(link) => {
+            let until = Instant::now() + Duration::from_millis(u64::try_from(link.door_ms).unwrap_or(1200));
+            decide(app, &link, club, place, person, until).await
+        }
+        None => Ok(Asked::default()),
+    }
+}
+
+/// The same while nobody stands at the door: to show it, or so that the door has the answer when they come. It asks
+/// nothing where a question would write a visit.
+pub async fn ahead(app: &App, club: &Club, who: Uuid) -> Result<Asked> {
+    let link = door_link(&mut *app.pool.acquire().await?, club.id).await?;
+    if link.is_some_and(|l| l.connector.about().asking_is_a_visit) { Ok(Asked::default()) } else { person(app, club, "", who).await }
+}
+
+async fn decide(app: &App, link: &Link, club: &Club, place: &str, person: Uuid, until: Instant) -> Result<Asked> {
+    let (about, now) = (link.connector.about(), Utc::now());
+    let mut db = app.pool.acquire().await?;
+    if harbor_decides(&mut db, club, person).await? {
+        return Ok(Asked::here(None));
+    }
+    let fresh = if about.asking_is_a_visit { SAME_VISIT } else { TimeDelta::minutes(link.fresh_minutes.into()) };
+    let known: Option<(String, DateTime<Utc>)> =
+        sqlx::query_as("SELECT words, asked_at FROM access.asked WHERE club_id = $1 AND person_id = $2 AND allowed AND asked_at > $3")
+            .bind(club.id)
+            .bind(person)
+            .bind(now - fresh)
+            .fetch_optional(&mut *db)
+            .await?;
+    // Only a yes is remembered. Whoever was refused may have settled it a minute later.
+    if let Some((words, as_of)) = known {
+        let yes = EntryDecision { allowed: true, reason: "ok".into(), words, plan: None, until: None };
+        return Ok(Asked { decision: Some(yes), said: Some(EntrySaid { by: "current_system".into(), as_of }), ..Asked::default() });
+    }
+    let theirs = their_id(&mut db, &link.source, "people", person).await?;
+    // While a switch waits for the last answers, doors go on with the copy.
+    if about.knows_entry
+        && !link.holding
+        && let Some(theirs) = theirs
+        && !quiet(&mut db, link).await?
+    {
+        drop(db);
+        let word = ask(app, link, &Ask::MayEnter { person: theirs, place: place.into() }, until).await?;
+        db = app.pool.acquire().await?;
+        if let Some(Word::Enter { allowed, words }) = word {
+            sqlx::query(
+                "INSERT INTO access.asked (club_id, person_id, allowed, words, asked_at) VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (club_id, person_id) DO UPDATE SET allowed = excluded.allowed, words = excluded.words, asked_at = excluded.asked_at
+                   WHERE access.asked.asked_at < excluded.asked_at",
+            )
+            .bind(club.id)
+            .bind(person)
+            .bind(allowed)
+            .bind(&words)
+            .bind(now)
+            .execute(&mut *db)
+            .await?;
+            let reason = if allowed { "ok" } else { "refused_there" };
+            return Ok(Asked::no(EntryDecision { allowed, reason: reason.into(), words, plan: None, until: None }, "current_system", now));
+        }
+    }
+    let Some(as_of) = copy_as_of(&mut db, &link.source).await? else {
+        return Ok(Asked::no(EntryDecision::no("ask_desk", format!("{} does not answer. Look them up there.", about.name)), "copy", now));
+    };
+    if link.without_answer == "desk" {
+        return Ok(Asked::no(EntryDecision::no("ask_desk", format!("{} does not answer. Look them up there.", about.name)), "copy", as_of));
+    }
+    if now - as_of > TimeDelta::hours(link.copy_hours.into()) {
+        return Ok(Asked::no(EntryDecision::no("copy_old", format!("{} does not answer, and what Harbor last heard is too old.", about.name)), "copy", as_of));
+    }
+    Ok(Asked { said: Some(EntrySaid { by: "copy".into(), as_of }), ..Asked::default() })
+}
+
+/// Whether Harbor's own rules are the ones that count for this person: they were blocked here, they moved already, or
+/// they visit from a club that has.
+async fn harbor_decides(db: &mut PgConnection, club: &Club, person: Uuid) -> Result<bool> {
+    if !blocked(&mut *db, club.id, &[person], "enter", club.today()).await?.is_empty() {
+        return Ok(true);
+    }
+    let moved = matches!(way_now(&mut *db, About { club: club.id, area: "access", person: Some(person), activity: None }).await, Ok(Way::Here));
+    let visits: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+           WHERE mp.person_id = $1 AND m.club_id <> $2 AND m.state <> 'ended' AND platform.runner(m.club_id, 'memberships', $1) IS DISTINCT FROM 'there')",
+    )
+    .bind(person)
+    .bind(club.id)
+    .fetch_one(db)
+    .await?;
+    Ok(moved || visits)
+}
+
+/// The number came from the current system and not from Harbor.
+async fn is_copied(db: &mut PgConnection, text: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM access.entry_credential WHERE lower(value) = lower($1))").bind(text.trim()).fetch_one(db).await?)
+}
+
+async fn our_id(db: &mut PgConnection, link: &Link, theirs: &str) -> Result<Option<Uuid>> {
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source = $1 AND file = 'people' AND source_key = $2")
+        .bind(&link.source)
+        .bind(theirs)
+        .fetch_optional(&mut *db)
+        .await?;
+    // Two records may have become one since.
+    match id {
+        Some(id) => crate::people::now(db, id).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// When what Harbor has from this system was true.
+pub async fn copy_as_of(db: &mut PgConnection, source: &str) -> Result<Option<DateTime<Utc>>> {
+    Ok(sqlx::query_scalar("SELECT max(least(taken_at, finished_at)) FROM platform.import_batch WHERE source = $1 AND state = 'done'")
+        .bind(source)
+        .fetch_one(db)
+        .await?)
+}
+
+/// Until when doors may open by the copy alone. Empty where Harbor decides.
+pub async fn copy_ends(db: &mut PgConnection, club: Uuid) -> Result<Option<DateTime<Utc>>> {
+    let Some(link) = door_link(&mut *db, club).await? else { return Ok(None) };
+    let nothing = DateTime::<Utc>::UNIX_EPOCH;
+    if link.without_answer == "desk" {
+        return Ok(Some(nothing));
+    }
+    Ok(Some(copy_as_of(db, &link.source).await?.map_or(nothing, |t| t + TimeDelta::hours(link.copy_hours.into()))))
+}
+
+async fn quiet(db: &mut PgConnection, link: &Link) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT coalesce(quiet_until > now(), false) FROM platform.connected WHERE club_id = $1").bind(link.club).fetch_one(db).await?)
+}
+
+/// Asks, and remembers when nobody answers, so that the next in line does not wait for the same silence.
+async fn ask(app: &App, link: &Link, question: &Ask, until: Instant) -> Result<Option<Word>> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Ok(None);
+    }
+    let answer = match wire::ask(app, link, question, left).await {
+        Ended::Said(Word::Unclear(why)) | Ended::NotReached(why) | Ended::NotKnown(why) => {
+            tracing::warn!(club = %link.club, why, "the other system did not answer a door");
+            None
+        }
+        Ended::Said(word) => Some(word),
+    };
+    if answer.is_some() {
+        sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL WHERE club_id = $1 AND missed > 0")
+            .bind(link.club)
+            .execute(&app.pool)
+            .await?;
+        return Ok(answer);
+    }
+    sqlx::query(
+        "UPDATE platform.connected SET missed = CASE WHEN missed + 1 >= $2 THEN 0 ELSE missed + 1 END,
+           quiet_until = CASE WHEN missed + 1 >= $2 THEN now() + make_interval(secs => $3) ELSE quiet_until END WHERE club_id = $1",
+    )
+    .bind(link.club)
+    .bind(MISSED)
+    .bind(QUIET_SECONDS)
+    .execute(&app.pool)
+    .await?;
+    Ok(answer)
+}
+
+/// Somebody who came in.
+pub struct Visit<'a> {
+    pub entry: Uuid,
+    pub club: Uuid,
+    pub person: Uuid,
+    pub place: &'a str,
+    pub at: DateTime<Utc>,
+}
+
+/// Lets the current system know that somebody came in, when Harbor can and asking did not do it already. The id is to be
+/// given to `command::soon` once the change is safe.
+pub async fn came_in(tx: &mut PgConnection, actor: &Value, visit: Visit<'_>) -> Result<Option<Uuid>> {
+    let Some(link) = door_link(&mut *tx, visit.club).await? else { return Ok(None) };
+    let about = link.connector.about();
+    if about.asking_is_a_visit || about.can(Kind::WriteVisit).is_none() {
+        return Ok(None);
+    }
+    let whom = About { club: visit.club, area: "access", person: Some(visit.person), activity: None };
+    let Way::There(link) = way(&mut *tx, whom).await? else { return Ok(None) };
+    let Some(theirs) = their_id(&mut *tx, &link.source, "people", visit.person).await? else { return Ok(None) };
+    let act = Act::WriteVisit { person: theirs, place: visit.place.into(), at: visit.at };
+    let new =
+        New { about: whom, key: format!("visit {}", visit.entry), subject: visit.entry, act, asked: json!({ "entry_id": visit.entry }), actor, member: None };
+    Ok(Some(command::open(tx, &link, new).await?.id))
+}

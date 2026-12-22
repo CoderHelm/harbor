@@ -3,6 +3,7 @@
 
 pub mod apply;
 pub mod command;
+pub mod door;
 pub mod setting;
 pub mod wire;
 
@@ -94,6 +95,11 @@ pub enum Way {
 /// Harbor cannot pass on.
 pub async fn way(db: &mut PgConnection, about: About) -> Result<Way> {
     sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
+    way_now(db, about).await
+}
+
+/// The same for somebody who only reads. It never waits for a switch that is being made, so a door does not either.
+pub async fn way_now(db: &mut PgConnection, about: About) -> Result<Way> {
     let Err(followed) = owner::may_write(&mut *db, about.club, about.area, about.person, about.activity).await else { return Ok(Way::Here) };
     match link(db, about.club).await? {
         Some(link) if link.areas.iter().any(|a| a == about.area) => Ok(Way::There(Box::new(link))),

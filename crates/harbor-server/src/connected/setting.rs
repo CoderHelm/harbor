@@ -215,7 +215,11 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     let tx = &mut change.tx;
     // Nothing new begins while what is passed on changes.
     sqlx::query("SELECT platform.changing_hands()").execute(&mut **tx).await?;
-    let connection = row(tx, club).await?.connection_id;
+    let Row { connection_id: connection, connector, .. } = row(tx, club).await?;
+    // A visitor's copy of the demo acts in the invented system and in no other.
+    if app.place.is_some() && connector != harbor_core::acting::pretend::CODE {
+        return Err(Error::conflict("The demo works with an invented system only."));
+    }
     let before = front(tx, club).await?;
     if before.version != expected {
         return Err(Error::stale());

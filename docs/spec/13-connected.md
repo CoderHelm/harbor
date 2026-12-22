@@ -29,13 +29,20 @@ Each action is a command: one row, saved before anything is sent.
 | `sent` | It left, and there is no answer yet | After its time is up it becomes `not_known` |
 | `not_known` | It may or may not have been done | Harbor looks it up there. It never sends it again |
 | `done` | Done there | The record is read back, so that the copy is what the other system says |
-| `refused` | Not done, with the reason | Nothing. Asking again is a new command |
+| `refused` | Certainly not done, with the reason | Nothing. Asking again is a new command |
 
 - **An answer that got lost is not a no.** Payment providers advise the same: treat it as unknown and [find out before you repeat it](https://docs.stripe.com/error-low-level). None of the systems looked at so far documents a way to have a repeated request recognised, so Harbor looks and never repeats.
 - **"Not there" counts only later.** A request can still arrive after the one who asked gave up. Each connector says how late, and until then the command stays `not_known`.
 - **What cannot be looked up waits for a person.** It is on a list, with what to check.
 - **One open command for one thing.** Whoever books a class again while the first is being checked gets the first one's answer. The database holds this.
 - **Saved and sent are apart**, as in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html). A queue may deliver twice, so the sender first leaves a mark that only one can leave.
+
+`refused` is said only when it is certain: the other system said no, nothing ever left, it was turned away unread, or it can no longer arrive and is not there. Anything else is `not_known`, however long it was held before. For whatever decides what somebody pays, a person looks and says so, even when Harbor finds nothing there.
+
+| What happened | What the person hears |
+| --- | --- |
+| Certainly not done | This was not done. Please try again |
+| Nobody knows yet | We are checking whether this went through. Please do not do it again yet |
 
 Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. `request.done` and `request.refused` are [events](04-api-and-events.md).
 
@@ -139,11 +146,11 @@ The last column is the test that proves it. A row without one is not proven yet.
 | A booking lost? | An older delivery from the other system never removes what was done after it was taken | |
 | The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
 | An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
-| A member locked out? | A timeout is never a no. The copy decides, then the desk | |
-| A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | |
+| A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
+| A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_door_alone_takes_a_code_once` |
 | A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
 | A switch while something is open? | The database refuses it. What is held goes on once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
-| Something held and forgotten? | It ends as done or refused, and staff see it until whoever asked was told | `what_was_held_ends_where_somebody_sees_it` |
+| Something held and forgotten? | It ends as done or refused, and staff see it until whoever asked was told | `what_was_held_ends_where_somebody_sees_it`, `what_was_held_and_sent_is_never_called_refused_while_nobody_knows` |
 
 ## Writing a connector
 
@@ -157,7 +164,8 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | --- | --- |
 | The interface, the pretend system and the shared tests | Built |
 | Who decides, commands and the one path | Built, with visits as the first action. The other actions come with their area |
-| Entry | Being built |
+| Entry with cards and with the codes of either system | Built |
+| Codes made by the phone | The check is built, and nothing gives a phone its pass yet |
 | Classes | Not built |
 | Memberships and people | Not built |
 | Payments | Not built, and off |

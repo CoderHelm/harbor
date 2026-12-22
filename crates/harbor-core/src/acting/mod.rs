@@ -118,6 +118,11 @@ impl Act {
 }
 
 impl Kind {
+    /// It decides what somebody pays. Then only a person says that it was not done, however sure Harbor is.
+    pub fn is_money(self) -> bool {
+        matches!(self, Self::Join | Self::Freeze | Self::EndFreeze | Self::CancelMembership)
+    }
+
     pub fn text(self) -> &'static str {
         match self {
             Self::Book => "book",
@@ -328,7 +333,8 @@ pub enum Drawn {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Word {
-    /// Nobody there has it when empty.
+    /// Empty only when it is certain that nobody there has it. A door refuses a copied card then. A system that knows
+    /// only some kinds of codes answers `Unclear` for the others.
     Person(Option<String>),
     Enter {
         allowed: bool,

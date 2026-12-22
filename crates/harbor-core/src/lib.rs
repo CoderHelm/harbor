@@ -9,5 +9,6 @@ pub mod format;
 pub mod membership;
 pub mod money;
 pub mod moving;
+pub mod phone_code;
 pub mod shares;
 pub mod tax;
