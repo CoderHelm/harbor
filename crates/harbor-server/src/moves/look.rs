@@ -53,7 +53,7 @@ const FROM: &str = "WITH ms AS MATERIALIZED (SELECT mp.person_id, m.id, m.state,
     SELECT p.id FROM people.person p JOIN platform.club_people($1) c ON c.person_id = p.id";
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct Looked {
+pub struct SampleMember {
     pub person_id: Uuid,
     pub name: String,
     /// Their number in the current system.
@@ -91,7 +91,7 @@ struct Picked {
     facts: Value,
 }
 
-async fn sample(db: &mut PgConnection, move_id: Uuid, only: Option<Uuid>) -> Result<Vec<Looked>> {
+async fn sample(db: &mut PgConnection, move_id: Uuid, only: Option<Uuid>) -> Result<Vec<SampleMember>> {
     let rows: Vec<Picked> = sqlx::query_as(
         "SELECT l.person_id, l.why, l.state, l.note, l.actor ->> 'name' AS looked_by, l.seen, l.version, p.first_name || ' ' || p.last_name AS name,
            (SELECT source_key FROM platform.import_record r WHERE r.source = m.source AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
@@ -124,7 +124,7 @@ async fn sample(db: &mut PgConnection, move_id: Uuid, only: Option<Uuid>) -> Res
         .into_iter()
         .map(|r| {
             let facts = facts(&r.facts);
-            Looked {
+            SampleMember {
                 changed_since: r.state != "waiting" && r.seen.is_some_and(|s| s != seen(&facts)),
                 facts,
                 person_id: r.person_id,
@@ -174,8 +174,8 @@ fn seen(facts: &[Fact]) -> String {
 }
 
 /// The members staff compare by eye, with what Harbor holds on each.
-#[utoipa::path(get, path = "/v1/moves/{id}/sample", operation_id = "readSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [Looked])))]
-pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Looked>>> {
+#[utoipa::path(get, path = "/v1/moves/{id}/sample", operation_id = "readSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [SampleMember])))]
+pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<SampleMember>>> {
     let mut db = app.pool.acquire().await?;
     one(&mut db, &caller, "people.read", id).await?;
     Ok(Json(sample(&mut db, id, None).await?))
@@ -183,7 +183,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 
 /// Pick the members to compare: two of every awkward kind, then others up to the number chosen.
 /// Asking again fills up the list and never drops anyone.
-#[utoipa::path(post, path = "/v1/moves/{id}/sample", operation_id = "pickSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [Looked]), (status = 409, body = Problem)))]
+#[utoipa::path(post, path = "/v1/moves/{id}/sample", operation_id = "pickSample", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = [SampleMember]), (status = 409, body = Problem)))]
 pub async fn pick(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("imports.run")?;
     let mut change = begin!(app, caller, headers, (), &format!("POST /v1/moves/{id}/sample"));
@@ -237,7 +237,7 @@ pub struct Verdict {
 
 /// Say whether a member is the same here as in the current system.
 #[utoipa::path(put, path = "/v1/moves/{id}/sample/{person}", operation_id = "markSample", tag = "Moving data", params(("id" = Uuid, Path), ("person" = Uuid, Path)), request_body = Verdict,
-    responses((status = 200, body = Looked), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = SampleMember), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn mark(
     State(app): State<App>,
     caller: Caller,

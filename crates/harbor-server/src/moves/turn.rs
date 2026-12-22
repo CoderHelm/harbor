@@ -64,13 +64,13 @@ async fn turn(db: &mut PgConnection, move_id: Uuid, id: Uuid) -> Result<Turn> {
 // -------------------------------------------------------------------- freeze
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Freeze {
+pub struct MoveFreeze {
     pub frozen: bool,
 }
 
 /// Stop the regular imports from changing this club, so that only its last import can, or let them again.
-#[utoipa::path(put, path = "/v1/moves/{id}/freeze", operation_id = "freezeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Freeze, responses((status = 200, body = Freeze), (status = 409, body = Problem)))]
-pub async fn freeze(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Freeze>) -> Result<Answer> {
+#[utoipa::path(put, path = "/v1/moves/{id}/freeze", operation_id = "freezeMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = MoveFreeze, responses((status = 200, body = MoveFreeze), (status = 409, body = Problem)))]
+pub async fn freeze(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MoveFreeze>) -> Result<Answer> {
     caller.need("imports.run")?;
     let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/freeze"));
     let tx = &mut change.tx;
@@ -953,7 +953,7 @@ pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Settle {
+pub struct SettleBack {
     /// `open`, `harbor`, `theirs`, or `entered` for a class or booking, which few systems export.
     pub state: String,
     /// The number the current system gave to something that was added in Harbor.
@@ -961,13 +961,13 @@ pub struct Settle {
 }
 
 /// Deal with a change. Harbor marks it entered by itself once an export from the current system has it.
-#[utoipa::path(put, path = "/v1/moves/{id}/changes/{change}", operation_id = "settleChangeBack", tag = "Moving data", params(("id" = Uuid, Path), ("change" = Uuid, Path)), request_body = Settle, responses((status = 200, body = ChangeBack), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+#[utoipa::path(put, path = "/v1/moves/{id}/changes/{change}", operation_id = "settleChangeBack", tag = "Moving data", params(("id" = Uuid, Path), ("change" = Uuid, Path)), request_body = SettleBack, responses((status = 200, body = ChangeBack), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(
     State(app): State<App>,
     caller: Caller,
     Path((id, at)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
-    Json(body): Json<Settle>,
+    Json(body): Json<SettleBack>,
 ) -> Result<Answer> {
     caller.need("people.write")?;
     let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/changes/{at}"));

@@ -96,19 +96,19 @@ pub async fn days(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Looked {
+pub struct DayNote {
     #[serde(default)]
     pub note: String,
 }
 
 /// Say that you looked at a day.
-#[utoipa::path(put, path = "/v1/moves/{id}/days/{day}", operation_id = "lookAtDay", tag = "Moving data", params(("id" = Uuid, Path), ("day" = String, Path)), request_body = Looked, responses((status = 200, body = Looked), (status = 409, body = Problem)))]
+#[utoipa::path(put, path = "/v1/moves/{id}/days/{day}", operation_id = "lookAtDay", tag = "Moving data", params(("id" = Uuid, Path), ("day" = String, Path)), request_body = DayNote, responses((status = 200, body = DayNote), (status = 409, body = Problem)))]
 pub async fn look(
     State(app): State<App>,
     caller: Caller,
     Path((id, day)): Path<(Uuid, NaiveDate)>,
     headers: HeaderMap,
-    Json(body): Json<Looked>,
+    Json(body): Json<DayNote>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
     let mut change = begin!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/days/{day}"));

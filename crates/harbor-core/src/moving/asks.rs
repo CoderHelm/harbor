@@ -120,14 +120,14 @@ pub const ASKS: &[Ask] = &[
         "Member notes, comments, contact log",
         &["notes"],
     ),
-    later(ask_for(
+    ask_for(
         "bookings",
-        "Bookings already made, and the class schedule",
-        "Classes, courses, camps and appointments with their times, who is booked, who waits, and what was paid.",
+        "The class schedule, and bookings already made",
+        "Kinds of class, weekly times, every class ahead with its room and coach, who is booked, who waits, and since when. Add courses, camps, lessons and appointments if you have them.",
         "Members booked these and expect them to stand.",
         "Reservations, rosters, class schedule",
-        &[],
-    )),
+        &["class_types", "class_sessions", "class_bookings"],
+    ),
     later(ask_for(
         "documents",
         "Signed contracts and waivers",
