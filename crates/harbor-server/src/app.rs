@@ -14,10 +14,14 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::auth::{self, SignInOptions};
+use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{content, events, export, imports, mapping, overview, people, plans, schedule, updates, web};
+use crate::signin::{self, Install};
+use crate::{
+    blocks, companies, content, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule, staff,
+    updates, web,
+};
 
 #[derive(Clone)]
 pub struct App {
@@ -26,8 +30,10 @@ pub struct App {
     /// Where longer work runs.
     pub work: Work,
     pub secure_cookie: bool,
-    pub sign_in: Arc<SignInOptions>,
-    /// Other addresses the back office may call: the upload bucket and the sign-in page.
+    pub sign_in: Arc<Install>,
+    /// Speaks to the directories staff sign in with. None where a function outside the network does.
+    pub directory: Option<Arc<Directory>>,
+    /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
 }
 
@@ -47,6 +53,9 @@ pub enum Job {
     Check(Uuid),
     Load(Uuid),
     Export(Uuid),
+    /// Changes to memberships whose day has come.
+    Memberships,
+    PriceIncrease(Uuid),
     Tidy,
     Schedule,
 }
@@ -60,6 +69,21 @@ impl App {
         if let Err(e) = events::publish(&self.pool, &self.files).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
+    }
+
+    /// Asks the directory something. The answer is found under this id.
+    pub async fn ask(&self, id: Uuid, question: Question) -> Result<()> {
+        let Some(directory) = self.directory.clone() else { return Ok(directory::send(&self.files, id, &question).await?) };
+        if self.work == Work::Caller {
+            return Ok(directory.act(&self.files, id, question).await?);
+        }
+        let files = self.files.clone();
+        tokio::spawn(async move {
+            if let Err(e) = directory.act(&files, id, question).await {
+                tracing::error!(error = %format!("{e:#}"), "the directory's answer was lost");
+            }
+        });
+        Ok(())
     }
 
     pub async fn start(&self, job: Job) -> Result<()> {
@@ -95,9 +119,22 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
+            Job::Memberships => {
+                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
+            Job::PriceIncrease(id) => {
+                if !memberships::increases::run(self, id, deadline).await? {
+                    self.queue(job).await?;
+                }
+            }
             Job::Tidy => {
                 tidy(self).await?;
                 self.keep_schedule(deadline).await?;
+                if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
+                    self.queue(Job::Memberships).await?;
+                }
             }
             Job::Schedule => self.keep_schedule(deadline).await?,
         }
@@ -140,6 +177,7 @@ async fn tidy(app: &App) -> Result<()> {
         "DELETE FROM platform.request_key WHERE expires_at < now()",
         "DELETE FROM platform.sign_in_link WHERE expires_at < now() - interval '7 days'",
         "DELETE FROM platform.staff_session WHERE expires_at < now() - interval '7 days'",
+        "DELETE FROM platform.sign_in_attempt WHERE expires_at < now() - interval '1 day'",
         "DELETE FROM platform.outbox_event WHERE published_at < now() - interval '30 days'",
     ] {
         sqlx::query(sql).execute(&app.pool).await?;
@@ -158,15 +196,69 @@ struct Api;
 fn api() -> OpenApiRouter<App> {
     OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
-        .routes(routes!(auth::options))
-        .routes(routes!(auth::current, auth::sign_in, auth::sign_out))
-        .routes(routes!(auth::sign_in_with_directory))
+        .routes(routes!(signin::options))
+        .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
+        .routes(routes!(signin::begin))
+        .routes(routes!(signin::come_back))
+        .routes(routes!(signin::lock))
+        .routes(routes!(signin::profile))
+        .routes(routes!(signin::end))
+        .routes(routes!(signin::settings, signin::save_settings))
+        .routes(routes!(providers::list, providers::add))
+        .routes(routes!(providers::update, providers::remove))
+        .routes(routes!(providers::on))
+        .routes(routes!(providers::off))
+        .routes(routes!(providers::add_group))
+        .routes(routes!(providers::remove_group))
+        .routes(routes!(staff::list, staff::invite))
+        .routes(routes!(staff::update))
+        .routes(routes!(staff::sign_out))
+        .routes(routes!(staff::second_step))
+        .routes(routes!(staff::roles, staff::add_role))
+        .routes(routes!(staff::change_role, staff::remove_role))
+        .routes(routes!(keys::list, keys::make))
+        .routes(routes!(keys::revoke))
         .routes(routes!(overview::overview))
         .routes(routes!(plans::clubs))
         .routes(routes!(plans::plans))
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
+        .routes(routes!(family::read))
+        .routes(routes!(family::start))
+        .routes(routes!(family::rename))
+        .routes(routes!(family::add))
+        .routes(routes!(family::change_role))
+        .routes(routes!(family::leave))
+        .routes(routes!(family::add_tie))
+        .routes(routes!(family::change_tie))
+        .routes(routes!(family::end_tie))
+        .routes(routes!(blocks::add))
+        .routes(routes!(blocks::lift))
+        .routes(routes!(merge::compare))
+        .routes(routes!(merge::merge))
+        .routes(routes!(companies::list, companies::create))
+        .routes(routes!(companies::read, companies::update))
+        .routes(routes!(companies::agree))
+        .routes(routes!(companies::change_agreement))
+        .routes(routes!(companies::add_people))
+        .routes(routes!(companies::remove_person))
+        .routes(routes!(memberships::reading::person))
+        .routes(routes!(memberships::reading::timeline))
+        .routes(routes!(memberships::reading::upcoming))
+        .routes(routes!(memberships::reading::choices))
+        .routes(routes!(memberships::reading::endless))
+        .routes(routes!(memberships::reading::one))
+        .routes(routes!(memberships::join::join))
+        .routes(routes!(memberships::join::preview))
+        .routes(routes!(memberships::changes::make))
+        .routes(routes!(memberships::changes::preview))
+        .routes(routes!(memberships::changes::undo))
+        .routes(routes!(memberships::increases::list, memberships::increases::draft))
+        .routes(routes!(memberships::increases::read))
+        .routes(routes!(memberships::increases::items, memberships::increases::leave_out))
+        .routes(routes!(memberships::increases::commit))
+        .routes(routes!(memberships::increases::drop_draft))
         .routes(routes!(imports::list, imports::create))
         .routes(routes!(imports::template))
         .routes(routes!(imports::read))

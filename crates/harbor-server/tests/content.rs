@@ -3,7 +3,7 @@
 mod common;
 
 use chrono::{Days, NaiveDate};
-use common::{Client, Reply, actor, app, day, folder, with_key};
+use common::{Browser, Client, Reply, actor, app, day, folder, with_key};
 use harbor::app::App;
 use harbor::catalog::{self, Policy};
 use harbor::imports::run_folder;
@@ -15,10 +15,10 @@ use uuid::Uuid;
 const PLANS: &str = "id,name,description,billing_cadence,commitment_months,notice_days,people_covered\nL1,One Club,Your home club.,monthly,,30,1\n";
 
 async fn staff(app: &App, name: &str) -> Client {
-    let (token, _) = auth::sign_in_link(&app.pool, &format!("{}@example.com", name.to_lowercase()), name).await.unwrap();
-    let reply = Client::new(app).send("POST", "/v1/session", Some(json!({ "token": token }))).await;
-    let cookie = reply.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
-    Client::new(app).with("cookie", &cookie).with("x-harbor-request", "1")
+    let email = format!("{}@example.com", name.to_lowercase());
+    auth::sign_in_link(&app.pool, &email, name).await.unwrap();
+    let signed_in = Browser::staff(app, &email, &[("Administrator", None)]).await;
+    Client::new(app).with("cookie", &format!("harbor={}", signed_in.token())).with("x-harbor-request", "1")
 }
 
 /// The same person, saying which version they looked at.
@@ -549,4 +549,173 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     }
     let waiting = ok(ada.get("/v1/content/reviews").await);
     assert_eq!(waiting.as_array().unwrap().len(), 2);
+}
+
+/// A second club, and somebody who writes and publishes at the first one only.
+async fn one_club(c: &Club) -> (Uuid, Browser) {
+    let south = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater South', 'America/New_York', 'USD', 'US')")
+        .bind(south)
+        .execute(&c.app.pool)
+        .await
+        .unwrap();
+    let at = Some(vec![c.club]);
+    (south, Browser::staff(&c.app, "dan@example.com", &[("Content editor", at.clone()), ("Content approver", at)]).await)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_editor_of_one_club_keeps_to_that_club(pool: PgPool) {
+    let c = Club::open(pool).await;
+    let (south, dan) = one_club(&c).await;
+    let news = |title: &str, clubs: Value| json!({ "title": title, "summary": "Come by.", "clubs": clubs });
+    let everyone = c.out("news", news("For everyone", json!([])), None).await;
+    let theirs = c.out("news", news("South only", json!([south])), None).await;
+    let both = c.out("news", news("Two clubs", json!([c.club, south])), None).await;
+
+    // Their own, from the first word to the website.
+    let made = dan.post("/v1/content", json!({ "kind": "news", "values": { "title": "North only", "summary": "Come by." } })).await;
+    assert_eq!((made.status.as_u16(), &made.body["draft"]["values"]["clubs"]), (201, &json!([c.club])), "{}", made.body);
+    let own = made.body["id"].as_str().unwrap().to_string();
+    let out = dan.send("POST", &format!("/v1/content/{own}/publish"), Some(1), Some(json!({}))).await;
+    assert_eq!(out.status, 200, "{}", out.body);
+
+    // What every club shows, or one more club, they read and leave as it is.
+    for id in [&everyone, &both] {
+        let read = dan.get(&format!("/v1/content/{id}")).await;
+        assert_eq!((read.status.as_u16(), &read.body["may"]["write"], &read.body["may"]["publish"]), (200, &json!(false), &json!(false)));
+        assert_eq!(dan.post(&format!("/v1/content/{id}/draft"), json!({})).await.status, 403);
+    }
+    for clubs in [json!([south]), json!([c.club, south])] {
+        assert_eq!(dan.post("/v1/content", json!({ "kind": "news", "values": news("X", clubs) })).await.status, 403);
+    }
+    // Nor do they take it over once somebody has narrowed the draft of it to their club.
+    c.change(&everyone, json!({ "clubs": [c.club] })).await;
+    let v = Some(c.version(&everyone).await);
+    assert_eq!(dan.send("PATCH", &format!("/v1/content/{everyone}/draft"), v, Some(json!({ "values": { "title": "Mine" } }))).await.status, 403);
+    assert_eq!(dan.send("POST", &format!("/v1/content/{everyone}/publish"), v, Some(json!({}))).await.status, 403);
+
+    // A record of another club gets the very answer of one that does not exist.
+    c.change(&theirs, json!({ "title": "South again" })).await;
+    let live: Uuid = sqlx::query_scalar("SELECT id FROM catalog.version WHERE item_id = $1::uuid").bind(&theirs).fetch_one(&c.app.pool).await.unwrap();
+    let version = json!({ "version_id": live });
+    for (method, end, body) in [
+        ("GET", "", None),
+        ("GET", "/history", None),
+        ("POST", "/check", Some(json!({}))),
+        ("POST", "/preview", Some(json!({ "club_id": c.club }))),
+        ("POST", "/draft", None),
+        ("PATCH", "/draft", Some(json!({}))),
+        ("DELETE", "/draft", None),
+        ("POST", "/ask", Some(json!({}))),
+        ("POST", "/answer", Some(json!({ "approved": true }))),
+        ("POST", "/publish", Some(json!({}))),
+        ("POST", "/restore", Some(version.clone())),
+        ("POST", "/call-off", Some(version.clone())),
+    ] {
+        let ask = async |id: &str| dan.send(method, &format!("/v1/content/{id}{end}"), Some(1), body.clone()).await;
+        let (there, nowhere) = (ask(&theirs).await, ask("0190a000-0000-7000-8000-000000000000").await);
+        assert_eq!((there.status.as_u16(), &there.body), (404, &nowhere.body), "{method} {end}");
+    }
+    let list = dan.get("/v1/content?kind=news").await.body;
+    let titles: Vec<&str> = list["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
+    assert_eq!((titles, &list["counts"]["news"]), (vec!["For everyone", "North only", "Two clubs"], &json!(3)));
+    assert_eq!(dan.post(&format!("/v1/content/{own}/preview"), json!({ "club_id": south })).await.status, 403);
+    // Naming it in a record of their own finds nothing either.
+    let price = json!({ "kind": "price", "values": { "product": theirs, "amount": usd(100) } });
+    assert_eq!(dan.post("/v1/content", price).await.status, 422);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_release_of_two_clubs_goes_out_by_somebody_who_covers_both(pool: PgPool) {
+    let c = Club::open(pool).await;
+    let (south, dan) = one_club(&c).await;
+    let news = |title: &str, club: Uuid| json!({ "title": title, "summary": "Come by.", "clubs": [club] });
+    let (here, there) = (c.write("news", news("North news", c.club)).await, c.write("news", news("South news", south)).await);
+    let release = async |name: &str, add: Value| ok(c.ada.send("POST", "/v1/content/releases", Some(json!({ "name": name, "add": add }))).await)["id"].clone();
+    let (mixed, away) = (release("Spring", json!([here, there])).await, release("Secret", json!([])).await);
+    let list = dan.get("/v1/content/releases").await.body;
+    assert_eq!((list.as_array().unwrap().len(), &list[0]["name"], &list[0]["items"]), (1, &json!("Spring"), &json!(1)));
+    let path = format!("/v1/content/releases/{}", mixed.as_str().unwrap());
+    let seen = dan.get(&path).await.body;
+    assert_eq!((seen["items"].as_array().unwrap().len(), &seen["items"][0]["title"]), (1, &json!("North news")));
+    assert!(!seen.to_string().contains("South news"));
+    assert_eq!(dan.get(&format!("/v1/content/releases/{}", away.as_str().unwrap())).await.status, 404);
+    assert_eq!(dan.send("PATCH", &path, Some(1), Some(json!({ "name": "Mine" }))).await.status, 403);
+    assert_eq!(dan.send("PATCH", &path, Some(1), Some(json!({ "add": [there] }))).await.status, 404);
+    assert_eq!(dan.send("POST", &format!("{path}/publish"), Some(1), None).await.status, 403);
+    assert_eq!(c.number("SELECT count(*) FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id WHERE i.kind = 'news'").await, 0);
+    // They take out their own part, and that goes out alone.
+    assert_eq!(dan.send("PATCH", &path, Some(1), Some(json!({ "remove": [here] }))).await.status, 200);
+    assert_eq!(dan.send("POST", &format!("/v1/content/{here}/publish"), Some(1), Some(json!({}))).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_website_key_for_one_club_reads_that_club(pool: PgPool) {
+    let c = Club::open(pool).await;
+    let (south, _) = one_club(&c).await;
+    c.out("news", json!({ "title": "South only", "summary": "Come by.", "clubs": [south] }), None).await;
+    let boss = Browser::staff(&c.app, "eve@example.com", &[("Administrator", None)]).await;
+    let made = boss.post("/v1/keys", json!({ "name": "Site", "permissions": ["content.read"], "clubs": [c.club] })).await;
+    let site = Client::new(&c.app).with("x-api-key", made.body["key"].as_str().unwrap());
+    let all = ok(site.get("/v1/published").await);
+    assert!(all["records"].as_array().unwrap().iter().any(|r| r["kind"] == "plan") && !all.to_string().contains("South only"), "{all}");
+    assert_eq!(site.get(&format!("/v1/published?club_id={}", c.club)).await.status, 200);
+    assert_eq!(site.get(&format!("/v1/published?club_id={south}")).await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
+    let c = Club::open(pool).await;
+    let (south, _) = one_club(&c).await;
+    let west = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater West', 'America/New_York', 'USD', 'US')")
+        .bind(west)
+        .execute(&c.app.pool)
+        .await
+        .unwrap();
+    let ada: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Ada'").fetch_one(&c.app.pool).await.unwrap();
+    let (account, membership) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, 'USD')")
+        .bind(account)
+        .bind(ada)
+        .bind(c.club)
+        .execute(&c.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) VALUES ($1, $2, $3, $4, 'active', '2024-01-01')")
+        .bind(membership)
+        .bind(account)
+        .bind(c.plan)
+        .bind(c.club)
+        .execute(&c.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO memberships.membership_person (id, membership_id, person_id, starts_on) VALUES ($1, $2, $3, '2024-01-01')")
+        .bind(Uuid::now_v7())
+        .bind(membership)
+        .bind(ada)
+        .execute(&c.app.pool)
+        .await
+        .unwrap();
+    let desk = async |email: &str, club: Uuid| Browser::staff(&c.app, email, &[("Front desk", Some(vec![club]))]).await;
+    let (at_south, at_west) = (desk("sue@example.com", south).await, desk("wes@example.com", west).await);
+    let path = format!("/v1/people/{ada}");
+    let finds = async |who: &Browser| (who.get(&path).await.status.as_u16(), who.get("/v1/people").await.body["count"].as_i64().unwrap());
+    // Sold at every club is not the same as good at every club.
+    assert_eq!((finds(&at_south).await, finds(&at_west).await), ((404, 0), (404, 0)));
+
+    let pass = c.out("entitlement", json!({ "name": "Gym", "products": [c.plan], "allows": "enter", "clubs": [c.club, south] }), None).await;
+    assert_eq!((finds(&at_south).await, finds(&at_west).await), ((200, 1), (404, 0)));
+    // Only at the club they joined, and it opens no other one.
+    c.change(&pass, json!({ "home_only": true })).await;
+    c.approve(&pass).await;
+    ok(c.publish(&pass, None).await);
+    assert_eq!(finds(&at_south).await, (404, 0));
+    c.change(&pass, json!({ "home_only": false, "clubs": [] })).await;
+    c.approve(&pass).await;
+    ok(c.publish(&pass, None).await);
+    assert_eq!((finds(&at_south).await, finds(&at_west).await), ((200, 1), (200, 1)));
+    // A membership that is over opens nothing.
+    sqlx::query("UPDATE memberships.membership SET state = 'ended', ends_on = '2024-02-01' WHERE id = $1").bind(membership).execute(&c.app.pool).await.unwrap();
+    assert_eq!(finds(&at_west).await, (404, 0));
 }

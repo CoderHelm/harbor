@@ -1,11 +1,15 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router";
-import api, { ask, Failure } from "./api";
-import { areas, placeOf, places } from "./areas";
+import { Failure } from "./api";
+import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
 import { Palette } from "./palette";
+import { Closed, Door } from "./pages/settings/door";
+import { Needs, NoRole } from "./pages/settings/entry";
+import { Profile } from "./pages/settings/profile";
 import { SignIn, signOut } from "./pages/sign-in";
+import { type Session, useSession } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Menu, Offline, Options, Page, Toasts, useLine } from "./ui";
 
@@ -16,14 +20,17 @@ export function App() {
 }
 
 function SignedIn() {
-  const session = useQuery({ queryKey: ["session"], queryFn: () => ask(api.GET("/v1/session")), staleTime: 60_000 });
+  const session = useSession();
   const location = useLocation();
+  if (session.error instanceof Failure && (session.error.kind === "locked" || session.error.kind === "checking")) return <Closed kind={session.error.kind} />;
   if (session.error instanceof Failure && session.error.status === 401) {
     sessionStorage.setItem("harbor-after", location.pathname + location.search);
     return <Navigate to="/sign-in" replace />;
   }
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
-  return <Shell name={session.data?.name ?? ""} />;
+  if (!session.data) return null;
+  if (!Object.keys(session.data.permissions).length) return <NoRole session={session.data} />;
+  return <><Shell session={session.data} /><Door session={session.data} /></>;
 }
 
 /** One person after another is a new page, and not the same one with old answers in it. */
@@ -32,12 +39,13 @@ function Fresh({ page: Its }: { page: ComponentType }) {
   return <Its key={id} />;
 }
 
-function Shell({ name }: { name: string }) {
+function Shell({ session }: { session: Session }) {
   const [finding, setFinding] = useState(false);
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const first = useRef(true);
   const here = placeOf(pathname);
+  const areas = areasFor(session);
   // A view is a part of its page, so going to one moves nothing.
   const page = pathname.split("/").slice(0, 3).join("/");
   useEffect(() => {
@@ -59,15 +67,16 @@ function Shell({ name }: { name: string }) {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      {!here?.alone && <Bars name={name} onFind={() => setFinding(true)} />}
+      {!here?.alone && <Bars session={session} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />
         <Routes>
           {places.flatMap((p) => [
-            <Route key={p.to} path={p.to} element={<p.page />} />,
-            ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Fresh page={inner} />} />),
+            <Route key={p.to} path={p.to} element={p.to === "/" && !areas.some((a) => a.pages.includes(p)) && areas[0] ? <Navigate to={areas[0].pages[0]!.to} replace /> : <Needs session={session} any={p.needs}><p.page /></Needs>} />,
+            ...Object.entries(p.inner ?? {}).map(([path, inner]) => <Route key={p.to + path} path={`${p.to}/${path}`} element={<Needs session={session} any={p.needs}><Fresh page={inner} /></Needs>} />),
           ])}
-          <Route path="/settings" element={<Navigate to={areas.at(-1)!.pages[0]!.to} replace />} />
+          <Route path="/account" element={<Profile />} />
+          <Route path="/settings" element={<Navigate to={areas.find((a) => a.name === "Settings")?.pages[0]?.to ?? "/account"} replace />} />
           <Route path="*" element={<Page title="Not found"><Empty title="There is nothing at this address" action={<LinkButton to="/">Go to Today</LinkButton>} /></Page>} />
         </Routes>
       </main>
@@ -79,7 +88,7 @@ function Shell({ name }: { name: string }) {
 }
 
 /** The black bar with the areas, and the white one with the pages of the area that is open. */
-function Bars({ name, onFind }: { name: string; onFind: () => void }) {
+function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState<Theme>(theme);
@@ -89,10 +98,12 @@ function Bars({ name, onFind }: { name: string; onFind: () => void }) {
   useLine(pages);
   useEffect(() => { setOpen(false); }, [pathname]);
   const here = placeOf(pathname);
+  const { name } = session;
+  const areas = areasFor(session);
   const area = areas.find((a) => a.name === here?.area);
   const link = (a: (typeof areas)[number]) => <Link key={a.name} to={a.pages[0]!.to} aria-current={a === area ? "page" : undefined}>{a.name}</Link>;
   const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
-  const account: Action[] = [...colors.map(([t, word]) => ({ name: word, on: t === now, do: () => { applyTheme(t); setNow(t); } })), { name: "Sign out", line: true, do: () => signOut(client) }];
+  const account: Action[] = [{ name: "Your account", to: "/account" }, ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })), { name: "Sign out", line: true, do: () => signOut(client) }];
   return (
     <header>
       <div className="bar">
@@ -113,7 +124,7 @@ function Bars({ name, onFind }: { name: string; onFind: () => void }) {
       </div>
       <div className="pages">
         <div className="wide">
-          <b>{area?.name ?? "Harbor"}</b>
+          <b>{area?.name ?? (pathname === "/account" ? "Your account" : "Harbor")}</b>
           {area && area.pages.length > 1 && <nav aria-label={area.name} ref={pages}>{area.pages.map((p) => <NavLink key={p.to} to={p.to} end={p.to === "/"}>{p.name}</NavLink>)}</nav>}
           <Club />
         </div>

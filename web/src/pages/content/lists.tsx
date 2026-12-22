@@ -4,6 +4,7 @@ import { useParams } from "react-router";
 import api, { ask } from "../../api";
 import { useClub } from "../../club";
 import { ago, count, every, local } from "../../format";
+import { useMay } from "../../session";
 import { Button, type Column, Empty, Failed, List, Loading, Page, Search, Views } from "../../ui";
 import { image, type Kind, listed, pageOf, range, type Row, standing, useAddress, useKinds } from "./data";
 import { New } from "./dialogs";
@@ -39,7 +40,7 @@ function Kinds({ page, title, here, kind }: { page: string; title: string; here:
   const held = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: kind.code === "plan", retry: false });
   const rows = q.data?.pages.flatMap((p) => p.items) ?? [];
   const counts = q.data?.pages[0]?.counts ?? {};
-  const add = <Button kind="main" onClick={() => setAdding(true)}>New {kind.name.toLowerCase()}</Button>;
+  const add = useMay("content.write") && <Button kind="main" onClick={() => setAdding(true)}>New {kind.name.toLowerCase()}</Button>;
   const pictures = kind.section === "say" && rows.some((r) => r.image);
   const columns: Column<Row>[] = [
     ...(kind.sold ? [{ name: "Price", phone: true, cell: (r: Row) => { const cadence = held.data?.find((p) => p.id === r.id)?.billing_cadence; return r.prices.length ? <>{range(r.prices)}{cadence && <small>{every[cadence]}</small>}</> : <span className="quiet">None</span>; } }] : []),

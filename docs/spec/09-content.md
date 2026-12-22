@@ -46,3 +46,23 @@ A JPEG, PNG, WebP or GIF of up to 15 MB. It is recognised by what is in it and n
 - A club with one member of staff cannot publish a price, because there is nobody to approve it.
 - Imports and exports carry plans and none of the other kinds.
 - Offers for a company wait for companies on a person's record.
+
+## Somebody who works for some clubs
+
+A role can be for some clubs only. For records that means:
+
+| The record is for | They |
+| --- | --- |
+| Only clubs they cover | Read, write, approve and publish it, as far as their role goes |
+| Every club, or one more than they cover | Read it, with its drafts. They cannot begin a change, approve, publish, call off or bring back |
+| Only other clubs | Do not see it. The answer is the same `404` as for an id that does not exist |
+
+- A new record starts with the clubs they cover. They cannot make it for more.
+- What counts is every club the record is for now, in versions still to come and in its draft. So nobody at one club takes a record away from another by narrowing a draft.
+- A release shows them the parts for their clubs. Its name, its day and publishing it take somebody who covers everything in it. They can put in and take out their own.
+- Images are shared by every club. Anybody who writes can add one. Changing what an image says it shows takes `content.write` at every club, because it changes everywhere at once.
+- Prices, member counts and what is missing are those of their clubs.
+
+## Where a plan works
+
+A plan is good at the club people joined at. What a purchase allows says at which other clubs it lets them in, and "Only at the club they joined" keeps it to one. Staff at each of those clubs find the member for as long as the membership runs. Where a plan is sold says nothing about where it works.

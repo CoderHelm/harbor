@@ -140,6 +140,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/blocks/{id}/lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lift a block now. */
+        post: operations["liftBlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/booking-rules": {
         parameters: {
             query?: never;
@@ -269,6 +286,115 @@ export interface paths {
         get: operations["listClubs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listCompanies"];
+        put?: never;
+        /** Add a company. */
+        post: operations["addCompany"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readCompany"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a company's name or who to talk to there. */
+        patch: operations["changeCompany"];
+        trace?: never;
+    };
+    "/v1/companies/{id}/agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write down what a company agreed to pay, and for whom. */
+        post: operations["addAgreement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/companies/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put people on a company's list. Those with an email Harbor knows are matched to their record. */
+        post: operations["addEmployees"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/company-agreements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
+         *     for another one, end this and add a new one. Memberships under it lose the company's part on the
+         *     day after a new, sooner last day.
+         */
+        patch: operations["changeAgreement"];
+        trace?: never;
+    };
+    "/v1/company-people/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take someone off a company's list. The company stops paying its part tomorrow, for them and for
+         *     family who only qualified through them.
+         */
+        post: operations["removeEmployee"];
         delete?: never;
         options?: never;
         head?: never;
@@ -704,6 +830,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/endless-freezes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memberships whose freeze has no last day. Nobody pays for the plan until somebody ends it. */
+        get: operations["listEndlessFreezes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/enrolments/{id}/cancel": {
         parameters: {
             query?: never;
@@ -799,6 +942,91 @@ export interface paths {
         get: operations["health"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/household-people/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change someone's role in a household. Making someone the main contact replaces the one before. */
+        patch: operations["changeHouseholdRole"];
+        trace?: never;
+    };
+    "/v1/household-people/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take someone out of a household. Their memberships, ties and rights stay as they are. */
+        post: operations["leaveHousehold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/households": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a household. */
+        post: operations["startHousehold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/households/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename a household. */
+        patch: operations["renameHousehold"];
+        trace?: never;
+    };
+    "/v1/households/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add someone to a household, or move them into it. */
+        post: operations["addToHousehold"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1149,6 +1377,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listKeys"];
+        put?: never;
+        /** Make a key. It is in this answer and nowhere else. */
+        post: operations["makeKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop a key from working, at once and for good. */
+        delete: operations["revokeKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/levels": {
         parameters: {
             query?: never;
@@ -1160,6 +1422,141 @@ export interface paths {
         put?: never;
         /** Add the next level of a group, above the ones it has. */
         post: operations["addLevel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every planned change, soonest first. */
+        get: operations["listUpcomingChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership-changes/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. */
+        post: operations["undoMembershipChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readMembershipChoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sell a membership. */
+        post: operations["joinMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See what a membership would cost and mean. Nothing is saved. */
+        post: operations["previewMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One membership. */
+        get: operations["readMembership"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make or schedule a change. Needs `If-Match` with the version its preview gave. */
+        post: operations["changeMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memberships/{id}/changes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** See exactly what a change would do. Nothing is saved. */
+        post: operations["previewMembershipChange"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1270,6 +1667,23 @@ export interface paths {
         patch: operations["changePerson"];
         trace?: never;
     };
+    "/v1/people/{id}/blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a person from coming in, booking, buying or signing in. */
+        post: operations["blockPerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/people/{id}/bookings": {
         parameters: {
             query?: never;
@@ -1279,6 +1693,74 @@ export interface paths {
         };
         /** What a person has booked, and what they came to. */
         get: operations["listPersonBookings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/family": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A person's homes, ties, blocks and companies. */
+        get: operations["readFamily"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/memberships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every membership of a person, with what is planned for each. */
+        get: operations["readPersonMemberships"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make two records one. Everything of the other record moves to this one, and its id goes on working. */
+        post: operations["mergePeople"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/merge/{other}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Two records side by side, before they are made one. */
+        get: operations["comparePeople"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1304,6 +1786,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/people/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everything that was done to a person's memberships, household and record, and what is planned. */
+        get: operations["readTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plans": {
         parameters: {
             query?: never;
@@ -1314,6 +1813,91 @@ export interface paths {
         get: operations["listPlans"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPriceIncreases"];
+        put?: never;
+        /** Count and look at a new price for everyone on a plan. Nothing changes until it is committed. */
+        post: operations["draftPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readPriceIncrease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Schedule a drafted increase for everyone in it. */
+        post: operations["commitPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}/drop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Drop a drafted increase. Nothing changes for anyone. */
+        post: operations["dropPriceIncrease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/price-increases/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The members in a price increase. */
+        get: operations["listPriceIncreaseMembers"];
+        put?: never;
+        /** Leave one member out of a drafted increase, or put them back. */
+        post: operations["leaveOutOfPriceIncrease"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1508,6 +2092,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/relationships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give one person rights for another. */
+        post: operations["addRelationship"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/relationships/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change what one person may do for another, or until when. */
+        patch: operations["changeRelationship"];
+        trace?: never;
+    };
+    "/v1/relationships/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End a tie now. Its rights stop at once. */
+        post: operations["endRelationship"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rentals": {
         parameters: {
             query?: never;
@@ -1538,6 +2173,40 @@ export interface paths {
         /** Approve a request, which keeps the space, or decline it with a reason. */
         post: operations["answerRental"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listRoles"];
+        put?: never;
+        post: operations["addRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a role. Everyone who has it can do the new things, and no longer the old, from their next click. */
+        put: operations["changeRole"];
+        post?: never;
+        /** Remove a role nobody has. */
+        delete: operations["removeRole"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1825,6 +2494,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Who is signed in, and what they may do. */
         get: operations["readSession"];
         put?: never;
         /** Sign in with a link that works once. */
@@ -1835,7 +2505,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/session/directory": {
+    "/v1/session/begin": {
         parameters: {
             query?: never;
             header?: never;
@@ -1844,9 +2514,43 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign in with a token from the staff directory. */
-        post: operations["signInWithDirectory"];
+        /** Go to a sign-in page. The browser is remembered, and only it can come back. */
+        post: operations["beginSignIn"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock this screen. Opening it again takes a new sign in. */
+        post: operations["lockSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/open/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign out somewhere else. */
+        delete: operations["endSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1861,6 +2565,160 @@ export interface paths {
         };
         get: operations["signInOptions"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your own account: what you may do, how you sign in, and where you are signed in. */
+        get: operations["readProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Come back from a sign-in page. */
+        post: operations["finishSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The company directories that are set up here. */
+        get: operations["listProviders"];
+        put?: never;
+        /** Set a provider up. It is checked at once, and nobody else sees it yet. */
+        post: operations["addProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a provider and throw its secret away. */
+        delete: operations["removeProvider"];
+        options?: never;
+        head?: never;
+        /** Change how a provider is set up. What decides who gets in has to be tried again before it is on. */
+        patch: operations["changeProvider"];
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give everyone in a directory group a role. */
+        post: operations["addGroupRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/groups/{rule}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop a group from giving a role. It takes effect at once. */
+        delete: operations["removeGroupRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take it off the sign-in page, and sign everyone out who came in with it. */
+        post: operations["switchProviderOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/providers/{id}/on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put it on the sign-in page. It has to have signed an administrator in first. */
+        post: operations["switchProviderOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sign-in/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readSignInSettings"];
+        put: operations["saveSignInSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1897,6 +2755,75 @@ export interface paths {
         put: operations["changeSpace"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Everyone who can sign in, or could. */
+        get: operations["listStaff"];
+        put?: never;
+        /** Invite someone. */
+        post: operations["inviteStaff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change someone's roles, or take their access away. */
+        patch: operations["changeStaff"];
+        trace?: never;
+    };
+    "/v1/staff/{id}/second-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** For someone who lost their phone: the next sign in with their password sets up a new second step. */
+        post: operations["resetSecondStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sign someone out everywhere. */
+        delete: operations["endStaffSessions"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2060,8 +2987,81 @@ export interface components {
             code: string;
             name: string;
         };
+        Agreement: {
+            /**
+             * Format: int32
+             * @description The part it pays, in hundredths of a percent.
+             */
+            basis_points: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /**
+             * Format: int32
+             * @description How many memberships of family it helps to pay for each employee.
+             */
+            family_allowed: number;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description None is any plan. */
+            plan?: string | null;
+            /** Format: uuid */
+            plan_id?: string | null;
+            /** Format: date */
+            starts_on: string;
+            /**
+             * Format: int64
+             * @description Memberships under it today.
+             */
+            used_by: number;
+            /** Format: int32 */
+            version: number;
+            who_qualifies: string;
+        };
+        AgreementChange: {
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: int32 */
+            family_allowed: number;
+            who_qualifies: string;
+        };
         AllHours: {
             hours: components["schemas"]["Hours"][];
+        };
+        ApiKey: {
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description How the key begins, to tell it from others. */
+            key_prefix: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            made_by?: Record<string, never> | null;
+            name: string;
+            permissions: string[];
+            /** Format: date-time */
+            revoked_at?: string | null;
+        };
+        Approver: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        Arrived: {
+            /** @description False while the directory has not answered. Send the same request again. */
+            done: boolean;
+            /**
+             * Format: uuid
+             * @description The provider that was tried.
+             */
+            provider?: string | null;
+            /** @description What the trip was for. */
+            purpose: string;
         };
         AskCover: {
             /**
@@ -2098,6 +3098,8 @@ export interface components {
             person_name?: string | null;
             /** Format: uuid */
             subject_id: string;
+            /** @description The name of the member of staff, role, key or provider it is about. */
+            subject_name?: string | null;
             subject_type: string;
         };
         AuditPage: {
@@ -2119,6 +3121,33 @@ export interface components {
          * @enum {string}
          */
         BalanceMeans: "owed" | "credit";
+        Begin: {
+            /** @description The address Harbor is open at, such as https://harbor.example.com */
+            address: string;
+            purpose: components["schemas"]["Purpose"];
+            /** @description `password` or the id of a provider. Left out when proving who you are again. */
+            way?: string | null;
+        };
+        Block: {
+            by: string;
+            /** @description None is every club. */
+            club?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            lifted_at?: string | null;
+            reason: string;
+            /** @description Any of `enter`, `book`, `buy` and `sign_in`. */
+            scope: string[];
+            /** Format: date */
+            starts_on: string;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description Time an instructor cannot be given: away, or teaching at another club. */
         Busy: {
             /** @description Where they are. Empty when they are away. */
@@ -2144,6 +3173,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description What staff choose from when they change a membership. */
+        Choices: {
+            addons: components["schemas"]["KnownAddon"][];
+            approvers: components["schemas"]["Approver"][];
+            freeze_kinds: components["schemas"]["FreezeKind"][];
+            price_reasons: components["schemas"]["PriceReason"][];
         };
         ClassSession: {
             /** Format: uuid */
@@ -2244,6 +3280,39 @@ export interface components {
              */
             monthly_minor: number;
             name: string;
+        };
+        Company: components["schemas"]["CompanyRow"] & {
+            agreements_list: components["schemas"]["Agreement"][];
+            people: components["schemas"]["Employee"][];
+        };
+        CompanyRow: {
+            /**
+             * Format: int64
+             * @description Agreements that hold today or are still to begin.
+             */
+            agreements: number;
+            contact_email?: string | null;
+            contact_name?: string | null;
+            /**
+             * Format: int64
+             * @description People on its list now.
+             */
+            employees: number;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Of those, the ones who are in Harbor.
+             */
+            members: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Memberships it helps to pay today.
+             */
+            shares: number;
+            /** Format: int32 */
+            version: number;
         };
         Contact: {
             city?: string | null;
@@ -2896,6 +3965,111 @@ export interface components {
             label: string;
             value: string;
         };
+        /** @description Exactly what a change would do. */
+        Effect: {
+            after: components["schemas"]["Outlook"];
+            before?: components["schemas"]["Outlook"] | null;
+            currency: string;
+            /**
+             * Format: int64
+             * @description Owed once because of this change.
+             */
+            fee_minor: number;
+            /** @description What the member no longer has. */
+            lost: string[];
+            /** @description Whether the terms have to be set aside to do this. */
+            needs_waiver: boolean;
+            /**
+             * Format: date
+             * @description The day it takes effect.
+             */
+            on: string;
+            /**
+             * Format: int64
+             * @description Billed too much for days that cost less now. It is not given back by itself and does not come off the next payment. Below zero, too little was billed.
+             */
+            paid_ahead_minor: number;
+            /** @description Planned changes that will not happen any more. */
+            set_aside: components["schemas"]["Set"][];
+            terms: components["schemas"]["Says"][];
+            text: string;
+            title: string;
+            /**
+             * Format: int32
+             * @description Send this in `If-Match` to save. It no longer fits if anything changed in between.
+             */
+            version: number;
+        };
+        Employee: {
+            /** Format: date */
+            added_on: string;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            number?: string | null;
+            /**
+             * Format: uuid
+             * @description None when they are not in Harbor yet.
+             */
+            person_id?: string | null;
+            /** @description The plan the company helps to pay for them. */
+            plan?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
+        EmployeeList: {
+            people: components["schemas"]["NewEmployee"][];
+        };
+        Employment: {
+            company: string;
+            /** Format: uuid */
+            company_id: string;
+            number?: string | null;
+        };
+        /** @description A membership that is frozen now, with nothing that says until when. */
+        EndlessFreeze: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /**
+             * Format: int64
+             * @description What is charged for each month of it.
+             */
+            fee_minor: number;
+            /** Format: uuid */
+            membership_id: string;
+            /** @description It came from another system, and was not made in Harbor. */
+            moved_in: boolean;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: date
+             * @description Null when it was moved in as frozen and nothing said since when.
+             */
+            since?: string | null;
+        };
+        EndlessFreezes: {
+            freezes: components["schemas"]["EndlessFreeze"][];
+            /**
+             * Format: int64
+             * @description How many were made in Harbor, for the same club.
+             */
+            made_here: number;
+            /**
+             * Format: int64
+             * @description How many came from another system, for the same club.
+             */
+            moved_in: number;
+            /**
+             * Format: uuid
+             * @description Send this back as `after` for more.
+             */
+            next?: string | null;
+        };
         Enrolment: {
             /** Format: date */
             birth_date?: string | null;
@@ -2930,6 +4104,38 @@ export interface components {
             details: components["schemas"]["Detail"][];
             name: string;
         };
+        ExpectedPart: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description What a company pays on top of it.
+             */
+            company_minor: number;
+            /**
+             * Format: int64
+             * @description Set when the days are only part of a whole month or year.
+             */
+            days?: number | null;
+            /**
+             * Format: date
+             * @description The days it is for. None for something owed once.
+             */
+            from?: string | null;
+            /** Format: int64 */
+            of_days?: number | null;
+            text: string;
+            /** Format: date */
+            to?: string | null;
+        };
+        ExpectedPayment: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date */
+            on: string;
+            /** @description What the sum is made of, line by line. They add up to it. */
+            parts: components["schemas"]["ExpectedPart"][];
+        };
         Export: {
             /** Format: date-time */
             created_at: string;
@@ -2943,6 +4149,15 @@ export interface components {
             state: string;
             /** @description Where to get the zip, once it is done. Good for a day. */
             url?: string | null;
+        };
+        Family: {
+            blocks: components["schemas"]["Block"][];
+            companies: components["schemas"]["Employment"][];
+            homes: components["schemas"]["Home"][];
+            kinds: components["schemas"]["TieKind"][];
+            /** @description Other records that were made one with this. */
+            merged: components["schemas"]["MergedRecord"][];
+            ties: components["schemas"]["PersonTie"][];
         };
         FieldChoice: {
             kind: components["schemas"]["FieldKind"];
@@ -2987,10 +4202,24 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        FreezeKind: {
+            /** Format: int32 */
+            backdate_days: number;
+            code: string;
+            counts: boolean;
+            has_fee: boolean;
+            name: string;
+        };
         Gap: {
             /** Format: date */
             on_date: string;
             why: string;
+        };
+        Grant: {
+            /** @description Null for every club. */
+            clubs?: string[] | null;
+            /** Format: uuid */
+            role_id: string;
         };
         Group: {
             /** Format: uuid */
@@ -3002,8 +4231,138 @@ export interface components {
         GroupForm: {
             name: string;
         };
+        GroupRule: {
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** @description The group as the directory sends it. */
+            group_value: string;
+            /** Format: uuid */
+            id: string;
+            /** @description What people call it. */
+            label: string;
+            role: string;
+            /** Format: uuid */
+            role_id: string;
+        };
         Health: {
             version: string;
+        };
+        HeldAddon: {
+            cadence: string;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int64 */
+            price_minor: number;
+            /** Format: date */
+            to?: string | null;
+            while_frozen: boolean;
+        };
+        HeldBy: {
+            /** Format: date */
+            from: string;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            role: string;
+            /** Format: date */
+            to?: string | null;
+        };
+        HeldFreeze: {
+            /** Format: int64 */
+            fee_minor: number;
+            /** Format: date */
+            from: string;
+            name?: string | null;
+            note?: string | null;
+            /** Format: date */
+            to?: string | null;
+        };
+        /** @description One membership, with everything about it that staff act on. */
+        HeldMembership: {
+            addons: components["schemas"]["HeldAddon"][];
+            /** @description What is planned, soonest first. */
+            ahead: components["schemas"]["MembershipEntry"][];
+            /** Format: date */
+            billed_through?: string | null;
+            cadence: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date
+             * @description The last day it can be taken back at no cost, while there is one.
+             */
+            cool_off_until?: string | null;
+            /** Format: int32 */
+            covers: number;
+            currency: string;
+            /**
+             * Format: date
+             * @description The first last day the terms allow, for someone who asks today.
+             */
+            earliest_end: string;
+            freezes: components["schemas"]["HeldFreeze"][];
+            /** Format: uuid */
+            holder_id?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            notice_days: number;
+            outlook: components["schemas"]["Outlook"];
+            payer: string;
+            /** Format: uuid */
+            payer_id: string;
+            people: components["schemas"]["HeldBy"][];
+            plan: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** Format: int64 */
+            price_minor: number;
+            prices: components["schemas"]["HeldPrice"][];
+            shares: components["schemas"]["HeldShare"][];
+            /** Format: date */
+            starts_on: string;
+            state: string;
+            /**
+             * Format: date
+             * @description Today at its club.
+             */
+            today: string;
+            /** Format: int32 */
+            version: number;
+            /** @description Called off or taken back, so nothing is owed for it. */
+            void: boolean;
+        };
+        HeldPrice: {
+            approved_by?: string | null;
+            /** @description The code of the reason, such as `list_price`. */
+            code: string;
+            for_a_while: boolean;
+            /** Format: date */
+            from: string;
+            note?: string | null;
+            /**
+             * Format: int64
+             * @description The whole price while this holds. For a price for a while, with the one under it.
+             */
+            price_minor: number;
+            reason: string;
+            /** Format: date */
+            to?: string | null;
+        };
+        HeldShare: {
+            /** Format: int32 */
+            basis_points: number;
+            company: string;
+            /** Format: uuid */
+            company_id: string;
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to?: string | null;
         };
         Hold: {
             /** Format: uuid */
@@ -3036,6 +4395,39 @@ export interface components {
             name: string;
             /** Format: uuid */
             qualification_id: string;
+        };
+        Home: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            people: components["schemas"]["HomePerson"][];
+            /** Format: uuid */
+            primary_person_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        HomeChange: {
+            name: string;
+        };
+        HomePerson: {
+            /** Format: date */
+            birth_date?: string | null;
+            /**
+             * Format: uuid
+             * @description This place in the household, to change or end.
+             */
+            id: string;
+            /** Format: date */
+            joined_on?: string | null;
+            membership_state?: string | null;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            plan?: string | null;
+            /** @description `primary`, `partner`, `child` or `other`. */
+            role: string;
+            /** Format: int32 */
+            version: number;
         };
         Hours: {
             /** Format: uuid */
@@ -3104,6 +4496,66 @@ export interface components {
             /** Format: int64 */
             their_line?: number | null;
         };
+        Increase: components["schemas"]["IncreaseRow"] & {
+            left_out_because: components["schemas"]["LeftOut"][];
+            /** @description How many members go from each price to which. */
+            steps: components["schemas"]["PriceStep"][];
+        };
+        IncreaseItem: {
+            /** @description Left out by staff, so it can be put back. */
+            by_hand: boolean;
+            club: string;
+            currency: string;
+            /** Format: date */
+            effective_on: string;
+            /** Format: int64 */
+            from_minor: number;
+            /** Format: uuid */
+            membership_id: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /** @description `waiting`, `left_out`, `done` or `refused`. */
+            state: string;
+            /** Format: int64 */
+            to_minor: number;
+            why?: string | null;
+        };
+        IncreaseRow: {
+            /** Format: int64 */
+            amount: number;
+            by: string;
+            cadence: string;
+            club?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            currency?: string | null;
+            /** Format: int64 */
+            done: number;
+            /** Format: date */
+            effective_on: string;
+            how: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            left_out: number;
+            /**
+             * Format: int64
+             * @description What it adds for one period of everyone together.
+             */
+            more_minor: number;
+            own_prices: boolean;
+            plan: string;
+            reason: string;
+            /** Format: int64 */
+            refused: number;
+            /** @description `draft` until it is committed, then `scheduling` and `done`. `dropped` when nobody wanted it. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            waiting: number;
+        };
         Instructor: {
             bio?: string | null;
             club_ids: string[];
@@ -3153,6 +4605,41 @@ export interface components {
             concerns: string[];
             session: components["schemas"]["ClassSession"];
         };
+        Joined: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            starts_on: string;
+            state: string;
+            /** Format: int32 */
+            version: number;
+        };
+        KindCount: {
+            /** Format: int64 */
+            count: number;
+            kind: string;
+        };
+        /** @description An extra that members have now, to offer again. */
+        KnownAddon: {
+            cadence: string;
+            currency: string;
+            name: string;
+            /** Format: int64 */
+            price_minor: number;
+            while_frozen: boolean;
+        };
+        LeaveOut: {
+            /** @description False puts them back in. */
+            left_out: boolean;
+            /** Format: uuid */
+            membership_id: string;
+            why?: string | null;
+        };
+        LeftOut: {
+            /** Format: int64 */
+            count: number;
+            why: string;
+        };
         Level: {
             /** Format: uuid */
             group_id: string;
@@ -3178,9 +4665,41 @@ export interface components {
             /** @description The code from the link. */
             token: string;
         };
+        ListAdded: {
+            added: number;
+            /** @description On the list already, so left as they were. */
+            already: number;
+            company: components["schemas"]["Company"];
+            /** @description Of those, how many were found in Harbor by their email. */
+            matched: number;
+        };
         LoadChoice: {
             /** @description Replace records that were changed in Harbor since they were loaded. */
             overwrite?: boolean;
+        };
+        Made: {
+            /**
+             * Format: uuid
+             * @description The change, which can be undone until its day has passed.
+             */
+            id: string;
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: date */
+            on: string;
+            /** @description `done` when it is in effect already, else `scheduled`. */
+            state: string;
+            text: string;
+            title: string;
+            /**
+             * Format: int32
+             * @description The membership's version now.
+             */
+            version: number;
+        };
+        MadeKey: components["schemas"]["ApiKey"] & {
+            /** @description The key itself, only in the first answer. Harbor does not keep it. */
+            key?: string | null;
         };
         Mapping: {
             /** @description What a table can be, and what its columns can be. */
@@ -3219,6 +4738,38 @@ export interface components {
             freezes: components["schemas"]["Freeze"][];
             people: components["schemas"]["Covered"][];
         };
+        MembershipEntry: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who did it. "Harbor" when it happened by itself. */
+            by: string;
+            can_undo: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            /** Format: uuid */
+            membership_id?: string | null;
+            /**
+             * Format: date
+             * @description The day it takes or took effect.
+             */
+            on: string;
+            plan?: string | null;
+            reason?: string | null;
+            /** @description `scheduled`, `done`, `undone`, or `passed_over` when it never got to happen. */
+            state: string;
+            text: string;
+            title: string;
+            undone_by?: string | null;
+            /**
+             * Format: int32
+             * @description The version to send in `If-Match` to undo it.
+             */
+            version?: number | null;
+            waived: boolean;
+            /** @description Why it will not happen, for one that is set aside. */
+            why_not?: string | null;
+        };
         MembershipTerms: {
             /** Format: int64 */
             amount_minor: number;
@@ -3239,6 +4790,52 @@ export interface components {
             plan: string;
             /** Format: date */
             starts_on: string;
+            state: string;
+        };
+        Merge: {
+            /** Format: uuid */
+            other_id: string;
+            /**
+             * Format: int32
+             * @description The version of the other record that was looked at.
+             */
+            other_version: number;
+            reason: string;
+            /**
+             * @description What to take from the other record. Any of `first_name`, `last_name`, `preferred_name`,
+             *     `birth_date`, `category`, `home_club`, `email`, `phone` and `address`.
+             */
+            take?: string[];
+        };
+        Merged: {
+            /** Format: uuid */
+            id: string;
+            /** @description How many rows moved, by table. */
+            moved: Record<string, never>;
+            /** Format: int32 */
+            version: number;
+        };
+        MergedRecord: {
+            /** Format: date-time */
+            at: string;
+            by: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            reason: string;
+        };
+        /** @description A day on which something about the membership changes, and how it stands from then on. */
+        Moment: {
+            cadence: string;
+            free: boolean;
+            /** Format: date */
+            on: string;
+            /**
+             * Format: int64
+             * @description What is paid for one period from that day: the price, the fee of a freeze, or zero for free days.
+             */
+            pays_minor: number;
+            plan: string;
             state: string;
         };
         MoneyProof: {
@@ -3279,6 +4876,20 @@ export interface components {
             /** @description The table it is about. Empty for the whole move. */
             table: string;
         };
+        NewAgreement: {
+            /** Format: int32 */
+            basis_points: number;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: int32 */
+            family_allowed?: number;
+            name: string;
+            /** Format: uuid */
+            plan_id?: string | null;
+            /** Format: date */
+            starts_on: string;
+            who_qualifies: string;
+        };
         NewAppointment: {
             /** Format: uuid */
             activity_id: string;
@@ -3306,6 +4917,21 @@ export interface components {
             last_day: string;
             reason?: string | null;
         };
+        NewBlock: {
+            /**
+             * Format: uuid
+             * @description Leave out for every club.
+             */
+            club_id?: string | null;
+            /**
+             * Format: date
+             * @description The last day. Leave out to hold until someone lifts it.
+             */
+            ends_on?: string | null;
+            reason: string;
+            /** @description Any of `enter`, `book`, `buy` and `sign_in`. */
+            scope: string[];
+        };
         NewBooking: {
             /**
              * Format: uuid
@@ -3326,6 +4952,22 @@ export interface components {
              */
             spot_id?: string | null;
         };
+        NewChange: components["schemas"]["Wanted"] & {
+            /**
+             * Format: date
+             * @description The day it takes effect. Leave out for today. A cancel goes by its last day instead.
+             */
+            on?: string | null;
+            /** @description Why. Needed to save, and kept for good. */
+            reason?: string;
+            /** @description Set the terms aside where they say no. */
+            waive?: boolean;
+        };
+        NewCompany: {
+            contact_email?: string | null;
+            contact_name?: string | null;
+            name: string;
+        };
         NewContent: {
             /**
              * Format: uuid
@@ -3335,6 +4977,16 @@ export interface components {
             kind: string;
             /** @description By field name, as listed for the kind. */
             values?: Record<string, never>;
+        };
+        NewEmployee: {
+            email?: string | null;
+            name?: string | null;
+            number?: string | null;
+            /**
+             * Format: uuid
+             * @description Someone who is in Harbor already.
+             */
+            person_id?: string | null;
         };
         NewEnrolment: {
             /**
@@ -3361,6 +5013,15 @@ export interface components {
             space_id?: string | null;
             starts_local: string;
         };
+        NewGroupRule: {
+            /** @description Left out for every club. */
+            clubs?: string[] | null;
+            /** @description The group exactly as the directory sends it: a name, or an id for Microsoft. */
+            group_value: string;
+            label?: string;
+            /** Format: uuid */
+            role_id: string;
+        };
         NewHold: {
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
             kind: string;
@@ -3383,6 +5044,23 @@ export interface components {
             /** Format: uuid */
             qualification_id: string;
         };
+        NewHome: {
+            /** @description Leave the household they are in now. */
+            leave_others?: boolean;
+            name: string;
+            /**
+             * Format: uuid
+             * @description The first person in it, who becomes its main contact.
+             */
+            person_id: string;
+        };
+        NewHomePerson: {
+            /** @description Move them here: they leave the household they are in now. */
+            leave_others?: boolean;
+            /** Format: uuid */
+            person_id: string;
+            role: string;
+        };
         NewImport: {
             /** @description Spreadsheets as your old system exports them, files in Harbor's format with harbor.json, or one zip of either. */
             files: components["schemas"]["NewImportFile"][];
@@ -3391,6 +5069,66 @@ export interface components {
             name: string;
             /** Format: int64 */
             size: number;
+        };
+        NewIncrease: {
+            /**
+             * Format: int64
+             * @description The price or the amount in the smallest unit, or hundredths of a percent.
+             */
+            amount: number;
+            /**
+             * Format: uuid
+             * @description Leave out for every club.
+             */
+            club_id?: string | null;
+            /** Format: date */
+            effective_on: string;
+            /** @description `to` a new price, `by` an amount, or by a `percent`. */
+            how: string;
+            /** @description Raise prices that were set for one member too. */
+            own_prices?: boolean;
+            /** Format: uuid */
+            plan_id: string;
+            reason: string;
+        };
+        NewKey: {
+            /** @description Left out for every club. */
+            clubs?: string[] | null;
+            /**
+             * Format: date-time
+             * @description Left out for a key that does not expire.
+             */
+            expires_at?: string | null;
+            /** @description What it is for. */
+            name: string;
+            permissions: string[];
+        };
+        NewMembership: (components["schemas"]["SetPrice"] | null) & {
+            /** Format: uuid */
+            agreement_id?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            /** @description Everyone else it covers. */
+            covers?: string[];
+            /**
+             * Format: uuid
+             * @description Who holds it.
+             */
+            holder_id: string;
+            /**
+             * Format: uuid
+             * @description Who pays. They need not be covered.
+             */
+            payer_id: string;
+            /** Format: uuid */
+            plan_id: string;
+            /** @description Why they join, or how they found the club. Needed to save. */
+            reason?: string;
+            /**
+             * Format: date
+             * @description Leave out for today.
+             */
+            starts_on?: string | null;
         };
         NewNote: {
             body: string;
@@ -3438,6 +5176,18 @@ export interface components {
             last_name: string;
             phone?: string | null;
             preferred_name?: string | null;
+        };
+        NewProvider: {
+            /** @description The address people open Harbor at. */
+            address: string;
+            client_id: string;
+            /** @description The email domains people may have. */
+            domains: string[];
+            groups_claim?: string | null;
+            issuer: string;
+            kind: string;
+            name: string;
+            proof?: components["schemas"]["ProviderProof"] | null;
         };
         NewRate: {
             /**
@@ -3495,10 +5245,34 @@ export interface components {
             /** Format: int32 */
             waitlist_size?: number | null;
         };
+        NewStaff: {
+            email: string;
+            name: string;
+            roles?: components["schemas"]["Grant"][];
+            /** @description The one way they may come in the first time: `password`, the id of a provider, or `link` where links are used. */
+            way: string;
+        };
         NewTeam: {
             /** Format: uuid */
             captain_id?: string | null;
             name: string;
+        };
+        NewTie: {
+            /** Format: date */
+            ends_on?: string | null;
+            /**
+             * Format: uuid
+             * @description Who gets the rights.
+             */
+            from_person_id: string;
+            kind: string;
+            /** @description Leave out for what is usual for the kind. */
+            rights?: string[] | null;
+            /**
+             * Format: uuid
+             * @description Who they are about.
+             */
+            to_person_id: string;
         };
         Note: {
             author?: string | null;
@@ -3608,6 +5382,21 @@ export interface components {
             system: string;
             value: string;
         };
+        OpenSession: {
+            /** @description The browser and the kind of machine. */
+            device: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Whether it is the one asking. */
+            here: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_seen_at: string;
+            locked: boolean;
+            /** Format: date-time */
+            started_at: string;
+        };
         Opening: {
             instructor: string;
             /** Format: uuid */
@@ -3616,12 +5405,41 @@ export interface components {
             starts_at: string;
             starts_local: string;
         };
+        /** @description Where a membership stands, before or after a change. */
+        Outlook: {
+            /** Format: date */
+            commitment_ends_on?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description From today on, one entry for each day something changes. */
+            moments: components["schemas"]["Moment"][];
+            next_payment?: components["schemas"]["ExpectedPayment"] | null;
+        };
         Overview: {
             /** @description Only what needs someone. Empty when all is well. */
             attention: components["schemas"]["Attention"][];
             clubs: components["schemas"]["ClubStanding"][];
             months: components["schemas"]["Month"][];
             totals: components["schemas"]["Totals"];
+        };
+        OwnRole: {
+            about: string;
+            /** @description Null is every club. */
+            clubs?: string[] | null;
+            /** @description The directory group it came from. */
+            group?: string | null;
+            name: string;
+        };
+        OwnWay: {
+            email: string;
+            /** Format: date-time */
+            last_sign_in_at: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null for the password account.
+             */
+            provider_id?: string | null;
         };
         PackLeft: {
             /** Format: date */
@@ -3633,6 +5451,15 @@ export interface components {
             sessions: number;
             /** Format: int32 */
             used: number;
+        };
+        Pair: {
+            /** @description Worth a second look, such as two different birth dates. */
+            doubts: string[];
+            /** @description The record that would be kept. */
+            keep: components["schemas"]["Side"];
+            other: components["schemas"]["Side"];
+            /** @description What has to be put right first. Empty when they can be made one. */
+            stops: string[];
         };
         PartForm: {
             /** Format: int32 */
@@ -3833,6 +5660,25 @@ export interface components {
             preferred_name?: string | null;
             status: string;
         };
+        PersonTie: {
+            /** Format: date */
+            ends_on?: string | null;
+            /** @description Whether this person holds the rights, or the other one does. */
+            holds: boolean;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            name: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description How it reads from this person, such as "Guardian of". */
+            reads: string;
+            rights: string[];
+            /** Format: date */
+            starts_on?: string | null;
+            /** Format: int32 */
+            version: number;
+        };
         /** @description Someone's place in a session, or on its waitlist. */
         Place: {
             /** Format: date */
@@ -3906,6 +5752,20 @@ export interface components {
             /** @description `invited`, `playing`, `declined` or `left`. */
             state: string;
         };
+        PriceReason: {
+            code: string;
+            /** @description A membership at no cost, which someone has to approve. */
+            is_free: boolean;
+            name: string;
+        };
+        PriceStep: {
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            from_minor: number;
+            /** Format: int64 */
+            to_minor: number;
+        };
         Problem: {
             /** @description What happened and what to do, in a plain sentence. */
             detail: string;
@@ -3948,6 +5808,58 @@ export interface components {
             starts_on?: string | null;
             /** Format: int32 */
             taken: number;
+        };
+        Provider: components["schemas"]["ProviderRow"] & {
+            groups: components["schemas"]["GroupRule"][];
+            /** @description The address to give the provider, exactly. */
+            return_address: string;
+        };
+        ProviderChange: {
+            address?: string | null;
+            client_id?: string | null;
+            domains?: string[] | null;
+            /** @description Empty for no groups. */
+            groups_claim?: string | null;
+            /** @description Only until it has been checked once. */
+            issuer?: string | null;
+            name?: string | null;
+            proof?: components["schemas"]["ProviderProof"] | null;
+        };
+        ProviderProof: {
+            /** @description `amr` or `acr`, whichever the provider sends. */
+            claim: string;
+            /** @description Any one of these is enough. */
+            values: string[];
+        };
+        ProviderRow: {
+            address: string;
+            client_id: string;
+            domains: string[];
+            groups_claim?: string | null;
+            /** Format: uuid */
+            id: string;
+            issuer: string;
+            /** @description `microsoft`, `okta`, `google` or `openid`. */
+            kind: string;
+            name: string;
+            /** Format: date-time */
+            on_at?: string | null;
+            /**
+             * Format: int64
+             * @description People who sign in this way.
+             */
+            people: number;
+            problem?: string | null;
+            proof_claim?: string | null;
+            proof_values: string[];
+            /** @description `checking`, `problem`, `checked` when it can be tried, `tried` when it can be switched on, or `on`. */
+            state: string;
+            /** @description What came back the last time it was tried. */
+            trial?: Record<string, never> | null;
+            /** Format: date-time */
+            tried_at?: string | null;
+            /** Format: int32 */
+            version: number;
         };
         PublishReview: {
             items: components["schemas"]["Item"][];
@@ -4006,6 +5918,8 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @enum {string} */
+        Purpose: "sign_in" | "again" | "try" | "link";
         Qualification: {
             /** Format: uuid */
             id: string;
@@ -4025,6 +5939,49 @@ export interface components {
         };
         QualificationForm: {
             name: string;
+        };
+        /** @description What selling it would mean. */
+        Quote: {
+            cadence: string;
+            /** Format: date */
+            commitment_ends_on?: string | null;
+            company?: string | null;
+            /**
+             * Format: int64
+             * @description What a company pays of the first period.
+             */
+            company_minor: number;
+            /**
+             * Format: date
+             * @description The last day it can be taken back at no cost.
+             */
+            cool_off_until: string;
+            currency: string;
+            /**
+             * Format: int64
+             * @description What the payer pays for the first period, which may be only the rest of a month.
+             */
+            first_minor: number;
+            /** Format: date */
+            first_until?: string | null;
+            /**
+             * Format: int64
+             * @description The plan's own price, to see a price set by hand against.
+             */
+            list_minor?: number | null;
+            /** Format: int32 */
+            notice_days: number;
+            outlook: components["schemas"]["Outlook"];
+            plan: string;
+            /**
+             * Format: int64
+             * @description The whole price of a period.
+             */
+            price_minor: number;
+            /** Format: date */
+            starts_on: string;
+            /** @description Worth a look before saving. None of these stop it. */
+            warnings: string[];
         };
         Rate: {
             activity?: string | null;
@@ -4121,10 +6078,50 @@ export interface components {
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
         };
+        Return: {
+            code?: string | null;
+            error?: string | null;
+            /** @description What the sign-in page sent back in the address. */
+            state: string;
+        };
         Review: {
             examples: components["schemas"]["Example"][];
             needs: components["schemas"]["Need"][];
             unknown: components["schemas"]["Unknown"][];
+        };
+        Role: {
+            about: string;
+            /** @description Can do everything, and cannot be changed or removed. */
+            everything: boolean;
+            /**
+             * Format: int64
+             * @description Directory groups that give it.
+             */
+            groups: number;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Staff who hold it by name.
+             */
+            people: number;
+            permissions: string[];
+            /** Format: int32 */
+            version: number;
+        };
+        RoleChange: {
+            role: string;
+        };
+        RoleTerms: {
+            about?: string;
+            name: string;
+            permissions: string[];
+        };
+        Roles: {
+            /** @description Every permission a role can have. */
+            permissions: string[];
+            roles: components["schemas"]["Role"][];
         };
         RollSeason: {
             /** @description Only say what would be made. */
@@ -4189,6 +6186,12 @@ export interface components {
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
             who: string;
+        };
+        /** @description One thing the terms say about it. */
+        Says: {
+            /** @description False when the change goes against it, and saving needs `waive`. */
+            ok: boolean;
+            text: string;
         };
         /** @description A kind the club can choose from. */
         ScheduleKind: {
@@ -4274,7 +6277,28 @@ export interface components {
         };
         Session: {
             email: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description Minutes without use before the screen locks. Null for a key.
+             */
+            idle_minutes?: number | null;
+            /** @description `staff` or `key`. */
+            kind: string;
             name: string;
+            /** @description Each permission held, with the clubs it is held at. Null is every club. */
+            permissions: {
+                [key: string]: string[] | null;
+            };
+            /**
+             * Format: date-time
+             * @description Until when the most serious actions need no new sign in.
+             */
+            proved_until?: string | null;
+            way?: components["schemas"]["Way"] | null;
         };
         /** @description Only the fields you send are changed. Send an empty text to clear one. */
         SessionChange: {
@@ -4308,13 +6332,79 @@ export interface components {
             /** Format: date-time */
             waitlist_until: string;
         };
-        /** @description How this install signs staff in. */
+        Set: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            on: string;
+            text: string;
+            title: string;
+            why: string;
+        };
+        /** @description A price set by hand. */
+        SetPrice: {
+            /**
+             * Format: uuid
+             * @description The staff member who approved it. Needed for a membership at no cost.
+             */
+            approved_by?: string | null;
+            /** Format: int64 */
+            price_minor: number;
+            /** @description A code from the list of price reasons, such as `staff_override`. */
+            price_reason: string;
+        };
+        Side: {
+            address?: string | null;
+            /** Format: date */
+            birth_date?: string | null;
+            category?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            email?: string | null;
+            first_name: string;
+            home_club?: string | null;
+            household?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            joined_on?: string | null;
+            last_name: string;
+            /** Format: int64 */
+            live_memberships: number;
+            /** Format: int64 */
+            memberships: number;
+            /** Format: int64 */
+            notes: number;
+            /** Format: int64 */
+            old_ids: number;
+            phone?: string | null;
+            preferred_name?: string | null;
+            /** Format: int64 */
+            ties: number;
+            /** Format: int32 */
+            version: number;
+        };
         SignInOptions: {
-            /** @description The sign-in page of the staff directory. Empty when links are used. */
-            authorize_url?: string | null;
-            client_id?: string | null;
-            sign_out_url?: string | null;
-            token_url?: string | null;
+            /** @description Whether one time links are used here. */
+            links: boolean;
+            /** @description The ways that are on, in the order to show them. */
+            ways: components["schemas"]["Way"][];
+        };
+        SignInSettings: {
+            /**
+             * Format: int32
+             * @description Minutes without use before a screen locks, from 5 to 240.
+             */
+            idle_minutes: number;
+            /**
+             * Format: int32
+             * @description Hours before everyone signs in again, 12 at most.
+             */
+            session_hours: number;
+        };
+        SignedOut: {
+            /** @description Where to send the browser so that the sign-in page forgets it too. */
+            go_to?: string | null;
         };
         /** @description What is kept of a table to show it on screen and to try a recipe on. */
         Sketch: {
@@ -4383,6 +6473,62 @@ export interface components {
             open: boolean;
             /** Format: int32 */
             row_no: number;
+        };
+        StaffChange: {
+            name?: string | null;
+            /** @description True takes their access away at once, false gives it back. */
+            off?: boolean | null;
+            /** @description All the roles they should have from now on. */
+            roles?: components["schemas"]["Grant"][] | null;
+        };
+        StaffMember: {
+            /** Format: date-time */
+            added_at: string;
+            email: string;
+            /** @description Roles that come from directory groups. */
+            group_roles: components["schemas"]["Grant"][];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When they last used Harbor.
+             */
+            last_seen_at?: string | null;
+            /** Format: date-time */
+            last_sign_in_at?: string | null;
+            name: string;
+            /**
+             * Format: int64
+             * @description Where they are signed in now.
+             */
+            open_sessions: number;
+            /** @description What went wrong with their password account. */
+            problem?: string | null;
+            /** @description Roles given by name. */
+            roles: components["schemas"]["Grant"][];
+            /** @description `active`, `invited` until the first sign in, `waiting` for a role, or `off`. */
+            state: string;
+            /** Format: int32 */
+            version: number;
+            ways: components["schemas"]["StaffWay"][];
+        };
+        StaffProfile: {
+            /** @description Where to add a passkey to a password account, for someone who has one. */
+            add_passkey_url?: string | null;
+            email: string;
+            name: string;
+            roles: components["schemas"]["OwnRole"][];
+            sessions: components["schemas"]["OpenSession"][];
+            ways: components["schemas"]["OwnWay"][];
+        };
+        StaffWay: {
+            email: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Null for a password account.
+             */
+            provider_id?: string | null;
         };
         /** @description Whether a person can have a place, before asking for one. */
         Standing: {
@@ -4482,6 +6628,40 @@ export interface components {
             /** Format: int64 */
             won: number;
         };
+        TieChange: {
+            /**
+             * Format: date
+             * @description The last day they hold. Null for no end.
+             */
+            ends_on?: string | null;
+            rights: string[];
+        };
+        TieKind: {
+            code: string;
+            default_rights: string[];
+            inverse_name: string;
+            name: string;
+        };
+        TieMade: {
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            from_person_id: string;
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            rights: string[];
+            /** Format: uuid */
+            to_person_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        Timeline: {
+            /** @description What is ahead, soonest first. */
+            ahead: components["schemas"]["MembershipEntry"][];
+            /** @description What was done, latest first. */
+            past: components["schemas"]["MembershipEntry"][];
+        };
         Timetable: {
             busy: components["schemas"]["Busy"][];
             /** Format: uuid */
@@ -4518,11 +6698,28 @@ export interface components {
             /** Format: int64 */
             people: number;
         };
+        Trip: {
+            /** @description The sign-in page to send the browser to. */
+            url: string;
+        };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
             field: string;
             rows: number;
             value: string;
+        };
+        Upcoming: components["schemas"]["MembershipEntry"] & {
+            club: string;
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+        };
+        UpcomingPage: {
+            changes: components["schemas"]["Upcoming"][];
+            /** @description How many there are by kind, for the same club. */
+            kinds: components["schemas"]["KindCount"][];
+            /** @description Send this back as `after` for more. */
+            next?: string | null;
         };
         UpdateTo: {
             /** @description The release you looked at. Refused when a newer one has come out since. */
@@ -4539,6 +6736,135 @@ export interface components {
             /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
+        };
+        /** @description What to change. Days are days at the club. */
+        Wanted: {
+            /**
+             * Format: int64
+             * @description Leave out for what the terms say. Zero for no fee.
+             */
+            fee_minor?: number | null;
+            /** @description A code from the list of freeze kinds, such as `medical`. */
+            freeze_kind: string;
+            /** @enum {string} */
+            kind: "freeze";
+            /** Format: date */
+            until?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "unfreeze";
+        } | {
+            /** @enum {string} */
+            kind: "cancel";
+            /** Format: date */
+            last_day?: string | null;
+        } | {
+            /**
+             * Format: int64
+             * @description Leave out for what the terms say.
+             */
+            fee_minor?: number | null;
+            /** @enum {string} */
+            kind: "buy_out";
+            /** Format: date */
+            last_day?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "cool_off";
+        } | ((components["schemas"]["SetPrice"] | null) & {
+            /** @description Who stays covered, when the new plan covers fewer people. */
+            keep?: string[] | null;
+            /** Format: uuid */
+            plan_id: string;
+        } & {
+            /** @enum {string} */
+            kind: "change_plan";
+        }) | {
+            /** Format: uuid */
+            club_id: string;
+            /** @enum {string} */
+            kind: "transfer_club";
+            /**
+             * Format: int64
+             * @description Leave out to keep the price, or for the new club's own when its currency is another one.
+             */
+            price_minor?: number | null;
+        } | {
+            /** @enum {string} */
+            kind: "transfer_person";
+            /**
+             * Format: uuid
+             * @description Leave out to have the new holder pay when the old one did.
+             */
+            payer_id?: string | null;
+            /** Format: uuid */
+            person_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "change_payer";
+            /** Format: uuid */
+            payer_id: string;
+        } | {
+            /** Format: date */
+            ends_on?: string | null;
+            /** @enum {string} */
+            kind: "extend";
+        } | {
+            /** @enum {string} */
+            kind: "free_days";
+            /** Format: date */
+            until: string;
+        } | (components["schemas"]["SetPrice"] & {
+            /**
+             * Format: date
+             * @description The last day of a price for a while. The usual price comes back after it.
+             */
+            until?: string | null;
+        } & {
+            /** @enum {string} */
+            kind: "price";
+        }) | {
+            /** @enum {string} */
+            kind: "add_person";
+            /** Format: uuid */
+            person_id: string;
+        } | {
+            /** @enum {string} */
+            kind: "remove_person";
+            /** Format: uuid */
+            person_id: string;
+        } | {
+            /** @description `once`, `monthly` or `yearly`. */
+            cadence: string;
+            /** @enum {string} */
+            kind: "add_addon";
+            name: string;
+            /** Format: int64 */
+            price_minor: number;
+            /** Format: date */
+            until?: string | null;
+            /** @description Whether it goes on, and is paid for, during a freeze. */
+            while_frozen: boolean;
+        } | {
+            /** Format: uuid */
+            addon_id: string;
+            /** @enum {string} */
+            kind: "end_addon";
+        } | {
+            /** Format: uuid */
+            agreement_id: string;
+            /** @enum {string} */
+            kind: "start_share";
+        } | {
+            /** @enum {string} */
+            kind: "end_share";
+        };
+        Way: {
+            /** @description `password`, or the id of a provider. */
+            id: string;
+            /** @description `password`, `microsoft`, `okta`, `google` or `openid`. */
+            kind: string;
+            name: string;
         };
         WordChoice: {
             label: string;
@@ -4830,6 +7156,45 @@ export interface operations {
             };
         };
     };
+    liftBlock: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Block"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addBookingRule: {
         parameters: {
             query?: never;
@@ -5092,6 +7457,280 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Club"][];
+                };
+            };
+        };
+    };
+    listCompanies: {
+        parameters: {
+            query?: {
+                search?: string;
+                /** @description Only companies this person, or someone in their household, works for. */
+                person_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyRow"][];
+                };
+            };
+        };
+    };
+    addCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCompany"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeCompany: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCompany"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addAgreement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAgreement"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addEmployees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeList"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAdded"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeAgreement: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgreementChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeEmployee: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -6047,6 +8686,31 @@ export interface operations {
             };
         };
     };
+    listEndlessFreezes: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Only those that came from another system, or only those made in Harbor. */
+                moved_in?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndlessFreezes"];
+                };
+            };
+        };
+    };
     cancelEnrollment: {
         parameters: {
             query?: never;
@@ -6220,6 +8884,213 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    changeHouseholdRole: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leaveHousehold: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    startHousehold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHome"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameHousehold: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addToHousehold: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHomePerson"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Home"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -6953,6 +9824,93 @@ export interface operations {
             };
         };
     };
+    listKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"][];
+                };
+            };
+        };
+    };
+    makeKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewKey"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MadeKey"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addLevel: {
         parameters: {
             query?: never;
@@ -6972,6 +9930,297 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Level"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listUpcomingChanges: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Such as `cancel` or `freeze`. */
+                kind?: string;
+                until?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpcomingPage"];
+                };
+            };
+        };
+    };
+    undoMembershipChange: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Made"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMembershipChoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Choices"];
+                };
+            };
+        };
+    };
+    joinMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMembership"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Joined"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMembership"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quote"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldMembership"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMembership: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewChange"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Made"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewMembershipChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Effect"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {
@@ -7097,7 +10346,7 @@ export interface operations {
                 club_id?: string;
                 /**
                  * @description `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-                 *     what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.
+                 *     what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
                  */
                 standing?: string;
                 after?: string;
@@ -7222,6 +10471,39 @@ export interface operations {
             };
         };
     };
+    blockPerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBlock"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Block"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPersonBookings: {
         parameters: {
             query?: never;
@@ -7239,6 +10521,153 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonBookings"];
+                };
+            };
+        };
+    };
+    readFamily: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Family"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPersonMemberships: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldMembership"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    mergePeople: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Merge"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Merged"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    comparePeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                other: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pair"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -7276,6 +10705,35 @@ export interface operations {
             };
         };
     };
+    readTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Timeline"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPlans: {
         parameters: {
             query?: never;
@@ -7291,6 +10749,243 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Plan"][];
+                };
+            };
+        };
+    };
+    listPriceIncreases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncreaseRow"][];
+                };
+            };
+        };
+    };
+    draftPriceIncrease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewIncrease"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPriceIncrease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    commitPriceIncrease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dropPriceIncrease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPriceIncreaseMembers: {
+        parameters: {
+            query?: {
+                /** @description `waiting`, `left_out`, `done` or `refused`. */
+                state?: string;
+                /** @description Part of a name. */
+                search?: string;
+                /** @description The last membership id you have. */
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncreaseItem"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    leaveOutOfPriceIncrease: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaveOut"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Increase"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -7739,6 +11434,119 @@ export interface operations {
             };
         };
     };
+    addRelationship: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTie"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TieMade"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRelationship: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TieChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TieMade"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endRelationship: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TieMade"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listRentals: {
         parameters: {
             query?: {
@@ -7823,6 +11631,134 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Roles"];
+                };
+            };
+        };
+    };
+    addRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleTerms"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeRole: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleTerms"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8546,13 +12482,11 @@ export interface operations {
             };
         };
         responses: {
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["Session"];
-                };
+                content?: never;
             };
             401: {
                 headers: {
@@ -8573,15 +12507,56 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SignedOut"];
+                };
             };
         };
     };
-    signInWithDirectory: {
+    beginSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Begin"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trip"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lockSession: {
         parameters: {
             query?: never;
             header?: never;
@@ -8590,15 +12565,40 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            200: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Session"];
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
-            401: {
+        };
+    };
+    endSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8623,6 +12623,365 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInOptions"];
+                };
+            };
+        };
+    };
+    readProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffProfile"];
+                };
+            };
+        };
+    };
+    finishSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Return"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Arrived"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Arrived"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"][];
+                };
+            };
+        };
+    };
+    addProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProvider"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeProvider: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addGroupRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGroupRule"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeGroupRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                rule: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchProviderOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    switchProviderOn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignInSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+        };
+    };
+    saveSignInSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSettings"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -8692,6 +13051,181 @@ export interface operations {
                 };
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"][];
+                };
+            };
+        };
+    };
+    inviteStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewStaff"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeStaff: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffChange"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resetSecondStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    endStaffSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMember"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

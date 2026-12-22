@@ -13,7 +13,9 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::draft::cannot_answer;
-use super::{By, Kinds, STORED, Status, Stored, by_code, covers, drafts, ids_in, kind_of, kinds, names, open_clubs, overlaps, stored, title, today};
+use super::{
+    By, Kinds, STORED, Status, Stored, by_code, covers, drafts, ids_in, kind_of, kinds, names, open_clubs, overlaps, seen, sees, stored, title, today,
+};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Shelf, Version};
@@ -24,7 +26,7 @@ use crate::error::{Error, Problem, Result};
 /// Every kind of record, with its fields. Forms are made from this.
 #[utoipa::path(get, path = "/v1/content/kinds", operation_id = "listContentKinds", tag = "Content", responses((status = 200, body = [Kind])))]
 pub async fn list_kinds(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Kind>>> {
-    caller.need("content.read").or_else(|_| caller.need("content.write"))?;
+    caller.need_any(&["content.read", "content.write"])?;
     Ok(Json(kinds(&mut *app.pool.acquire().await?).await?))
 }
 
@@ -158,7 +160,11 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
             live: r.live,
             next_on: r.next_on,
             draft,
-            prices: if kind.sold { prices.iter().filter(|p| p.runs(on) && p.ids("product").contains(&r.id)).filter_map(price).collect() } else { Vec::new() },
+            prices: if kind.sold {
+                prices.iter().filter(|p| p.runs(on) && overlaps(&allowed, &p.clubs) && p.ids("product").contains(&r.id)).filter_map(price).collect()
+            } else {
+                Vec::new()
+            },
             updated_at: r.updated_at,
             updated_by: r.updated_by,
             clubs,
@@ -418,7 +424,8 @@ pub(super) async fn draft_view(db: &mut PgConnection, kind: &Kind, d: &Stored) -
 
 /// One record as the caller may see it.
 pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<ItemAnswer> {
-    let allowed = drafts(caller)?;
+    let allowed = sees(caller);
+    let places = seen(db, caller, id).await?;
     let code: Option<String> = sqlx::query_scalar("SELECT kind FROM catalog.item WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let code = code.ok_or_else(|| Error::not_found("record"))?;
     let kinds = by_code(db).await?;
@@ -428,18 +435,16 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
     let newest = all.iter().find(|v| v.when != When::CalledOff).or(all.first()).map(|v| v.values.clone());
     let values = draft.as_ref().map(|d| d.body.clone()).or(newest).ok_or_else(|| Error::not_found("record"))?;
     let clubs = content::clubs(&values);
-    if !overlaps(&allowed, &clubs) {
-        return Err(Error::forbidden("This belongs to a club your role does not cover."));
-    }
     let may = May {
-        write: covers(caller, "content.write", &clubs).is_ok(),
-        publish: covers(caller, "content.publish", &clubs).is_ok(),
+        write: places.iter().all(|at| covers(caller, "content.write", at).is_ok()),
+        publish: places.iter().all(|at| covers(caller, "content.publish", at).is_ok()),
         not_approve: draft.as_ref().and_then(|d| cannot_answer(caller, d)),
     };
     let known = names(db, &ids_in(&values)).await?;
-    let (related, missing) = around(db, &kinds, kind, id, &clubs).await?;
-    let held_by = sqlx::query_scalar("SELECT count(*) FROM memberships.membership WHERE plan_id = $1 AND state IN ('active', 'frozen', 'pending')")
+    let (related, missing) = around(db, &kinds, kind, id, &clubs, &allowed).await?;
+    let held_by = sqlx::query_scalar("SELECT count(*) FROM memberships.membership WHERE plan_id = $1 AND state IN ('active', 'frozen', 'pending') AND ($2::uuid[] IS NULL OR club_id = ANY($2))")
         .bind(id)
+        .bind(&allowed)
         .fetch_one(&mut *db)
         .await?;
     let mut later: Vec<VersionView> = Vec::new();
@@ -465,14 +470,21 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
 }
 
 /// What points at a record, and what it still needs before it can be sold.
-async fn around(db: &mut PgConnection, kinds: &Kinds, kind: &Kind, id: Uuid, clubs: &[Uuid]) -> Result<(Vec<Related>, Vec<Missing>)> {
+async fn around(
+    db: &mut PgConnection,
+    kinds: &Kinds,
+    kind: &Kind,
+    id: Uuid,
+    clubs: &[Uuid],
+    allowed: &Option<Vec<Uuid>>,
+) -> Result<(Vec<Related>, Vec<Missing>)> {
     let on = today(db, clubs).await?;
     let live = catalog::in_effect(db, &[], None, on).await?;
     let drafts: Vec<Stored> = sqlx::query_as(STORED).fetch_all(&mut *db).await?;
     let mut related: Vec<Related> = Vec::new();
     let known = names(db, &live.iter().flat_map(|v| ids_in(&v.values)).chain(drafts.iter().flat_map(|d| ids_in(&d.body))).collect::<Vec<_>>()).await?;
     let mut look = |item: Uuid, code: &str, values: &Values, is_draft: bool| {
-        let Some(k) = kinds.get(code) else { return };
+        let Some(k) = kinds.get(code).filter(|_| overlaps(allowed, &content::clubs(values))) else { return };
         let Some((field, ..)) = content::links(k, values).into_iter().find(|(_, _, to)| *to == id) else { return };
         if let Some(seen) = related.iter_mut().find(|r| r.id == item) {
             seen.draft |= is_draft;
@@ -499,7 +511,7 @@ async fn around(db: &mut PgConnection, kinds: &Kinds, kind: &Kind, id: Uuid, clu
             world.retain(|v| v.item_id != d.item_id);
             world.push(as_version(d, on));
         }
-        for club in open_clubs(db).await?.into_iter().filter(|c| clubs.is_empty() || clubs.contains(&c.id)) {
+        for club in open_clubs(db).await?.into_iter().filter(|c| (clubs.is_empty() || clubs.contains(&c.id)) && overlaps(allowed, &[c.id])) {
             let shelf = Shelf::from(&world, club.id, on);
             for (what, there) in [("price", shelf.standing_price(id).is_some()), ("account_map", shelf.account(id).is_some())] {
                 if !there {

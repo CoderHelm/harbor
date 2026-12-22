@@ -17,20 +17,28 @@ A read only GraphQL endpoint for screens that need many related records is plann
 
 ## Permissions
 
-A key names what it may do. Staff roles use the same names.
+A key names what it may do, and for which clubs. Staff roles use the same names. The whole list is in the answer of `GET /v1/roles`. A list shows only what belongs to the clubs a caller has, and a record of another club is `404`.
 
 | Permission | Allows |
 | --- | --- |
 | `people.read`, `people.write` | Reading and changing people, households and notes |
-| `imports.run` | Checking and running imports |
-| `export.read` | Taking all data out |
-| `audit.read` | Reading the audit log |
 | `content.read` | Reading what is published. For staff, also the drafts |
-| `content.write` | Writing drafts and adding images |
-| `content.publish` | Approving, publishing and calling off |
+| `content.write` | Writing drafts and adding images. What every club shows takes it at every club |
+| `content.publish` | Approving, publishing and calling off, at every club the record is for |
+| `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
+| `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
+| `imports.run` | Checking and running imports |
+| `export.read` | Taking all data out |
+| `audit.read` | Reading the audit log |
+| `staff.manage` | Inviting staff and giving roles, never more than one holds |
+| `settings.manage` | Sign-in providers, keys, session times and updates |
+
+The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
+
+Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
 
 ## Events
 
@@ -65,6 +73,20 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - Each answer has an `ETag`. Send it back in `If-None-Match` and an answer with nothing new is an empty `304`.
 - An answer may be kept for a minute, and never past midnight at the club, when another version may start.
 - `GET /v1/published/images/{id}/{width}` is open to anyone, so a page can point at it. It knows only images that something published shows.
+### Events about memberships and people
+
+| Type | When |
+| --- | --- |
+| `membership.joined` | One was sold |
+| `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
+| `membership.change_applied` | Its day came |
+| `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
+| `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
+| `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
+| `person.merged` | Two records became one. `data` has `kept_id` and `gone_id`, and the API goes on answering to both |
+| `person.blocked`, `person.unblocked`, `household.changed`, `relationship.changed`, `company.added`, `company.changed` | As they say |
+
+A reader that keeps its own copy of members needs `person.merged`.
 
 ### What the schedule tells
 

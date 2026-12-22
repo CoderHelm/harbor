@@ -187,7 +187,7 @@ fn alt(text: &str) -> Result<&str> {
 #[utoipa::path(post, path = "/v1/content/images", operation_id = "addImage", tag = "Content", request_body = NewImage,
     responses((status = 201, body = Sending), (status = 422, body = Problem)))]
 pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImage>) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let alt = alt(&body.alt)?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
@@ -227,7 +227,7 @@ fn kept(id: Uuid, width: u32) -> String {
 
 /// Takes the file on a local server.
 pub async fn receive_image(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let size: Option<i64> =
         sqlx::query_scalar("SELECT size_bytes FROM catalog.image WHERE id = $1 AND state = 'waiting'").bind(id).fetch_optional(&app.pool).await?;
     let size = size.ok_or_else(|| Error::not_found("image waiting"))?;
@@ -256,7 +256,7 @@ pub(super) async fn keep(app: &App, id: Uuid, bytes: &[u8]) -> Result<(i32, i32,
 #[utoipa::path(post, path = "/v1/content/images/{id}/finish", operation_id = "finishImage", tag = "Content", params(("id" = Uuid, Path)),
     responses((status = 200, body = ImageRow), (status = 422, body = Problem)))]
 pub async fn finish_image(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ImageRow>> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let state: Option<(String, String)> = sqlx::query_as("SELECT state, name FROM catalog.image WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
     let (state, name) = state.ok_or_else(|| Error::not_found("image"))?;
     if state == "waiting" {

@@ -16,7 +16,7 @@ mod published;
 mod read;
 mod release;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::content::{self, Kind, Names, Values};
@@ -58,17 +58,33 @@ fn kind_of<'a>(kinds: &'a Kinds, code: &str) -> Result<&'a Kind> {
     kinds.get(code).ok_or_else(|| Error::invalid("kind", "There is no such kind of record."))
 }
 
-/// The clubs whose drafts the caller may see. A key that only reads is for a website, so it gets
-/// what is published and nothing else.
-fn drafts(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
-    match caller {
-        Caller::Key { .. } if caller.need("content.write").is_err() => {
-            caller.need("content.read")?;
-            Err(Error::forbidden("This key reads what is published. Use /v1/published, or a key with the permission content.write."))
+/// The clubs whose records the caller sees, drafts too. None is every club. A key that only reads is for
+/// a website, so reading alone shows it no drafts.
+fn sees(caller: &Caller) -> Option<Vec<Uuid>> {
+    let any: &[&str] = match caller {
+        Caller::Key { .. } => &["content.write", "content.publish"],
+        _ => &["content.read", "content.write", "content.publish"],
+    };
+    let mut all = BTreeSet::new();
+    for permission in any {
+        match caller.clubs(permission) {
+            Ok(None) => return None,
+            Ok(Some(at)) => all.extend(at),
+            Err(_) => {}
         }
-        Caller::Key { .. } => caller.clubs("content.write"),
-        _ => caller.clubs("content.read"),
     }
+    Some(all.into_iter().collect())
+}
+
+/// The first question of everything that shows drafts.
+fn drafts(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
+    if !matches!(caller, Caller::Key { .. }) {
+        caller.need_any(&["content.read"])?;
+    } else if caller.need_any(&["content.write"]).is_err() {
+        caller.need_any(&["content.read"])?;
+        return Err(Error::forbidden("This key reads what is published. Use /v1/published, or a key with the permission content.write."));
+    }
+    Ok(sees(caller))
 }
 
 fn overlaps(allowed: &Option<Vec<Uuid>>, clubs: &[Uuid]) -> bool {
@@ -84,6 +100,43 @@ fn covers(caller: &Caller, permission: &str, clubs: &[Uuid]) -> Result<()> {
         };
     }
     clubs.iter().try_for_each(|c| caller.need_at(permission, *c))
+}
+
+/// The clubs of a record, once for its draft, for what members see now and for each version that is still to
+/// come. An empty list is every club. A record the caller does not see is as good as not there.
+async fn seen(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Vec<Vec<Uuid>>> {
+    let bodies: Vec<Value> = sqlx::query_scalar(
+        "WITH standing AS (SELECT body, number, starts_on FROM catalog.standing_version WHERE item_id = $1),
+           live AS (SELECT body FROM standing WHERE starts_on IS NULL OR starts_on <= current_date ORDER BY starts_on DESC NULLS LAST, number DESC LIMIT 1)
+         SELECT body FROM catalog.draft WHERE item_id = $1 UNION SELECT body FROM live UNION SELECT body FROM standing WHERE starts_on > current_date
+         UNION SELECT body FROM catalog.version WHERE item_id = $1 AND NOT EXISTS (SELECT 1 FROM standing)",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let sets: Vec<Vec<Uuid>> = bodies.iter().filter_map(Value::as_object).map(content::clubs).collect();
+    let mine = sees(caller);
+    if sets.iter().any(|s| overlaps(&mine, s)) { Ok(sets) } else { Err(Error::not_found("record")) }
+}
+
+/// Whether the caller may do this to a record: at every club it is for now, and at every club its draft is for.
+/// Otherwise somebody at one club could take a record away from another.
+async fn reach(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<()> {
+    seen(db, caller, id).await?.iter().try_for_each(|clubs| covers(caller, permission, clubs))
+}
+
+/// A record named in what somebody writes has to be one they see.
+async fn known_links(db: &mut PgConnection, caller: &Caller, kind: &Kind, values: &Values) -> Result<()> {
+    if sees(caller).is_none() {
+        return Ok(());
+    }
+    for (field, _, id) in content::links(kind, values) {
+        seen(db, caller, id).await.map_err(|e| match e {
+            Error::Told(_) => Error::invalid(&field, "There is no such record."),
+            e => e,
+        })?;
+    }
+    Ok(())
 }
 
 /// The few words kept about somebody beside what they did.

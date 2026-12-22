@@ -25,9 +25,11 @@ Tables marked **built** exist today. The others are the agreed shape for work on
 | `relationship_kind`, `relationship` | A kind of tie, and one person's standing toward another with its rights | built |
 | `person_note` | A note staff wrote | built |
 | `login_identity`, `login_invite` | A member's login, and an invitation to take over a profile | |
-| `company`, `company_agreement`, `company_member` | A company, what it agreed to pay, who it covers | |
+| `person_merge` | Two records of one person made one: both as they were, what was chosen, who did it and why | built |
+| `company`, `company_agreement`, `company_employee` | A company, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
-| `consent`, `block` | A yes or no to contact, and a stop on entering, booking, buying or signing in | |
+| `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built. Buying is checked today, the others wait for the areas they belong to |
+| `consent` | A yes or no to contact | |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 
@@ -57,8 +59,21 @@ A plan has the same id in `item` and in `plan`. `plan` is the copy that membersh
 | `membership_person` | A person it covers | built |
 | `membership_price_line` | One part of what it costs, with a reason | built |
 | `membership_freeze` | A freeze and its dates | built |
-| `membership_addon`, `membership_change` | An extra, and a dated change | |
+| `membership_addon` | An extra with its own price and dates | built |
+| `membership_share` | The part of a membership a company pays | built |
+| `endless_freeze` | A view: a membership that is frozen now with nothing that says until when, so nobody pays for the plan | built |
+| `brought_price` | A price with dates that was set before the membership was moved in | built |
+| `membership_start`, `membership_change` | How a membership stood at first, and each dated change since | built |
+| `freeze_kind`, `price_reason` | The kinds of freeze and the reasons for a price a club uses | built |
+| `policy` | What the terms allow, for all, for a club, for a plan, or for both | built, and moves to the catalog with versioned products |
+| `price_increase`, `price_increase_item` | A new price for everyone on a plan, and one membership in it | built |
 | `entitlement_grant`, `entitlement_usage` | What a person may use, and each use | |
+
+**How changes work.** A change is a record with a day, a reason and who made it, and it is never edited. What a membership is on any day is worked out from how it started and the changes since, in the order of their days. The tables above it, such as `membership_freeze`, hold what that gives for today, so that lists are quick to read. An undone change stays on record and is left out of the sum. A change that does not fit with the others is refused with the reason. A job in every hour brings each membership to today in its club's time zone. It does one membership in one transaction, so it can stop anywhere, and it makes up for days it missed in their order.
+
+A membership that was moved in and never changed in Harbor has no start of its own yet. The rows from the files say how it stands and what is ahead, and a later file may still correct them. The first change made in Harbor keeps how it stood, and from then on a file no longer touches it.
+
+**What is owed.** `memberships::due` says what each live membership owes for the periods that begin in given dates, line by line: the price and its reason, frozen and free days, extras, the company's part, and anything owed once. Part of a period is counted by the day in whole cents, and the parts always add up to the whole.
 
 ### Billing
 
@@ -129,6 +144,9 @@ These hold even if the program has a bug.
 - Two primary emails for one person, or one person twice in the same household at once.
 - A person related to themselves.
 - A price override or a free membership without a reason.
+- Two prices, two freezes, or one person twice, on one membership on the same day.
+- Changing what a membership change says, or removing one.
+- One price increase reaching a membership twice.
 - The same row from the same old system loaded as two records.
 - Changing or deleting a published version or an approval.
 - Publishing a price, an offer, a policy, a plan or a legal document that nobody approved, that its writer approved, or that is not word for word what was approved.
@@ -139,4 +157,4 @@ These hold even if the program has a bug.
 - Taking more sessions from a pack than it holds.
 - A cancelled session without a reason.
 
-Triggers hold what a constraint cannot: that the ledger, the audit log, versions and approvals are only added to, that a ledger transaction balances, that a version was approved, and that a plan an import wrote becomes a version. A role with fewer grants would do part of the same job, but only for clubs that set one up. In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap.
+Triggers hold what a constraint cannot: that the ledger, the audit log, the history of changes, versions and approvals are only added to, that a ledger transaction balances, that a version was approved, and that a plan an import wrote becomes a version. They are there because a role with fewer grants would do part of the same job, but only for clubs that set one up. In the bookings schema triggers keep two things true: the count of places taken, and the list of times a room or an instructor is in use. An exclusion constraint on that list is what refuses an overlap. There are no other triggers.

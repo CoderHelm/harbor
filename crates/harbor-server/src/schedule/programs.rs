@@ -22,6 +22,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
 pub struct Season {
@@ -210,7 +211,9 @@ async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: Header
     let before = match id {
         Some(id) => {
             sqlx::query("SELECT 1 FROM bookings.season WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
-            Some(season(tx, id).await?)
+            let was = season(tx, id).await?;
+            caller.need_of("schedule.write", was.club_id, "season")?;
+            Some(was)
         }
         None => None,
     };
@@ -326,7 +329,7 @@ pub async fn change_offering(
 }
 
 async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: OfferingForm) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let name = filled("name", &body.name)?;
     within("capacity", body.capacity, 1, 10_000)?;
     within("waitlist_size", body.waitlist_size, 0, 10_000)?;
@@ -346,10 +349,14 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     let mut change = begin!(&app, &caller, &headers, &body, &format!("programs {id:?} {expected:?}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let within_season = season(tx, body.season_id).await?;
-    caller.need_at("schedule.write", within_season.club_id)?;
+    caller.need_of("schedule.write", within_season.club_id, "season")?;
     lock_schedule(tx, within_season.club_id).await?;
     let before = match id {
-        Some(id) => Some(held(tx, id).await?),
+        Some(id) => {
+            let was = held(tx, id).await?;
+            caller.need_of("schedule.write", was.club_id, "program")?;
+            Some(was)
+        }
         None => None,
     };
     if before.as_ref().map(|b| b.version) != expected {
@@ -497,7 +504,7 @@ pub struct PartForm {
 #[utoipa::path(post, path = "/v1/programs/{id}/parts", operation_id = "addProgramPart", tag = "Programs", params(("id" = Uuid, Path)), request_body = PartForm,
     responses((status = 201, body = Offering), (status = 422, body = Problem)))]
 pub async fn add_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PartForm>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let name = filled("name", &body.name)?;
     if body.starts_on.zip(body.ends_on).is_some_and(|(a, b)| b < a) {
         return Err(Error::invalid("ends_on", "This is before the first day."));
@@ -508,7 +515,7 @@ pub async fn add_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/parts"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = held(tx, id).await?;
-    caller.need_at("schedule.write", o.club_id)?;
+    caller.need_of("schedule.write", o.club_id, "program")?;
     let part = Uuid::now_v7();
     sqlx::query("INSERT INTO bookings.offering_part (id, offering_id, name, choice, starts_on, ends_on, capacity) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(part)
@@ -838,12 +845,16 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
 /// Enroll a person in a program, with a place in every one of its sessions.
 #[utoipa::path(post, path = "/v1/programs/{id}/enrolments", operation_id = "enroll", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewEnrolment,
     responses((status = 201, body = Enrolment), (status = 403, body = Problem), (status = 409, description = "Full, or already enrolled", body = Problem), (status = 422, body = Problem)))]
-pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewEnrolment>) -> Result<Answer> {
-    caller.need("bookings.write")?;
+pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewEnrolment>) -> Result<Answer> {
+    caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/enrolments"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = held(tx, id).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    caller.need_of("bookings.write", o.club_id, "program")?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
+    if let Some(holder) = body.booked_by_id {
+        body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);
+    }
     let made = put_in(tx, &actor, &o, &body).await?;
     let made = enrolment(tx, made).await?;
     audit(
@@ -909,12 +920,12 @@ pub async fn cancel_enrolment(
     headers: HeaderMap,
     Json(body): Json<CancelEnrolment>,
 ) -> Result<Answer> {
-    caller.need("bookings.write")?;
+    caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/enrolments/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let program = enrolment(tx, id).await?.offering_id;
     let o = held(tx, program).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    caller.need_of("bookings.write", o.club_id, "enrollment")?;
     let before = enrolment(tx, id).await?;
     if before.state == "cancelled" {
         return Err(Error::conflict("This enrollment has already ended."));
@@ -949,12 +960,13 @@ pub struct Passed {
 /// Record that someone passed a level.
 #[utoipa::path(post, path = "/v1/programs/{id}/levels", operation_id = "passLevel", tag = "Programs", params(("id" = Uuid, Path)), request_body = Passed,
     responses((status = 201, body = Enrolment), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Passed>) -> Result<Answer> {
-    caller.need("bookings.write")?;
+pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<Passed>) -> Result<Answer> {
+    caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/levels"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let o = offering(tx, id).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    caller.need_of("bookings.write", o.club_id, "program")?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     let row: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM bookings.enrolment WHERE offering_id = $1 AND person_id = $2 AND state = 'enrolled'")
         .bind(id)
         .bind(body.person_id)
@@ -1008,10 +1020,10 @@ pub struct OfferingDetail {
 #[utoipa::path(get, path = "/v1/programs/{id}", operation_id = "readProgram", tag = "Programs", params(("id" = Uuid, Path)),
     responses((status = 200, body = OfferingDetail), (status = 404, body = Problem)))]
 pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need("schedule.read")?;
+    caller.need_any(&["schedule.read"])?;
     let mut db = app.pool.acquire().await?;
     let o = offering(&mut db, id).await?;
-    caller.need_at("schedule.read", o.club_id)?;
+    caller.need_of("schedule.read", o.club_id, "program")?;
     let season = season(&mut db, o.season_id).await?;
     let sql = |rest: &str| fixed(format!("{ENROLMENT} WHERE e.offering_id = $1 AND {rest}"));
     let enrolments = sqlx::query_as(sql("e.state = 'enrolled' ORDER BY lower(p.last_name), lower(p.first_name), e.id")).bind(id).fetch_all(&mut *db).await?;
@@ -1058,7 +1070,7 @@ pub struct Rolled {
 #[utoipa::path(post, path = "/v1/seasons/{id}/roll", operation_id = "rollSeason", tag = "Programs", params(("id" = Uuid, Path)), request_body = RollSeason,
     responses((status = 200, description = "What it would make", body = Rolled), (status = 201, body = Rolled), (status = 422, body = Problem)))]
 pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<RollSeason>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let name = filled("name", &body.name)?;
     openings(body.returning_opens_at, body.members_open_at, body.everyone_opens_at)?;
     if body.dry_run {
@@ -1067,7 +1079,7 @@ pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/seasons/{id}/roll"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let old = season(tx, id).await?;
-    caller.need_at("schedule.write", old.club_id)?;
+    caller.need_of("schedule.write", old.club_id, "season")?;
     if body.starts_on <= old.starts_on {
         return Err(Error::invalid("starts_on", format!("Start after {}, when {} began.", day(old.starts_on), old.name)));
     }

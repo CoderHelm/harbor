@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { ago, date, local, many, month, moment, today, weekdayDate } from "../../format";
+import { useMay } from "../../session";
 import { Button, DateField, Dialog, Effect, Empty, Failed, Field, Finish, IconButton, LinkButton, List, Loading, type Option, Options, Page, Problem, Section, TextButton, toast, Views } from "../../ui";
 import { addDays, addMonths, weekdayOf } from "../../ui/dates";
 import { clubNames, draftWord, listed, useAddress, useKinds, useTop } from "./data";
@@ -67,7 +68,7 @@ export function Releases() {
   const [adding, setAdding] = useState(false);
   const go = useNavigate(), client = useQueryClient();
   const q = useQuery({ queryKey: ["content", "releases"], queryFn: () => ask(api.GET("/v1/content/releases")) });
-  const add = <Button kind="main" onClick={() => setAdding(true)}>New release</Button>;
+  const add = useMay("content.write") && <Button kind="main" onClick={() => setAdding(true)}>New release</Button>;
   return (
     <Frame actions={q.data && q.data.length > 0 && add}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? <Empty title="No releases yet" action={add}>Put changes that belong together in a release, and they go out at the same moment.</Empty> : (
@@ -90,6 +91,7 @@ export function OneRelease() {
   useTop(Boolean(q.data));
   const [adding, setAdding] = useState(false);
   const button = useRef<HTMLSpanElement>(null);
+  const writes = useMay("content.write"), publishes = useMay("content.publish");
   const drafts = useQuery({ queryKey: ["content", "list", "drafts"], queryFn: () => ask(api.GET("/v1/content", { params: { query: { state: "draft", limit: 500 } } })) });
   const keep = (r: Release) => { client.setQueryData(key, r); void client.invalidateQueries({ queryKey: ["content"] }); };
   const change = useMutation({
@@ -104,10 +106,10 @@ export function OneRelease() {
   const stops = r.found.filter((f) => f.stops), notes = r.found.filter((f) => !f.stops);
   const add = <span ref={button}><TextButton aria-haspopup="listbox" aria-expanded={adding} onClick={() => setAdding(!adding)}>Add a change</TextButton></span>;
   return (
-    <Page title={r.name} about={out ? `Release, published ${moment(r.published_at!)} by ${r.published_by?.name ?? "Harbor"}.${r.starts_on ? ` In effect from ${date(r.starts_on)}.` : ""}` : `Release, goes out ${r.starts_on ? `on ${date(r.starts_on)}` : "the moment it is published"}.`} actions={!out && <Button onClick={() => setOpen("name")}>Name and day</Button>}>
+    <Page title={r.name} about={out ? `Release, published ${moment(r.published_at!)} by ${r.published_by?.name ?? "Harbor"}.${r.starts_on ? ` In effect from ${date(r.starts_on)}.` : ""}` : `Release, goes out ${r.starts_on ? `on ${date(r.starts_on)}` : "the moment it is published"}.`} actions={!out && writes && <Button onClick={() => setOpen("name")}>Name and day</Button>}>
       {change.error && <p className="wrong" role="alert">{change.error.message}</p>}
       {stops.length > 0 && !out && r.items.length > 0 && <Section title="Put right first"><Found found={stops} /></Section>}
-      <Section title={many(r.items.length, "change")} aside={!out && options.length > 0 && add}>
+      <Section title={many(r.items.length, "change")} aside={!out && writes && options.length > 0 && add}>
         {r.items.length ? (
           <ul className="inside">
             {r.items.map((i) => (
@@ -117,14 +119,14 @@ export function OneRelease() {
                   <small>{listed([kindName(i.kind), ...i.summary.map(local)])}</small>
                   {i.retires ? <p>Not offered any more.</p> : i.changes.length > 0 && <Changes changes={i.changes} />}
                 </div>
-                {!out && <p>{i.to_fix ? <Problem>{many(i.to_fix, "thing")} to put right</Problem> : <span>{draftWord(i.status ?? "")}</span>}<TextButton aria-label={`Take out ${i.title}`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton></p>}
+                {!out && <p>{i.to_fix ? <Problem>{many(i.to_fix, "thing")} to put right</Problem> : <span>{draftWord(i.status ?? "")}</span>}{writes && <TextButton aria-label={`Take out ${i.title}`} disabled={change.isPending} onClick={() => change.mutate({ remove: [i.id] }, { onSuccess: () => toast(`${i.title} is out of the release. Its draft stays.`, () => ask(api.GET("/v1/content/releases/{id}", { params: { path: { id } } })).then((now) => ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id }, header: { "If-Match": `"${now.version}"` } }, body: { add: [i.id] } }))).then(keep)) })}>Take out</TextButton>}</p>}
               </li>
             ))}
           </ul>
         ) : <p className="quiet">{options.length ? "Nothing in it yet. Add a change that has a draft." : "Nothing in it yet. Change something first, then put its draft in here."}</p>}
       </Section>
       {adding && <Options at={button} end label="Add a change" options={options} onChoose={(x) => change.mutate({ add: [x] })} onClose={() => { setAdding(false); button.current?.querySelector("button")?.focus(); }} />}
-      {!out && r.items.length > 0 && <Finish actions={<Button kind="blue" disabled={!r.ready} onClick={() => setOpen("publish")}>{r.starts_on ? "Set the day" : "Publish"}</Button>}>{r.ready ? `Everything is ready.${r.memberships ? ` ${keeps(r.memberships)}` : ""}` : `${many(stops.length, "thing")} to put right first.`}</Finish>}
+      {!out && r.items.length > 0 && <Finish actions={publishes && <Button kind="blue" disabled={!r.ready} onClick={() => setOpen("publish")}>{r.starts_on ? "Set the day" : "Publish"}</Button>}>{r.ready ? `Everything is ready.${r.memberships ? ` ${keeps(r.memberships)}` : ""}` : `${many(stops.length, "thing")} to put right first.`}</Finish>}
       {open === "name" && <Named release={r} onClose={() => setOpen(undefined)} onDone={keep} />}
       {open === "publish" && (
         <Sure title={`Publish ${r.name}`} button={r.starts_on ? `Set for ${date(r.starts_on)}` : "Publish now"} onClose={() => setOpen(undefined)} run={async () => { keep(await ask(api.POST("/v1/content/releases/{id}/publish", { params: { path: { id }, header: { "If-Match": `"${r.version}"` } }, headers: once() }))); toast(r.starts_on ? `Set for ${date(r.starts_on)}.` : "Published."); }}>

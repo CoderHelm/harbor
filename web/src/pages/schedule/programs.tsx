@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { type Schemas } from "../../api";
 import { date, many, today as todayHere } from "../../format";
+import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, Page, Problem, Section } from "../../ui";
 import { Gaps } from "./class-form";
 import { ask, clubMoment, loose, match, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
@@ -18,17 +19,18 @@ export function Programs() {
   const { club, id } = useOneClub();
   const q = useQuery({ queryKey: ["schedule", "seasons", id], enabled: id !== "", queryFn: () => ask(api.GET("/v1/seasons", { params: { query: { club_id: id } } })) });
   const [doing, setDoing] = useState<{ what: "season" | "roll" | "program"; season?: Season }>();
+  const writes = useMay("schedule.write");
   const today = todayHere();
   const over = q.data?.filter((s) => s.ends_on < today) ?? [], now = q.data?.filter((s) => s.ends_on >= today) ?? [];
   const open = useChange((s: Season, key) => ask(api.PUT("/v1/seasons/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body: { ...season(s), state: "published" } })), (s) => `${s.name} is open to people.`);
   const people = now.flatMap((s) => s.offerings).reduce((n, o) => n + o.taken, 0);
   return (
-    <Page title="Programs" about={q.data && now.length > 0 && `${many(people, "person", "people")} enrolled in ${many(now.flatMap((s) => s.offerings).length, "program")} at ${club?.name}.`} actions={<Button kind="main" onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>
+    <Page title="Programs" about={q.data && now.length > 0 && `${many(people, "person", "people")} enrolled in ${many(now.flatMap((s) => s.offerings).length, "program")} at ${club?.name}.`} actions={writes && <Button kind="main" onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>
       {open.error && <Failed error={open.error} />}
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !q.data.length ? <Empty title="No programs yet" action={<Button onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>Lessons, camps and leagues run in a season, with one sign up for all of its dates.</Empty> : (
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !q.data.length ? <Empty title="No programs yet" action={writes && <Button onClick={() => setDoing({ what: "season" })}>Add a season</Button>}>Lessons, camps and leagues run in a season, with one sign up for all of its dates.</Empty> : (
         <div className="even">{[...now, ...over].map((s) => (
-          <Section key={s.id} title={s.name} aside={<Menu label={`Change ${s.name}`} words="Change" look="link" items={[{ name: "Add a program", do: () => setDoing({ what: "program", season: s }) }, { name: "Edit season", do: () => setDoing({ what: "season", season: s }) }, { name: "Copy to a new season", do: () => setDoing({ what: "roll", season: s }) }]} />}>
-            <p className="season-line">{s.kind_name}, {date(s.starts_on)} to {date(s.ends_on)}. {opening(s, club?.time_zone)}{s.state === "planned" && <> <Button small busy={open.isPending} onClick={() => open.mutate(s)}>Open it to people</Button></>}</p>
+          <Section key={s.id} title={s.name} aside={writes && <Menu label={`Change ${s.name}`} words="Change" look="link" items={[{ name: "Add a program", do: () => setDoing({ what: "program", season: s }) }, { name: "Edit season", do: () => setDoing({ what: "season", season: s }) }, { name: "Copy to a new season", do: () => setDoing({ what: "roll", season: s }) }]} />}>
+            <p className="season-line">{s.kind_name}, {date(s.starts_on)} to {date(s.ends_on)}. {opening(s, club?.time_zone)}{writes && s.state === "planned" && <> <Button small busy={open.isPending} onClick={() => open.mutate(s)}>Open it to people</Button></>}</p>
             {s.offerings.length ? <List label={s.name} first="Program" rows={s.offerings} id={(o) => o.id} to={(o) => `/programs/${o.id}`} name={(o) => o.name} sub={(o) => ages(o)} columns={[
               { name: "When", cell: (o) => (o.meets.length ? o.meets.slice(0, 2).map((m) => <span className="line" key={m.at_time + m.weekdays}>{weekdays(m.weekdays)}, {sayTime(m.at_time)} to {until(m.at_time, m.minutes)}</span>) : o.team_size ? "By game" : <Problem>No dates yet</Problem>) },
               { name: "Coach", cell: (o) => [...new Set(o.meets.map((m) => m.instructor).filter(Boolean))].join(", ") },

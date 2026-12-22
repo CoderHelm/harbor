@@ -31,7 +31,7 @@ One install serves one organization. It can hold many clubs and many legal entit
 | Bookings | Timetables, classes, appointments, courts, courses, camps, teams, instructors, waitlists |
 | Access | Codes and cards, doors, entries, an allow list for when the link is down |
 | Documents | Contracts, waivers, signatures, forms |
-| Platform | Clubs, staff, permissions, API keys, audit log, events, webhooks, imports and exports |
+| Platform | Clubs, staff, sign-in, roles by club, API keys, audit log, events, webhooks, imports and exports |
 
 ## Rules every feature follows
 
@@ -43,7 +43,7 @@ One install serves one organization. It can hold many clubs and many legal entit
 6. **Changes have a date and a reason.** Freezes, cancellations, price changes and transfers are scheduled records. History is not overwritten.
 7. **Rules are records.** A price, a policy or a required document is edited by staff, approved by a second person and published as a version that is never edited. What a member bought keeps the terms it was sold under.
 8. **Every change leaves an event and an audit entry,** saved in the same transaction as the change.
-9. **Everything staff can do, a key can do.** The back office uses the public API and nothing else.
+9. **Everything staff can do in a club, a key can do.** The back office uses the public API and nothing else. Only who may come in, and what they may do, takes a person.
 10. **Your data leaves as easily as it arrived.** Export writes the same format that import reads.
 
 ## Not in scope

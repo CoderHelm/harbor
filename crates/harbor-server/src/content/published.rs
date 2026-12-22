@@ -13,7 +13,7 @@ use sqlx::PgConnection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{Kinds, by_code, ids_in, names, title, today};
+use super::{Kinds, by_code, ids_in, names, overlaps, title, today};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::catalog::{self, Price, Shelf, Version};
@@ -128,9 +128,13 @@ fn publish(now: &Now, v: &Version, known: &content::Names, shelf: Option<&Shelf>
 #[utoipa::path(get, path = "/v1/published", operation_id = "listPublished", tag = "Published", params(FindPublished),
     responses((status = 200, body = PublishedPage), (status = 304, description = "Nothing changed")))]
 pub async fn list_published(State(app): State<App>, caller: Caller, headers: HeaderMap, Query(q): Query<FindPublished>) -> Result<Response> {
-    caller.need("content.read")?;
+    let mine = caller.clubs("content.read")?;
+    if let Some(club) = q.club_id {
+        caller.need_at("content.read", club)?;
+    }
     let mut db = app.pool.acquire().await?;
-    let now = now(&mut db, q.club_id).await?;
+    let mut now = now(&mut db, q.club_id).await?;
+    now.versions.retain(|v| overlaps(&mine, &v.clubs));
     let known = names(&mut db, &now.versions.iter().flat_map(|v| ids_in(&v.values)).collect::<Vec<_>>()).await?;
     // The name of an image is not in a version, and changes the HTML.
     let mut asked = format!("{:?}{:?}{:?}{:?}{:?}", q.kind, q.club_id, q.path, q.after, q.limit);
@@ -158,9 +162,13 @@ pub async fn list_published(State(app): State<App>, caller: Caller, headers: Hea
 #[utoipa::path(get, path = "/v1/published/{id}", operation_id = "readPublished", tag = "Published", params(("id" = Uuid, Path), AtClub),
     responses((status = 200, body = Published), (status = 304, description = "Nothing changed"), (status = 404, body = Problem)))]
 pub async fn read_published(State(app): State<App>, caller: Caller, headers: HeaderMap, Path(id): Path<Uuid>, Query(q): Query<AtClub>) -> Result<Response> {
-    caller.need("content.read")?;
+    let mine = caller.clubs("content.read")?;
+    if let Some(club) = q.club_id {
+        caller.need_at("content.read", club)?;
+    }
     let mut db = app.pool.acquire().await?;
-    let now = now(&mut db, q.club_id).await?;
+    let mut now = now(&mut db, q.club_id).await?;
+    now.versions.retain(|v| overlaps(&mine, &v.clubs));
     let found = now
         .versions
         .iter()

@@ -1,8 +1,9 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, moment, today } from "../format";
+import { clock, count, date, dayOf, local, moment, today } from "../format";
 import { useAddress } from "./content/data";
+import { detail, done } from "./settings/words";
 import { Empty, Failed, Loading, More, Page } from "../ui";
 import { scheduleWords } from "./schedule/words";
 
@@ -36,9 +37,26 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "release.published": return "Published the release";
     case "image.added": return "Added the image";
     case "image.described": return "Changed the words for an image";
-    default: { const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own); return words ? words[0]!.toUpperCase() + words.slice(1) : e.action; }
+    case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
+    case "membership.changed": return "Changed the membership of";
+    case "membership.change_undone": return "Took back a change for";
+    case "membership.state_changed": return `Membership ${String(after.state) === "frozen" ? "frozen" : after.state === "ended" ? "ended" : "active"} for`;
+    case "price_increase.drafted": return `Prepared a price increase for ${after.plan}`;
+    case "price_increase.committed": return `Planned a price increase on ${after.plan} for ${count(Number(after.count ?? 0))} members`;
+    case "price_increase.dropped": return `Dropped a price increase for ${after.plan}`;
+    case "price_increase.left_out": return "Left a member out of a price increase";
+    case "price_increase.put_back": return "Put a member back into a price increase";
+    default: {
+      const said = done(e);
+      if (said) return said;
+      const words = scheduleWords(e.action, after, (e.before ?? {}) as Record<string, unknown>, !!e.person_id && !own);
+      return words ? words[0]!.toUpperCase() + words.slice(1) : typeof after.title === "string" ? after.title : e.action;
+    }
   }
 }
+
+/** What a change to a membership said it would do. */
+const says = (after: unknown) => (after && typeof after === "object" && "says" in after && typeof after.says === "string" ? after.says : undefined);
 
 /** The record or the release an entry is about. */
 function About({ entry: e }: { entry: AuditEntry }) {
@@ -56,6 +74,7 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
       <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
       <tbody>
         {entries.map((e) => {
+          const by = String((e.actor as { name?: string }).name ?? "Harbor");
           const changed = e.action === "person.updated" ? Object.keys((e.after ?? {}) as object) : [];
           return (
             <tr key={e.id}>
@@ -65,9 +84,12 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
                 {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}>{e.person_name ?? "someone"}</Link></>}
                 <About entry={e} />
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
+                {detail(e).map((d) => <small key={d}>{d}</small>)}
+                {says(e.after) && <small>{local(says(e.after)!)}</small>}
                 {changed.map((f) => <small key={f}>{fields[f] ?? f}: {show(f, (e.before as Record<string, unknown>)?.[f])}, now {show(f, (e.after as Record<string, unknown>)?.[f])}</small>)}
+                <small className="by">By {by}</small>
               </td>
-              <td>{String((e.actor as { name?: string }).name ?? "Harbor")}</td>
+              <td>{by}</td>
             </tr>
           );
         })}

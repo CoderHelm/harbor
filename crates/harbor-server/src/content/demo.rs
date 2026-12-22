@@ -162,9 +162,9 @@ impl Demo<'_> {
 
 /// Fills an empty content area. Does nothing when there is anything in it beyond what an import brought.
 pub async fn tidewater(app: &App) -> Result<()> {
-    let maya = json!({ "id": ensure_staff(&app.pool, "maya@example.com", "Maya Lund").await?, "kind": "staff", "name": "Maya Lund" });
-    let omar = json!({ "id": ensure_staff(&app.pool, "omar@example.com", "Omar Haddad").await?, "kind": "staff", "name": "Omar Haddad" });
     let mut tx = app.pool.begin().await?;
+    let kofi = json!({ "id": ensure_staff(&mut tx, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
+    let petra = json!({ "id": ensure_staff(&mut tx, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
     let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.item WHERE kind <> 'plan')").fetch_one(&mut *tx).await?;
     if begun {
         return Ok(());
@@ -192,13 +192,13 @@ pub async fn tidewater(app: &App) -> Result<()> {
         .bind(width)
         .bind(height)
         .bind(json!(sizes))
-        .bind(&maya)
+        .bind(&kofi)
         .execute(&mut *tx)
         .await?;
         ids.insert(photo.word, id);
     }
     let kinds = by_code(&mut tx).await?;
-    let mut d = Demo { db: &mut tx, kinds, ids, writer: maya, second: omar, today: Utc::now().date_naive() };
+    let mut d = Demo { db: &mut tx, kinds, ids, writer: kofi, second: petra, today: Utc::now().date_naive() };
     sold(&mut d).await?;
     rules(&mut d).await?;
     paperwork(&mut d).await?;

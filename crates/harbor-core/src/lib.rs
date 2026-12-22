@@ -4,4 +4,5 @@ pub mod bring;
 pub mod check;
 pub mod content;
 pub mod format;
+pub mod membership;
 pub mod money;

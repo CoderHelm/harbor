@@ -2,6 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from 
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import api, { ask, Failure, once, type Schemas } from "../../api";
 import { ago, many } from "../../format";
+import { everywhere, useMay, useSession } from "../../session";
 import { Area, Button, Dialog, Empty, Facts, Failed, Loading, More, Page, Search, SidePanel, toast } from "../../ui";
 import { image } from "./data";
 import "../content.css";
@@ -98,11 +99,12 @@ export function Images() {
   const q = useImages(search);
   const sending = useSending((i) => { setOpen(i); toast("Image added."); });
   const all = q.data?.pages.flatMap((p) => p.images) ?? [];
-  const add = <Button kind="main" onClick={sending.choose}>Add an image</Button>;
+  const writes = useMay("content.write");
+  const add = writes && <Button kind="main" onClick={sending.choose}>Add an image</Button>;
   const none = q.data && !all.length && !search;
   return (
-    <Page title="Images" about="JPEG, PNG, WebP or GIF, up to 15 MB. Drop one anywhere on this page." actions={!none && add}>
-      <div {...sending.drop} className={sending.over ? "library aimed" : "library"}>
+    <Page title="Images" about={writes ? "JPEG, PNG, WebP or GIF, up to 15 MB. Drop one anywhere on this page." : "What your pages and plans show."} actions={!none && add}>
+      <div {...(writes ? sending.drop : {})} className={sending.over ? "library aimed" : "library"}>
         {!none && <Search label="Search images" hint="What does it show?" value={search} onChange={setSearch} />}
         {sending.error && <p className="wrong" role="alert">{sending.error}</p>}
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : !all.length ? <Empty title={search ? `No image shows "${search}"` : "No images yet"} action={search ? <Button onClick={() => setSearch("")}>Show all images</Button> : add} /> : (
@@ -120,6 +122,7 @@ export function Images() {
 
 function Details({ image: i, onClose }: { image: Image; onClose: () => void }) {
   const client = useQueryClient();
+  const mayChange = everywhere(useSession().data, "content.write");
   const [now, setNow] = useState(i);
   const [alt, setAlt] = useState(i.alt);
   const [error, setError] = useState<string>();
@@ -132,9 +135,11 @@ function Details({ image: i, onClose }: { image: Image; onClose: () => void }) {
   return (
     <SidePanel title="Image" about={now.name} onClose={onClose} foot={alt !== now.alt && <Button kind="main" busy={save.isPending} onClick={go}>Save</Button>}>
       <img className="whole" src={image(i.id, 1600)} alt={now.alt} />
-      <form onSubmit={(e) => { e.preventDefault(); go(); }}>
-        <Area label="What it shows" rows={2} value={alt} maxLength={300} error={error} hint="Changes everywhere the image is, at once." onChange={(e) => { setAlt(e.target.value); setError(undefined); }} />
-      </form>
+      {mayChange ? (
+        <form onSubmit={(e) => { e.preventDefault(); go(); }}>
+          <Area label="What it shows" rows={2} value={alt} maxLength={300} error={error} hint="Changes everywhere the image is, at once." onChange={(e) => { setAlt(e.target.value); setError(undefined); }} />
+        </form>
+      ) : <p>{now.alt}</p>}
       <Facts rows={[["Used in", now.used ? many(now.used, "place") : "Nothing yet"], ["Added", `${ago(now.created_at)}${now.added_by ? ` by ${now.added_by}` : ""}`], ["Size", `${now.width} by ${now.height}`]]} />
     </SidePanel>
   );

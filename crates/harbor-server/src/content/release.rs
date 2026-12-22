@@ -16,7 +16,7 @@ use super::check::{checked, per_item};
 use super::draft::day;
 use super::publish::{alone, go};
 use super::read::summary;
-use super::{By, Found, STORED, Status, Stored, by_code, covers, drafts, ids_in, kind_of, names, overlaps, stored, title, today};
+use super::{By, Found, STORED, Status, Stored, by_code, covers, drafts, ids_in, kind_of, names, overlaps, reach, seen, sees, stored, title, today};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog;
@@ -36,19 +36,20 @@ pub struct ReleaseRow {
     pub version: i32,
 }
 
+/// Releases with something in them for the clubs of the caller, or that the caller began. It counts only those records.
+const RELEASES: &str = "SELECT * FROM (
+   SELECT r.id, r.name, r.starts_on, r.published_at, r.version, r.created_at, r.created_by,
+     (SELECT count(*) FROM catalog.draft d WHERE d.release_id = r.id AND ($1::uuid[] IS NULL OR coalesce(jsonb_array_length(d.body -> 'clubs'), 0) = 0
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(d.body -> 'clubs') c WHERE c::uuid = ANY($1))))
+     + (SELECT count(*) FROM catalog.version v WHERE v.release_id = r.id AND ($1::uuid[] IS NULL OR cardinality(v.clubs) = 0 OR v.clubs && $1)) AS items
+   FROM catalog.release r) r WHERE ($1::uuid[] IS NULL OR items > 0 OR created_by ->> 'id' = $2::text)";
+
 /// Releases that are being put together, then the ones that went out.
 #[utoipa::path(get, path = "/v1/content/releases", operation_id = "listReleases", tag = "Content", responses((status = 200, body = [ReleaseRow])))]
 pub async fn releases(State(app): State<App>, caller: Caller) -> Result<Json<Vec<ReleaseRow>>> {
-    drafts(&caller)?;
-    Ok(Json(
-        sqlx::query_as(
-            "SELECT r.id, r.name, r.starts_on, r.published_at, r.version,
-               (SELECT count(*) FROM catalog.draft WHERE release_id = r.id) + (SELECT count(*) FROM catalog.version WHERE release_id = r.id) AS items
-             FROM catalog.release r ORDER BY r.published_at DESC NULLS FIRST, r.starts_on NULLS LAST, r.created_at DESC LIMIT 100",
-        )
-        .fetch_all(&app.pool)
-        .await?,
-    ))
+    let allowed = drafts(&caller)?;
+    let sql = format!("{RELEASES} ORDER BY published_at DESC NULLS FIRST, starts_on NULLS LAST, created_at DESC LIMIT 100");
+    Ok(Json(sqlx::query_as(fixed(sql)).bind(allowed).bind(caller.id()).fetch_all(&app.pool).await?))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -101,6 +102,13 @@ async fn head(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Head> {
     sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("release"))
 }
 
+/// A release with nothing in it for the caller is as good as not there.
+async fn in_sight(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<()> {
+    let sql = format!("{RELEASES} AND id = $3");
+    let found: Option<ReleaseRow> = sqlx::query_as(fixed(sql)).bind(sees(caller)).bind(caller.id()).bind(id).fetch_optional(db).await?;
+    found.map(|_| ()).ok_or_else(|| Error::not_found("release"))
+}
+
 async fn inside(db: &mut PgConnection, release: Uuid) -> Result<Vec<Stored>> {
     // Always locked in one order, so two people never wait for each other.
     sqlx::query("SELECT 1 FROM catalog.draft WHERE release_id = $1 ORDER BY item_id FOR UPDATE").bind(release).execute(&mut *db).await?;
@@ -108,8 +116,10 @@ async fn inside(db: &mut PgConnection, release: Uuid) -> Result<Vec<Stored>> {
     Ok(sqlx::query_as(fixed(sql)).bind(release).fetch_all(db).await?)
 }
 
+/// What of it is for the clubs of the caller.
 async fn release(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Release> {
     let h = head(db, id, false).await?;
+    let allowed = sees(caller);
     let kinds = by_code(db).await?;
     let mut out = Release {
         id,
@@ -128,7 +138,8 @@ async fn release(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Rel
         let went: Vec<(Uuid, Uuid)> =
             sqlx::query_as("SELECT item_id, id FROM catalog.version WHERE release_id = $1 ORDER BY title, item_id").bind(id).fetch_all(&mut *db).await?;
         for (item, version) in went {
-            let Some(v) = super::read::versions(db, &kinds, item).await?.into_iter().find(|v| v.version_id == version) else { continue };
+            let here = |v: &super::VersionView| v.version_id == version && overlaps(&allowed, &content::clubs(&v.values));
+            let Some(v) = super::read::versions(db, &kinds, item).await?.into_iter().find(here) else { continue };
             let kind: String = sqlx::query_scalar("SELECT kind FROM catalog.item WHERE id = $1").bind(item).fetch_one(&mut *db).await?;
             let known = names(db, &ids_in(&v.values)).await?;
             let words = summary(kind_of(&kinds, &kind)?, &v.values, &known);
@@ -145,7 +156,7 @@ async fn release(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Rel
     };
     let check = checked(db, caller, &set, h.starts_on.filter(|_| !gone)).await?;
     let to_fix = per_item(&check.found);
-    for d in &set {
+    for d in set.iter().filter(|d| overlaps(&allowed, &d.clubs())) {
         let kind = kind_of(&kinds, &d.kind)?;
         let view = super::read::draft_view(db, kind, d).await?;
         let known = names(db, &ids_in(&d.body)).await?;
@@ -160,7 +171,9 @@ async fn release(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Rel
             to_fix: to_fix.get(&d.item_id).copied().unwrap_or(0),
         });
     }
-    (out.found, out.ready, out.memberships) = (check.found, check.ready && !gone, check.memberships);
+    out.ready = check.ready && !gone;
+    out.memberships = check.memberships;
+    out.found = check.found.into_iter().filter(|f| allowed.is_none() || out.items.iter().any(|i| i.id == f.id)).collect();
     Ok(out)
 }
 
@@ -169,7 +182,9 @@ async fn release(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Rel
     responses((status = 200, body = Release), (status = 404, body = Problem)))]
 pub async fn read_release(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     drafts(&caller)?;
-    let found = release(&mut *app.pool.acquire().await?, &caller, id).await?;
+    let mut db = app.pool.acquire().await?;
+    in_sight(&mut db, &caller, id).await?;
+    let found = release(&mut db, &caller, id).await?;
     Ok(([(header::ETAG, change::etag(found.version)?)], Json(found)).into_response())
 }
 
@@ -196,7 +211,7 @@ fn name(text: &str) -> Result<&str> {
 #[utoipa::path(post, path = "/v1/content/releases", operation_id = "addRelease", tag = "Content", request_body = NewRelease,
     responses((status = 201, body = Release), (status = 422, body = Problem)))]
 pub async fn add_release(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRelease>) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let title = name(&body.name)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/content/releases").await? {
         Begin::New(change) => change,
@@ -228,8 +243,8 @@ async fn make(tx: &mut PgConnection, caller: &Caller, name: &str, starts_on: Opt
 
 /// The caller holds the release.
 async fn put_in(tx: &mut PgConnection, caller: &Caller, release: Uuid, item: Uuid) -> Result<()> {
+    reach(tx, caller, "content.write", item).await?;
     let draft = stored(tx, item, true).await?.ok_or_else(|| Error::conflict("Only something with a draft can go in a release. Change it first."))?;
-    covers(caller, "content.write", &draft.clubs())?;
     if draft.release_id.is_some_and(|r| r != release) {
         return Err(Error::conflict(format!("{} is in another release already.", draft.title)));
     }
@@ -240,7 +255,12 @@ async fn put_in(tx: &mut PgConnection, caller: &Caller, release: Uuid, item: Uui
 /// Puts a new record in the release of the one it was made for, starting a release when there is none.
 /// With nothing being written for that one there is nothing to wait for, so the new record stays alone.
 pub(super) async fn join(tx: &mut PgConnection, caller: &Caller, with: Uuid, item: Uuid) -> Result<()> {
+    let places = seen(tx, caller, with).await?;
     let Some(first) = stored(tx, with, false).await? else { return Ok(()) };
+    // A price for one club can be made for a plan of every club, by somebody who may not change that plan.
+    if !places.iter().all(|at| covers(caller, "content.write", at).is_ok()) {
+        return Ok(());
+    }
     let release = match first.release_id {
         // The release is always held before what is in it, so two people never wait for each other.
         Some(r) => match head(tx, r, true).await?.published_at {
@@ -280,25 +300,29 @@ pub async fn change_release(
     headers: HeaderMap,
     Json(body): Json<ReleaseChange>,
 ) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/content/releases/{id} {expected}")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    in_sight(tx, &caller, id).await?;
     let before = open_release(tx, id, expected).await?;
     let title = body.name.as_deref().map(name).transpose()?.unwrap_or(&before.name);
     let starts_on = match &body.starts_on {
         Some(text) => day("starts_on", text)?,
         None => before.starts_on,
     };
+    if title != before.name || starts_on != before.starts_on {
+        all_of_it(tx, &caller, "content.write", id).await?;
+    }
     for item in &body.add {
         put_in(tx, &caller, id, *item).await?;
     }
     for item in &body.remove {
         let Some(d) = stored(tx, *item, true).await?.filter(|d| d.release_id == Some(id)) else { continue };
-        covers(&caller, "content.write", &d.clubs())?;
+        reach(tx, &caller, "content.write", d.item_id).await?;
         sqlx::query("UPDATE catalog.draft SET release_id = NULL WHERE item_id = $1").bind(item).execute(&mut **tx).await?;
     }
     sqlx::query("UPDATE catalog.release SET name = $2, starts_on = $3, version = version + 1, updated_at = now() WHERE id = $1")
@@ -318,6 +342,18 @@ pub async fn change_release(
     change.finish(&app, answer).await
 }
 
+/// The name and the day of a release, and sending it out, are for everything in it.
+async fn all_of_it(tx: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<()> {
+    let items: Vec<Uuid> = sqlx::query_scalar("SELECT item_id FROM catalog.draft WHERE release_id = $1").bind(id).fetch_all(&mut *tx).await?;
+    for item in items {
+        reach(tx, caller, permission, item).await.map_err(|e| match e {
+            Error::Told(_) => Error::forbidden("Something in this release is for clubs your role does not cover."),
+            e => e,
+        })?;
+    }
+    Ok(())
+}
+
 async fn open_release(tx: &mut PgConnection, id: Uuid, expected: i32) -> Result<Head> {
     let found = head(tx, id, true).await?;
     if found.published_at.is_some() {
@@ -333,7 +369,7 @@ async fn open_release(tx: &mut PgConnection, id: Uuid, expected: i32) -> Result<
 #[utoipa::path(post, path = "/v1/content/releases/{id}/publish", operation_id = "publishRelease", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Release), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn publish_release(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("content.publish")?;
+    caller.need_any(&["content.publish"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &(), &format!("POST /v1/content/releases/{id}/publish {expected}")).await? {
         Begin::New(change) => change,
@@ -341,8 +377,10 @@ pub async fn publish_release(State(app): State<App>, caller: Caller, Path(id): P
     };
     let tx = &mut change.tx;
     alone(tx).await?;
+    in_sight(tx, &caller, id).await?;
     let before = open_release(tx, id, expected).await?;
     let set = inside(tx, id).await?;
+    all_of_it(tx, &caller, "content.publish", id).await?;
     if set.is_empty() {
         return Err(Error::conflict("There is nothing in this release yet."));
     }
@@ -443,21 +481,10 @@ pub async fn calendar(State(app): State<App>, caller: Caller, Query(q): Query<Be
             put(v, on, "ends", None)?;
         }
     }
-    let planned: Vec<(Uuid, String, NaiveDate)> =
-        sqlx::query_as("SELECT id, name, starts_on FROM catalog.release WHERE published_at IS NULL AND starts_on BETWEEN $1 AND $2")
-            .bind(q.from)
-            .bind(q.to)
-            .fetch_all(&mut *db)
-            .await?;
-    out.extend(planned.into_iter().map(|(id, title, on)| Coming {
-        on,
-        what: "planned".into(),
-        id,
-        kind: None,
-        title,
-        summary: Vec::new(),
-        clubs: Vec::new(),
-        release: None,
+    let sql = format!("{RELEASES} AND published_at IS NULL AND starts_on BETWEEN $3 AND $4");
+    let planned: Vec<ReleaseRow> = sqlx::query_as(fixed(sql)).bind(&allowed).bind(caller.id()).bind(q.from).bind(q.to).fetch_all(&mut *db).await?;
+    out.extend(planned.into_iter().filter_map(|r| {
+        Some(Coming { on: r.starts_on?, what: "planned".into(), id: r.id, kind: None, title: r.name, summary: Vec::new(), clubs: Vec::new(), release: None })
     }));
     out.sort_by(|a, b| (a.on, &a.title).cmp(&(b.on, &b.title)));
     Ok(Json(out))

@@ -482,6 +482,36 @@ END $$;
 CREATE TRIGGER plan_becomes_a_version BEFORE INSERT OR UPDATE ON catalog.plan
   FOR EACH ROW EXECUTE FUNCTION catalog.plan_becomes_a_version();
 
+-- The clubs where a plan lets people in beside the one they joined at, from the records of what a purchase
+-- allows that count today. No clubs is every club.
+CREATE TABLE catalog.plan_reach (
+  plan_id  uuid NOT NULL REFERENCES catalog.plan (id),
+  clubs    uuid[] NOT NULL
+);
+CREATE INDEX plan_reach_plan ON catalog.plan_reach (plan_id);
+
+CREATE FUNCTION catalog.note_plan_reach() RETURNS void LANGUAGE sql AS $$
+  DELETE FROM catalog.plan_reach;
+  INSERT INTO catalog.plan_reach (plan_id, clubs)
+    SELECT p.id, v.clubs FROM (
+      SELECT DISTINCT ON (item_id) * FROM catalog.standing_version
+      WHERE kind = 'entitlement' AND (starts_on IS NULL OR starts_on <= (SELECT max((now() AT TIME ZONE time_zone)::date) FROM platform.club))
+      ORDER BY item_id, starts_on DESC NULLS LAST, number DESC
+    ) v CROSS JOIN jsonb_array_elements_text(v.body -> 'products') product JOIN catalog.plan p ON p.id = product::uuid
+    WHERE NOT v.retires AND coalesce(v.body -> 'home_only', 'false') <> 'true';
+$$;
+
+-- Whether a person has anything to do with these clubs, now also where their membership lets them in.
+-- One that has ended opens no other club.
+CREATE OR REPLACE FUNCTION people.at_clubs(who uuid, clubs uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT clubs IS NULL
+    OR EXISTS (SELECT 1 FROM people.person WHERE id = who AND home_club_id = ANY(clubs))
+    OR EXISTS (SELECT 1 FROM billing.account WHERE person_id = who AND club_id = ANY(clubs))
+    OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+         WHERE mp.person_id = who AND (m.club_id = ANY(clubs)
+           OR (m.state <> 'ended' AND (mp.ends_on IS NULL OR mp.ends_on >= current_date) AND EXISTS (SELECT 1 FROM catalog.plan_reach r WHERE r.plan_id = m.plan_id AND (r.clubs = '{}' OR r.clubs && at_clubs.clubs)))))
+$$;
+
 -- Every plan that is here already.
 UPDATE catalog.plan SET name = name;
 ALTER TABLE catalog.plan ADD FOREIGN KEY (id) REFERENCES catalog.item (id);

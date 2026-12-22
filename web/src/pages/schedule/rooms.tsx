@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { many } from "../../format";
+import { useMay } from "../../session";
 import { Button, DateField, Dialog, Empty, Failed, IconButton, LinkButton, Loading, Page, toast } from "../../ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClassForm, type Start } from "./class-form";
@@ -26,6 +27,7 @@ export function Rooms() {
   const [closing, setClosing] = useState<Start>();
   const [hold, setHold] = useState<Timetable["holds"][number]>();
   const [asking, setAsking] = useState<{ s: Session; to: Place }>();
+  const writes = useMay("schedule.write");
   const key = spanKey(id, day, day);
   const columns = useMemo(() => lists.spaces.map((r) => ({ key: r.id, day, space: r.id, label: r.name, head: <><b>{r.name}</b>{r.holds && <small>For {r.holds}</small>}</> })), [lists.spaces, day]);
   const move = async (s: Session, to: Place) => {
@@ -43,18 +45,18 @@ export function Rooms() {
     }
   };
   const inside = span.data?.sessions.filter((s) => s.state !== "cancelled" && s.space_id) ?? [];
-  if (lists.ready && !lists.spaces.length) return <Page title="Courts and pools"><Empty title="No rooms yet" action={<LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
+  if (lists.ready && !lists.spaces.length) return <Page title="Courts and pools"><Empty title="No rooms yet" action={writes && <LinkButton to="/schedule-setup/rooms">Add a room</LinkButton>}>Add the rooms, courts and pools of {club?.name}, and nothing can be planned twice in one place.</Empty></Page>;
   return (
     <Page title={longDay(day)} about={span.data && `${many(inside.length, "class", "classes")} in ${many(new Set(inside.map((s) => s.space_id)).size, "room")}.`} actions={<>
       <IconButton icon="back" label="Day before" onClick={() => set("day", shift(day, -1))} />
       <div className="day-choice"><DateField label={<span className="hidden">Day</span>} value={day} onChange={(d) => d && set("day", d)} /></div>
       <IconButton icon="next" label="Next day" onClick={() => set("day", shift(day, 1))} />
-      <Button onClick={() => setClosing({ local: `${day}T09:00` })}>Close a room</Button>
-      <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>Add a class</Button>
+      {writes && <Button onClick={() => setClosing({ local: `${day}T09:00` })}>Close a room</Button>}
+      {writes && <Button kind="main" onClick={() => setAdding({ local: `${day}T09:00` })}>Add a class</Button>}
     </>}>
       {span.error || lists.error ? <Failed error={span.error ?? lists.error} again={() => { void span.refetch(); lists.again(); }} /> : !span.data || !lists.ready ? <Loading rows={8} /> : (
-        <Grid columns={columns} timetable={span.data} rooms={lists.rooms} open={open} may={(s) => s.state !== "cancelled" && minutesOf(s.starts_local) > minutesOf(span.data!.now_local)}
-          onOpen={(s) => set("class", s.id)} onMove={(s, to) => (s.state === "published" && s.taken + s.waiting > 0 ? setAsking({ s, to }) : void move(s, to))} onHold={setHold} onEmpty={(at) => setChoice(at)} say={longDay} />
+        <Grid columns={columns} timetable={span.data} rooms={lists.rooms} open={open} may={(s) => writes && s.state !== "cancelled" && minutesOf(s.starts_local) > minutesOf(span.data!.now_local)}
+          onOpen={(s) => set("class", s.id)} onMove={(s, to) => (s.state === "published" && s.taken + s.waiting > 0 ? setAsking({ s, to }) : void move(s, to))} onHold={setHold} onEmpty={writes ? setChoice : undefined} say={longDay} />
       )}
       {open && <SessionPanel key={open} id={open} onClose={() => set("class")} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}

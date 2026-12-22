@@ -12,12 +12,13 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::read::as_version;
-use super::{Kinds, STORED, Stored, by_code, drafts, ids_in, kind_of, names, stored, title};
+use super::{Kinds, STORED, Stored, by_code, drafts, ids_in, kind_of, names, overlaps, seen, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Policy, Price, Shelf, Version, Who};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema)]
 #[schema(as = ContentAskPreview)]
@@ -93,12 +94,16 @@ pub struct Preview {
 /// Drafts in the same release count too. Changes nothing.
 #[utoipa::path(post, path = "/v1/content/{id}/preview", operation_id = "previewContent", tag = "Content", params(("id" = Uuid, Path)), request_body = AskPreview,
     responses((status = 200, body = Preview), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(ask): Json<AskPreview>) -> Result<Json<Preview>> {
+pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(mut ask): Json<AskPreview>) -> Result<Json<Preview>> {
     let allowed = drafts(&caller)?;
-    if ask.person_id.is_some() {
-        caller.need("people.read")?;
+    if !overlaps(&allowed, &[ask.club_id]) {
+        return Err(Error::forbidden("Your role does not cover this club."));
     }
     let mut db = app.pool.acquire().await?;
+    seen(&mut db, &caller, id).await?;
+    if let Some(person) = ask.person_id {
+        ask.person_id = Some(people::known_at(&mut db, person, &caller.clubs("people.read")?).await?);
+    }
     let kinds = by_code(&mut db).await?;
     let on = match ask.on {
         Some(d) => d,
@@ -125,9 +130,6 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         }
         None => (catalog::in_effect(&mut db, &[], None, on).await?.into_iter().find(|v| v.item_id == id).ok_or_else(|| Error::not_found("record"))?, false),
     };
-    if !super::overlaps(&allowed, &this.clubs) {
-        return Err(Error::forbidden("This belongs to a club your role does not cover."));
-    }
     let mut shown = this.clone();
     if this.kind == "offer" && ask.person_id.is_none() {
         // With nobody chosen it is shown to somebody who gets it, or there would be nothing to see.

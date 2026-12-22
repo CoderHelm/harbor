@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Kinds, OpenClub, Status, Stored, by_code, covers, drafts, kind_of, open_clubs, read::as_version, stored, today};
+use super::{Kinds, OpenClub, Status, Stored, by_code, drafts, kind_of, open_clubs, reach, read::as_version, seen, sees, stored, today};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::catalog::{self, Shelf, Version};
@@ -68,6 +68,10 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
 
     for d in set {
         let kind = kind_of(kinds, &d.kind)?;
+        let refusal = match reach(&mut *db, caller, "content.publish", d.item_id).await {
+            Err(Error::Told(p)) => Some(p.detail),
+            other => other.map(|()| None)?,
+        };
         let mut say = |code: &str, field: Option<&str>, message: String| {
             out.push(Found {
                 id: d.item_id,
@@ -79,8 +83,8 @@ pub(super) async fn look(db: &mut PgConnection, caller: &Caller, kinds: &Kinds, 
                 stops: code != "later",
             });
         };
-        if let Err(e) = covers(caller, "content.publish", &d.clubs()) {
-            say("not_allowed", Some("clubs"), e.to_string());
+        if let Some(why) = refusal {
+            say("not_allowed", Some("clubs"), why);
         }
         if kind.needs_review && d.status() != Status::Approved {
             let edited = d.answered.as_ref().is_some_and(|a| a["approved"] == serde_json::json!(true));
@@ -236,11 +240,12 @@ fn clash(d: &Stored, other: &Version) -> Option<(&'static str, String)> {
     }
 }
 
-pub(super) async fn held(db: &mut PgConnection, set: &[Stored]) -> Result<i64> {
+pub(super) async fn held(db: &mut PgConnection, caller: &Caller, set: &[Stored]) -> Result<i64> {
     let mut plans: Vec<Uuid> = set.iter().map(|d| d.item_id).collect();
     plans.extend(set.iter().flat_map(|d| content::ids(&d.body, "product").into_iter().chain(content::ids(&d.body, "products"))));
-    Ok(sqlx::query_scalar("SELECT count(*) FROM memberships.membership WHERE plan_id = ANY($1) AND state IN ('active', 'frozen', 'pending')")
+    Ok(sqlx::query_scalar("SELECT count(*) FROM memberships.membership WHERE plan_id = ANY($1) AND state IN ('active', 'frozen', 'pending') AND ($2::uuid[] IS NULL OR club_id = ANY($2))")
         .bind(plans)
+        .bind(sees(caller))
         .fetch_one(db)
         .await?)
 }
@@ -270,6 +275,7 @@ pub struct Going {
 pub async fn check_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<Going>) -> Result<Json<Checked>> {
     drafts(&caller)?;
     let mut db = app.pool.acquire().await?;
+    seen(&mut db, &caller, id).await?;
     let draft = stored(&mut db, id, false).await?.ok_or_else(|| Error::not_found("draft"))?;
     Ok(Json(checked(&mut db, &caller, &[draft], body.starts_on).await?))
 }
@@ -278,7 +284,7 @@ pub(super) async fn checked(db: &mut PgConnection, caller: &Caller, set: &[Store
     let kinds = by_code(db).await?;
     let starts_on = first_day(db, set, asked).await?;
     let found = look(db, caller, &kinds, set, starts_on).await?;
-    Ok(Checked { ready: !set.is_empty() && !found.iter().any(|f| f.stops), memberships: held(db, set).await?, found, starts_on })
+    Ok(Checked { ready: !set.is_empty() && !found.iter().any(|f| f.stops), memberships: held(db, caller, set).await?, found, starts_on })
 }
 
 /// How many times each record is in the list, for the pages that show a sum.

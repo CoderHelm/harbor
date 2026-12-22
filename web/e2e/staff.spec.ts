@@ -1,0 +1,180 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { provider } from "./provider";
+import { link } from "./sign-in";
+
+/** Nothing for axe, and no sideways scroll, on a computer and a phone. */
+async function works(page: Page, what: string) {
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  for (const width of [390, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} at ${width}`).toBeLessThanOrEqual(0);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map((v) => `${what} ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+  }
+}
+const unique = Date.now().toString(36);
+
+test("someone is invited, gets a role at one club, and is turned off", async ({ page }) => {
+  await page.goto(link());
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.goto("/settings/staff");
+  await works(page, "users");
+  await page.getByRole("link", { name: "Invite someone" }).click();
+  await page.getByLabel("Name").fill("Iris Vale");
+  await page.getByLabel("Work email").fill(`iris.${unique}@tidewater.example.com`);
+  await page.getByRole("button", { name: "Add a role" }).click();
+  await page.getByRole("combobox", { name: "Role" }).selectOption({ label: "Front desk" });
+  await page.getByRole("checkbox", { name: "All clubs" }).uncheck();
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.getByText("Choose at least one club.")).toBeVisible();
+  await page.getByRole("group", { name: "Clubs" }).getByRole("checkbox").nth(1).check();
+  await expect(page.getByText("Check members in")).toBeVisible();
+  await works(page, "invite");
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Iris Vale" })).toBeVisible();
+  await works(page, "one user");
+
+  await page.getByRole("link", { name: "Check what Iris can do" }).click();
+  await expect(page.getByRole("row", { name: /Check members in/ })).toContainText("Front desk");
+  await expect(page.getByRole("row", { name: /Refund a payment/ })).toContainText("No");
+  await works(page, "check a person");
+
+  await page.getByRole("link", { name: "Change role" }).click();
+  await page.getByRole("button", { name: "Turn off access" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Turn off access" }).click();
+  await expect(page.getByText("Turned off, and cannot sign in")).toBeVisible();
+  await page.goto("/activity");
+  await expect(page.getByText("turned off access for Iris Vale").first()).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
+});
+
+test("a role is copied, changed and deleted", async ({ page }) => {
+  await page.goto(link());
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.goto("/settings/roles");
+  await works(page, "roles");
+  await page.getByRole("link", { name: "Finance" }).first().click();
+  await works(page, "one role");
+  await page.getByRole("link", { name: "Copy role" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Add a role" })).toBeVisible();
+  await page.getByLabel("Name").fill(`Books ${unique}`);
+  await page.getByLabel("Refund a payment").uncheck();
+  await page.getByRole("button", { name: "Add role" }).click();
+  await page.getByRole("link", { name: `Books ${unique}` }).first().click();
+  await expect(page.getByLabel("Refund a payment")).not.toBeChecked();
+  await page.getByRole("button", { name: "Delete role" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete role" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Roles" })).toBeVisible();
+  await expect(page.getByRole("link", { name: `Books ${unique}` })).toHaveCount(0);
+});
+
+test("a key is shown once", async ({ page }) => {
+  await page.goto(link());
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.goto("/settings/keys");
+  await works(page, "keys");
+  await page.getByRole("link", { name: "Add a key" }).click();
+  await page.getByLabel("What it is for").fill(`Lobby screen ${unique}`);
+  await page.getByLabel("See the schedule").check();
+  await works(page, "new key");
+  await page.getByRole("button", { name: "Add key" }).click();
+  const key = await page.getByLabel("Secret key", { exact: true }).inputValue();
+  expect(key).toMatch(/^hbr_/);
+  await page.getByRole("button", { name: "I have saved the key" }).click();
+  await expect(page.getByText(`Lobby screen ${unique}`)).toBeVisible();
+  expect(await page.content()).not.toContain(key);
+});
+
+test("a company directory is connected, tried, turned on and used", async ({ page, browser }) => {
+  const p = await provider("harbor", "a-long-secret");
+  await page.goto(link());
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.goto("/settings/sign-in");
+  await works(page, "sign-in");
+  await page.getByRole("link", { name: "OpenID Connect" }).click();
+  await page.getByLabel("Name on the sign-in button").fill(`Tidewater ${unique}`);
+  await page.getByLabel("Issuer").fill(p.issuer);
+  await page.getByLabel("Client ID").fill("harbor");
+  await page.getByLabel("Client secret").fill("a-long-secret");
+  await page.getByLabel("Email domains").fill("tidewater.example.com");
+  await page.getByLabel("Require two step").check();
+  await works(page, "connect");
+  await page.getByRole("button", { name: "Save and check" }).click();
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("button", { name: `Try Tidewater ${unique}` }).click();
+  await opened;
+  await expect(page.getByText("grace.lin@tidewater.example.com", { exact: false }).first()).toBeVisible();
+  await works(page, "tried");
+  await page.getByRole("button", { name: "Turn on for everyone" }).click();
+  await expect(page.getByRole("heading", { name: "It is on" })).toBeVisible();
+
+  // Someone new gets in and sees nothing, until there is a role.
+  p.now.person = { sub: `u-${unique}`, email: `noor.${unique}@tidewater.example.com`, email_verified: true, name: "Noor Aziz", amr: ["mfa"] };
+  const other = await (await browser.newContext()).newPage();
+  await other.goto("/sign-in");
+  await works(other, "sign in");
+  await other.getByRole("button", { name: `Continue with Tidewater ${unique}` }).click();
+  await expect(other.getByRole("heading", { name: "You have no role yet" })).toBeVisible();
+  await works(other, "no role");
+  // Without the second step nobody comes in.
+  p.now.person = { ...p.now.person, amr: ["pwd"] };
+  const third = await (await browser.newContext()).newPage();
+  await third.goto("/sign-in");
+  await third.getByRole("button", { name: `Continue with Tidewater ${unique}` }).click();
+  await expect(third.getByRole("alert")).toContainText("second step");
+  await works(third, "refused");
+
+  await page.goto("/settings/sign-in");
+  await page.getByRole("link", { name: `Tidewater ${unique}` }).click();
+  await page.getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
+  await page.getByRole("dialog").getByRole("button", { name: `Remove Tidewater ${unique}` }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sign-in" })).toBeVisible();
+  p.close();
+});
+
+test("a locked screen opens with a new sign in and an account shows its sessions", async ({ page, context }) => {
+  await page.goto(link());
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.goto("/account");
+  await works(page, "account");
+  await page.request.post("/v1/session/lock", { headers: { "x-harbor-request": "1" } });
+  await page.goto("/settings/staff");
+  await expect(page.getByRole("heading", { name: "Harbor is locked" })).toBeVisible();
+  const again = await context.newPage();
+  await again.goto(link());
+  await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`a coach sees their own day and nothing else, ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await page.goto(link("priya.santoro@tidewater.example.com", "Priya Santoro"));
+    // Whoever may only teach comes in on their own day.
+    await expect(page).toHaveURL(/\/my-day$/);
+    await expect(page.getByRole("navigation", { name: "Areas" }).getByRole("link")).toHaveCount(1);
+    const days = page.getByRole("navigation", { name: "Days" });
+    await days.getByRole("button", { name: /, you teach$/ }).last().click();
+    const classes = page.getByRole("table", { name: "Your classes" });
+    await expect(classes).toBeVisible();
+    await expect(page.getByRole("link", { name: "Your page" })).toHaveCount(0);
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/the-day-of-a-coach-${width}-${colorScheme}.png`, fullPage: true });
+    }
+    await works(page, "the day of a coach");
+    await classes.getByRole("button").first().click();
+    const panel = page.getByRole("complementary").filter({ has: page.getByRole("heading", { name: /booked$/ }) });
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("button", { name: /Cancel class|Book someone|Ask for cover/ })).toHaveCount(0);
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/a-class-of-a-coach-${width}-${colorScheme}.png` });
+    }
+    await page.goto("/members");
+    await expect(page.getByRole("button", { name: "Add a member" })).toHaveCount(0);
+  });
+}

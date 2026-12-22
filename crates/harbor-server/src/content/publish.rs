@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::check::{first_day, look, pass};
-use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, who};
+use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -123,6 +123,9 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
             .await?;
         }
     }
+    if come.iter().any(|v| matches!(v.kind.as_str(), "plan" | "entitlement")) {
+        sqlx::query("SELECT catalog.note_plan_reach()").execute(&mut *tx).await?;
+    }
     Ok(rows.len())
 }
 
@@ -131,7 +134,7 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
 #[utoipa::path(post, path = "/v1/content/{id}/publish", operation_id = "publishContent", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Going,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Going>) -> Result<Answer> {
-    caller.need("content.publish")?;
+    caller.need_any(&["content.publish"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/publish {expected}")).await? {
         Begin::New(change) => change,
@@ -139,6 +142,7 @@ pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path
     };
     let tx = &mut change.tx;
     alone(tx).await?;
+    reach(tx, &caller, "content.publish", id).await?;
     let draft = hold(tx, id, expected).await?;
     if let Some(release) = draft.release_id {
         let name: String = sqlx::query_scalar("SELECT name FROM catalog.release WHERE id = $1").bind(release).fetch_one(&mut **tx).await?;
@@ -160,13 +164,14 @@ pub struct CallOff {
 #[utoipa::path(post, path = "/v1/content/{id}/call-off", operation_id = "callOffContent", tag = "Content", params(("id" = Uuid, Path)), request_body = CallOff,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem)))]
 pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CallOff>) -> Result<Answer> {
-    caller.need("content.publish")?;
+    caller.need_any(&["content.publish"])?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/call-off")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
     alone(tx).await?;
+    reach(tx, &caller, "content.publish", id).await?;
     let old = crate::catalog::version(tx, body.version_id).await?;
     if old.item_id != id {
         return Err(Error::not_found("version"));

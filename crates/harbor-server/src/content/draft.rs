@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, names, stored, title, who};
+use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, known_links, names, reach, stored, title, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -64,7 +64,7 @@ async fn insert(
 #[utoipa::path(post, path = "/v1/content", operation_id = "addContent", tag = "Content", request_body = NewItem,
     responses((status = 201, body = ItemAnswer), (status = 422, body = Problem)))]
 pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewItem>) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/content").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -73,7 +73,9 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let kinds = by_code(tx).await?;
     let kind = kind_of(&kinds, &body.kind)?;
     let mut values = kind.start();
-    values.extend(shaped(&kinds, &body.kind, &body.values)?);
+    let sent = shaped(&kinds, &body.kind, &body.values)?;
+    known_links(tx, &caller, kind, &sent).await?;
+    values.extend(sent);
     // Somebody who looks after some clubs starts with those and not with every club.
     if let (Some(mine), true) = (caller.clubs("content.write")?, content::clubs(&values).is_empty()) {
         values.insert("clubs".into(), json!(mine));
@@ -99,18 +101,18 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
 #[utoipa::path(post, path = "/v1/content/{id}/draft", operation_id = "beginContentDraft", tag = "Content", params(("id" = Uuid, Path)),
     responses((status = 200, body = ItemAnswer), (status = 404, body = Problem)))]
 pub async fn begin_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let mut change = match change::begin(&app, &caller, &headers, &(), &format!("POST /v1/content/{id}/draft")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    reach(tx, &caller, "content.write", id).await?;
     match stored(tx, id, false).await? {
         // It may never have been published, and then there is nothing else to begin from.
-        Some(draft) => covers(&caller, "content.write", &draft.clubs())?,
+        Some(_) => {}
         None => {
             let from = newest(tx, id).await?;
-            covers(&caller, "content.write", &content::clubs(&from.values))?;
             let actor = caller.actor();
             // Somebody else may begin at the same moment. Then theirs is the one.
             if insert(tx, id, &from.title, &from.values, false, Some(from.newest), None, &actor).await? {
@@ -171,24 +173,25 @@ pub struct DraftChange {
 #[utoipa::path(patch, path = "/v1/content/{id}/draft", operation_id = "changeContentDraft", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = DraftChange,
     responses((status = 200, body = ItemAnswer), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DraftChange>) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/content/{id}/draft {expected}")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    reach(tx, &caller, "content.write", id).await?;
     let before = hold(tx, id, expected).await?;
     let kinds = by_code(tx).await?;
     let mut values = before.body.clone();
     let clean = shaped(&kinds, &before.kind, &body.values)?;
+    known_links(tx, &caller, kind_of(&kinds, &before.kind)?, &clean).await?;
     for name in body.values.keys() {
         match clean.get(name) {
             Some(v) => values.insert(name.clone(), v.clone()),
             None => values.remove(name),
         };
     }
-    covers(&caller, "content.write", &before.clubs())?;
     covers(&caller, "content.write", &content::clubs(&values))?;
     let retires = body.retires.unwrap_or(before.retires);
     let mut version = before.version;
@@ -230,15 +233,15 @@ async fn write(tx: &mut PgConnection, kinds: &Kinds, before: &Stored, values: &V
 #[utoipa::path(delete, path = "/v1/content/{id}/draft", operation_id = "dropContentDraft", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Dropped), (status = 412, body = Problem)))]
 pub async fn drop_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &(), &format!("DELETE /v1/content/{id}/draft {expected}")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    reach(tx, &caller, "content.write", id).await?;
     let draft = hold(tx, id, expected).await?;
-    covers(&caller, "content.write", &draft.clubs())?;
     sqlx::query("DELETE FROM catalog.draft WHERE item_id = $1").bind(id).execute(&mut **tx).await?;
     // The words are kept in the log, so nothing written is ever quite gone.
     audit(
@@ -281,7 +284,7 @@ fn note(text: &Option<String>) -> Result<Option<String>> {
 #[utoipa::path(post, path = "/v1/content/{id}/ask", operation_id = "askContentReview", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AskReview,
     responses((status = 200, body = ItemAnswer), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn ask_review(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AskReview>) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let expected = change::expected_version(&headers)?;
     let note = note(&body.note)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/ask {expected}")).await? {
@@ -289,8 +292,8 @@ pub async fn ask_review(State(app): State<App>, caller: Caller, Path(id): Path<U
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    reach(tx, &caller, "content.write", id).await?;
     let draft = hold(tx, id, expected).await?;
-    covers(&caller, "content.write", &draft.clubs())?;
     let kinds = by_code(tx).await?;
     if let Some(first) = content::problems(kind_of(&kinds, &draft.kind)?, &draft.body).into_iter().next().filter(|_| !draft.retires) {
         return Err(Error::invalid(&first.field, first.message));
@@ -332,7 +335,7 @@ pub(super) fn cannot_answer(caller: &Caller, draft: &Stored) -> Option<String> {
 #[utoipa::path(post, path = "/v1/content/{id}/answer", operation_id = "answerContentReview", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ReviewAnswer,
     responses((status = 200, body = ItemAnswer), (status = 403, body = Problem), (status = 412, body = Problem)))]
 pub async fn answer_review(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ReviewAnswer>) -> Result<Answer> {
-    caller.need("content.publish")?;
+    caller.need_any(&["content.publish"])?;
     let expected = change::expected_version(&headers)?;
     let note = note(&body.note)?;
     if !body.approved && note.is_none() {
@@ -343,6 +346,7 @@ pub async fn answer_review(State(app): State<App>, caller: Caller, Path(id): Pat
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    reach(tx, &caller, "content.publish", id).await?;
     let draft = hold(tx, id, expected).await?;
     if let Some(why) = cannot_answer(&caller, &draft) {
         return Err(Error::forbidden(why));
@@ -381,12 +385,13 @@ pub struct Restore {
 #[utoipa::path(post, path = "/v1/content/{id}/restore", operation_id = "restoreContent", tag = "Content", params(("id" = Uuid, Path)), request_body = Restore,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem)))]
 pub async fn restore(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Restore>) -> Result<Answer> {
-    caller.need("content.write")?;
+    caller.need_any(&["content.write"])?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/restore")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    reach(tx, &caller, "content.write", id).await?;
     let old = crate::catalog::version(tx, body.version_id).await?;
     if old.item_id != id {
         return Err(Error::not_found("version"));
@@ -398,7 +403,6 @@ pub async fn restore(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let version = match body.replaces_draft {
         Some(expected) => {
             let draft = hold(tx, id, expected).await?;
-            covers(&caller, "content.write", &draft.clubs())?;
             write(tx, &kinds, &draft, &values, false, &actor).await?;
             sqlx::query("UPDATE catalog.draft SET restored_from = $2 WHERE item_id = $1").bind(id).bind(old.number).execute(&mut **tx).await?;
             draft.version + 1
