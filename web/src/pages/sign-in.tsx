@@ -1,52 +1,45 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask, Failure } from "../api";
-import { Button, Failed, Mark } from "../ui";
+import api, { ask, Failure, type Schemas } from "../api";
+import { arrived } from "./settings/door";
+import { Button, Failed, Logo } from "../ui";
+import "./sign-in.css";
 
-const text64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-const random = () => text64(crypto.getRandomValues(new Uint8Array(32)));
-const here = () => `${window.location.origin}/sign-in`;
+type Purpose = Schemas["Purpose"];
+/** This window was opened for one sign in, beside the page that asked for it. */
+const beside = "harbor-beside";
+const lastWay = "harbor-way";
 
-/** Sends the browser to the staff sign-in page. What comes back only works together with the secret kept here. */
-async function toDirectory(authorize: string, client: string) {
-  const [secret, state] = [random(), random()];
-  sessionStorage.setItem("harbor-sign-in", JSON.stringify({ secret, state }));
-  const proof = text64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))));
-  const query = new URLSearchParams({ response_type: "code", client_id: client, redirect_uri: here(), scope: "openid email profile", state, code_challenge: proof, code_challenge_method: "S256" });
-  window.location.assign(`${authorize}?${query}`);
+async function leave(purpose: Purpose, way?: string) {
+  const trip = await ask(api.POST("/v1/session/begin", { body: { purpose, way, address: window.location.origin } }));
+  window.location.assign(trip.url);
 }
 
-async function fromDirectory(code: string, state: string | null) {
-  const kept = JSON.parse(sessionStorage.getItem("harbor-sign-in") ?? "{}") as { secret?: string; state?: string };
-  sessionStorage.removeItem("harbor-sign-in");
-  const options = await ask(api.GET("/v1/session/options"));
-  if (!kept.secret || kept.state !== state || !options.token_url || !options.client_id) throw new Failure("That sign in was not finished here. Start again.", 401);
-  const reply = await fetch(options.token_url, {
-    method: "POST",
-    body: new URLSearchParams({ grant_type: "authorization_code", client_id: options.client_id, code, redirect_uri: here(), code_verifier: kept.secret }),
-  });
-  const token = (await reply.json().catch(() => ({}))) as { id_token?: string };
-  if (!token.id_token) throw new Failure("That sign in has expired. Start again.", 401);
-  await ask(api.POST("/v1/session/directory", { headers: { authorization: `Bearer ${token.id_token}` } }));
+/** The directory may take a few seconds to answer. Asking the same again waits on. */
+async function comeBack(state: string, code: string | null, error: string | null) {
+  for (let tries = 0; tries < 12; tries++) {
+    const answer = await ask(api.POST("/v1/session/return", { body: { state, code, error } }));
+    if (answer.done) return answer;
+  }
+  throw new Failure("Your company's directory did not answer. Try again in a minute.", 503);
 }
 
 export async function signOut(client: QueryClient) {
-  await api.DELETE("/v1/session").catch(() => undefined);
-  const options = await ask(api.GET("/v1/session/options")).catch(() => undefined);
+  const left = await ask(api.DELETE("/v1/session")).catch(() => undefined);
   client.clear();
   sessionStorage.clear();
-  if (options?.sign_out_url && options.client_id) {
-    window.location.assign(`${options.sign_out_url}?${new URLSearchParams({ client_id: options.client_id, logout_uri: here() })}`);
-  } else window.location.assign("/sign-in");
+  // The company's own sign-in page may remember this browser, and is asked to forget it where it can.
+  window.location.assign(left?.go_to ?? "/sign-in");
 }
 
 export function SignIn() {
   const go = useNavigate();
   const client = useQueryClient();
-  const options = useQuery({ queryKey: ["sign-in"], queryFn: () => ask(api.GET("/v1/session/options")), staleTime: Infinity });
+  const options = useQuery({ queryKey: ["sign-in"], queryFn: () => ask(api.GET("/v1/session/options")), staleTime: 60_000 });
   const [error, setError] = useState<unknown>();
-  const [working, setWorking] = useState(() => window.location.hash.length > 1 || new URLSearchParams(window.location.search).has("code"));
+  const [closing, setClosing] = useState(false);
+  const [working, setWorking] = useState(() => window.location.hash.length > 1 || /[?&](state|for)=/.test(window.location.search));
   const tried = useRef(false);
   useEffect(() => {
     document.title = "Sign in · Harbor";
@@ -54,56 +47,66 @@ export function SignIn() {
     tried.current = true;
     const token = window.location.hash.slice(1);
     const query = new URLSearchParams(window.location.search);
-    const code = query.get("code");
-    if (!token && !code) return;
-    // The code works once. It is taken out of the address so it is not left in the history.
-    window.history.replaceState(null, "", "/sign-in");
-    const entering = token ? ask(api.POST("/v1/session", { body: { token } })) : fromDirectory(code!, query.get("state"));
-    entering.then(() => {
+    const [purpose, state] = [query.get("for") as Purpose | null, query.get("state")];
+    // What came back works once. It is taken out of the address so it is not left in the history.
+    if (token || state || purpose) window.history.replaceState(null, "", "/sign-in");
+    const failed = (e: unknown) => { setError(e); setWorking(false); };
+    const home = () => {
       client.clear();
       const after = sessionStorage.getItem("harbor-after");
       sessionStorage.removeItem("harbor-after");
-      go(after?.startsWith("/") && !after.startsWith("//") ? after : "/", { replace: true });
-    }).catch((e) => { setError(e); setWorking(false); });
+      go(after?.startsWith("/") && !/^\/[/\\]/.test(after) ? after : "/", { replace: true });
+    };
+    const finish = (what: string) => {
+      arrived(what);
+      if (!sessionStorage.getItem(beside)) return home();
+      sessionStorage.removeItem(beside);
+      setClosing(true);
+      window.close();
+    };
+    if (purpose && purpose !== "sign_in") {
+      sessionStorage.setItem(beside, "1");
+      leave(purpose, query.get("way") ?? undefined).catch(failed);
+    } else if (state) comeBack(state, query.get("code"), query.get("error")).then((a) => finish(a.purpose), (e) => { if (sessionStorage.getItem(beside)) arrived("try"); failed(e); });
+    else if (token) ask(api.POST("/v1/session", { body: { token } })).then(() => finish("sign_in"), failed);
   }, [client, go]);
-  const directory = options.data?.authorize_url && options.data.client_id;
-  return (
-    <div className="sign-in">
-      <Picture />
-      <main>
-        <div className="brand"><Mark size={36} /><span>Harbor</span></div>
-        <h1>{working ? "Signing you in" : "Sign in"}</h1>
-        {error !== undefined && <Failed error={error} />}
-        {options.error && <Failed error={options.error} again={() => options.refetch()} />}
-        {working ? <p role="status" className="working"><span className="spinner" aria-hidden="true" />One moment.</p> : directory ? (
+
+  const start = (way: string) => {
+    localStorage.setItem(lastWay, way);
+    setWorking(true);
+    setError(undefined);
+    leave("sign_in", way).catch((e) => { setError(e); setWorking(false); });
+  };
+  const last = localStorage.getItem(lastWay);
+  const ways = (options.data?.ways ?? []).toSorted((a, b) => Number(b.id === last) - Number(a.id === last));
+  const aside = Boolean(sessionStorage.getItem(beside));
+  const content = () => {
+    if (closing) return <p role="status">Done. You can close this window. <a className="link" href="/">Go to Harbor</a></p>;
+    if (working) return <p role="status" className="waiting"><span className="spinner" aria-hidden="true" />One moment.</p>;
+    if (aside) return <Button onClick={() => { sessionStorage.removeItem(beside); window.close(); setClosing(true); }}>Close this window</Button>;
+    if (!options.data) return null;
+    return (
+      <>
+        {ways.length > 0 && <div className="ways">{ways.map((w, n) => <Button key={w.id} kind={n === 0 ? "main" : "plain"} onClick={() => start(w.id)}>{w.kind === "password" ? "Use your email and password" : `Continue with ${w.name}`}</Button>)}</div>}
+        {options.data.links && (
           <>
-            <p>Use your staff account. If this is your first time, the password is in the email you were sent.</p>
-            <Button kind="main" onClick={() => toDirectory(options.data!.authorize_url!, options.data!.client_id!)}>Continue</Button>
-          </>
-        ) : options.data && (
-          <>
-            <p>This copy signs people in with a link that works once. Make one where Harbor is running:</p>
+            <p>{ways.length ? "Or open a one time link. " : "Sign in with a one time link. "}Make one where Harbor is running:</p>
             <pre tabIndex={0}><code>harbor sign-in-link you@example.com</code></pre>
           </>
         )}
-      </main>
-    </div>
-  );
-}
-
-/** Two breakwaters, a light and calm water. */
-function Picture() {
+        {!ways.length && !options.data.links && <p>No way to sign in is turned on. Ask whoever installed Harbor.</p>}
+      </>
+    );
+  };
   return (
-    <div className="picture" aria-hidden="true">
-      <svg viewBox="0 0 600 800" preserveAspectRatio="xMidYMax slice">
-        <circle cx="300" cy="404" r="250" className="glow a" /><circle cx="300" cy="404" r="160" className="glow b" /><circle cx="300" cy="404" r="80" className="glow c" />
-        <rect y="500" width="600" height="300" className="water" />
-        <path d="M300 500 210 800h180z" className="shine" />
-        {[540, 584, 640, 712].map((y, n) => <path key={y} d={`M${-40 + n * 24} ${y}q40 -10 80 0t80 0 80 0 80 0 80 0 80 0 80 0 80 0`} className="wave" />)}
-        <path d="M0 520V430q120 0 176 34 34 20 34 56z" className="stone" /><path d="M600 520V430q-120 0-176 34-34 20-34 56z" className="stone" />
-        <path d="M400 470h36l-7-86h-22zM402 384h32v-20h-32zM398 364h40l-20-18z" className="tower" /><circle cx="418" cy="374" r="5" className="lamp" />
-        <circle cx="300" cy="404" r="26" className="sun" />
-      </svg>
+    <div className="sign-in">
+      <div className="bar"><div className="wide"><Logo /></div></div>
+      <main>
+        <h1>{closing ? "You are signed in" : working ? "Signing you in" : error !== undefined ? "That did not work" : "Sign in"}</h1>
+        {error !== undefined && <Failed error={error} />}
+        {options.error && <Failed error={options.error} again={() => options.refetch()} />}
+        {content()}
+      </main>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 > **There is no release yet, and this has not been tried in a real account.** The template is checked on every change. Try it in an account that holds nothing you need, and tell us what happened.
 
-Everything Harbor makes is in one CloudFormation stack in your own account, named `harbor-<name>`. It takes about 20 minutes, most of it waiting for the database and CloudFront. You need to be an administrator of the account.
+Everything Harbor makes is in one CloudFormation stack in your own account, named `harbor-<name>`. It takes 10 to 25 minutes, most of it waiting for the database and CloudFront. You need to be an administrator of the account.
 
 ## From your browser
 
@@ -53,6 +53,6 @@ The update role cannot give itself more permission. If a release needs more, its
 
 Delete the stack, in the console or with `uninstall`. A last snapshot of the database is **always** kept, and so are the files unless `KeepFilesOnDelete` is `false`. Deleting in the console also leaves the update role and its limit, in IAM under the path `/harbor-update/`: a role cannot delete itself. They cost nothing, and `uninstall` removes them.
 
-AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure. To come back, install with `RestoreFromSnapshot` set to the name of the snapshot.
+AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure. To come back, run the command `uninstall` printed at the end, `npx -y github:CoderHelm/harbor install --restore <snapshot>`, or set `RestoreFromSnapshot` to the name of the snapshot in the console. Sign-in starts fresh: staff are invited again.
 
 Take a copy first if you are moving on: **Move data**, then **Make a copy**, gives you everything as plain files.

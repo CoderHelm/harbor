@@ -1,0 +1,44 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import api, { ask } from "../../api";
+import { moment } from "../../format";
+import { Button, Facts, Failed, List, Loading, Page, Section, TextButton, toast } from "../../ui";
+import { openTrip, useArrival } from "./door";
+import { useClubs, useOptions, when } from "./parts";
+import { clubNames } from "./rights";
+
+/** One's own account. */
+export function Profile() {
+  const client = useQueryClient();
+  const [options, clubs] = [useOptions(), useClubs()];
+  const me = useQuery({ queryKey: ["profile"], queryFn: () => ask(api.GET("/v1/session/profile")), refetchOnMount: "always" });
+  const settle = () => client.invalidateQueries({ queryKey: ["profile"] });
+  useArrival(settle);
+  const end = useMutation({ mutationFn: (id: string) => ask(api.DELETE("/v1/session/open/{id}", { params: { path: { id } } })), onSuccess: () => toast("Signed out there."), onSettled: settle });
+  if (me.error) return <Page title="Your account"><Failed error={me.error} again={() => me.refetch()} /></Page>;
+  if (!me.data) return <Page title="Your account"><Loading /></Page>;
+  const p = me.data;
+  const more = options.data?.ways.filter((w) => !p.ways.some((o) => (o.provider_id ?? "password") === w.id)) ?? [];
+  return (
+    <Page title={p.name} about={p.email} initials={p.name}>
+      <div className="narrow">
+        <Section title="Role"><Facts rows={p.roles.map((r) => [r.name, <>{clubNames(r.clubs, clubs.data ?? [])}<small>{r.about}{r.group && ` From the group ${r.group}.`}</small></>])} /></Section>
+        <Section title="How you sign in">
+          <Facts rows={p.ways.length ? p.ways.map((w) => [w.name, <>{w.email}<small>Last used: {when(w.last_sign_in_at)}</small></>]) : [["One time link", "Made where Harbor is running"]]} />
+          {(p.add_passkey_url || more.length > 0) && (
+            <p className="actions">
+              {p.add_passkey_url && <a className="button plain" href={p.add_passkey_url}>Add a passkey</a>}
+              {more.map((w) => <Button key={w.id} onClick={() => openTrip("link", w.id)}>Also sign in with {w.kind === "password" ? "a password" : w.name}</Button>)}
+            </p>
+          )}
+        </Section>
+        <Section title="Where you are signed in">
+          <div>
+            <List label="Where you are signed in" first="Device" rows={p.sessions} id={(s) => s.id} name={(s) => s.device} sub={(s) => [s.here && "This one", s.locked && "Locked"].filter(Boolean).join(", ")}
+              columns={[{ name: "Since", cell: (s) => moment(s.started_at) }, { name: "Last used", cell: (s) => when(s.last_seen_at) }, { name: "Sign out", quiet: true, right: true, phone: true, cell: (s) => !s.here && <TextButton disabled={end.isPending} aria-label={`Sign out ${s.device}`} onClick={() => end.mutate(s.id)}>Sign out</TextButton> }]} />
+          </div>
+          {end.error && <Failed error={end.error} />}
+        </Section>
+      </div>
+    </Page>
+  );
+}

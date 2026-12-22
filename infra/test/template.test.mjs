@@ -44,7 +44,7 @@ test("the deploy role cannot loosen itself or the boundary", () => {
   for (const a of ["iam:PutRolePolicy", "iam:CreatePolicyVersion", "iam:DeleteRolePermissionsBoundary", "iam:SetDefaultPolicyVersion"]) assert.ok(actions.includes(a), a);
   // CloudFormation deletes a stack through the role that updated it, so that role has to outlast the stack.
   for (const id of ["DeployRole", "Boundary"]) {
-    assert.equal(t.Resources[id].DeletionPolicy, "Retain", id);
+    assert.equal(t.Resources[id].DeletionPolicy, "RetainExceptOnCreate", id);
     assert.equal(t.Resources[id].Properties.RoleName ?? t.Resources[id].Properties.ManagedPolicyName, undefined, id);
   }
   const make = statements(t.Resources.DeployRole).find((s) => [s.Action].flat().includes("iam:CreateRole"));
@@ -70,7 +70,13 @@ test("staff are invited, and sign in with two steps", () => {
 test("the database and the files outlive the stack", () => {
   assert.equal(t.Resources.Database.DeletionPolicy, "Snapshot");
   assert.equal(t.Resources.Database.UpdateReplacePolicy, "Snapshot");
-  assert.equal(t.Resources.Files.DeletionPolicy, "Retain");
+  // Kept when an install is deleted, and not when it never finished.
+  assert.equal(t.Resources.Files.DeletionPolicy, "RetainExceptOnCreate");
+  assert.equal(t.Resources.Files.UpdateReplacePolicy, "Retain");
+});
+
+test("a bucket left by an earlier install is never in the way of a new one", () => {
+  for (const [id, bucket] of of("AWS::S3::Bucket")) assert.ok(JSON.stringify(bucket.Properties.BucketName).includes("AWS::StackId"), id);
 });
 
 test("database changes run before the new program", () => {

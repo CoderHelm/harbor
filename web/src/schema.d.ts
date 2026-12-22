@@ -859,7 +859,7 @@ export interface components {
             membership_state?: string | null;
             /**
              * Format: int64
-             * @description What they owe across clubs, when it is all in one currency.
+             * @description What they owe across clubs, when it is all in one currency. Empty for someone without an account of their own.
              */
             owes_minor?: number | null;
             phone?: string | null;
