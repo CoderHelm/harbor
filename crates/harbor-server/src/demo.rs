@@ -390,7 +390,7 @@ pub fn old_system(today: NaiveDate) -> Folder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use harbor_core::check::{Known, check};
+    use harbor_core::check::{Known, Severity, check};
 
     #[test]
     fn the_demo_is_clean_and_repeatable() {
@@ -414,10 +414,34 @@ mod tests {
         (d.time_zone, d.country, d.cadence) = ("America/New_York".into(), "US".into(), "monthly".into());
         let review = bring::review(&sketches, &recipe, day);
         assert!(review.needs.iter().all(|n| !n.must), "{:?}", review.needs);
-        let checked = check(&bring::convert(&tables, &recipe, day).folder, &Known::new()).unwrap();
-        let rows = |f: &str| checked.files.iter().find(|x| x.spec.name == f).map_or(0, |x| x.rows.len());
-        assert_eq!((rows("people"), rows("memberships")), (160, 159));
-        assert!(checked.refused() >= 2, "{:?}", checked.problems);
+        let made = bring::convert(&tables, &recipe, day);
+        assert_eq!(made.left, []);
+        let checked = check(&made.folder, &Known::new()).unwrap();
+        // Everybody in the old system is loaded or named as a problem, and so is every agreement.
+        let refused = |name: &str| {
+            let file = checked.files.iter().find(|f| f.spec.name == name).unwrap();
+            let missing: Vec<_> = checked
+                .problems
+                .iter()
+                .filter(|p| p.file == name && p.severity == Severity::Refused)
+                .map(|p| (p.old_id.as_deref().unwrap(), &*p.message))
+                .collect();
+            assert_eq!((file.total, file.rows.len()), (160, 160 - missing.len()), "{name}");
+            missing
+        };
+        assert_eq!(refused("people"), [("20233", "birth_date is not a date like 2030-01-31.")]);
+        assert_eq!(
+            refused("memberships"),
+            [
+                // Its member is the one refused above.
+                ("A5041", "payer_person_id points at \"20233\", which is not in people.csv or was refused there."),
+                ("A5120", "payer_person_id points at \"99999\", which is not in people.csv or was refused there."),
+            ]
+        );
+        // The line a person opens in their own file.
+        assert_eq!(made.places[&("people".into(), 43)], ("Member list.csv".into(), 43));
+        assert_eq!(made.places[&("memberships".into(), 122)], ("Agreements.csv".into(), 122));
+        assert!(checked.problems.iter().any(|p| p.file == "contacts" && p.old_id.as_deref() == Some("20401-email")), "{:?}", checked.problems);
     }
 
     #[test]
