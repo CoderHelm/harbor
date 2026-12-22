@@ -442,7 +442,7 @@ async fn every_stored_card_gets_the_finding_it_deserves(pool: PgPool) {
     assert_eq!(open.len(), 5, "{open:?}");
     let accept: Vec<Value> =
         open.iter().map(|o| json!({ "problem": o["problem"], "account_id": o["account_id"], "membership_id": o["membership_id"] })).collect();
-    let clerk = common::with_key(&m.app, &["billing.read", "billing.write"]).await;
+    let clerk = common::with_person(&m.app, &["billing.read", "billing.write"]).await;
     let refused = billing_help::send(&clerk, "POST", &m.at("moving/exceptions"), json!({ "accept": accept, "note": "Will pay at the desk" }), None).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert_eq!(m.take_over().await.status, StatusCode::CONFLICT);

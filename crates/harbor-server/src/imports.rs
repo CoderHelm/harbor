@@ -1735,9 +1735,9 @@ pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<U
             .bind(id)
             .fetch_optional(&mut *db)
             .await?;
-    // Whoever says which card is charged for whom has just signed in.
+    // Which card is charged for whom is said by a person who has just signed in.
     if cards == Some(true) {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     begin_load(&mut db, id, &body).await?;
     drop(db);

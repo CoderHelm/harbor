@@ -2065,7 +2065,7 @@ fn yes() -> bool {
 #[utoipa::path(post, path = "/v1/payments/{id}/refunds", operation_id = "refundPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewRefund,
     responses((status = 201, body = Payment), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRefund>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    caller.need_any(&[caller.gives_back()])?;
     caller.just_proved()?;
     let why = reason(&body.reason)?;
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, &format!("POST /v1/payments/{id}/refunds")).await? {
@@ -2074,7 +2074,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let (payer, pay) = held(tx, id).await?;
-    caller.need_of("billing.write", pay.club_id, "payment")?;
+    caller.need_of(caller.gives_back(), pay.club_id, "payment")?;
     let club = settings::club(tx, pay.club_id).await?;
     let Some(taken) = pay.taken_minor else { return Err(Error::conflict("This payment did not go through, so there is nothing to give back.")) };
     let disputed: Option<i32> =

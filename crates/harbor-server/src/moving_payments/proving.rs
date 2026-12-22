@@ -469,7 +469,7 @@ pub struct Fixed {
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
 pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Fixes>) -> Result<Answer> {
     caller.need_at("billing.write", id)?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
     let tx = &mut change.tx;
     let next_run: Option<NaiveDate> = sqlx::query_scalar("SELECT next_run FROM billing.proof_run WHERE club_id = $1 ORDER BY created_at DESC LIMIT 1")

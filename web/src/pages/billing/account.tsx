@@ -5,7 +5,7 @@ import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { date, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
-import { how, Sure, useDo, wrong, Wrong } from "./shared";
+import { type Can, how, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 const kinds: Record<string, string> = {
@@ -23,11 +23,11 @@ export function MemberPayments({ person }: { person: string }) {
 
 function One({ account: a, many }: { account: Account; many: boolean }) {
   const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card" | "agreed" | "link">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
-  const c = a.currency, close = () => setAsking(undefined);
+  const c = a.currency, close = () => setAsking(undefined), can = useCan(a.club_id), writes = can("billing.write");
   const change = useDo((x: { id: string; action: string; instead?: string | null }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead } })), () => { setRemoving(undefined); toast("Saved."); });
   const goes = (e: Schemas["AccountEntry"]) => (e.source_id && ["invoice", "credit_note", "correction"].includes(e.kind) ? `/invoices/${e.source_id}` : undefined);
   const named = (e: Schemas["AccountEntry"]) => `${kinds[e.kind] ?? e.memo ?? e.kind}${e.label ? ` ${e.kind === "payment" ? `by ${how[e.label]?.toLowerCase() ?? e.label}` : e.label}` : ""}`;
-  const actions = <><Menu words="More" items={[...(a.owes_minor > 0 && a.provider ? [{ name: "Make a link to pay", do: () => setAsking("link") }] : []), { name: "Give credit", do: () => setAsking("credit") }, { name: "Use a gift card", do: () => setAsking("card") }]} /><Button kind={a.owes_minor > 0 ? "blue" : "plain"} onClick={() => setAsking("pay")}>Take payment</Button></>;
+  const actions = writes && <><Menu words="More" items={[...(a.owes_minor > 0 && a.provider ? [{ name: "Make a link to pay", do: () => setAsking("link") }] : []), { name: "Give credit", do: () => setAsking("credit") }, { name: "Use a gift card", do: () => setAsking("card") }]} /><Button kind={a.owes_minor > 0 ? "blue" : "plain"} onClick={() => setAsking("pay")}>Take payment</Button></>;
   return (
     <>
       <Now label="Balance" problem={a.owes_minor > 0} title={a.owes_minor > 0 ? `Owes ${money(a.owes_minor, c)}` : a.credit_minor > 0 ? `${money(a.credit_minor, c)} in credit` : "Nothing due"} action={actions}>
@@ -35,13 +35,14 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
         {a.debt && <p>{a.debt.in_flight ? "A payment is on its way." : a.debt.last_text ?? `Since ${date(a.debt.opened_on)}.`}{a.debt.promised_on ? ` Promised for ${date(a.debt.promised_on)}.` : a.debt.next_action === "retry" && a.debt.next_on ? ` The next try is on ${date(a.debt.next_on)}.` : ""}</p>}
         {a.debt?.to_say && !a.debt.in_flight && <p>What to tell them: {a.debt.to_say}</p>}
         {a.blocked_since && <p>Blocked at the door since {date(a.blocked_since)}.</p>}
+        <WhoCan to="take a payment, give credit or change a card" needs={["billing.write"]} club={a.club_id} />
       </Now>
-      <Section title="Pays with" aside={a.provider && <TextButton onClick={() => setAsking("store")}>Add a way to pay</TextButton>}>
-        {a.way_to_pay === "none_chosen" && <p><Problem>No way to pay is chosen</Problem>, so bills are not charged. Press Use first at one of these.</p>}
+      <Section title="Pays with" aside={writes && a.provider && <TextButton onClick={() => setAsking("store")}>Add a way to pay</TextButton>}>
+        {a.way_to_pay === "none_chosen" && <p><Problem>No way to pay is chosen</Problem>, so bills are not charged.{writes && " Press Use first at one of these."}</p>}
         {a.collect === "invoice" && <p>Is sent an invoice{a.terms_days ? `, to pay within ${a.terms_days} days` : ""}.</p>}
         {!a.methods.length ? <p className="quiet">Nothing stored.</p> : <Facts rows={a.methods.map((m) => [m.is_default ? "Used first" : "Also stored", (
           <span className="method"><span>{m.label ?? how[m.kind]}{m.new_details ? <small><Problem>The bank has new details for it. Ask the payer to add it again</Problem></small> : m.finished && !m.expired && <small><Problem>{finishedWords[m.finished] ?? "Not charged any more"}</Problem></small>}{m.expires_on && <small>{m.expired ? <Problem>Expired {date(m.expires_on)}</Problem> : `Expires ${date(m.expires_on)}`}</small>}</span>
-            <span className="links">{!m.is_default && !m.expired && !m.finished && <TextButton onClick={() => change.mutate({ id: m.id, action: "use" })}>Use first</TextButton>}<TextButton aria-label={`Remove ${m.label ?? how[m.kind]}`} onClick={() => setRemoving(m)}>Remove</TextButton></span></span>
+            {writes && <span className="links">{!m.is_default && !m.expired && !m.finished && <TextButton onClick={() => change.mutate({ id: m.id, action: "use" })}>Use first</TextButton>}<TextButton aria-label={`Remove ${m.label ?? how[m.kind]}`} onClick={() => setRemoving(m)}>Remove</TextButton></span>}</span>
         )])} />}
         {!removing && <Wrong error={change.error} />}
         {a.methods.length > 0 && <p className="part"><TextButton onClick={() => setAsking("agreed")}>What the payer agreed to</TextButton></p>}
@@ -50,18 +51,19 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       {a.booking_fees.length > 0 && (
         <Section title="Late cancels and no shows">
           {a.booking_fees.some((f) => f.reason === "not_billed") && <p className="quiet">Fees that are not billed yet come with the next bill.</p>}
+          {!a.booking_fees.some((f) => settles(can, f.reason)) && <WhoCan to="let a fee go" needs={["bookings.write"]} club={a.club_id} />}
           <Facts rows={a.booking_fees.map((f) => [date(f.on), (
             <span key={f.booking_id} className="method"><span>{money(f.amount_minor, c)}<small>{f.what}, {f.missed ? "did not come" : "cancelled late"}{a.person_id !== f.person_id && `, ${f.person}`}</small>{f.reason !== "not_billed" && <small><Problem>{feeWords[f.reason]}</Problem></small>}</span>
-              <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : f.reason === "not_billed" ? "Let it go" : "Settle it"}</TextButton></span></span>
+              {settles(can, f.reason) && <span className="links"><TextButton onClick={() => setWaiving(f)}>{f.reason === "give_back" ? "Give it back" : f.reason === "not_billed" ? "Let it go" : "Settle it"}</TextButton></span>}</span>
           )])} />
         </Section>
       )}
       <Section title="History">
         {!a.entries.length ? <p className="quiet">Nothing yet.</p> : (
-          <List label="History" first="What" rows={a.entries} id={(e) => `${e.kind}${e.source_id}${e.owes_after_minor}${e.amount_minor}`} name={(e) => { const to = goes(e); return to ? <Link to={to} className="opens">{named(e)}</Link> : e.kind === "payment" && e.source_id ? <button type="button" className="opens" onClick={() => setOpen(e.source_id!)}>{named(e)}</button> : named(e); }} sub={(e) => date(e.on)} columns={[
+          <div className="listed"><List label="History" first="What" rows={a.entries} id={(e) => `${e.kind}${e.source_id}${e.owes_after_minor}${e.amount_minor}`} name={(e) => { const to = goes(e); return to ? <Link to={to} className="opens">{named(e)}</Link> : e.kind === "payment" && e.source_id ? <button type="button" className="opens" onClick={() => setOpen(e.source_id!)}>{named(e)}</button> : named(e); }} sub={(e) => date(e.on)} columns={[
             { name: "Amount", right: true, phone: true, cell: (e) => <>{e.amount_minor ? money(e.amount_minor, c) : null}{e.credit_minor ? <small>{money(e.credit_minor, c)} credit</small> : null}</> },
             { name: "Owes after", right: true, cell: (e) => money(e.owes_after_minor, c) },
-          ]} />
+          ]} /></div>
         )}
       </Section>
       {asking === "pay" && <TakePayment account={a} onClose={close} />}
@@ -71,7 +73,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       {asking === "credit" && <Credit account={a} onClose={close} />}
       {asking === "card" && <GiftCard account={a} onClose={close} />}
       {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead) => change.mutate({ id: removing.id, action: "remove", instead })} onClose={() => setRemoving(undefined)} />}
-      {waiving && <SettleFee fee={waiving} currency={c} onClose={() => setWaiving(undefined)} />}
+      {waiving && <SettleFee fee={waiving} club={a.club_id} currency={c} onClose={() => setWaiving(undefined)} />}
       {open && <PaymentPanel key={open} id={open} onClose={() => setOpen(undefined)} />}
     </>
   );
@@ -89,18 +91,23 @@ export const feeWords: Record<string, string> = {
   theirs: "Another system charges this payer", give_back: "Billed, and not owed any more",
 };
 
+/** Whether somebody may do anything about a fee, which depends on whether it was billed. */
+export const settles = (can: Can, reason?: string) => (reason === "not_billed" ? can("bookings.write") : reason === "give_back" ? can("bookings.write") && can("billing.write") : can("billing.write") || can("bookings.write"));
+
 /** What somebody does about a fee: bill it, let it go, or give it back. */
-export function SettleFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
+export function SettleFee({ fee: f, club, currency, onClose }: { fee: Schemas["BookingFee"]; club: string; currency: string; onClose: () => void }) {
+  const can = useCan(club);
   const [letGo, setLetGo] = useState(false), [sure, setSure] = useState(false);
   const bill = useDo((_: void, key) => ask(api.POST("/v1/bookings/{id}/bill-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { not_charged_elsewhere: sure } })), () => { toast("Billed."); onClose(); });
-  if (letGo || f.reason === "not_billed" || f.reason === "give_back") return <WaiveFee fee={f} currency={currency} onClose={onClose} />;
+  if (!settles(can, f.reason)) return <Dialog title={`A fee of ${money(f.amount_minor, currency)}`} onClose={onClose}><WhoCan to="give it back" needs={["bookings.write", "billing.write"]} club={club} /><footer><Button onClick={onClose}>Close</Button></footer></Dialog>;
+  if (letGo || f.reason === "not_billed" || f.reason === "give_back" || !can("billing.write")) return <WaiveFee fee={f} currency={currency} onClose={onClose} />;
   return (
     <Dialog title={`A fee of ${money(f.amount_minor, currency)}`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!bill.isPending) bill.mutate(); }}>
         <p>{f.person}, {f.what} on {date(f.on)}. {feeWords[f.reason]}, so Harbor does not bill it by itself.</p>
         <Tick label="The other system has not charged it and will not" checked={sure} onChange={(e) => setSure(e.target.checked)} />
         <Wrong error={bill.error} />
-        <footer><Button onClick={() => setLetGo(true)}>Let it go</Button><Button type="submit" kind="main" busy={bill.isPending} disabled={!sure}>Bill it</Button></footer>
+        <footer>{can("bookings.write") ? <Button onClick={() => setLetGo(true)}>Let it go</Button> : <Button onClick={onClose}>Cancel</Button>}<Button type="submit" kind="main" busy={bill.isPending} disabled={!sure}>Bill it</Button></footer>
       </form>
     </Dialog>
   );

@@ -291,7 +291,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         Some((.., true)) => return Err(Error::conflict("This fee was given back already.")),
         Some((invoice, account, amount, false)) => {
             let payer = hold(tx, account).await?;
-            caller.need_at("billing.write", payer.club_id)?;
+            caller.need_at(caller.gives_back(), payer.club_id)?;
             caller.just_proved()?;
             let club = settings::club(tx, payer.club_id).await?;
             limit(&caller, &club, amount)?;

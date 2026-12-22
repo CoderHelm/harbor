@@ -979,7 +979,7 @@ pub fn reason(text: &str) -> Result<&str> {
 #[utoipa::path(post, path = "/v1/invoices/{id}/credit", operation_id = "creditInvoice", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewCredit,
     responses((status = 201, body = Invoice), (status = 422, body = Problem)))]
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCredit>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    caller.need_any(&[caller.gives_back()])?;
     caller.just_proved()?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
@@ -987,7 +987,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;
     let payer = hold(tx, account.ok_or_else(|| Error::not_found("invoice"))?).await?;
-    caller.need_of("billing.write", payer.club_id, "invoice")?;
+    caller.need_of(caller.gives_back(), payer.club_id, "invoice")?;
     let club = settings::club(tx, payer.club_id).await?;
     let left: i64 = sqlx::query_scalar("SELECT total_minor - credited_minor FROM billing.invoice_standing WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     if left == 0 {
@@ -1002,10 +1002,13 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-/// Giving money back or letting it go needs billing.refund above the club's limit.
+/// Giving money back or letting it go needs billing.refund above the club's limit, and a person.
 pub fn limit(caller: &Caller, club: &Club, amount: i64) -> Result<()> {
-    if amount > club.settings.refund_limit_minor && caller.need_at("billing.refund", club.id).is_err() {
+    if amount > club.settings.refund_limit_minor && (caller.person().is_err() || caller.need_at("billing.refund", club.id).is_err()) {
         let most = harbor_core::money::format(club.settings.refund_limit_minor, &club.currency);
+        if caller.person().is_err() {
+            return Err(Error::forbidden(format!("A key can give back up to {most} {} here. A person has to give back more.", club.currency)));
+        }
         return Err(Error::forbidden(format!("You can give back up to {most} {} here. Ask someone who may approve more.", club.currency)));
     }
     Ok(())

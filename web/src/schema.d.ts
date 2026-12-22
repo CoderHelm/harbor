@@ -932,7 +932,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve or refuse a write off that somebody else asked for.
+         * Approve or refuse a write off that somebody else asked for. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["decideWriteOff"];
@@ -1145,7 +1145,7 @@ export interface paths {
         get: operations["readBillingSettings"];
         put?: never;
         /**
-         * Add or replace one part of a club's billing settings.
+         * Add or replace one part of a club's billing settings. Only a person can change the payment provider.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["setBillingPart"];
@@ -9939,7 +9939,7 @@ export interface components {
             who: string;
         };
         RunAction: {
-            /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. */
+            /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume. */
             action: string;
             /**
              * Format: int64

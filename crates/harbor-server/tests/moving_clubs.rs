@@ -202,7 +202,7 @@ async fn payments_notices_and_disputes_of_another_club_are_not_there(pool: PgPoo
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_could_charge_somebody_twice_needs_a_fresh_sign_in(pool: PgPool) {
+async fn what_could_charge_somebody_twice_needs_a_person_who_just_signed_in(pool: PgPool) {
     let w = world(app(pool), &["good", "declined"]).await;
     let ours = has(&w, "a").await;
     let desk = keeper(&w).await;
@@ -224,12 +224,18 @@ async fn what_could_charge_somebody_twice_needs_a_fresh_sign_in(pool: PgPool) {
         (format!("/v1/billing/failures/{}", ours.disputed), json!({ "action": "allow", "reason": "x" })),
     ];
     let before = all(&w).await;
+    let load = format!("/v1/imports/{batch}/load");
+    let key = common::with_key(&w.app, harbor::auth::PERMISSIONS).await.with("idempotency-key", "a program");
+    for (path, body) in actions.iter().map(|(p, b)| (p, b.clone())).chain([(&load, json!({}))]) {
+        let r = key.send("POST", path, Some(body)).await;
+        assert_eq!((r.status.as_u16(), r.body["type"] == "prove_again"), (403, false), "{path}: {}", r.body);
+    }
+    assert_eq!(all(&w).await, before, "a key decides nothing about money");
     sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&w.pool).await.unwrap();
     for (path, body) in &actions {
         let r = desk.post(path, body.clone()).await;
         assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")), "{path}");
     }
-    let load = format!("/v1/imports/{batch}/load");
     assert_eq!(ada.post(&load, json!({})).await.body["type"], "prove_again");
     assert_eq!(all(&w).await, before);
     let state: String = sqlx::query_scalar("SELECT state FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&w.pool).await.unwrap();

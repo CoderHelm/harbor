@@ -3,10 +3,9 @@ import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, moment, money } from "../../format";
-import { useMay } from "../../session";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
-import { how, paymentWord, useDo, wrong, Wrong } from "./shared";
+import { how, paymentWord, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
@@ -75,8 +74,8 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   const q = useQuery({ queryKey: ["billing", "payment", id], queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
-  const [lettingGo, setLettingGo] = useState(false), decides = useMay("billing.refund");
-  const p = q.data;
+  const [lettingGo, setLettingGo] = useState(false);
+  const p = q.data, can = useCan(p?.club_id ?? ""), writes = can("billing.write"), decides = can("billing.refund");
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
   const madeOf: [ReactNode, ReactNode][] = p.paid.map((x) => [<Link key={x.invoice_id} className="link" to={`/invoices/${x.invoice_id}`}>{x.number}</Link>, money(x.amount_minor, c)]);
@@ -84,7 +83,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   const rest = (p.taken_minor ?? 0) - p.paid.reduce((s, x) => s + x.amount_minor, 0) - p.to_credit_minor;
   if (rest > 0) madeOf.push(["Other debt", money(rest, c)]);
   return (
-    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={
+    <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={!writes ? (open || p.look || (p.state === "paid" && left > 0)) && <WhoCan to={open ? "ask the provider" : p.look ? "mark this as looked at" : "give money back"} needs={["billing.write"]} club={p.club_id} /> :
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
         {decides && p.cause === "link" && open && p.look && <Button onClick={() => setLettingGo(true)}>Let go</Button>}
@@ -106,7 +105,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
       {p.disputes.length > 0 && <div className="part"><h3>Disputed</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
       {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
-      {refunding && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
+      {refunding && writes && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
     </SidePanel>
   );
 }

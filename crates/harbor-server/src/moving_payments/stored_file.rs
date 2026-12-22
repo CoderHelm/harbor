@@ -83,7 +83,7 @@ pub struct FileRead {
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Reading>, body: Bytes) -> Result<Json<FileRead>> {
     caller.need_at("billing.write", id)?;
     if q.save {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     let provider = q.provider.trim().to_lowercase();
     if provider.is_empty() {

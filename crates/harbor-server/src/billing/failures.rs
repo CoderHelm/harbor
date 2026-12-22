@@ -358,7 +358,7 @@ pub struct Decide {
     responses((status = 200, body = super::payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Decide>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let said = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/failures/{id}"));
     let tx = &mut change.tx;

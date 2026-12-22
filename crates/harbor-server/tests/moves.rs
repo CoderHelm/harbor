@@ -31,8 +31,16 @@ const ALL: &[&str] = &[
     "bookings.write",
 ];
 
-async fn with_key(app: &App, permissions: &[&str]) -> Client {
-    common::with_key(app, permissions).await.with("idempotency-key", A_NEW_KEY)
+/// Somebody who signed in a moment ago and may do these things.
+async fn someone(app: &App, permissions: &[&str]) -> Client {
+    let name = format!("p{}", Uuid::now_v7().simple());
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
+    let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;
+    Client::new(app)
+        .with("cookie", &format!("harbor={}", browser.token()))
+        .with("x-harbor-request", "1")
+        .with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605")
+        .with("idempotency-key", A_NEW_KEY)
 }
 
 /// Two clubs. At North, Ada pays for herself and for Ben, who is a child, and lives with Cy. At South, Di is alone.
@@ -227,7 +235,7 @@ async fn may_bill_fee(pool: &PgPool, club: Uuid, person: Uuid, at: &str) -> bool
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_club_that_is_followed_is_read_only_and_says_where_to_change_it(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "tidewater north").await;
     load(&app, &clubs(&[])).await;
     let (ada, di, club) = (id(&pool, "people", "ada").await, id(&pool, "people", "di").await, id(&pool, "clubs", "N").await);
@@ -256,7 +264,7 @@ async fn a_club_that_is_followed_is_read_only_and_says_where_to_change_it(pool: 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let writes = [
@@ -305,7 +313,7 @@ async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     start(&boss, "Tidewater North").await;
     let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
     assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice.clone())).await.status, 200);
@@ -381,8 +389,8 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn gates_hold_a_club_until_someone_with_the_right_says_why(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
-    let clerk = with_key(&app, &["imports.run", "people.read"]).await;
+    let boss = someone(&app, ALL).await;
+    let clerk = someone(&app, &["imports.run", "people.read"]).await;
     let (north, south) = (start(&boss, "Tidewater North").await, start(&boss, "Tidewater South").await);
     load(&app, &clubs(&[])).await;
 
@@ -426,7 +434,7 @@ async fn gates_hold_a_club_until_someone_with_the_right_says_why(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_switch_happens_once_however_often_it_is_run_and_can_be_stopped_before(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -479,7 +487,7 @@ async fn a_switch_happens_once_however_often_it_is_run_and_can_be_stopped_before
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn there_and_back_loses_no_change_and_doubles_no_money(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -564,7 +572,7 @@ async fn there_and_back_loses_no_change_and_doubles_no_money(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_membership_changed_in_harbor_follows_its_exports_again_after_going_back(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -675,7 +683,7 @@ async fn sold(pool: &PgPool, like: Uuid, on: chrono::NaiveDate) -> Uuid {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_membership_given_back_keeps_what_its_files_cannot_say(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &committed(&[])).await;
     let (m1, m2, m3, m4) = (
@@ -741,7 +749,7 @@ async fn a_membership_given_back_keeps_what_its_files_cannot_say(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn keeping_theirs_takes_out_what_was_added_in_harbor(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -783,7 +791,7 @@ async fn keeping_theirs_takes_out_what_was_added_in_harbor(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_sold_in_harbor_and_typed_in_with_other_days_is_asked_about(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -820,7 +828,7 @@ async fn what_was_sold_in_harbor_and_typed_in_with_other_days_is_asked_about(poo
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_only_harbor_has_is_to_be_made_again_after_the_next_switch(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -858,7 +866,7 @@ async fn now_of(boss: &Client, changes: &str, file: &str) -> String {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_added_for_a_member_who_changed_clubs_since_comes_back_too(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &with_classes(&[])).await;
     pass(&boss, &north).await;
@@ -909,7 +917,7 @@ async fn what_was_added_for_a_member_who_changed_clubs_since_comes_back_too(pool
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let (ada, ben, cy, fay) =
@@ -970,7 +978,7 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn trying_a_few_members_brings_only_them_and_what_they_hold(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let bring = async |chosen: Value| {
         let zip = harbor::imports::zip_up(&clubs(&[])).unwrap();
         let made = boss.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": "all.zip", "size": zip.len() }] }))).await.body;
@@ -1000,7 +1008,7 @@ async fn trying_a_few_members_brings_only_them_and_what_they_hold(pool: PgPool) 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn only_the_last_import_changes_a_club_that_is_frozen(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let batch = async |files: &Folder| {
@@ -1047,7 +1055,7 @@ async fn only_the_last_import_changes_a_club_that_is_frozen(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_rehearsal_goes_there_and_back_and_the_sample_is_fair(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let club = id(&pool, "clubs", "N").await;
@@ -1112,7 +1120,7 @@ async fn a_rehearsal_goes_there_and_back_and_the_sample_is_fair(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn billing_is_proved_by_two_months_with_every_difference_explained(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let path = format!("/v1/moves/{north}/proofs");
@@ -1184,7 +1192,7 @@ fn with_classes(change: &[(&str, &str, &str)]) -> Folder {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn classes_follow_the_other_system_until_a_type_is_taken_over_and_can_go_back(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     let first = load(&app, &with_classes(&[])).await;
     assert_eq!(first.counts.iter().map(|c| c.refused).sum::<i64>(), 0, "{:?}", first.counts);
@@ -1244,7 +1252,7 @@ async fn classes_follow_the_other_system_until_a_type_is_taken_over_and_can_go_b
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_payer_at_two_clubs_moves_only_with_the_club_that_is_moving(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     start(&boss, "Tidewater South").await;
     let both = |price: &str| clubs(&[("memberships", "m4,", "m9,solo,S,ada,active,2020-01-01,PRICE,USD\nm4,"), ("memberships", "PRICE", price)]);
@@ -1274,7 +1282,7 @@ async fn a_payer_at_two_clubs_moves_only_with_the_club_that_is_moving(pool: PgPo
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_payer_at_clubs_of_two_systems_is_never_billed_for_the_one_still_followed(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let west =
@@ -1305,7 +1313,7 @@ async fn a_payer_at_clubs_of_two_systems_is_never_billed_for_the_one_still_follo
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn going_back_waits_for_every_payment_on_its_way(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -1383,7 +1391,7 @@ async fn charge_account(pool: &PgPool, club: Uuid, account: Uuid) -> Uuid {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn going_back_waits_for_a_payer_who_is_no_person(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     pass(&boss, &north).await;
@@ -1416,7 +1424,7 @@ async fn going_back_waits_for_a_payer_who_is_no_person(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_list_of_payers_leaves_out_one_who_is_no_person(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     allow_no_payer(&pool).await;
@@ -1489,7 +1497,7 @@ async fn share_with(boss: &Client, pool: &PgPool, company: Option<Uuid>) -> Uuid
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     // Only Fay's membership falls due: it is billed until the end of last month.
     let first = harbor::billing::settings::today("America/New_York").with_day(1).unwrap();
@@ -1695,7 +1703,7 @@ async fn left_alone(pool: &PgPool, runs: Vec<Uuid>) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &export("fay", month(0), "80.00")).await;
     let (path, mut runs) = two_months_here(&app, &boss, &north, 2).await;
@@ -1710,7 +1718,7 @@ async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: Pg
     let off = json!({ "amount_minor": 1_000, "reason": "The pool was closed" });
     let credit = boss.send("POST", &format!("/v1/invoices/{bill}/credit"), Some(off.clone())).await;
     assert!(credit.status.is_success(), "{}", credit.body);
-    let cashier = with_key(&app, &["billing.read", "billing.refund"]).await;
+    let cashier = someone(&app, &["billing.read", "billing.refund"]).await;
     let refund = cashier.send("POST", &format!("/v1/payments/{payment}/refunds"), Some(off)).await;
     assert!(refund.status.is_success(), "{}", refund.body);
     let given = async || {
@@ -1746,7 +1754,7 @@ async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: Pg
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_billed_before_going_back_keep_the_parts_they_were_shared_in(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &export("fay", month(0), "80.00")).await;
     let foods = company(&pool, "Tidewater Foods").await;
@@ -1803,7 +1811,7 @@ async fn shared_month(app: &harbor::app::App, boss: &Client, pool: &PgPool) -> (
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_club_goes_back_only_when_the_other_system_knows_every_share(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let (_, path, membership) = shared_month(&app, &boss, &pool).await;
     let list = async || boss.get(&format!("{path}/shares")).await.body;
     let back = async |mark: Option<&Value>| {
@@ -1844,7 +1852,7 @@ async fn a_club_goes_back_only_when_the_other_system_knows_every_share(pool: PgP
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_part_the_other_system_left_out_stays_open_until_it_is_billed_once_or_let_go(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let (north, path, membership) = shared_month(&app, &boss, &pool).await;
     let due = boss.get(&format!("{path}/unbilled")).await.body[0].clone();
     let payer = |name: &str| due["parts"].as_array().unwrap().iter().find(|p| p["payer"] == name).unwrap()["id"].clone();
@@ -1904,7 +1912,7 @@ async fn a_part_the_other_system_left_out_stays_open_until_it_is_billed_once_or_
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn whoever_pays_a_part_comes_along_and_a_company_only_with_the_club(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let fay = id(&pool, "people", "fay").await;
@@ -1923,7 +1931,7 @@ async fn whoever_pays_a_part_comes_along_and_a_company_only_with_the_club(pool: 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn bills_that_fall_due_around_the_switch_are_named_one_by_one(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     // Fay is billed ahead. Ada is not, and neither is Ben, whom she pays for.
     let ahead = (day() + chrono::Months::new(2)).to_string();
@@ -1952,7 +1960,7 @@ async fn bills_that_fall_due_around_the_switch_are_named_one_by_one(pool: PgPool
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_club_has_one_move_and_a_member_who_changes_club_midway_is_shown_to_a_person(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     start(&boss, "Tidewater South").await;
     load(&app, &clubs(&[])).await;
@@ -1980,7 +1988,7 @@ async fn a_club_has_one_move_and_a_member_who_changes_club_midway_is_shown_to_a_
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_move_closes_when_the_first_weeks_are_done_or_someone_says_why(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let asks = boss.get(&format!("/v1/moves/{north}/asks")).await.body;
@@ -2003,7 +2011,7 @@ async fn a_move_closes_when_the_first_weeks_are_done_or_someone_says_why(pool: P
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_example_in_the_guide_goes_as_the_guide_says(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     harbor::moves::demo::fill(&app).await.unwrap();
     harbor::moves::demo::fill(&app).await.unwrap();
     let moves = boss.get("/v1/moves").await.body;
@@ -2057,7 +2065,7 @@ async fn the_example_in_the_guide_goes_as_the_guide_says(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_folder_handed_over_by_a_program_is_taken_once(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let at = "2030-01-01T10:00:00Z".parse().unwrap();
     let put = async || harbor::moves::feeds::put(&app, "old", &clubs(&[]), true, at).await;
     assert!(put().await.is_err(), "nobody follows this system yet");
@@ -2075,7 +2083,7 @@ async fn a_folder_handed_over_by_a_program_is_taken_once(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_frozen_without_a_last_day_is_named_and_holds_up_nothing(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     let billing = async || boss.get(&format!("/v1/moves/{north}")).await.body["steps"][6].clone();
     load(&app, &clubs(&[])).await;
@@ -2112,7 +2120,7 @@ fn expected(stays: &[Stay], at: i64) -> Option<&'static str> {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn whoever_charged_at_a_moment_keeps_what_happened_then(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north: Uuid = start(&boss, "Tidewater North").await.parse().unwrap();
     load(&app, &clubs(&[])).await;
     let (club, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "fay").await);
@@ -2214,7 +2222,7 @@ async fn late(pool: &PgPool, club: Uuid, person: Uuid, at: DateTime<Utc>) -> Uui
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_fee_from_outside_harbors_days_is_billed_by_a_person_once_or_let_go(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &with_classes(&[])).await;
     let (club, fay) = (id(&pool, "clubs", "N").await, id(&pool, "people", "fay").await);
@@ -2282,7 +2290,7 @@ async fn a_fee_from_outside_harbors_days_is_billed_by_a_person_once_or_let_go(po
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_payer_who_came_early_is_charged_with_a_card_that_can_be_charged(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     let fays = "t3,fay,N,demo,tok_fay,card,true\n";
     // The first card is refused, and the one after it takes its place.
@@ -2315,7 +2323,7 @@ async fn a_payer_who_came_early_is_charged_with_a_card_that_can_be_charged(pool:
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn giving_a_club_to_another_system_wants_a_sign_in_from_a_moment_ago(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     let grace = Browser::staff(&app, "grace@example.com", &[("Administrator", None)]).await;
     let (turns, none) = (format!("/v1/moves/{north}/turns"), Uuid::now_v7());
@@ -2375,7 +2383,7 @@ async fn fay_first(app: &App, boss: &Client, pool: &PgPool, company: Option<Uuid
 
 async fn some_members_wait_for(pool: PgPool, name: &str, of_a_company: bool, how: &str, state: &str) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let company = if of_a_company { Some(company(&pool, name).await) } else { None };
     let (path, membership, payer) = fay_first(&app, &boss, &pool, company).await;
     let n = id(&pool, "clubs", "N").await;
@@ -2423,7 +2431,7 @@ async fn some_members_go_back_only_when_a_parent_outside_the_group_has_no_open_c
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nobody_is_charged_by_harbor_while_the_other_system_charges_whoever_else_pays(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let (path, membership, _) = fay_first(&app, &boss, &pool, None).await;
     let refused = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 1 }))).await;
     assert_eq!(refused.status, 409);
@@ -2436,7 +2444,7 @@ async fn nobody_is_charged_by_harbor_while_the_other_system_charges_whoever_else
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_member_whose_company_pays_everything_moves_only_with_the_club(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let (n, fay, solo) = (id(&pool, "clubs", "N").await, id(&pool, "people", "fay").await, id(&pool, "plans", "solo").await);
@@ -2451,7 +2459,7 @@ async fn a_member_whose_company_pays_everything_moves_only_with_the_club(pool: P
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn somebody_who_came_early_is_listed_again_for_a_member_who_comes_later(pool: PgPool) {
     let app = app(pool.clone());
-    let boss = with_key(&app, ALL).await;
+    let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     load(&app, &clubs(&[])).await;
     let cy = id(&pool, "people", "cy").await;

@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, club, membership, missed, month, on, send, world};
 use chrono::Days;
-use common::{Reply, app, with_key};
+use common::{Reply, app, with_person};
 use harbor::billing::{ahead, payments, runs, stops};
 use harbor::memberships::known;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use uuid::Uuid;
 async fn waive(w: &World, booking: Uuid) -> Reply {
     let mut may = EVERYTHING.to_vec();
     may.push("bookings.write");
-    let desk = with_key(&w.app, &may).await;
+    let desk = with_person(&w.app, &may).await;
     send(&desk, "POST", &format!("/v1/bookings/{booking}/waive-fee"), json!({ "reason": "The train was late" }), None).await
 }
 

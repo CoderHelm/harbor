@@ -467,7 +467,7 @@ pub struct LetGo {
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
     caller.need_any(&["billing.refund"])?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
     caller.need_of("billing.refund", pay.club_id, "payment")?;

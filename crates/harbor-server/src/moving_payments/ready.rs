@@ -482,7 +482,7 @@ pub async fn exceptions(State(app): State<App>, caller: Caller, Path(id): Path<U
     responses((status = 201, body = [SwitchException]), (status = 422, body = Problem)))]
 pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewExceptions>) -> Result<Answer> {
     caller.need_at("billing.refund", id)?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Say why this is fine, or who takes care of it."));
@@ -625,7 +625,7 @@ pub struct SettleUnseen {
     responses((status = 200, body = SettleUnseen), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleUnseen>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
-    caller.just_proved()?;
+    caller.proved_person()?;
     let why = reason(&body.reason)?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.switch_exception WHERE id = $1 AND problem = $2")
         .bind(id)
