@@ -153,6 +153,10 @@ pub async fn put_booking(tx: &mut PgConnection, by: &By, r: Ref<'_>, b: &Outside
         .fetch_one(&mut *tx)
         .await?;
         if twice {
+            // The person was there twice under two records that are one now, and this booking was given up for the other.
+            if let Some(id) = known {
+                return Ok(id);
+            }
             return Err(Error::conflict("This person is already booked into this session."));
         }
         sqlx::query(

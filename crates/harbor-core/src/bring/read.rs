@@ -47,7 +47,7 @@ pub fn read(folder: &Folder) -> Result<Vec<Table>, Unreadable> {
         let ending = name.rsplit_once('.').map(|e| e.1.to_lowercase()).unwrap_or_default();
         match ending.as_str() {
             "xlsx" | "xlsm" | "xls" | "xlsb" | "ods" => sheets(name, bytes, &mut out)?,
-            "csv" | "txt" | "tsv" => out.extend(shape(name.clone(), separated(bytes))),
+            "csv" | "txt" | "tsv" => out.extend(shape(name.clone(), separated(name, bytes)?)),
             _ => {}
         }
     }
@@ -107,13 +107,52 @@ fn text(bytes: &[u8]) -> String {
     bytes.iter().map(|b| if (0x80..0xa0).contains(b) { HIGH[usize::from(b - 0x80)] } else { char::from(*b) }).collect()
 }
 
-fn separated(bytes: &[u8]) -> Vec<(u64, Vec<String>)> {
+/// The line where a quotation mark opens and is not closed as it should be, when that takes
+/// the lines after it into the same value. Everybody on them would be lost.
+fn swallowed(text: &str, by: char) -> Option<u64> {
+    let (mut line, mut opened, mut fresh) = (1, None, true);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\n' {
+            line += 1;
+        }
+        match opened {
+            None => {
+                if c == '"' && fresh {
+                    opened = Some(line);
+                }
+                fresh = c == by || c == '\n';
+            }
+            Some(at) if c == '"' => match chars.peek() {
+                Some('"') => {
+                    chars.next();
+                }
+                Some(n) if *n != by && *n != '\n' => {
+                    if line > at {
+                        return Some(at);
+                    }
+                    (opened, fresh) = (None, false);
+                }
+                _ => (opened, fresh) = (None, false),
+            },
+            Some(_) => {}
+        }
+    }
+    opened.filter(|at| line > *at)
+}
+
+fn separated(name: &str, bytes: &[u8]) -> Result<Vec<(u64, Vec<String>)>, Unreadable> {
     let text = text(bytes).replace("\r\n", "\n").replace('\r', "\n");
     let start: Vec<&str> = text.lines().take(20).collect();
     let used = |c: char| start.iter().map(|l| l.matches(c).count()).max().unwrap_or(0);
     let by = [',', ';', '\t', '|'].into_iter().rev().max_by_key(|c| used(*c)).unwrap_or(',');
+    if let Some(line) = swallowed(&text, by) {
+        return Err(Unreadable(format!(
+            "{name} has a quotation mark in line {line} that is never closed, so the lines after it cannot be told apart. Correct that line and send the file again."
+        )));
+    }
     let mut reader = csv::ReaderBuilder::new().has_headers(false).flexible(true).delimiter(by as u8).from_reader(text.as_bytes());
-    reader.records().filter_map(Result::ok).map(|r| (r.position().map_or(0, |p| p.line()), r.iter().map(|v| v.trim().to_string()).collect())).collect()
+    Ok(reader.records().filter_map(Result::ok).map(|r| (r.position().map_or(0, |p| p.line()), r.iter().map(|v| v.trim().to_string()).collect())).collect())
 }
 
 /// Finds the heading row, which often sits under a title and a date.

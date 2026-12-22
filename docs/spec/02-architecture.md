@@ -50,7 +50,7 @@ flowchart TD
 | Running | AWS Lambda behind API Gateway and CloudFront | Nothing to patch, nothing to size, and an idle club costs little |
 | Install | One CloudFormation template with no other tool needed | A person can install from a browser, read everything it makes, and delete it whole |
 | Events and jobs | A row saved with the change, then a file in the bucket, a queue and EventBridge | An event is saved with its change or not at all. The functions with the data need no way out |
-| Content | Harbor's own content system, in the same database: drafts, a second person, versions that are never edited. No outside service | A price and the words around it change together or not at all, and a sale can name the exact version it was made under. See [content](09-content.md) |
+| Content | Harbor's own content system, in the same database: drafts, a second person, versions that are never edited. No outside service | A price and the words around it change together or not at all, and a sale can name the exact version it was made under. See [content](15-content.md) |
 | Cache | A tag on each public answer, made from the versions in it, and at most a minute in a browser or an edge cache | Publishing changes the tag at once. Nothing to clear and nothing extra to install |
 | Back office | React and TypeScript, built to static files and carried inside the program | The strongest accessible component ecosystem and the largest pool of contributors. The screen and its API always match |
 | API client | TypeScript types generated from the OpenAPI document | A renamed field breaks the build and never a screen |
@@ -90,6 +90,7 @@ Anything that differs between clubs sits behind a Rust trait with a fake version
 | Trying it, or working on it | `./dev` starts a database and Harbor on your machine with an invented club |
 | A club | [Install in your AWS account](../install.md), from a browser or a terminal |
 | A club that is open | The same, with the database kept awake and a standby copy in another zone |
+| Letting anyone look around | [A public demo](../demo.md), with a database for each visitor that is thrown away |
 
 Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so an update never needs a pause and can be taken back.
 

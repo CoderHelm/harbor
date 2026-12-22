@@ -606,7 +606,7 @@ async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid
 // ------------------------------------------------------------------ sessions
 
 /// "Safari on a Mac". No version and no address is kept.
-fn device(headers: &HeaderMap) -> String {
+pub(crate) fn device(headers: &HeaderMap) -> String {
     let agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let first = |list: &[(&str, &'static str)]| list.iter().find(|(mark, _)| agent.contains(mark)).map(|(_, name)| *name);
     let browser = first(&[("Edg", "Edge"), ("Firefox", "Firefox"), ("Chrome", "Chrome"), ("CriOS", "Chrome"), ("Safari", "Safari")]);
@@ -627,7 +627,7 @@ fn device(headers: &HeaderMap) -> String {
 }
 
 /// Starts a session for a staff member whose identity has been proven. Gives its token and how long it lasts.
-async fn start(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>, device: &str) -> Result<(String, i64)> {
+pub(crate) async fn start(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>, device: &str) -> Result<(String, i64)> {
     let token = secret();
     let row: Option<(String,)> = sqlx::query_as("UPDATE platform.staff_user SET last_sign_in_at = now() WHERE id = $1 AND disabled_at IS NULL RETURNING name")
         .bind(staff)

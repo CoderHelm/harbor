@@ -1,7 +1,7 @@
 //! Harbor's own content system: what a club sells, the rules for selling it, and what it says.
 //!
 //! A record is written as a draft, looked at by a second person where that is needed, and
-//! published as a version that is never edited afterwards. See docs/spec/09-content.md.
+//! published as a version that is never edited afterwards. See docs/spec/15-content.md.
 //! Other parts of Harbor read what is in effect through [`crate::catalog`].
 
 mod check;
