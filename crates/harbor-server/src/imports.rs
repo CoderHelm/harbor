@@ -26,11 +26,11 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
+use crate::hosted;
 use crate::moves::choose::Chosen;
 use crate::moves::handback::{Merge, Open, entered};
 use crate::moves::owner::{Reach, Stand, keep_incoming, reach};
 use crate::moves::{self, feeds};
-use crate::hosted;
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;

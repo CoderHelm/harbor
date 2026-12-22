@@ -17,9 +17,9 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::moves::{self, after, feeds, look, owner, proof, sheet, steps, turn};
 use crate::hosted::Place;
-use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
+use crate::moves::{self, after, feeds, look, owner, proof, sheet, steps, turn};
+use crate::{events, export, imports, mapping, overview, people, plans, schedule, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -56,6 +56,7 @@ pub enum Job {
     /// New deliveries from the systems that are followed.
     Follow,
     Tidy,
+    Schedule,
 }
 
 impl App {
@@ -104,9 +105,20 @@ impl App {
             Job::Export(id) => export::run(self, id).await?,
             Job::Turn(id) => turn::run(self, id).await?,
             Job::Follow => feeds::look(self).await?,
-            Job::Tidy => tidy(self).await?,
+            Job::Tidy => {
+                tidy(self).await?;
+                self.keep_schedule(deadline).await?;
+            }
+            Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
+        Ok(())
+    }
+
+    async fn keep_schedule(&self, deadline: Option<Instant>) -> Result<()> {
+        if !schedule::upkeep(self, deadline).await? {
+            self.queue(Job::Schedule).await?;
+        }
         Ok(())
     }
 }
@@ -219,6 +231,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .merge(schedule::routes())
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
