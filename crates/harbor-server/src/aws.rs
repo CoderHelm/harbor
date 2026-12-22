@@ -17,13 +17,13 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
+use crate::address::Address;
 use crate::app::{App, Job, Work, router};
 use crate::db;
-use crate::developer::door::viewer;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
-use crate::hosted::front::{self, Address, Demo};
+use crate::hosted::front::{self, Demo};
 use crate::hosted::{Limits, keeper};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
@@ -125,8 +125,7 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
-    let demo = is_demo();
-    let routes = if demo { front::router(Demo::new(app, Limits::default(), 2, 2)) } else { router(app) };
+    let routes = if is_demo() { front::router(Demo::new(app, Limits::default(), 2, 2)) } else { router(app) };
     let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
         let database = database.clone();
         let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
@@ -137,13 +136,8 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
-            // Only the edge of a demo writes this header over whatever the caller sent. Elsewhere anyone may have sent it.
-            let from = if demo {
-                request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
-            } else {
-                viewer(request.headers())
-            };
-            request.extensions_mut().insert(Address(from));
+            let from = Address::behind_the_edge(request.headers());
+            request.extensions_mut().insert(from);
             next.run(request).await
         }
     }));
