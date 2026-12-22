@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { ask, Failure, once, type Schemas, sure } from "../../api";
 import { date, local } from "../../format";
 import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, type PlanForSale, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
@@ -62,7 +62,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const ready = shown && settled === text && !effect.isPlaceholderData;
   const below = useBelow(form, shown);
   const save = useMutation({
-    mutationFn: () => ask(api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive, shown: shown!.plan_price } })),
+    mutationFn: () => sure(() => api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive, shown: shown!.plan_price } })),
     onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
     onError: (e) => { Object.assign(key, once()); if (e instanceof Failure && (e.status === 412 || e.kind === "price_changed")) void effect.refetch(); },
   });

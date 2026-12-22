@@ -67,12 +67,6 @@ pub(crate) async fn one(db: &mut PgConnection, caller: &Caller, permission: &str
     found.ok_or_else(|| Error::not_found("move"))
 }
 
-/// Who charges whom is decided by a person who signed in a moment ago. A key delivers files and reads.
-pub(crate) fn decides(caller: &Caller) -> Result<()> {
-    caller.person()?;
-    caller.just_proved()
-}
-
 /// The same, held until the end of the change.
 pub(crate) async fn hold(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<MoveRow> {
     caller.need(permission)?;
@@ -537,6 +531,7 @@ pub struct NewReason {
 #[utoipa::path(post, path = "/v1/moves/{id}/reasons", operation_id = "addMoveReason", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewReason, responses((status = 201, body = NewReason), (status = 422, body = Problem)))]
 pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewReason>) -> Result<Answer> {
     caller.need_any(&["imports.run", "billing.write"])?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let permission = match body.about.as_str() {
         "refused" | "gone" => "imports.run",
@@ -544,7 +539,6 @@ pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<U
         _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
     };
     caller.need(permission)?;
-    decides(&caller)?;
     if body.reason.trim().len() < 3 {
         return Err(Error::invalid("reason", "Say why, in a few words."));
     }

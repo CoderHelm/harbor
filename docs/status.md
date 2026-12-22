@@ -16,6 +16,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 
 ## Works
 
+- **A public demo.** [Look around](https://demo.harborforclubs.com) in an invented company with four clubs. No account is needed, and each visitor gets a copy of their own for three hours.
 - **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for. Draft prices for new members are written from what your members pay, for you to look at and publish.
 - **The guided move.** Eleven steps from the first export to the last bill of your old system: Harbor follows it one way, compares a month of bills, rehearses, takes over a club, some people or some classes, and gives them back. It is tested with invented clubs, and no club has moved with it yet. [The guide](moving/README.md) says on each page what is missing.
 - **Classes and bookings from an old system,** when they come in Harbor's own files. Matching the columns of another export on screen is not built.

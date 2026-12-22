@@ -19,7 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, clock, decides, explain, hold, one, reasons, shares};
+use super::{MoveRow, Why, clock, explain, hold, one, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::settings;
@@ -483,7 +483,7 @@ pub struct HarborIsRight {
 #[utoipa::path(post, path = "/v1/moves/{id}/who-pays", operation_id = "sayHarborIsRight", tag = "Moving data", params(("id" = Uuid, Path)), request_body = HarborIsRight, responses((status = 200, body = Apart), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<HarborIsRight>) -> Result<Answer> {
     caller.need("billing.write")?;
-    decides(&caller)?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let why = Why { reason: body.reason.clone() }.text()?.to_string();
     let keys: HashSet<&str> = body.keys.iter().map(String::as_str).collect();

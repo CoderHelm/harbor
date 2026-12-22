@@ -648,6 +648,15 @@ pub async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewCh
     save(tx, actor, &p, None).await
 }
 
+/// Whether somebody else's card is charged after this than by the life it is held against. Moving club keeps the payer.
+fn other_payer(r: &Record, life: &Life, on: NaiveDate, what: &What) -> bool {
+    match what {
+        What::ChangePayer { .. } => true,
+        What::TransferPerson { account_id, .. } => r.known(*account_id) != r.known(life.term_on(on).account_id),
+        _ => false,
+    }
+}
+
 /// See exactly what a change would do. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes/preview", operation_id = "previewMembershipChange", tag = "Memberships", params(("id" = Uuid, Path)), request_body = NewChange,
     responses((status = 200, body = Effect), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -661,7 +670,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     Ok(Json(Effect { plan_price: p.worked.price, ..effect }))
 }
 
-/// Make or schedule a change. Needs `If-Match` with the version its preview gave.
+/// Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
     responses((status = 201, body = Made), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewChange>) -> Result<Answer> {
@@ -674,6 +683,9 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     };
     let tx = &mut change.tx;
     let p = prepare(tx, &caller, id, &body).await?;
+    if other_payer(&p.record, &p.before.life, p.worked.on, &p.worked.what) {
+        caller.proved_person()?;
+    }
     if p.record.row.version != expected {
         return Err(Error::stale());
     }
@@ -790,7 +802,7 @@ pub(super) fn can_undo(r: &Record, c: &store::Stored) -> bool {
     (c.state == "scheduled" && c.effective_on > r.today) || (c.state == "done" && store::today_in(&r.row.time_zone, c.made_at) == r.today)
 }
 
-/// Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.
+/// Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
 #[utoipa::path(post, path = "/v1/membership-changes/{id}/undo", operation_id = "undoMembershipChange", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Made), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
@@ -821,6 +833,9 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let before = r.built()?;
     r.changes[at].state = "undone".into();
     let after = fold(&r, &names, &r.live_changes(), None)?;
+    if other_payer(&r, &after.life, undone.effective_on, &undone.details.0) {
+        caller.proved_person()?;
+    }
     let actor = caller.actor();
     sqlx::query("UPDATE memberships.membership_change SET state = 'undone', undone_at = now(), undone_by = $2 WHERE id = $1")
         .bind(id)

@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{club, membership, month, send, world};
-use common::{app, with_key};
+use common::{app, with_key, with_person};
 use harbor::billing::{payments, runs, stops};
 use serde_json::json;
 use sqlx::PgPool;
@@ -431,6 +431,21 @@ async fn the_check_names_everybody_who_was_missed(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_open_bill_for_two_memberships_is_counted_once(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["declined", "good"]).await;
+    let sql = "UPDATE memberships.membership SET account_id = $1 WHERE account_id = $2";
+    sqlx::query(sql).bind(w.accounts[0]).bind(w.accounts[1]).execute(&w.pool).await.unwrap();
+    let run = w.billed().await;
+    w.sound().await;
+    let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    let listed: Vec<(&str, i64)> =
+        check["listed"].as_array().unwrap().iter().map(|l| (l["reason"].as_str().unwrap(), l["amount_minor"].as_i64().unwrap())).collect();
+    assert_eq!(listed, [("not_paid", 2 * PRICE), ("not_paid", 0)], "{check}");
+    assert!(check["listed"][1]["note"].as_str().unwrap().starts_with("On the same bill as One Club of Ada0"), "{check}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_payer_with_several_memberships_pays_each_once_in_one_charge(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["good", "good"]).await;
@@ -477,11 +492,11 @@ async fn a_run_waits_for_somebody_else_to_approve_it(pool: PgPool) {
     let approve = json!({ "action": "approve" });
     assert_eq!(send(&w.desk, "POST", &path, start.clone(), r_version(&w, &path).await).await.status, StatusCode::CONFLICT);
     assert_eq!(send(&w.desk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN, "not by whoever worked it out");
-    let clerk = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    let clerk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&clerk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN);
     // The database holds it too.
     assert!(sqlx::query("UPDATE billing.run SET state = 'running'").execute(&w.pool).await.is_err());
-    let finance = with_key(&w.app, billing_help::EVERYTHING).await;
+    let finance = with_person(&w.app, billing_help::EVERYTHING).await;
     let r = send(&finance, "POST", &path, approve, r_version(&w, &path).await).await;
     assert_eq!((r.status, r.body["state"].as_str()), (StatusCode::OK, Some("ready")), "{}", r.body);
     assert_eq!(send(&w.desk, "POST", &path, start, r_version(&w, &path).await).await.status, StatusCode::OK);

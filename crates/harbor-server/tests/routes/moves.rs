@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::Asks::{Any, May};
 use super::Where::{Every, Its};
-use super::{Route, none};
+use super::{Route, none, person};
 
 /// Moving a club reaches what every club shares, so all of it takes the permission at every club.
 pub fn routes() -> Vec<Route> {
@@ -10,7 +10,7 @@ pub fn routes() -> Vec<Route> {
         ("listFeeds", May("imports.run", Every), none()),
         ("saveFeed", May("imports.run", Every), json!({"every_minutes": 1, "full_every_days": 1, "shrink_percent": 1, "stopped": true})),
         ("listDeliveries", May("imports.run", Every), none()),
-        ("makeDeliveryKey", May("imports.run", Every), none()),
+        ("makeDeliveryKey", person(May("imports.run", Every)), none()),
         // A key made for the source is enough as well, and only for that source.
         ("nextDelivery", May("imports.run", Every), none()),
         ("sayNeverBilled", May("imports.run", Every), json!({"name": "x", "memberships": ["x"]})),
@@ -24,25 +24,25 @@ pub fn routes() -> Vec<Route> {
         ("saveAsk", May("imports.run", Every), json!({"state": "x"})),
         ("settleChangeBack", May("people.write", Every), json!({"state": "x"})),
         ("listMoveClasses", May("schedule.read", Every), none()),
-        ("closeMove", May("settings.manage", Every), json!({"reason": "x"})),
+        ("closeMove", person(May("settings.manage", Every)), json!({"reason": "x"})),
         ("listMoveDays", May("imports.run", Every), none()),
         ("lookAtDay", May("imports.run", Every), none()),
-        ("dropMove", May("settings.manage", Every), json!({"reason": "x"})),
+        ("dropMove", person(May("settings.manage", Every)), json!({"reason": "x"})),
         ("freezeMove", May("imports.run", Every), json!({"frozen": true})),
-        ("passGateOver", May("settings.manage", Every), json!({"reason": "x"})),
+        ("passGateOver", person(May("settings.manage", Every)), json!({"reason": "x"})),
         ("keepGate", May("settings.manage", Every), none()),
         ("listIncomingChanges", May("people.read", Every), none()),
         ("settleIncomingChange", May("people.write", Every), none()),
         ("listOpenParts", May("billing.read", Every), none()),
-        ("billOpenPart", May("billing.write", Every), json!({"not_billed_elsewhere": true})),
-        ("waiveOpenPart", May("billing.write", Every), json!({"reason": "x"})),
+        ("billOpenPart", person(May("billing.write", Every)), json!({"not_billed_elsewhere": true})),
+        ("waiveOpenPart", person(May("billing.write", Every)), json!({"reason": "x"})),
         ("listMovePayers", May("billing.read", Every), none()),
         ("whoComesAlong", May("imports.run", Every), none()),
         ("movePlanFile", May("imports.run", Every), none()),
         ("listBillingProofs", May("billing.read", Every), none()),
         ("addBillingProof", May("billing.write", Every), json!({"month": "2030-01-07", "file_name": "x", "csv": "x"})),
         // What the reason is about decides which of the two, at every club.
-        ("addMoveReason", Any(&["imports.run", "billing.write"]), json!({"about": "x", "key": "x", "reason": "x"})),
+        ("addMoveReason", person(Any(&["imports.run", "billing.write"])), json!({"about": "x", "key": "x", "reason": "x"})),
         ("listRefused", May("imports.run", Every), none()),
         ("readSample", May("people.read", Every), none()),
         ("pickSample", May("imports.run", Every), none()),
@@ -53,24 +53,24 @@ pub fn routes() -> Vec<Route> {
         ("changeSheetLine", May("imports.run", Every), json!({"title": "x", "day": "2030-01-07", "starts_at": "x", "minutes": 1})),
         ("listDeskStaff", May("imports.run", Every), none()),
         ("saveDeskStaff", May("imports.run", Every), json!([])),
-        ("switchToHarbor", May("imports.run", Every), json!({"what": "x"})),
-        ("switchBack", May("imports.run", Every), json!({"reason": "x"})),
+        ("switchToHarbor", person(May("imports.run", Every)), json!({"what": "x"})),
+        ("switchBack", person(May("imports.run", Every)), json!({"reason": "x"})),
         ("listBilledByHarbor", May("billing.read", Every), none()),
         ("billedByHarborFile", May("billing.read", Every), none()),
         ("listChangesBack", May("people.read", Every), none()),
         ("changesBackList", May("people.read", Every), none()),
         ("changesBackFile", May("export.read", Every), none()),
-        ("sayBillingIsOff", May("billing.write", Every), json!({"payers": 1})),
-        ("confirmOffBilling", May("billing.write", Every), json!({"payers": 1})),
+        ("sayBillingIsOff", person(May("billing.write", Every)), json!({"payers": 1})),
+        ("confirmOffBilling", person(May("billing.write", Every)), json!({"payers": 1})),
         ("listPayersToTakeOff", May("billing.read", Every), none()),
         ("payersToTakeOffFile", May("billing.read", Every), none()),
         ("listSharedBills", May("billing.read", Every), none()),
         ("sharedBillsFile", May("billing.read", Every), none()),
-        ("stopSwitch", May("imports.run", Every), none()),
+        ("stopSwitch", person(May("imports.run", Every)), none()),
         ("listPayersApart", May("billing.read", Every), none()),
-        ("sayHarborIsRight", May("billing.write", Every), json!({"keys": [], "reason": "x"})),
+        ("sayHarborIsRight", person(May("billing.write", Every)), json!({"keys": [], "reason": "x"})),
         ("listUnbilled", May("billing.read", Every), none()),
-        ("sayWhoBilled", May("billing.write", Every), json!({"memberships": [], "reason": "x"})),
+        ("sayWhoBilled", person(May("billing.write", Every)), json!({"memberships": [], "reason": "x"})),
         // Who runs a club is shown to whoever works there.
         ("listRunBy", May("people.read", Its), none()),
     ]
