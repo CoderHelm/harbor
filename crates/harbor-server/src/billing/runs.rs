@@ -583,7 +583,7 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .await?;
     let Some((club, month, kind)) = row else { return Ok(()) };
     let club = settings::club(&mut tx, club).await?;
-    let items = match work_out(&mut tx, &club, month, kind == "compare").await {
+    let items = match Box::pin(work_out(&mut tx, &club, month, kind == "compare")).await {
         Ok(items) => items,
         Err(e) => {
             tx.rollback().await?;
@@ -629,7 +629,7 @@ pub async fn bill(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<bool
         settings::club(&mut db, club).await?
     };
     // Any charge that was saved before a stop, and never asked for or never heard back.
-    payments::loose_ends(app, club.id, Some(id)).await?;
+    Box::pin(payments::loose_ends(app, club.id, Some(id))).await?;
     let run = Run { app, id, club: &club, month, actor: &actor, deadline };
     loop {
         // One that was billed and not charged is on its own. The others go by group.
@@ -696,7 +696,7 @@ async fn close(app: &App, id: Uuid) -> Result<()> {
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(version) = done {
-        let left = check::check(&mut tx, id).await?.left_over() as i32;
+        let left = Box::pin(check::check(&mut tx, id)).await?.left_over() as i32;
         sqlx::query("UPDATE billing.run SET left_over = $2 WHERE id = $1").bind(id).bind(left).execute(&mut *tx).await?;
         event(&mut tx, &harbor(), "billing_run.finished", ("billing_run", id), version, json!({})).await?;
     }
@@ -777,13 +777,14 @@ impl Run<'_> {
                 }
                 vec![item]
             }
-            None => match self.invoice(group).await? {
+            // Boxed, as is each step below, since together they are more than a thread's stack should hold.
+            None => match Box::pin(self.invoice(group)).await? {
                 Some(items) => items,
                 None => return Ok(Went::Paused),
             },
         };
         for item in items {
-            self.charge(item).await?;
+            Box::pin(self.charge(item)).await?;
         }
         Ok(Went::On)
     }
@@ -876,9 +877,9 @@ impl Run<'_> {
         fees::hold_people(&mut tx, &memberships, &bookings).await?;
         sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
         let club = self.club;
-        let owed = owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships)).await?;
+        let owed = Box::pin(owed::owed(&mut tx, club.id, self.month, Since::LastBilled, Some(&memberships))).await?;
         let mut due = dues(&owed, &payers(&mut tx, club, &owed).await?, &books(&mut tx, club.id).await?, club);
-        let fixes = corrections::work_out(&mut tx, club, Some(&memberships)).await?.fixes;
+        let fixes = Box::pin(corrections::work_out(&mut tx, club, Some(&memberships))).await?.fixes;
         let still: HashSet<Uuid> = owed.iter().map(|o| o.membership_id).chain(fixes.iter().map(|f| f.membership_id)).collect();
         for f in fixes {
             due.entry(f.account_id).or_default().add(f);
@@ -952,15 +953,18 @@ impl Run<'_> {
                 corrections::record(&mut tx, self.id, f, bill.how(f)).await?;
             }
             // First, so that the bill is paid from it.
-            let back =
-                if bill.back.is_empty() { None } else { Some(invoices::give_back(&mut tx, club, &held[&i.account_id], bill.back, self.id, self.actor).await?) };
+            let back = if bill.back.is_empty() {
+                None
+            } else {
+                Some(Box::pin(invoices::give_back(&mut tx, club, &held[&i.account_id], bill.back, self.id, self.actor)).await?)
+            };
             let (lines, priced) = (bill.lines, bill.priced);
             let (state, invoice, note) = if priced.total() == 0 {
                 ("nothing", None, back.map(|_| "Kept as account credit."))
             } else {
                 let (from, to) = (lines.iter().filter_map(|l| l.period).map(|p| p.0).min(), lines.iter().filter_map(|l| l.period).map(|p| p.1).max());
                 let new = New { lines, due_on: None, period: from.zip(to), run_id: Some(self.id), taxed_on: self.month, actor: self.actor };
-                let made = invoices::issue(&mut tx, club, &held[&i.account_id], new).await?;
+                let made = Box::pin(invoices::issue(&mut tx, club, &held[&i.account_id], new)).await?;
                 match (made.open, i.how.as_str()) {
                     (0, _) => ("paid", Some(made.id), Some("Paid from credit.")),
                     (_, "invoice") => ("billed", Some(made.id), None),
@@ -1027,7 +1031,7 @@ impl Run<'_> {
         tx.commit().await?;
         stops::here().await;
         if let Some(ask) = ask {
-            send(self.app, *ask).await?;
+            Box::pin(send(self.app, *ask)).await?;
         }
         Ok(())
     }

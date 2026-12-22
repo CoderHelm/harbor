@@ -141,9 +141,9 @@ test("what is out of sight below the buttons is named there", async ({ page }) =
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(await active(page));
   await opened.freezing!(page);
-  const box = page.getByRole("dialog"), more = box.getByRole("button", { name: /^More below: next payment, billed too much/ });
+  const box = page.getByRole("dialog"), more = box.getByRole("button", { name: /^More below: .*lost/ });
   await more.click();
-  await expect(box.getByText("It does not come off the next payment")).toBeInViewport({ ratio: 1 });
+  await expect(box.getByText("Nobody on it can come in while it is frozen.")).toBeInViewport({ ratio: 1 });
   await expect(more).toBeHidden();
   await expect(box.locator("footer .main")).toBeInViewport({ ratio: 1 });
 });

@@ -204,7 +204,8 @@ async fn parts_that_do_not_add_up_are_refused_in_words(pool: PgPool) {
     assert_eq!(refused(&w, wish(ada, Some(500_000), None)).await.0, "person_id", "whoever pays for it already has no part to add");
 
     w.done("POST", "/v1/billing/splits", add(ben, Some(600_000), None)).await;
-    assert_eq!(refused(&w, wish(cleo, Some(400_001), None)).await.0, "share_ppm");
+    let (field, text) = refused(&w, wish(cleo, Some(400_001), None)).await;
+    assert!(field == "share_ppm" && text.contains("more than 100 percent"), "a millionth too much, though it rounds to the price: {field} {text}");
     assert_eq!(refused(&w, wish(cleo, None, Some(5_161))).await.0, "amount_minor");
     assert!(refused(&w, wish(ben, None, Some(1))).await.1.contains("Change that one"));
 
@@ -219,6 +220,33 @@ async fn parts_that_do_not_add_up_are_refused_in_words(pool: PgPool) {
     w.billed().await;
     w.sound().await;
     assert_eq!(billed(&w, month().0).await, expected);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn shares_never_come_to_more_than_the_whole_on_any_day(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let m = membership(&w, 0).await;
+    let (ben, cleo, dan) = (person(&w, "Ben", w.club).await, person(&w, "Cleo", w.club).await, person(&w, "Dan", w.club).await);
+    let add = |who: Uuid, ppm: i64, from: NaiveDate, to: Option<NaiveDate>| json!({ "membership_id": m, "person_id": who, "share_ppm": ppm, "starts_on": from, "ends_on": to });
+    // Half until the end of next month, and 60 percent from the month after it.
+    w.done("POST", "/v1/billing/splits", add(ben, 500_000, first(0), Some(first(2) - Days::new(1)))).await;
+    w.done("POST", "/v1/billing/splits", add(cleo, 600_000, first(2), None)).await;
+
+    // It fits on the day it begins, and is too much later on.
+    let (field, text) = refused(&w, json!({ "add": add(dan, 400_001, first(1), None) })).await;
+    assert!(field == "share_ppm" && text.contains(&first(2).to_string()), "{field} {text}");
+    w.done("POST", "/v1/billing/splits", add(dan, 400_000, first(1), None)).await;
+
+    // The database says the same to whoever does not ask first, for a new part and for a changed one.
+    let whole = async |sql: &'static str| {
+        let e = sqlx::query(sql).bind(m).execute(&w.pool).await.unwrap_err();
+        assert_eq!(e.as_database_error().unwrap().constraint(), Some("shares_fit"), "{sql}: {e}");
+    };
+    whole("UPDATE billing.split SET share_ppm = 400001 WHERE membership_id = $1 AND share_ppm = 400000").await;
+    whole("UPDATE billing.split SET ends_on = NULL WHERE membership_id = $1 AND share_ppm = 500000").await;
+    whole("UPDATE billing.split SET share_ppm = 1000000 WHERE membership_id = $1 AND share_ppm IN (400000, 600000)").await;
+    whole("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on)
+           SELECT gen_random_uuid(), membership_id, (SELECT account_id FROM memberships.membership WHERE id = $1), 1, starts_on FROM billing.split WHERE membership_id = $1 AND share_ppm = 600000").await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

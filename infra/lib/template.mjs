@@ -23,6 +23,15 @@ const DAY = 86400;
 const CACHING_DISABLED = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad";
 const CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
 const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
+/** The zone every CloudFront address is in, for records that point at one. */
+const CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2";
+/** Tells the demo where a visitor calls from. Setting it replaces whatever the visitor sent under this name. */
+const SAY_ADDRESS = `function handler(event) {
+  event.request.headers["x-harbor-address"] = { value: event.viewer.ip };
+  return event.request;
+}`;
+const demoOnly = { Condition: "IsDemo" };
+const clubOnly = { Condition: "IsForAClub" };
 
 export function template({ version, files, source, helper, updater }) {
   const out = {};
@@ -51,7 +60,7 @@ export function template({ version, files, source, helper, updater }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", 9), expire("exports", "exports/", 2), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("payments", "payments/", 15),
+      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
@@ -59,37 +68,42 @@ export function template({ version, files, source, helper, updater }) {
     // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
     CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
     NotificationConfiguration: {
-      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["payments/asks/", "Payments"]].map(([prefix, queue]) => ({
-        Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } },
-      })),
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"], ["directory/requests/", "DirectoryRequests"], ["hosted/", "Hosted"], ["payments/asks/", "Payments"]].map(([prefix, queue]) => {
+        const one = { Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } } };
+        // S3 tries the queue at once, so its policy has to be there. A thing that is not in every
+        // install cannot be in DependsOn, and naming it here does the same.
+        const where = { Hosted: "IsDemo", Payments: "IsForAClub" }[queue];
+        return where ? when(where, { ...one, Queue: { "Fn::Select": [0, [att(queue), ref(`${queue}Policy`)]] } }) : one;
+      }),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy", "PaymentsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy", "DirectoryRequestsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // ------------------------------------------------------------------- queues
-  const queue = (id, name, visible, tries) => {
-    add(`${id}Holding`, "AWS::SQS::Queue", { QueueName: sub(`${NAME}-${name}-holding`), MessageRetentionPeriod: 14 * DAY, SqsManagedSseEnabled: true, Tags: tags });
+  const queue = (id, name, visible, tries, rest = {}) => {
+    add(`${id}Holding`, "AWS::SQS::Queue", { QueueName: sub(`${NAME}-${name}-holding`), MessageRetentionPeriod: 14 * DAY, SqsManagedSseEnabled: true, Tags: tags }, rest);
     add(id, "AWS::SQS::Queue", {
       QueueName: sub(`${NAME}-${name}`), VisibilityTimeout: visible, MessageRetentionPeriod: 4 * DAY, SqsManagedSseEnabled: true,
       RedrivePolicy: { deadLetterTargetArn: att(`${id}Holding`), maxReceiveCount: tries }, Tags: tags,
-    });
+    }, rest);
     add(`${id}Policy`, "AWS::SQS::QueuePolicy", {
       Queues: [ref(id)],
       PolicyDocument: policy({
         Effect: "Allow", Principal: { Service: "s3.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att(id),
         Condition: { ArnEquals: { "aws:SourceArn": sub(s3("files")) }, StringEquals: { "aws:SourceAccount": ref("AWS::AccountId") } },
       }),
-    });
+    }, rest);
     add(`${id}Stuck`, "AWS::CloudWatch::Alarm", {
       AlarmName: sub(`${NAME}-${name}-stuck`), AlarmDescription: `Harbor gave up on work in ${name}. It is kept for 14 days in the holding queue.`,
       Namespace: "AWS/SQS", MetricName: "ApproximateNumberOfMessagesVisible", Dimensions: [{ Name: "QueueName", Value: att(`${id}Holding`, "QueueName") }],
       Statistic: "Maximum", Period: 300, EvaluationPeriods: 1, Threshold: 0, ComparisonOperator: "GreaterThanThreshold", TreatMissingData: "notBreaching", AlarmActions: [ref("Alerts")],
-    });
+    }, rest);
   };
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
   queue("UpdateRequests", "update-requests", 960, 2);
-  queue("Payments", "payments", 360, 5);
+  queue("Hosted", "hosted", 960, 3, demoOnly);
+  queue("Payments", "payments", 360, 5, clubOnly);
   queue("DirectoryRequests", "directory-requests", 180, 3);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
@@ -129,7 +143,7 @@ export function template({ version, files, source, helper, updater }) {
     DatabaseName: when("FromSnapshot", ref("AWS::NoValue"), "harbor"), SnapshotIdentifier: when("FromSnapshot", ref("RestoreFromSnapshot")),
     MasterUsername: when("FromSnapshot", ref("AWS::NoValue"), "harbor_admin"), ManageMasterUserPassword: true,
     EnableIAMDatabaseAuthentication: true, EnableHttpEndpoint: true, StorageEncrypted: true,
-    ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", 1800) },
+    ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
     DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
     BackupRetentionPeriod: 35, CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
   }, { DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
@@ -141,8 +155,9 @@ export function template({ version, files, source, helper, updater }) {
 
   // ---------------------------------------------------------------- functions
   const boundary = ref("Boundary");
-  const fn = (id, name, { statements = [], networked = false, DependsOn, ...properties }) => {
-    add(`${id}Log`, "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/lambda/${NAME}-${name}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
+  const fn = (id, name, { statements = [], inDemo, networked = false, Condition, DependsOn, ...properties }) => {
+    const only = Condition ? { Condition } : {};
+    add(`${id}Log`, "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/lambda/${NAME}-${name}`), RetentionInDays: 90, Tags: tags }, { ...only, DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
     const network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"];
     add(`${id}Role`, "AWS::IAM::Role", {
       RoleName: sub(`${NAME}-${name}`), PermissionsBoundary: boundary, AssumeRolePolicyDocument: assumedBy("lambda.amazonaws.com"), Tags: tags,
@@ -154,17 +169,17 @@ export function template({ version, files, source, helper, updater }) {
           { Effect: "Deny", Action: network, Resource: "*", Condition: { ArnEquals: { "lambda:SourceFunctionArn": sub(arn("lambda", `function:${NAME}-${name}`)) } } },
         ] : []),
         ...statements,
-      ) }],
-    });
+      ) }, ...(inDemo ? [when("IsDemo", { PolicyName: "demo", PolicyDocument: policy(...inDemo) })] : [])],
+    }, only);
     add(id, "AWS::Lambda::Function", {
       FunctionName: sub(`${NAME}-${name}`), Role: att(`${id}Role`), LoggingConfig: { LogGroup: ref(`${id}Log`) }, Architectures: ["arm64"], Tags: tags,
       ...(networked ? { VpcConfig: { SubnetIds: subnets, SecurityGroupIds: [att("FunctionGroup", "GroupId")] } } : {}),
       ...properties,
-    }, DependsOn ? { DependsOn } : {});
+    }, { ...only, ...(DependsOn ? { DependsOn } : {}) });
   };
   const rust = (role, environment = {}) => ({
     Runtime: "provided.al2023", Handler: "bootstrap", Code: { S3Bucket: sub(bucketName("release")), S3Key: programKey },
-    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), ...environment } },
+    Environment: { Variables: { HARBOR_ROLE: role, HARBOR_LOG: "info,sqlx=warn", HARBOR_BUCKET: sub(bucketName("files")), HARBOR_DEMO: ref("Demo"), ...environment } },
   });
   const python = (code, environment) => ({ Runtime: "python3.13", Handler: "index.handler", Code: { ZipFile: code }, Environment: { Variables: environment } });
   const database = (user) => ({ HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
@@ -192,14 +207,17 @@ export function template({ version, files, source, helper, updater }) {
   const custom = (id, properties, rest = {}) => add(id, `Custom::Harbor${id}`, { ServiceToken: att("Helper"), ServiceTimeout: 890, ...properties }, rest);
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
-  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address") }, { DependsOn: "DatabaseWriter" });
+  custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo") }, { DependsOn: "DatabaseWriter" });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
-
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
 
-  fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], DependsOn: ["Release", "BucketDoor"] });
+  // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "photos", "payments/demo"].map((p) => s3("files", `/${p}/*`)))];
+  // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
+  const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
+  fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
-  custom("Migration", { Kind: "migrate", Version: version, Program: program }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole"] });
+  custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo") }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
 
   const signInPage = "https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com";
   fn("Api", "api", {
@@ -212,7 +230,8 @@ export function template({ version, files, source, helper, updater }) {
         + `"add_passkey_url":"${signInPage}/passkeys/add?client_id=\${SignInClient}&redirect_uri=https%3A%2F%2F\${Address}%2Fsign-in"},"first_admin":"\${AdminEmail}"}`),
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*"), s3("files", "/directory/requests/*"), s3("files", "/payments/asks/*")]),
+    inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*"), s3("files", "/photos/*")]), allow("s3:DeleteObject", s3("files", "/photos/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*"), s3("files", "/directory/requests/*"), s3("files", "/payments/asks/*")]),
       allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/answers/*"))],
   });
   // The only function that ever holds a client secret or a pass from a directory. It cannot reach the database.
@@ -232,23 +251,28 @@ export function template({ version, files, source, helper, updater }) {
       allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], att("People")),
     ],
   });
+  fn("Keeper", "keeper", {
+    ...rust("keeper", database("harbor_owner")), ...demoOnly, Timeout: 900, MemorySize: 1024, networked: true, DependsOn: "Migration",
+    statements: [connect("harbor_owner"), inQueue("Hosted"), ...keeps],
+  });
   fn("Worker", "worker", {
-    ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
+    ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*"))],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
     statements: [inQueue("Events"), canTellMissing, allow("s3:GetObject", s3("files", "/events/*")), allow("events:PutEvents", att("Bus"))],
   });
+  // A demo has neither the keys nor the function that calls a provider.
   // Made empty. The keys of the club's own payment providers are put in it by hand, and only this one function reads them.
   add("PaymentKeys", "AWS::SecretsManager::Secret", {
     // A deleted secret keeps its name for a month, so each stack has its own.
     Name: { "Fn::Join": ["-", [sub(`${NAME}-payments`), { "Fn::Select": [0, { "Fn::Split": ["-", { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] }] }] }]] }, Description: "Keys of the payment providers Harbor charges through. The Harbor docs show the shape.", SecretString: "{}", Tags: tags,
-  }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
+  }, { ...clubOnly, DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
   fn("Teller", "payments", {
-    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
+    ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 60, MemorySize: 256, DependsOn: "Release",
     statements: [
-      inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")),
+      inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
       allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
     ],
   });
@@ -267,20 +291,24 @@ export function template({ version, files, source, helper, updater }) {
       allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
     ],
   });
-  const feed = (id, target, from, size, most) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) });
+  const feed = (id, target, from, size, most, rest = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
   feed("WorkerFeed", "Worker", "Jobs", 1, 5);
   feed("RelayFeed", "Relay", "Events", 10, 10);
-  feed("TellerFeed", "Teller", "Payments", 1, 10);
+  feed("TellerFeed", "Teller", "Payments", 1, 10, clubOnly);
   // One at a time each, because someone is waiting for the answer.
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
-  const clock = (id, name, target, schedule) => {
-    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, Targets: [{ Id: "it", Arn: att(target) }] });
-    add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) });
+  feed("KeeperFeed", "Keeper", "Hosted", 10, 2, demoOnly);
+  const clock = (id, name, target, schedule, State = "ENABLED", rest = {}) => {
+    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, State, Targets: [{ Id: "it", Arn: att(target) }] }, rest);
+    add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) }, rest);
   };
+  // A demo has nothing to tidy and calls nobody. Its own clock looks in the bucket first, so it wakes the database only when a copy has ended.
+  const notInDemo = when("IsDemo", "DISABLED", "ENABLED");
   // Every hour, because midnight comes at another hour for each club, and changes to memberships wait for it.
-  clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)");
-  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)");
+  clock("Tidy", "tidy", "Worker", "cron(4 * * * ? *)", notInDemo);
+  clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", notInDemo);
+  clock("Keep", "keep", "Keeper", "rate(15 minutes)", "ENABLED", demoOnly);
 
   // ------------------------------------------------------------------ sign in
   add("People", "AWS::Cognito::UserPool", {
@@ -308,13 +336,13 @@ export function template({ version, files, source, helper, updater }) {
   add("FirstAdmin", "AWS::Cognito::UserPoolUser", {
     UserPoolId: ref("People"), Username: ref("AdminEmail"), DesiredDeliveryMediums: ["EMAIL"],
     UserAttributes: [{ Name: "email", Value: ref("AdminEmail") }, { Name: "email_verified", Value: "true" }],
-  }, { DependsOn: ["SignInClient", "SignInLook", "Route"] });
+  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub" });
 
   // --------------------------------------------------------------------- edge
   add("Gateway", "AWS::ApiGatewayV2::Api", { Name: sub(NAME), ProtocolType: "HTTP", Tags: { "harbor:install": sub(NAME) } });
   add("GatewayLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`/aws/apigateway/${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete" });
   add("GatewayStage", "AWS::ApiGatewayV2::Stage", {
-    ApiId: ref("Gateway"), StageName: "$default", AutoDeploy: true, DefaultRouteSettings: { ThrottlingBurstLimit: 1000, ThrottlingRateLimit: 500, DetailedMetricsEnabled: false },
+    ApiId: ref("Gateway"), StageName: "$default", AutoDeploy: true, DefaultRouteSettings: { ThrottlingBurstLimit: when("IsDemo", 100, 1000), ThrottlingRateLimit: when("IsDemo", 50, 500), DetailedMetricsEnabled: false },
     AccessLogSettings: { DestinationArn: att("GatewayLog"), Format: '{"at":"$context.requestTime","id":"$context.requestId","method":"$context.httpMethod","status":"$context.status","ms":"$context.responseLatency","error":"$context.integrationErrorMessage"}' },
   });
   add("Integration", "AWS::ApiGatewayV2::Integration", { ApiId: ref("Gateway"), IntegrationType: "AWS_PROXY", IntegrationUri: att("Api"), PayloadFormatVersion: "2.0", TimeoutInMillis: 29500 });
@@ -328,18 +356,34 @@ export function template({ version, files, source, helper, updater }) {
   add("Wall", "AWS::WAFv2::WebACL", {
     Name: sub(NAME), Scope: "CLOUDFRONT", DefaultAction: { Allow: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "all" }, Tags: tags,
     Rules: [
-      { Name: "one-address", Priority: 0, Action: { Block: {} }, Statement: { RateBasedStatement: { Limit: 3000, AggregateKeyType: "IP" } }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-address" } },
+      { Name: "one-address", Priority: 0, Action: { Block: {} }, Statement: { RateBasedStatement: { Limit: when("IsDemo", 1000, 3000), AggregateKeyType: "IP" } }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "one-address" } },
       rule("bad-addresses", 1, "AWSManagedRulesAmazonIpReputationList"),
       rule("bad-inputs", 2, "AWSManagedRulesKnownBadInputsRuleSet"),
+      // A waiting page asks every few seconds, so this leaves room for a slow start and not for a script.
+      when("IsDemo", {
+        Name: "new-visits", Priority: 3, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "new-visits" },
+        Statement: { RateBasedStatement: { Limit: 100, AggregateKeyType: "IP", ScopeDownStatement: { ByteMatchStatement: {
+          FieldToMatch: { UriPath: {} }, PositionalConstraint: "STARTS_WITH", SearchString: "/v1/demo", TextTransformations: [{ Priority: 0, Type: "NONE" }],
+        } } } },
+      }),
     ],
   }, { Condition: "HasFirewall" });
+  add("Certificate", "AWS::CertificateManager::Certificate", {
+    DomainName: ref("Hostname"), ValidationMethod: "DNS", DomainValidationOptions: [{ DomainName: ref("Hostname"), HostedZoneId: ref("HostedZone") }], Tags: tags,
+  }, { Condition: "MakesCertificate" });
+  for (const [id, Type] of [["Record", "A"], ["RecordV6", "AAAA"]]) {
+    add(id, "AWS::Route53::RecordSet", { HostedZoneId: ref("HostedZone"), Name: ref("Hostname"), Type, AliasTarget: { DNSName: att("Edge", "DomainName"), HostedZoneId: CLOUDFRONT_ZONE } }, { Condition: "HasZone" });
+  }
+  add("SayAddress", "AWS::CloudFront::Function", {
+    Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: SAY_ADDRESS, FunctionConfig: { Comment: "Tells the demo where a visitor calls from", Runtime: "cloudfront-js-2.0" },
+  }, demoOnly);
   const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST, ...rest });
   add("Edge", "AWS::CloudFront::Distribution", {
     Tags: tags,
     DistributionConfig: {
       Enabled: true, Comment: sub(NAME), HttpVersion: "http2and3", IPV6Enabled: true, PriceClass: "PriceClass_All",
       Aliases: when("HasHostname", [ref("Hostname")]),
-      ViewerCertificate: when("HasHostname", { AcmCertificateArn: ref("DomainCertificateArn"), SslSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" }),
+      ViewerCertificate: when("HasHostname", { AcmCertificateArn: when("MakesCertificate", ref("Certificate"), ref("DomainCertificateArn")), SslSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" }),
       WebACLId: when("HasFirewall", att("Wall")),
       Origins: [{
         Id: "harbor", DomainName: sub("${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}"),
@@ -347,7 +391,7 @@ export function template({ version, files, source, helper, updater }) {
         // Harbor answers only requests that carry this, so nobody goes around the edge.
         OriginCustomHeaders: [{ HeaderName: "x-harbor-edge", HeaderValue: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] } }],
       }],
-      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"] }),
+      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"], FunctionAssociations: when("IsDemo", [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }]) }),
       CacheBehaviors: [behavior(CACHING_OPTIMIZED, { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"] })],
     },
   });
@@ -368,8 +412,8 @@ export function template({ version, files, source, helper, updater }) {
     Description: `Harbor ${version}: open source club management, all in this account. https://github.com/CoderHelm/harbor`,
     Metadata: metadata, Parameters: parameters, Rules: rules, Conditions: conditions, Resources: out,
     Outputs: {
-      Address: { Description: "Open Harbor here. Your first password is in your email.", Value: withAddress("https://${Address}") },
-      HostnameTarget: { Condition: "HasHostname", Description: "Point your host name here with a CNAME record.", Value: att("Edge", "DomainName") },
+      Address: { Description: "Open Harbor here.", Value: withAddress("https://${Address}") },
+      HostnameTarget: { Condition: "PointsItself", Description: "Point your host name here with a CNAME record.", Value: att("Edge", "DomainName") },
       Version: { Value: version },
       EventBus: { Description: "Every change is an event here.", Value: ref("Bus") },
       FailingAlarm: { Value: att("Failing") },

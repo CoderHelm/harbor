@@ -307,6 +307,16 @@ fn fits(held: &Held, parts: &[Kept], account: Uuid, share_ppm: Option<i32>, from
     {
         return Err(Error::invalid("share_ppm", format!("{} pays the rest in those days already. Only one can.", p.who())));
     }
+    // Shares are of the whole price, so they can be too much where the sums still round to it.
+    if let Some(mine) = share_ppm.filter(|s| *s < REST) {
+        let taken =
+            |day: NaiveDate| parts.iter().filter(|p| !p.rest() && within(p.starts_on, p.ends_on, day)).filter_map(|p| p.share_ppm).map(i64::from).sum::<i64>();
+        // It can only grow on a day when a part begins.
+        let days = std::iter::once(from).chain(parts.iter().filter(|p| p.meets(from, to)).map(|p| p.starts_on.max(from)));
+        if let Some(day) = days.filter(|d| taken(*d) + i64::from(mine) > i64::from(REST)).min() {
+            return Err(Error::invalid("share_ppm", format!("On {day} the shares would come to more than 100 percent. Make a part smaller.")));
+        }
+    }
     // Its own payer pays whatever is left, so a part for them means something only when somebody else has the rest.
     let covered = parts.iter().any(|p| p.account_id != account && p.rest() && p.starts_on <= from && p.ends_on.is_none_or(|e| to.is_some_and(|t| t <= e)));
     if account == held.own && (share_ppm == Some(REST) || !covered) {

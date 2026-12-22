@@ -53,7 +53,7 @@ The database refuses both on the same day of a membership. Each payer gets an in
 Shared bills are set on the page **Who pays** of a membership, `/billing/share/{membership}`, or with `/v1/billing/splits`:
 
 - What each one pays on the next bills is worked out by the billing run itself, in a transaction that is rolled back, and shown before anything is saved. `POST /v1/billing/splits/preview` gives the same.
-- Parts that come to more than the price of a coming bill are refused with the day and both sums. So are two people who both pay the rest, and a part between two bills that nobody would ever be asked for.
+- Parts that come to more than the price of a coming bill are refused with the day and both sums. Shares that come to more than 100 percent on any day are refused as well, also by the database. So are two people who both pay the rest, and a part between two bills that nobody would ever be asked for.
 - A day that Harbor has billed keeps its payers. A part can begin, change or end only after it. When the terms change, the old part ends the day before and a new one begins. A part that was never billed can be taken away.
 - Whoever pays the rest is always counted last, whenever the others were added.
 - A payer from another club gets an account at the club of the membership, and is found only by somebody who may see both.
@@ -144,6 +144,10 @@ If a provider takes another amount than it was asked for, Harbor records what wa
 ### On AWS
 
 The functions that reach the database have no way out to the internet. A question for a provider is a small file under `payments/asks/`. A function outside the network, which is the only one that may read the provider's keys, asks it and leaves the answer as a file that starts the worker. It cannot reach the database.
+
+### In the demo
+
+A copy of [the public demo](../demo.md#what-billing-does-in-a-demo) has only the pretend provider. Its questions are answered inside the program and none is written to `payments/asks/`. On AWS a demo is made without the function that calls providers and without the secret for their keys.
 
 ### Switching a provider on
 

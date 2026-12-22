@@ -154,7 +154,7 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
 for (const width of [1440, 390]) {
   test(`a bill is shared, changed and put back at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    const m = await shared(page), before = await get<{ payer: string; bills: { total_minor: number }[] }>(page, `/v1/memberships/${m.id}/shares`);
+    const m = await shared(page), before = await get<{ payer: string; bills: { total_minor: number }[]; changes: { what: string }[] }>(page, `/v1/memberships/${m.id}/shares`);
     const { people } = await get<{ people: { first_name: string; last_name: string }[] }>(page, "/v1/people?limit=50");
     const other = people.map((p) => `${p.first_name} ${p.last_name}`).find((n) => n !== before.payer)!;
     const saved: string[] = [];
@@ -176,14 +176,29 @@ for (const width of [1440, 390]) {
     await expect(save).toBeEnabled();
     await expect(dialog.locator(".sum").first()).toContainText(other);
     await expect(dialog.locator(".sum").first()).toContainText("Together");
-    await page.screenshot({ path: `shots/billing-share-${width}.png` });
+    if (width === 1440) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        for (const across of [1440, 768, 390]) {
+          await page.setViewportSize({ width: across, height: 900 });
+          await page.screenshot({ path: `shots/billing-share-form-${across}-${colorScheme}.png` });
+          expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${across}`).toBeLessThanOrEqual(0);
+        }
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.setViewportSize({ width, height: 900 });
+    }
     expect(saved).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((v) => v.id)).toEqual([]);
     await save.click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText("25% of the price").first()).toBeVisible();
-    await expect(page.getByText(`${other} added by`)).toBeVisible();
+    await expect(page.getByText(`${other} added by`).first()).toBeVisible();
+    // One line for one addition, beside whatever was done before.
+    const history = async () => (await get<typeof before>(page, `/v1/memberships/${m.id}/shares`)).changes.map((c) => c.what);
+    const was = before.changes.map((c) => c.what);
+    expect(await history()).toEqual(["added", ...was]);
 
     await page.getByRole("button", { name: `Change what ${other} pays` }).click();
     await dialog.getByLabel("How much").selectOption("rest");
@@ -195,7 +210,8 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: `Remove the part of ${other}` }).click();
     await dialog.getByRole("button", { name: "Remove" }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText(`${other} removed by`)).toBeVisible();
+    await expect(page.getByText(`${other} removed by`).first()).toBeVisible();
+    expect(await history()).toEqual(["removed", "changed", "added", ...was]);
     const after = await get<typeof before>(page, `/v1/memberships/${m.id}/shares`);
     expect(after.bills).toEqual(before.bills);
   });

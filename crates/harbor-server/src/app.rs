@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
+use crate::hosted::Place;
 use crate::signin::{self, Install};
 use crate::{
     billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule,
@@ -35,6 +36,8 @@ pub struct App {
     pub directory: Option<Arc<Directory>>,
     /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
+    /// Set when this is one visitor's copy of the demo. Nothing leaves it.
+    pub place: Option<Arc<Place>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,6 +72,9 @@ pub enum Job {
 impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if self.place.is_some() {
+            return;
+        }
         if let Err(e) = events::publish(&self.pool, &self.files).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
@@ -137,16 +143,16 @@ impl App {
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(Job::Memberships).await?;
                 }
-                billing::daily(self).await;
+                Box::pin(billing::daily(self)).await;
                 self.keep_schedule(deadline).await?;
             }
-            Job::Preview(id) => billing::runs::preview(self, id).await?,
+            Job::Preview(id) => Box::pin(billing::runs::preview(self, id)).await?,
             Job::Bill(id) => {
-                if !billing::runs::bill(self, id, deadline).await? {
+                if !Box::pin(billing::runs::bill(self, id, deadline)).await? {
                     self.queue(job).await?;
                 }
             }
-            Job::Heard(id) => billing::payments::heard_file(self, id).await?,
+            Job::Heard(id) => Box::pin(billing::payments::heard_file(self, id)).await?,
             Job::Schedule => self.keep_schedule(deadline).await?,
         }
         self.publish().await;
@@ -370,16 +376,14 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
+    let calls = app.may_call.clone();
+    dress(on(routes(), app), &calls)
+}
+
+/// Every route, before it is said which database they work on.
+pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = described();
-    let calls = app.may_call.iter().map(|a| format!(" {a}")).collect::<String>();
-    let policy = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
-         manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-    );
-    let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
-    let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
-        .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         // Called by payment providers, who sign what they send.
@@ -387,6 +391,23 @@ pub fn router(app: App) -> Router {
         .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
+}
+
+/// The routes on one database, with what stands before each of them.
+pub(crate) fn on(routes: Router<App>, app: App) -> Router {
+    routes.route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key)).with_state(app)
+}
+
+/// What every answer carries, whoever gives it.
+pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_call: &[String]) -> Router<S> {
+    let calls = may_call.iter().map(|a| format!(" {a}")).collect::<String>();
+    let policy = format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
+         manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
+    let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
+    routes
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
@@ -394,5 +415,4 @@ pub fn router(app: App) -> Router {
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
         .layer(CompressionLayer::new())
-        .with_state(app)
 }

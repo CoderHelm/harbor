@@ -7869,9 +7869,9 @@ export interface components {
         };
         /** @description One thing to look at before it is done: a new part, or the change or end of the one named in `split_id`. */
         SplitWish: {
-            add?: null | components["schemas"]["NewSplit"];
-            change?: null | components["schemas"]["SplitChange"];
-            end?: null | components["schemas"]["EndSplit"];
+            add?: components["schemas"]["NewSplit"] | null;
+            change?: components["schemas"]["SplitChange"] | null;
+            end?: components["schemas"]["EndSplit"] | null;
             /** Format: uuid */
             split_id?: string | null;
         };

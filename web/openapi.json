@@ -11437,8 +11437,8 @@
           "basis_points": {
             "type": "integer",
             "format": "int32",
-            "minimum": 0,
-            "description": "In hundredths of a percent, so 5000 is half."
+            "description": "In hundredths of a percent, so 5000 is half.",
+            "minimum": 0
           },
           "company": {
             "type": "string"
@@ -24810,30 +24810,30 @@
           "add": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/NewSplit"
               },
               {
-                "$ref": "#/components/schemas/NewSplit"
+                "type": "null"
               }
             ]
           },
           "change": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SplitChange"
               },
               {
-                "$ref": "#/components/schemas/SplitChange"
+                "type": "null"
               }
             ]
           },
           "end": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/EndSplit"
               },
               {
-                "$ref": "#/components/schemas/EndSplit"
+                "type": "null"
               }
             ]
           },
