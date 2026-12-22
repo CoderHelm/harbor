@@ -13,12 +13,14 @@ type Back = {
 };
 
 export type PlansProps = ElementProps & Back & {
+  /** The heading level of the names, 3 when left out. */
+  level?: 2 | 3;
   /** Your own order or choice of plans. */
   choose?: (plans: Plan[]) => Plan[];
 };
 
 /** The plans a club shows, with prices and a button to join. */
-export function Plans({ className, choose: pick, ...back }: PlansProps) {
+export function Plans({ className, choose: pick, level = 3, ...back }: PlansProps) {
   const { p, words, parts } = useInside();
   const { club, clubs, choose, fixed, error: noClubs, reload } = useClub();
   const asked = usePlans(club?.id);
@@ -50,6 +52,7 @@ export function Plans({ className, choose: pick, ...back }: PlansProps) {
             <parts.PlanRow
               key={plan.id}
               plan={plan}
+              level={level}
               action={
                 plan.can_join && plan.price && open !== plan.id ? (
                   <parts.Button small aria-label={words.joinNamed(plan.name)} aria-expanded={false} onClick={() => setOpened(plan.id)}>

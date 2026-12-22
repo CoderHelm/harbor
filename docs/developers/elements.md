@@ -37,6 +37,7 @@ Every element also takes `className`.
 
 | Option | |
 |---|---|
+| `level` | The heading level of the names: 2 or 3 |
 | `returnUrl` | Where to come back to after paying, on one of your origins. This page when left out |
 | `choose` | Your own order or choice: `choose={(plans) => plans.slice(0, 3)}` |
 | `onJoined` | Told when somebody has joined |
@@ -114,6 +115,6 @@ The first page then has the classes and prices in it. Nothing about a member is 
 | `data-hours` | `12` or `24` |
 | `data-url` | Harbor's address, when you serve the script from somewhere else |
 
-For your own words call `HarborElements.setup({ words: { ... } })` after the script. The elements live in a shadow root: nothing of your page's style gets in, the variables above do, and `harbor-schedule::part(title)` reaches a part.
+For your own words call `HarborElements.setup({ words: { ... } })` after the script. `level` works on the schedule, the memberships and the account. The elements live in a shadow root: nothing of your page's style gets in, the variables above do, and `harbor-schedule::part(title)` reaches a part.
 
 The content policy needs your Harbor's address in `script-src` and `connect-src`.

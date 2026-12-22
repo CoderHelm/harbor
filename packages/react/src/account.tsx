@@ -1,5 +1,5 @@
 import type { Schemas } from "@harborforclubs/client";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, createContext, useContext, useState } from "react";
 import { CancelAsk } from "./book.tsx";
 import { yearsSince } from "./format.ts";
 import { type ElementProps, Field, Frame, Panel } from "./frame.tsx";
@@ -56,28 +56,37 @@ export function Account({ className, level = 2, returnUrl }: AccountProps) {
   }
   const Title = `h${level}` as "h2";
   return (
-    <Frame className={className}>
-      <div {...p("top")}>
-        <Title {...p("title")}>{me.data ? `${me.data.preferred_name || me.data.first_name} ${me.data.last_name}` : words.membership}</Title>
-        <parts.Button onClick={() => void signOut()}>{words.signOut}</parts.Button>
-      </div>
-      {me.error && <parts.Problem error={me.error} onRetry={me.reload} />}
-      <div {...p("columns")}>
-        <div>
-          {may("billing") && <Due returnUrl={returnUrl} />}
-          {may("documents") && <ToSign />}
-          {may("membership") && <Memberships />}
-          {may("bookings") && <ComingUp />}
-          {may("billing") && <Receipts />}
+    <Below.Provider value={level === 1 ? "h2" : "h3"}>
+      <Frame className={className}>
+        <div {...p("top")}>
+          <Title {...p("title")}>{me.data ? `${me.data.preferred_name || me.data.first_name} ${me.data.last_name}` : words.membership}</Title>
+          <parts.Button onClick={() => void signOut()}>{words.signOut}</parts.Button>
         </div>
-        <div {...p("side")}>
-          {me.data && <Contact me={me.data} />}
-          <Children />
-          {may("billing") && <PaysWith returnUrl={returnUrl} />}
+        {me.error && <parts.Problem error={me.error} onRetry={me.reload} />}
+        <div {...p("columns")}>
+          <div>
+            {may("billing") && <Due returnUrl={returnUrl} />}
+            {may("documents") && <ToSign />}
+            {may("membership") && <Memberships />}
+            {may("bookings") && <ComingUp />}
+            {may("billing") && <Receipts />}
+          </div>
+          <div {...p("side")}>
+            {me.data && <Contact me={me.data} />}
+            <Children />
+            {may("billing") && <PaysWith returnUrl={returnUrl} />}
+          </div>
         </div>
-      </div>
-    </Frame>
+      </Frame>
+    </Below.Provider>
   );
+}
+
+/** The headings under the member's name come one level below it. */
+const Below = createContext<"h2" | "h3">("h3");
+function Heading({ children }: { children: ReactNode }) {
+  const Level = useContext(Below);
+  return <Level>{children}</Level>;
 }
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -85,7 +94,7 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
   return (
     <section {...p("section")}>
       <div {...p("heading")}>
-        <h3>{title}</h3>
+        <Heading>{title}</Heading>
         {action && <span {...p("links")}>{action}</span>}
       </div>
       {children}
@@ -197,7 +206,7 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
           [words.club, m.club],
           m.covers.length > 1 && [words.coversLabel, write.list(m.covers)],
           [words.state, <>{standing}<Quiet>{m.state === "pending" ? words.starts(write.day(m.starts_on)) : words.since(write.day(m.starts_on))}</Quiet></>],
-          m.pays && [words.commitmentUntil, <>{m.commitment_ends_on ? words.until(write.day(m.commitment_ends_on)) : words.noCommitment}{m.notice_days != null && <Quiet>{words.notice(m.notice_days)}</Quiet>}</>],
+          m.pays && [words.commitmentUntil, <>{m.commitment_ends_on && Date.parse(m.commitment_ends_on) > Date.now() ? words.until(write.day(m.commitment_ends_on)) : words.noCommitment}{m.notice_days != null && <Quiet>{words.notice(m.notice_days)}</Quiet>}</>],
           options?.note && [words.leave, options.note],
         ]}
       />
@@ -351,7 +360,7 @@ function Contact({ me }: { me: Schemas["Me"] }) {
   const a = me.address;
   return (
     <section>
-      <h3>{words.contact}</h3>
+      <Heading>{words.contact}</Heading>
       {edit ? (
         <EditContact me={me} onClose={() => setEdit(false)} />
       ) : (
@@ -403,7 +412,7 @@ function Children() {
   if (!all?.length) return null;
   return (
     <section>
-      <h3>{words.household}</h3>
+      <Heading>{words.household}</Heading>
       {all.map((c) => <p key={c.id}>{words.age(`${c.first_name} ${c.last_name}`, yearsSince(c.birth_date))}</p>)}
     </section>
   );
@@ -416,7 +425,7 @@ function PaysWith({ returnUrl }: { returnUrl?: string }) {
   if (!all?.length) return null;
   return (
     <section>
-      <h3>{words.paysWith}</h3>
+      <Heading>{words.paysWith}</Heading>
       {all.map((b) => (
         <div key={b.club_id + b.currency}>
           {b.pays_with && <p>{b.pays_with}</p>}

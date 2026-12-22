@@ -29,10 +29,10 @@ test("the schedule shows a day, moves to another and is easy to read out", async
     expect.stringMatching(/^06:0045 minRide 45Cycling.*4 of 20 left/), expect.stringContaining("FullWaitlist open"), expect.stringContaining("Opens Jan 5"), expect.stringContaining("Cancelled"),
   ]);
   await clean(container);
-  press("Tuesday, January 8");
+  press("Tuesday January 8");
   expect(screen.getByRole("heading").textContent).toBe("Tuesday, January 8");
   expect(screen.getAllByRole("row")).toHaveLength(2);
-  press("Wednesday, January 9");
+  press("Wednesday January 9");
   expect(screen.getByText("No classes this day.")).toBeTruthy();
   expect((screen.getByRole("button", { name: "Earlier" }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -55,7 +55,7 @@ test("a member books, sees it, and cancels after being told the cost", async () 
   press(/^Cancel Ride 45/);
   press("Cancel the booking");
   expect(await screen.findByRole("button", { name: "Book Ride 45, 06:00" })).toBeTruthy();
-  press("Join the waitlist for Yoga flow, 07:15");
+  press("Join waitlist for Yoga flow, 07:15");
   expect(await screen.findByText(/^You are on the waitlist for Yoga flow/)).toBeTruthy();
 });
 
@@ -83,7 +83,7 @@ test("somebody not signed in is sent to sign in, and comes back to the same day"
   const start = vi.spyOn(w.harbor.signIn, "start").mockResolvedValue();
   render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
   await screen.findByRole("heading", { name: "Monday, January 7" });
-  press("Tuesday, January 8");
+  press("Tuesday January 8");
   press("Book Swim, 08:00");
   expect(start).toHaveBeenCalledWith({ from: "https://www.example.com/account?hb_day=2030-01-08" });
   cleanup();

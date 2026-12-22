@@ -20,7 +20,7 @@ export type ButtonProps = {
 export type DayProps = { date: string; on: boolean; onChoose: () => void };
 /** `action` is the button to book with and `below` what opens under the row. */
 export type ClassRowProps = { item: Schemas["Class"]; timeZone: string; action: ReactNode; standing: ReactNode; below: ReactNode };
-export type PlanRowProps = { plan: Schemas["PublicPlan"]; action: ReactNode; below: ReactNode };
+export type PlanRowProps = { plan: Schemas["PublicPlan"]; /** The heading level of its name. */ level: 2 | 3; action: ReactNode; below: ReactNode };
 export type ProblemProps = { error: HarborError; onRetry?: () => void };
 
 /** The pieces you can put your own component in place of. */
@@ -48,10 +48,13 @@ function Button({ children, kind = "plain", small, type = "button", busy, disabl
 function Day({ date, on, onChoose }: DayProps) {
   const { p, write } = useLook();
   return (
-    <button type="button" {...p("day", ...(on ? (["day-on"] as const) : []))} aria-pressed={on} aria-label={write.longDay(date)} onClick={onChoose}>
+    <button type="button" {...p("day", ...(on ? (["day-on"] as const) : []))} aria-pressed={on} onClick={onChoose}>
       <span {...p("day-name")} data-short={write.weekdayShort(date)}>
         <span>{write.weekday(date)}</span>
       </span>
+      {/* The month is only read out. The heading above shows it. */}
+      {" "}
+      <span {...p("hidden")}>{write.monthName(date)}</span>{" "}
       <span {...p("day-number")}>{write.dayNumber(date)}</span>
     </button>
   );
@@ -78,12 +81,13 @@ function ClassRow({ item, timeZone, action, standing, below }: ClassRowProps) {
   );
 }
 
-function PlanRow({ plan, action, below }: PlanRowProps) {
+function PlanRow({ plan, level, action, below }: PlanRowProps) {
   const { p, write, words } = useLook();
+  const Name = `h${level}` as "h2";
   return (
     <li {...p("row")}>
       <div {...p("cell")}>
-        <h3 {...p("strong")}>{plan.name}</h3>
+        <Name {...p("strong")}>{plan.name}</Name>
         {plan.description && <span {...p("quiet")}>{plan.description}</span>}
         {plan.includes.map((line) => (
           <span key={line} {...p("quiet")}>{line}</span>

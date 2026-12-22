@@ -17,6 +17,7 @@ export function writer(locale: string, hour12?: boolean) {
     weekday: (date: string) => day(date, { weekday: "long" }),
     weekdayShort: (date: string) => day(date, { weekday: "short" }),
     dayNumber: (date: string) => day(date, { day: "numeric" }),
+    monthName: (date: string) => day(date, { month: "long" }),
     longDay: (date: string) => day(date, { weekday: "long", month: "long", day: "numeric" }),
     day: (date: string) => day(date, { month: "short", day: "numeric", year: "numeric" }),
     month: (date: string) => day(date, { month: "2-digit", year: "2-digit" }),

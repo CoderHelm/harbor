@@ -2,7 +2,7 @@
 // <harbor-account> and <harbor-sign-in>, set up on the script tag.
 import { type Harbor, createHarbor } from "@harborforclubs/client";
 import { type ReactElement, createElement } from "react";
-// @ts-expect-error Preact stands in for React here, and its own way to draw is smaller.
+// Preact stands in for React here, and its own way to draw is smaller.
 import { render } from "preact";
 import { Account, SignIn } from "./account.tsx";
 import { JoinButton, Plans } from "./plans.tsx";
@@ -35,7 +35,7 @@ export function setup(more: Partial<Config>): void {
 }
 
 abstract class HarborElement extends HTMLElement {
-  static observedAttributes = ["club", "plan", "return-url"];
+  static observedAttributes = ["club", "level", "plan", "return-url"];
   abstract element(): ReactElement | null;
 
   connectedCallback() {
@@ -62,16 +62,20 @@ abstract class HarborElement extends HTMLElement {
     const { locale, hour12, words } = config;
     render(createElement(HarborProvider, { harbor, clubId: this.getAttribute("club") ?? config.clubId, locale, hour12, words }, this.element()), root);
   }
+  level(or: 1 | 2 | 3) {
+    const said = Number(this.getAttribute("level"));
+    return said === 1 || said === 2 || said === 3 ? said : or;
+  }
   get back() {
     return this.getAttribute("return-url") ?? undefined;
   }
 }
 
 const all: Record<string, (e: HarborElement) => ReactElement | null> = {
-  "harbor-schedule": () => <Schedule />,
-  "harbor-memberships": (e) => <Plans returnUrl={e.back} />,
+  "harbor-schedule": (e) => <Schedule level={e.level(2)} />,
+  "harbor-memberships": (e) => <Plans level={e.level(3) === 2 ? 2 : 3} returnUrl={e.back} />,
   "harbor-join": (e) => (e.hasAttribute("plan") ? <JoinButton planId={e.getAttribute("plan") as string} returnUrl={e.back} /> : null),
-  "harbor-account": (e) => <Account returnUrl={e.back} />,
+  "harbor-account": (e) => <Account level={e.level(2) === 1 ? 1 : 2} returnUrl={e.back} />,
   "harbor-sign-in": () => <SignIn />,
 };
 for (const [name, make] of Object.entries(all)) {
