@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { HOSTED } from "./hosting";
 import { Activity } from "./pages/activity";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
@@ -17,6 +18,8 @@ import { Programs } from "./pages/schedule/programs";
 import { Rooms } from "./pages/schedule/rooms";
 import { ScheduleSetup } from "./pages/schedule/setup";
 import { Weekly } from "./pages/schedule/weekly";
+import { Clubs, NewClub } from "./pages/settings/clubs";
+import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
 import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
@@ -56,13 +59,16 @@ export const places: Place[] = [
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, needs: ["people.read"], also: "prices memberships" },
   { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
+  { area: "Settings", name: "Clubs", to: "/settings/clubs", page: Clubs, needs: ["settings.manage"], inner: { new: NewClub }, also: "locations sites time zone currency" },
   { area: "Settings", name: "Users", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite" },
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import }, also: "import export files copy download" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
-  { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
+  // Whoever runs a server with many teams updates it, and may be let in to help.
+  HOSTED ? { area: "Settings", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
+    : { area: "Settings", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
 ];
 
 /** The areas and pages somebody may use. */

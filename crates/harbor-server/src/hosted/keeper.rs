@@ -154,7 +154,7 @@ async fn template(main: &App, limits: &Limits, day: NaiveDate) -> Result<String>
 async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Result<Vec<Staff>> {
     db::migrate(pool).await?;
     db::grant(pool).await?;
-    let app = App { pool: pool.clone(), files, work: Work::Caller, place: None, ..main.clone() };
+    let app = App { pool: pool.clone(), files, work: Work::Caller, place: None, team: None, ..main.clone() };
     demo::fill(&app, limits.people, false).await?;
     demo::only_invented(pool).await?;
     let staff = staff(&app).await?;

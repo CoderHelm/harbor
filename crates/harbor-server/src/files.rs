@@ -3,6 +3,8 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, bail};
+#[cfg(feature = "aws")]
+use aws_sdk_s3::error::ProvideErrorMetadata;
 
 #[derive(Clone)]
 pub enum Files {
@@ -11,17 +13,26 @@ pub enum Files {
     Bucket {
         client: aws_sdk_s3::Client,
         bucket: String,
+        /// Whether its credentials may list. Without that, AWS says of a missing file only that it
+        /// may not be read.
+        lists: bool,
     },
     /// The part of another store that belongs to one place, such as `imports/<place>/`.
     Within {
         files: Box<Files>,
         place: String,
+        /// What kinds of files the place may keep.
+        kinds: &'static [&'static str],
     },
 }
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
 /// such as `events/`, so nothing can leave a place.
 pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "photos"];
+
+/// What a team may keep. The last ones are read by functions that know the team from the
+/// place in the store, so what a team writes there can only ever be its own.
+pub(crate) const TEAM_KINDS: &[&str] = &["imports", "exports", "jobs", "photos", "events", "directory/requests", "directory/answers", "directory/public"];
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -40,17 +51,19 @@ impl Files {
         Ok(folder.join(key))
     }
 
-    /// The key in the whole store of a file that one place knows as `key`.
-    fn within(place: &str, key: &str) -> anyhow::Result<String> {
-        match key.split_once('/') {
-            Some((kind, rest)) if KINDS.contains(&kind) => Ok(format!("{kind}/{place}/{rest}")),
-            _ => bail!("the demo keeps no files of this kind"),
+    /// The key in the whole store of a file that one place knows as `key`: `imports/1` is `imports/<place>/1`,
+    /// and `directory/public.json` is `directory/public/<place>.json`.
+    fn within(place: &str, kinds: &[&str], key: &str) -> anyhow::Result<String> {
+        if key.split('/').any(|part| matches!(part, "" | "." | "..")) {
+            bail!("not a file key");
         }
+        let rest = |kind: &&str| key.strip_prefix(*kind).filter(|r| r.starts_with(['/', '.'])).map(|r| format!("{kind}/{place}{r}"));
+        kinds.iter().find_map(rest).context("no files of this kind are kept here")
     }
 
     pub async fn put(&self, key: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
         match self {
-            Files::Within { files, place } => Box::pin(files.put(&Self::within(place, key)?, bytes)).await,
+            Files::Within { files, place, kinds } => Box::pin(files.put(&Self::within(place, kinds, key)?, bytes)).await,
             Files::Folder(folder) => {
                 let path = Self::path(folder, key)?;
                 if let Some(parent) = path.parent() {
@@ -59,7 +72,7 @@ impl Files {
                 tokio::fs::write(&path, bytes).await.context("could not store a file")
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket } => {
+            Files::Bucket { client, bucket, .. } => {
                 client.put_object().bucket(bucket).key(key).body(bytes.into()).send().await.context("could not store a file")?;
                 Ok(())
             }
@@ -69,16 +82,17 @@ impl Files {
     /// The file, or nothing when it was never stored.
     pub async fn get(&self, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
         match self {
-            Files::Within { files, place } => Box::pin(files.get(&Self::within(place, key)?)).await,
+            Files::Within { files, place, kinds } => Box::pin(files.get(&Self::within(place, kinds, key)?)).await,
             Files::Folder(folder) => match tokio::fs::read(Self::path(folder, key)?).await {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(e).context("could not read a file"),
             },
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket } => match client.get_object().bucket(bucket).key(key).send().await {
+            Files::Bucket { client, bucket, lists } => match client.get_object().bucket(bucket).key(key).send().await {
                 Ok(object) => Ok(Some(object.body.collect().await?.to_vec())),
                 Err(e) if e.as_service_error().is_some_and(|s| s.is_no_such_key()) => Ok(None),
+                Err(e) if !lists && e.code() == Some("AccessDenied") => Ok(None),
                 Err(e) => Err(e).context("could not read a file"),
             },
         }
@@ -86,13 +100,13 @@ impl Files {
 
     pub async fn remove(&self, key: &str) -> anyhow::Result<()> {
         match self {
-            Files::Within { files, place } => Box::pin(files.remove(&Self::within(place, key)?)).await,
+            Files::Within { files, place, kinds } => Box::pin(files.remove(&Self::within(place, kinds, key)?)).await,
             Files::Folder(folder) => match tokio::fs::remove_file(Self::path(folder, key)?).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("could not remove a file"),
                 _ => Ok(()),
             },
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket } => {
+            Files::Bucket { client, bucket, .. } => {
                 client.delete_object().bucket(bucket).key(key).send().await.context("could not remove a file")?;
                 Ok(())
             }
@@ -108,7 +122,7 @@ impl Files {
                 _ => Ok(()),
             },
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket } => loop {
+            Files::Bucket { client, bucket, .. } => loop {
                 // What was listed is gone before the next look, so the first page is always enough.
                 let found = client.list_objects_v2().bucket(bucket).prefix(prefix).send().await.context("could not list files")?;
                 if found.contents().is_empty() {
@@ -123,13 +137,13 @@ impl Files {
 
     pub async fn upload(&self, key: &str, size: i64) -> anyhow::Result<Upload> {
         match self {
-            Files::Within { files, place } => Box::pin(files.upload(&Self::within(place, key)?, size)).await,
+            Files::Within { files, place, kinds } => Box::pin(files.upload(&Self::within(place, kinds, key)?, size)).await,
             Files::Folder(_) => {
                 let _ = (key, size);
                 Ok(Upload::Here)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket } => {
+            Files::Bucket { client, bucket, .. } => {
                 let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(900))?;
                 let request = client.put_object().bucket(bucket).key(key).content_length(size).presigned(good_for).await?;
                 Ok(Upload::Url(request.uri().to_string()))
@@ -140,13 +154,13 @@ impl Files {
     /// A short lived address to download from, when files are in a bucket.
     pub async fn link(&self, key: &str, name: &str) -> anyhow::Result<Option<String>> {
         match self {
-            Files::Within { files, place } => Box::pin(files.link(&Self::within(place, key)?, name)).await,
+            Files::Within { files, place, kinds } => Box::pin(files.link(&Self::within(place, kinds, key)?, name)).await,
             Files::Folder(_) => {
                 let _ = (key, name);
                 Ok(None)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket } => {
+            Files::Bucket { client, bucket, .. } => {
                 let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(300))?;
                 let named = format!("attachment; filename=\"{name}\"");
                 let request = client.get_object().bucket(bucket).key(key).response_content_disposition(named).presigned(good_for).await?;
@@ -163,7 +177,7 @@ mod tests {
     #[tokio::test]
     async fn a_place_reaches_only_its_own_files() {
         let whole = Files::Folder(tempfile::tempdir().unwrap().keep());
-        let of = |place: &str| Files::Within { files: Box::new(whole.clone()), place: place.into() };
+        let of = |place: &str| Files::Within { files: Box::new(whole.clone()), place: place.into(), kinds: KINDS };
         let (a, b) = (of("a"), of("b"));
         a.put("imports/1/0", b"mine".to_vec()).await.unwrap();
         assert_eq!(whole.get("imports/a/1/0").await.unwrap().unwrap(), b"mine");
@@ -173,6 +187,17 @@ mod tests {
         }
         // Not even with a key made to climb out.
         assert!(b.get("imports/../a/1/0").await.is_err());
+        assert!(b.get("exports./../a/1").await.is_err());
+        let team = Files::Within { files: Box::new(whole.clone()), place: "t".into(), kinds: TEAM_KINDS };
+        for (its, whole_key) in
+            [("directory/public.json", "directory/public/t.json"), ("directory/requests/1.json", "directory/requests/t/1.json"), ("events/2/1", "events/t/2/1")]
+        {
+            team.put(its, vec![1]).await.unwrap();
+            assert_eq!(whole.get(whole_key).await.unwrap(), Some(vec![1]), "{its}");
+        }
+        for key in ["directory/other", "directory/publicity/1", "mail/requests/1.json", "hosted/1.json", "updates/requests/1.json"] {
+            assert!(team.put(key, vec![]).await.is_err(), "{key}");
+        }
         whole.remove_under("imports/a/").await.unwrap();
         assert_eq!(a.get("imports/1/0").await.unwrap(), None);
     }

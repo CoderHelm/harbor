@@ -8,3 +8,5 @@ REVOKE UPDATE ON billing.ledger_entry, platform.audit_log FROM harbor_app;
 -- These rows are worked out from a membership's changes, which are never removed.
 GRANT DELETE ON memberships.membership_price_line, memberships.membership_person, memberships.membership_freeze, memberships.membership_addon, memberships.membership_share, memberships.brought_price TO harbor_app;
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;
+-- The front door of a server with many teams. Empty everywhere else.
+GRANT DELETE ON platform.front_link, platform.front_session, platform.team_person, platform.team_job TO harbor_app;

@@ -879,6 +879,52 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "Clubs"
+        ],
+        "summary": "Add a club. The first one is how a new Harbor begins when nothing is brought from another system.",
+        "operationId": "addClub",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewClub"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Club"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/companies": {
@@ -1699,6 +1745,108 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/help": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Whether support is let in.",
+        "operationId": "readHelp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedHelp"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Let support in for some hours. It can read and change nothing.",
+        "operationId": "allowHelp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostedHelpFor"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedHelp"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Stop letting support in. Whoever is in is out at once.",
+        "operationId": "endHelp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedHelp"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -10840,6 +10988,39 @@
           }
         }
       },
+      "HostedHelp": {
+        "type": "object",
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who let it in."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when support is let in. Null when it is not."
+          }
+        }
+      },
+      "HostedHelpFor": {
+        "type": "object",
+        "required": [
+          "hours"
+        ],
+        "properties": {
+          "hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From 1 to 72."
+          }
+        }
+      },
       "Hours": {
         "type": "object",
         "required": [
@@ -12540,6 +12721,32 @@
             }
           }
         ]
+      },
+      "NewClub": {
+        "type": "object",
+        "required": [
+          "name",
+          "time_zone",
+          "currency",
+          "country"
+        ],
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Two letters, such as NL."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Three letters, such as EUR."
+          },
+          "name": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Such as Europe/Amsterdam. Days begin and end by it."
+          }
+        }
       },
       "NewCompany": {
         "type": "object",
@@ -16794,6 +17001,13 @@
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
           },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the team, on a server that holds many."
+          },
           "way": {
             "oneOf": [
               {
@@ -17106,6 +17320,13 @@
           "links": {
             "type": "boolean",
             "description": "Whether one time links are used here."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the team, on a server that holds many."
           },
           "ways": {
             "type": "array",

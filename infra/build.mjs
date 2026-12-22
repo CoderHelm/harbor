@@ -18,7 +18,7 @@ export function build({ version, program }) {
   if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error(`${version} is not a version like v1.2.3`);
   return template({
     version, files: { "harbor.zip": program }, source: `https://github.com/CoderHelm/harbor/releases/download/${version}`,
-    helper: read("helper.py"), updater: read("updater.py"),
+    helper: read("helper.py"), updater: read("updater.py"), mailer: read("mailer.py"),
   });
 }
 

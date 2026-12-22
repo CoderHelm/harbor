@@ -19,13 +19,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::files::Files;
+use crate::files::{Files, TEAM_KINDS};
 use crate::sealed::{self, Key};
+use crate::signin::PasswordPage;
 
 /// The password accounts of the install. Any other way to sign in is the id of a provider.
 pub const PASSWORD: &str = "password";
 /// Where the key that seals things for this function is published.
 const PUBLIC_KEY: &str = "directory/public.json";
+/// The name a team's password accounts are kept under.
+pub(crate) const OWN: &str = "accounts";
 const MOST_BYTES: usize = 1_000_000;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,6 +46,8 @@ pub enum Question {
     Forget { provider: Uuid },
     /// Change a password account.
     Account { act: Act, username: String, name: String },
+    /// Make the password accounts of a team, which are its own. Asked again, it finds what it made.
+    Open { origin: String, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +70,8 @@ pub struct Answer {
     pub authorize_url: Option<String>,
     /// What to ask it for, out of what it says it offers.
     pub scopes: Option<String>,
+    /// The sign-in page of the password accounts that were made.
+    pub page: Option<PasswordPage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,10 +111,10 @@ pub struct Who {
     pub hosted_domain: Option<String>,
 }
 
-fn trouble(kind: TroubleKind, text: impl Into<String>) -> Trouble {
+pub(crate) fn trouble(kind: TroubleKind, text: impl Into<String>) -> Trouble {
     Trouble { kind, text: text.into() }
 }
-type Told<T> = Result<T, Trouble>;
+pub(crate) type Told<T> = Result<T, Trouble>;
 
 impl From<anyhow::Error> for Trouble {
     fn from(e: anyhow::Error) -> Self {
@@ -136,6 +143,7 @@ pub struct Kept {
 }
 
 /// Where secrets are kept.
+#[derive(Clone)]
 pub enum Keep {
     /// Files only this account can read. For a copy on a person's own machine.
     Folder(PathBuf),
@@ -145,7 +153,16 @@ pub enum Keep {
 }
 
 impl Keep {
-    async fn get(&self, name: &str) -> anyhow::Result<Option<String>> {
+    /// The part that belongs to one team.
+    fn within(&self, team: Uuid) -> Self {
+        match self {
+            Keep::Folder(folder) => Keep::Folder(folder.join("teams").join(team.to_string())),
+            #[cfg(feature = "aws")]
+            Keep::Parameters { client, prefix } => Keep::Parameters { client: client.clone(), prefix: format!("{prefix}/teams/{team}") },
+        }
+    }
+
+    pub(crate) async fn get(&self, name: &str) -> anyhow::Result<Option<String>> {
         match self {
             Keep::Folder(folder) => match tokio::fs::read_to_string(folder.join(name)).await {
                 Ok(text) => Ok(Some(text)),
@@ -162,7 +179,7 @@ impl Keep {
     }
 
     /// Without `over`, a value already there stays, and that is an error.
-    async fn put(&self, name: &str, value: &str, over: bool) -> anyhow::Result<()> {
+    pub(crate) async fn put(&self, name: &str, value: &str, over: bool) -> anyhow::Result<()> {
         match self {
             Keep::Folder(folder) => {
                 use tokio::io::AsyncWriteExt;
@@ -208,6 +225,7 @@ impl Keep {
 }
 
 /// The password accounts, where there are any.
+#[derive(Clone)]
 pub enum Accounts {
     None,
     #[cfg(feature = "aws")]
@@ -215,6 +233,17 @@ pub enum Accounts {
         client: aws_sdk_cognitoidentityprovider::Client,
         pool: String,
     },
+    /// Each team has a pool of its own, made when the team is.
+    #[cfg(feature = "aws")]
+    Each(Arc<crate::hosted::teams::pools::Pools>),
+}
+
+/// The password accounts of one team as they are kept beside its secrets.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Own {
+    pub pool: String,
+    pub kept: Kept,
+    pub page: PasswordPage,
 }
 
 pub struct Directory {
@@ -223,6 +252,9 @@ pub struct Directory {
     /// How to reach the sign-in page of the password accounts.
     password: Option<Kept>,
     http: reqwest::Client,
+    /// The team everything here is for, on a server that holds many. Its key, its secrets and
+    /// its accounts are its own, and what is sealed names it.
+    team: Option<Uuid>,
     /// Lets a provider run on this machine, to develop and test against.
     local: bool,
 }
@@ -274,7 +306,19 @@ impl Directory {
         if !local {
             http = http.https_only(true).dns_resolver(Arc::new(PublicOnly));
         }
-        Ok(Self { keep, accounts, password, http: http.build()?, local })
+        Ok(Self { keep, accounts, password, http: http.build()?, team: None, local })
+    }
+
+    /// The same for one team, which reaches nothing of another.
+    pub fn of_team(&self, team: Uuid) -> Self {
+        Self { keep: self.keep.within(team), accounts: self.accounts.clone(), password: None, http: self.http.clone(), team: Some(team), local: self.local }
+    }
+
+    async fn own(&self) -> anyhow::Result<Option<Own>> {
+        if self.team.is_none() {
+            return Ok(None);
+        }
+        Ok(self.keep.get(OWN).await?.map(|t| serde_json::from_str(&t)).transpose()?)
     }
 
     /// Answers a question. What went wrong is part of the answer.
@@ -308,7 +352,7 @@ impl Directory {
                 answer.who = Some(who);
             }
             Question::Still { way, sealed, groups_claim } => {
-                let pass: Pass = serde_json::from_slice(&self.open(&pass_of(&way), &sealed).await?).map_err(anyhow::Error::from)?;
+                let pass: Pass = serde_json::from_slice(&self.open(&pass_of(self.team, &way), &sealed).await?).map_err(anyhow::Error::from)?;
                 let kept = self.kept(&way).await?;
                 let tokens = self.tokens(&kept, &[("grant_type", "refresh_token"), ("refresh_token", &pass.refresh)], TroubleKind::Gone).await?;
                 if let Some(id_token) = tokens.id_token {
@@ -325,6 +369,10 @@ impl Directory {
             }
             Question::Forget { provider } => self.keep.remove(&provider.to_string()).await?,
             Question::Account { act, username, name } => self.account(act, &username, &name).await?,
+            Question::Open { origin, name } => {
+                self.ready(files).await?;
+                answer.page = self.open_accounts(&origin, &name).await?;
+            }
         }
         Ok(answer)
     }
@@ -355,7 +403,7 @@ impl Directory {
 
     async fn seal_pass(&self, way: &str, subject: &str, refresh: String) -> anyhow::Result<String> {
         let pass = Pass { subject: subject.into(), refresh };
-        sealed::seal(&self.key().await?.public()?, &pass_of(way), &serde_json::to_vec(&pass)?)
+        sealed::seal(&self.key().await?.public()?, &pass_of(self.team, way), &serde_json::to_vec(&pass)?)
     }
 
     // --------------------------------------------------------------- the provider
@@ -428,7 +476,7 @@ impl Directory {
 
         let name = provider.to_string();
         let secret = match secret {
-            Some(sealed) => String::from_utf8(self.open(&secret_of(provider), &sealed).await?).map_err(anyhow::Error::from)?,
+            Some(sealed) => String::from_utf8(self.open(&secret_of(self.team, provider), &sealed).await?).map_err(anyhow::Error::from)?,
             // The kept secret stays only with the provider it was made for.
             None => match self.keep.get(&name).await?.map(|k| serde_json::from_str::<Kept>(&k)).transpose().map_err(anyhow::Error::from)? {
                 Some(Kept { secret: Some(secret), issuer: before, .. }) if before == issuer => secret,
@@ -443,7 +491,10 @@ impl Directory {
     async fn kept(&self, way: &str) -> Told<Kept> {
         let missing = || trouble(TroubleKind::Setup, "This way to sign in is not set up. An administrator can paste its secret again.");
         if way == PASSWORD {
-            return self.password.clone().ok_or_else(missing);
+            return match &self.password {
+                Some(kept) => Ok(kept.clone()),
+                None => self.own().await?.map(|own| own.kept).ok_or_else(missing),
+            };
         }
         // Only an id may name what is kept.
         let id: Uuid = way.parse().map_err(|_| missing())?;
@@ -577,8 +628,32 @@ impl Directory {
         })
     }
 
-    async fn account(&self, act: Act, username: &str, name: &str) -> Told<()> {
+    async fn open_accounts(&self, origin: &str, name: &str) -> Told<Option<PasswordPage>> {
+        let Some(team) = self.team else { return Err(trouble(TroubleKind::Setup, "Only a team has accounts of its own.")) };
         match &self.accounts {
+            #[cfg(feature = "aws")]
+            Accounts::Each(pools) => Ok(Some(pools.open(&self.keep, team, origin, name).await?.page)),
+            _ => {
+                let _ = (team, origin, name);
+                Ok(None)
+            }
+        }
+    }
+
+    async fn account(&self, act: Act, username: &str, name: &str) -> Told<()> {
+        #[cfg(feature = "aws")]
+        let accounts = match &self.accounts {
+            Accounts::Each(pools) => {
+                let own = self.own().await?.ok_or_else(|| trouble(TroubleKind::Setup, "The password accounts of this team are not made yet."))?;
+                Accounts::Cognito { client: pools.client.clone(), pool: own.pool }
+            }
+            other => other.clone(),
+        };
+        #[cfg(not(feature = "aws"))]
+        let accounts = self.accounts.clone();
+        match &accounts {
+            #[cfg(feature = "aws")]
+            Accounts::Each(_) => Err(trouble(TroubleKind::Setup, "The password accounts of this team are not made yet.")),
             Accounts::None => {
                 let _ = (act, username, name);
                 Err(trouble(TroubleKind::Setup, "This copy of Harbor has no password accounts. Make a sign-in link for them instead."))
@@ -663,11 +738,15 @@ fn list(v: Option<&Value>) -> Vec<String> {
 }
 
 /// What is sealed, and whose it is. One can never be opened as the other.
-fn secret_of(provider: Uuid) -> String {
-    format!("provider/{provider}/client_secret")
+fn secret_of(team: Option<Uuid>, provider: Uuid) -> String {
+    whose(team, &format!("provider/{provider}/client_secret"))
 }
-fn pass_of(way: &str) -> String {
-    format!("way/{way}/pass")
+fn pass_of(team: Option<Uuid>, way: &str) -> String {
+    whose(team, &format!("way/{way}/pass"))
+}
+/// A value copied from one team's database to another's names the wrong team, and does not open there.
+pub(crate) fn whose(team: Option<Uuid>, what: &str) -> String {
+    team.map_or_else(|| what.into(), |t| format!("team/{t}/{what}"))
 }
 
 fn request(id: Uuid) -> String {
@@ -697,8 +776,14 @@ impl Directory {
         files.put(&reply(id), serde_json::to_vec(&answer)?).await
     }
 
-    /// Does what a question file asks. Queues may deliver a notice twice.
+    /// Does what a question file asks. Queues may deliver a notice twice. On a server with many
+    /// teams the file is `directory/requests/<team>/<id>.json`, and only the team itself can write there.
     pub async fn act_on_file(&self, files: &Files, key: &str) -> anyhow::Result<()> {
+        if let Some((team, name)) = key.strip_prefix("directory/requests/").and_then(|k| k.split_once('/')) {
+            let team: Uuid = team.parse()?;
+            let its = Files::Within { files: Box::new(files.clone()), place: team.to_string(), kinds: TEAM_KINDS };
+            return Box::pin(self.of_team(team).act_on_file(&its, &format!("directory/requests/{name}"))).await;
+        }
         let id: Uuid = key.strip_prefix("directory/requests/").and_then(|k| k.strip_suffix(".json")).context("not a question")?.parse()?;
         let Some(file) = files.get(key).await? else { return Ok(()) };
         let question = serde_json::from_slice(&file)?;
@@ -718,9 +803,9 @@ impl Directory {
 
 /// Seals the client secret of a provider for the directory function. Nothing else can open it, this program included.
 /// None when the install has not made its key yet.
-pub async fn seal(files: &Files, provider: Uuid, secret: &str) -> anyhow::Result<Option<String>> {
+pub async fn seal(files: &Files, team: Option<Uuid>, provider: Uuid, secret: &str) -> anyhow::Result<Option<String>> {
     let Some(key) = files.get(PUBLIC_KEY).await? else { return Ok(None) };
-    sealed::seal(&serde_json::from_slice::<String>(&key)?, &secret_of(provider), secret.as_bytes()).map(Some)
+    sealed::seal(&serde_json::from_slice::<String>(&key)?, &secret_of(team, provider), secret.as_bytes()).map(Some)
 }
 
 #[cfg(test)]

@@ -52,6 +52,14 @@ export const parameters = {
     Type: "String", Default: "on", AllowedValues: ["on", "off"],
     Description: "off leaves your AWS account number out of the addresses people see. Choose it when you install. Never change it on a running install: that replaces the bucket of files.",
   },
+  Hosting: {
+    Type: "String", Default: "one", AllowedValues: ["one", "many"],
+    Description: "one: this Harbor is for one organization and its clubs. many: it holds many teams, each with its own address under Hostname, its own staff and its own database. Choose it when you install, and never change it after.",
+  },
+  MailFrom: {
+    Type: "String", Default: "", AllowedPattern: "^$|^[^\\s@<>\"]+@[a-z0-9.-]+\\.[a-z]{2,63}$", ConstraintDescription: "an email address, or empty",
+    Description: "With many teams: who invitations and links come from. Empty for no-reply@ your Hostname, which is then set up for email with DKIM, SPF and DMARC. For another address, its domain has to be verified in Amazon SES in this account and region.",
+  },
   Demo: {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "on makes this a public demo that anyone can enter without a login, with invented members and nothing kept. Never for a club: Harbor refuses it when the database holds a real one.",
@@ -67,6 +75,7 @@ const groups = [
   ["Database", ["DatabaseMin", "DatabaseMax", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone"]],
   ["Deleting", ["KeepFilesOnDelete"]],
+  ["Many teams", ["Hosting", "MailFrom"]],
   ["Public demo", ["Demo"]],
 ];
 
@@ -83,7 +92,11 @@ export const conditions = {
   PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
   AccountInNames: is("AccountInNames", "on"),
   IsDemo: is("Demo", "on"),
-  IsForAClub: is("Demo", "off"),
+  HoldsMany: is("Hosting", "many"),
+  HoldsOne: is("Hosting", "one"),
+  IsForAClub: { "Fn::And": [is("Demo", "off"), is("Hosting", "one")] },
+  MakesDatabases: { "Fn::Or": [is("Demo", "on"), is("Hosting", "many")] },
+  SendsFromItsName: { "Fn::And": [is("Hosting", "many"), is("MailFrom", "")] },
   Sleeps: is("DatabaseMin", "0"),
   HasStandby: is("Standby", "on"),
   HasFirewall: { "Fn::And": [is("Firewall", "on"), is("AWS::Region", "us-east-1")] },
@@ -91,6 +104,15 @@ export const conditions = {
 };
 
 export const rules = {
+  ManyTeamsNeed: {
+    RuleCondition: is("Hosting", "many"),
+    Assertions: [
+      { Assert: { "Fn::And": [not(is("Hostname", "")), not(is("HostedZone", ""))] }, AssertDescription: "Hosting many teams needs Hostname and HostedZone, because each team gets its own address under it." },
+      { Assert: not(is("DatabaseMin", "0")), AssertDescription: "A server with many teams is never asleep. Choose a DatabaseMin of 0.5 or more." },
+      { Assert: is("Demo", "off"), AssertDescription: "A public demo cannot hold teams. Install it on its own." },
+      { Assert: is("KeepFilesOnDelete", "true"), AssertDescription: "The files of teams are kept when the stack is deleted." },
+    ],
+  },
   HostnameNeedsItsCertificate: {
     Assertions: [{
       Assert: { "Fn::Or": [

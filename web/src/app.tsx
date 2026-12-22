@@ -4,8 +4,10 @@ import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "
 import { Failure } from "./api";
 import { areasFor, placeOf, places } from "./areas";
 import { useClub } from "./club";
+import { frontDoor, HOSTED, HOSTING } from "./hosting";
 import { Palette } from "./palette";
 import { Asleep, DEMO, DemoBar, OnlyToSee, Welcome } from "./pages/demo";
+import { Front, NoTeam } from "./pages/front";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
@@ -16,6 +18,8 @@ import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Me
 
 export function App() {
   const { pathname } = useLocation();
+  if (HOSTING === "front") return <Front />;
+  if (HOSTING && !HOSTED) return <NoTeam />;
   if (pathname === "/sign-in") return DEMO ? <Welcome /> : <SignIn />;
   return <SignedIn />;
 }
@@ -110,7 +114,7 @@ function Bars({ session, onFind }: { session: Session; onFind: () => void }) {
   const area = areas.find((a) => a.name === here?.area);
   const link = (a: (typeof areas)[number]) => <Link key={a.name} to={a.pages[0]!.to} aria-current={a === area ? "page" : undefined}>{a.name}</Link>;
   const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
-  const account: Action[] = [{ name: "Your account", to: "/account" }, ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })), { name: "Sign out", line: true, do: () => signOut(client) }];
+  const account: Action[] = [{ name: "Your account", to: "/account" }, ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })), ...(HOSTED ? [{ name: "Your teams", line: true, do: () => window.location.assign(frontDoor()) }] : []), { name: "Sign out", line: true, do: () => signOut(client) }];
   return (
     <header>
       <div className="bar">

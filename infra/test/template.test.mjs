@@ -4,7 +4,17 @@ import { build } from "../build.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
 const of = (type) => Object.entries(t.Resources).filter(([, r]) => r.Type === type);
-const statements = (role) => role.Properties.Policies.flatMap((p) => (p["Fn::If"]?.[1] ?? p).PolicyDocument.Statement);
+const NONE = { Ref: "AWS::NoValue" };
+/** What is left of a value on an install where these conditions are true. */
+const where = (value, ...yes) => {
+  if (Array.isArray(value)) return value.map((v) => where(v, ...yes)).filter((v) => v !== undefined);
+  if (!value || typeof value !== "object") return value;
+  if (value.Ref === NONE.Ref) return undefined;
+  if (value["Fn::If"]) return where(value["Fn::If"][yes.includes(value["Fn::If"][0]) ? 1 : 2], ...yes);
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, where(v, ...yes)]).filter(([, v]) => v !== undefined));
+};
+/** Everything a role may do in any kind of install. */
+const statements = (role) => ["HoldsOne", "HoldsMany"].flatMap((kind) => where(role.Properties.Policies, "IsDemo", kind).flatMap((p) => p.PolicyDocument.Statement));
 const text = (v) => (typeof v === "string" ? v : JSON.stringify(v));
 
 test("only the email has to be filled in", () => {
@@ -28,7 +38,7 @@ test("every role of a function carries the boundary, and every function keeps it
 });
 
 test("a role reaches everything only where AWS allows no narrower choice", () => {
-  const open = { "ec2:CreateNetworkInterface": 1, "cloudformation:GetTemplateSummary": 1 };
+  const open = { "ec2:CreateNetworkInterface": 1, "cloudformation:GetTemplateSummary": 1, "cognito-idp:CreateUserPool": 1, "cognito-idp:ListUserPools": 1 };
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const s of statements(role)) {
@@ -38,10 +48,82 @@ test("a role reaches everything only where AWS allows no narrower choice", () =>
   }
 });
 
+/** Of these resources, those that something in an install where these conditions are true would name. */
+function named(yes, gone) {
+  const names = (value) => {
+    if (Array.isArray(value)) return value.flatMap(names);
+    if (!value || typeof value !== "object") return [];
+    const own = value.Ref ?? value["Fn::GetAtt"]?.[0];
+    const inText = [value["Fn::Sub"]].flat().filter((v) => typeof v === "string").flatMap((v) => [...v.matchAll(/\$\{(\w+)/g)].map((m) => m[1]));
+    return [...[own, ...inText].filter((n) => gone.includes(n)), ...Object.values(value).flatMap(names)];
+  };
+  return Object.entries(t.Resources).filter(([id, r]) => !gone.includes(id) && (!r.Condition || yes.includes(r.Condition)))
+    .flatMap(([id, r]) => names(where(r.Properties, ...yes)).map((n) => `${id} names ${n}`));
+}
+const only = (...conditions) => Object.entries(t.Resources).filter(([, r]) => conditions.includes(r.Condition)).map(([id]) => id);
+
+test("an install for one organization holds nothing made for many teams", () => {
+  assert.equal(t.Parameters.Hosting.Default, "one");
+  const many = only("HoldsMany", "SendsFromItsName", "MakesDatabases", "IsDemo");
+  assert.ok(many.includes("TeamFilesRole") && many.includes("Operator") && many.includes("Sender"));
+  assert.deepEqual(named(["HoldsOne", "IsForAClub"], many), []);
+  // The limit on its roles is the same as before, since an update may not change it.
+  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|ses:|CreateUserPool/));
+});
+
+test("a server with many teams has no accounts of its own, never sleeps and is not lost by mistake", () => {
+  assert.deepEqual(named(["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasZone", "MakesCertificate", "HasHostname", "HasFirewall"], only("HoldsOne", "IsForAClub", "IsDemo")), []);
+  const db = where(t.Resources.Database.Properties, "HoldsMany");
+  assert.deepEqual([db.DeletionProtection, db.BackupRetentionPeriod], [true, 35]);
+  assert.equal(where(t.Resources.Database.Properties, "HoldsOne").DeletionProtection, undefined);
+  const { RuleCondition, Assertions } = t.Rules.ManyTeamsNeed;
+  assert.deepEqual(RuleCondition, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] });
+  assert.match(JSON.stringify(Assertions), /"DatabaseMin"},"0"/);
+});
+
+test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
+  const kinds = /\/(imports|exports|photos|events|directory\/[a-z]+)\//;
+  for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
+    const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
+    assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
+    assert.ok(own.some((s) => s.Action === "sts:AssumeRole"), id);
+  }
+  const { TeamFilesRole: files, TeamDoor: door } = t.Resources;
+  assert.ok(files.Properties.Policies[0].PolicyDocument.Statement[0].Resource.every((r) => kinds.test(text(r).replace("/jobs/", "/imports/"))));
+  assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
+});
+
+test("what CloudFront keeps is kept for each address apart", () => {
+  const many = where(t.Resources.Edge.Properties.DistributionConfig, "HoldsMany", "MakesDatabases", "HasHostname");
+  assert.equal(many.DefaultCacheBehavior.CachePolicyId, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad");
+  assert.deepEqual(many.CacheBehaviors.map((b) => b.CachePolicyId), [{ Ref: "CacheForEach" }]);
+  const key = t.Resources.CacheForEach.Properties.CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin;
+  assert.deepEqual(key.HeadersConfig, { HeaderBehavior: "whitelist", Headers: ["x-harbor-host"] });
+  // The edge writes that header itself, in front of both.
+  for (const b of [many.DefaultCacheBehavior, ...many.CacheBehaviors]) assert.equal(b.FunctionAssociations.length, 1);
+});
+
+test("the limits AWS sets for policies are kept in every kind of install", () => {
+  // What the policy is once CloudFormation has filled in the names, with an account and a stage as long as they get.
+  const filled = (v) => {
+    if (Array.isArray(v)) return v.map(filled);
+    if (!v || typeof v !== "object") return v;
+    if (v.Ref || v["Fn::GetAtt"]) return "arn:aws:iam::123456789012:role/harbor-hosted-directory";
+    if (v["Fn::Sub"]) return [v["Fn::Sub"]].flat()[0].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "123456789012").replaceAll("${Stage}", "hosted").replaceAll(/\$\{[^}]+\}/g, "0a1b2c3d4e5f");
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, filled(x)]));
+  };
+  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases"))).length;
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    const boundary = long(t.Resources.Boundary.Properties.PolicyDocument, kind);
+    assert.ok(boundary < 6144, `the boundary is ${boundary} in ${kind}`);
+    for (const [id, r] of of("AWS::IAM::Role")) assert.ok(long(r.Properties.Policies, kind) < 10_240, `${id} is ${long(r.Properties.Policies, kind)} in ${kind}`);
+  }
+});
+
 test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
   const may = (role) => statements(t.Resources[role]).filter((s) => [s.Resource].flat().some((r) => text(r).includes("/photos/*"))).flatMap((s) => s.Action).toSorted();
-  assert.deepEqual(may("ApiRole"), ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);
-  assert.deepEqual(may("KeeperRole"), ["s3:DeleteObject"]);
+  assert.deepEqual([...new Set(may("ApiRole"))], ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);
+  assert.deepEqual([...new Set(may("KeeperRole"))], ["s3:DeleteObject"]);
 });
 
 test("names keep the account's number in an old install and leave it out of a new one", () => {
@@ -83,7 +165,7 @@ test("the deploy role cannot loosen itself or the boundary", () => {
 test("functions that reach the database have no way out, and the others cannot reach it", () => {
   assert.equal(of("AWS::EC2::NatGateway").length + of("AWS::EC2::InternetGateway").length + of("AWS::EC2::Route").length, 0);
   const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig).map(([id]) => id).toSorted();
-  assert.deepEqual(inside, ["Api", "Keeper", "Migrate", "Worker"]);
+  assert.deepEqual(inside, ["Api", "Keeper", "Migrate", "Operator", "Worker"]);
   assert.equal(t.Resources.DatabaseWriter.Properties.PubliclyAccessible, false);
 });
 
@@ -130,7 +212,7 @@ test("only the directory function can read a client secret, and only it can answ
 });
 
 test("whatever a role is given, the boundary allows", () => {
-  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat());
+  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany").Action].flat());
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);
@@ -139,7 +221,7 @@ test("whatever a role is given, the boundary allows", () => {
 
 test("the sign-in settings are JSON, and hold no secret", () => {
   for (const [id, name] of [["Api", "HARBOR_SIGN_IN"], ["Directory", "HARBOR_PASSWORD_PAGE"]]) {
-    const value = t.Resources[id].Properties.Environment.Variables[name]["Fn::Sub"];
+    const value = t.Resources[id].Properties.Environment.Variables[name]["Fn::If"].find((v) => v["Fn::Sub"])["Fn::Sub"];
     const read = JSON.parse([value].flat()[0].replace(/\$\{[^}]+\}/g, "x"));
     assert.ok(!JSON.stringify(read).includes("secret"));
     assert.ok((read.password ?? read).authorize_url.endsWith("/oauth2/authorize"));
@@ -148,17 +230,10 @@ test("the sign-in settings are JSON, and hold no secret", () => {
 
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {
   assert.equal(t.Parameters.Demo.Default, "off");
-  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsDemo").map(([id]) => id).toSorted();
+  const only = Object.entries(t.Resources).filter(([, r]) => ["IsDemo", "MakesDatabases"].includes(r.Condition)).map(([id]) => id).toSorted();
+  assert.deepEqual(t.Conditions.MakesDatabases, { "Fn::Or": [{ "Fn::Equals": [{ Ref: "Demo" }, "on"] }, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] }] });
   assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
-  // Whatever names one of them stands behind the same condition, or the stack would not be made.
-  const loose = (value) => {
-    if (Array.isArray(value)) return value.flatMap(loose);
-    if (!value || typeof value !== "object") return [];
-    if (value["Fn::If"]?.[0] === "IsDemo") return loose(value["Fn::If"][2]);
-    const named = value.Ref ?? value["Fn::GetAtt"]?.[0];
-    return [...(only.includes(named) ? [named] : []), ...Object.values(value).flatMap(loose)];
-  };
-  for (const [id, r] of Object.entries(t.Resources)) if (r.Condition !== "IsDemo") assert.deepEqual(loose(r.Properties), [], id);
+  assert.deepEqual(named(["HoldsOne", "IsForAClub"], only), []);
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
   for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
@@ -176,8 +251,9 @@ test("a zone in the account is enough for an address, and an own certificate sti
 
 test("the demo is told the address the edge saw, never one a visitor sent", () => {
   const handler = new Function(`${t.Resources.SayAddress.Properties.FunctionCode}; return handler;`)();
-  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
+  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
   assert.deepEqual(handler(sent).headers["x-harbor-address"], { value: "192.0.2.7" });
+  assert.deepEqual(handler(sent).headers["x-harbor-host"], { value: "tidewater.app.example.com" });
 });
 
 test("a version that is not a release is refused", () => {

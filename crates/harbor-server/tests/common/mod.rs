@@ -30,6 +30,7 @@ pub fn app(pool: PgPool) -> App {
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         place: None,
+        team: None,
     }
 }
 

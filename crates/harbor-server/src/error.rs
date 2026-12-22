@@ -78,6 +78,14 @@ impl From<sqlx::Error> for Error {
         if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("HB001") {
             return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first.");
         }
+        // Limits a team can run into on a server that holds many.
+        match e.as_database_error().and_then(|d| d.code()).as_deref() {
+            Some("53300") => return Error::because(503, "busy", "Harbor is doing a lot at once. Try again in a moment."),
+            Some("57014") => {
+                return Error::because(503, "too_long", "That took too long, so Harbor stopped it. Nothing was changed. Try again, or ask for less at once.");
+            }
+            _ => {}
+        }
         Error::Broken(e.into())
     }
 }

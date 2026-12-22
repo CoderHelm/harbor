@@ -89,6 +89,33 @@ class Helper(unittest.TestCase):
             sent = [c.kwargs["sql"] for c in self.aws["rds-data"].execute_statement.call_args_list]
             self.assertIn(wanted, sent)
             self.assertEqual(sum("ALTER ROLE" in s for s in sent), 1)
+            self.assertFalse(any("CREATEROLE" in s or "ADMIN" in s for s in sent))
+
+    def test_a_server_with_many_teams_is_closed_to_their_users_and_its_owner_makes_them(self):
+        self.it.database_users({"Cluster": "c", "Secret": "s", "Demo": "off", "Hosting": "many"})
+        sent = [c.kwargs["sql"] for c in self.aws["rds-data"].execute_statement.call_args_list]
+        for wanted in ("ALTER ROLE harbor_owner CREATEDB CREATEROLE", "REVOKE ALL ON DATABASE harbor FROM PUBLIC", "GRANT CONNECT ON DATABASE harbor TO harbor_app"):
+            self.assertIn(wanted, sent)
+
+    def test_teams_left_over_are_carried_on_by_another_run_and_only_the_last_one_answers(self):
+        event = {"RequestType": "Update", "ResourceProperties": {"Kind": "migrate"}, "ResponseURL": "https://example.com", "StackId": "s", "RequestId": "r", "LogicalResourceId": "Migration"}
+        context = types.SimpleNamespace(log_group_name="log", function_name="harbor-test-helper")
+        run = self.aws["lambda"].invoke
+        run.side_effect = lambda **_: {"Payload": io.BytesIO(b'{"more": true}')}
+        with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=AssertionError("answered")):
+            self.it.handler(event, context)
+        again = run.call_args.kwargs
+        self.assertEqual((again["FunctionName"], again["InvocationType"], json.loads(again["Payload"])), ("harbor-test-helper", "Event", event))
+        run.reset_mock(side_effect=True)
+        run.side_effect = lambda **_: {"Payload": io.BytesIO(b'{"more": false}')}
+        self.assertEqual(self.answer(event)["Status"], "SUCCESS")
+        self.assertEqual(run.call_count, 1)
+
+    def test_a_team_that_cannot_be_updated_stops_the_release_and_is_named(self):
+        self.aws["lambda"].invoke.return_value = {"FunctionError": "Unhandled", "Payload": io.BytesIO(b'{"errorMessage": "The team tidewater could not be updated, so the release stops here: bad column"}')}
+        told = self.answer({"RequestType": "Update", "ResourceProperties": {"Kind": "migrate"}})
+        self.assertEqual((told["Status"], "tidewater" in told["Reason"]), ("FAILED", True))
+        self.assertEqual(self.aws["lambda"].invoke.call_count, 1)
 
     def answer(self, event):
         sent = []
@@ -102,6 +129,38 @@ class Helper(unittest.TestCase):
         self.assertEqual(told["Status"], "FAILED")
         self.assertIn("bad column", told["Reason"])
         self.assertEqual(self.answer({"RequestType": "Delete", "ResourceProperties": {"Kind": "migrate"}})["Status"], "SUCCESS")
+
+
+class Mailer(unittest.TestCase):
+    def setUp(self):
+        self.it, self.aws = load("mailer", FILES="files", FROM="Harbor <no-reply@app.example.com>")
+        self.files, self.ses = self.aws["s3"], self.aws["sesv2"]
+        self.files.exceptions = types.SimpleNamespace(NoSuchKey=Missing)
+        self.files.delete_object = lambda Bucket, Key: self.files.files.pop((Bucket, Key), None)
+
+        class Refused(Exception):
+            response = {"Error": {"Code": "BadRequestException"}}
+
+        self.refused = Refused
+        self.ses.exceptions.BadRequestException = Refused
+        self.files.files[("files", "mail/requests/1.json")] = json.dumps({"to": "ada@example.com", "subject": "Hello", "text": "Line"}).encode()
+        self.event = {"Records": [{"body": json.dumps({"Records": [{"s3": {"object": {"key": "mail/requests/1.json"}}}]})}]}
+
+    def test_an_email_is_sent_once_from_our_own_address(self):
+        self.it.handler(self.event, None)
+        self.it.handler(self.event, None)
+        self.ses.send_email.assert_called_once()
+        sent = self.ses.send_email.call_args.kwargs
+        self.assertEqual((sent["FromEmailAddress"], sent["Destination"]), ("Harbor <no-reply@app.example.com>", {"ToAddresses": ["ada@example.com"]}))
+
+    def test_one_that_ses_never_takes_is_dropped_and_any_other_trouble_is_tried_again(self):
+        self.ses.send_email.side_effect = RuntimeError("too fast")
+        with self.assertRaises(RuntimeError):
+            self.it.handler(self.event, None)
+        self.assertEqual(len(self.files.files), 1)
+        self.ses.send_email.side_effect = self.refused
+        self.it.handler(self.event, None)
+        self.assertEqual(self.files.files, {})
 
 
 class Updater(unittest.TestCase):

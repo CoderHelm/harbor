@@ -125,7 +125,7 @@ async fn whole(db: &mut PgConnection, r: Row) -> Result<StaffMember> {
 }
 
 async fn one(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<StaffMember> {
-    let sql = format!("{ROW} WHERE u.id = $1 {}", if lock { "FOR UPDATE OF u" } else { "" });
+    let sql = format!("{ROW} WHERE u.id = $1 AND NOT u.support {}", if lock { "FOR UPDATE OF u" } else { "" });
     let row = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_optional(&mut *db).await?;
     whole(db, row.ok_or_else(|| Error::not_found("staff member"))?).await
 }
@@ -166,7 +166,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Sta
     let clubs = caller.clubs("staff.manage")?;
     settle(&app).await?;
     let mut db = app.pool.acquire().await?;
-    let rows: Vec<Row> = sqlx::query_as(crate::db::fixed(format!("{ROW} ORDER BY lower(u.name), u.id"))).fetch_all(&mut *db).await?;
+    let rows: Vec<Row> = sqlx::query_as(crate::db::fixed(format!("{ROW} WHERE NOT u.support ORDER BY lower(u.name), u.id"))).fetch_all(&mut *db).await?;
     let mut all = Vec::with_capacity(rows.len());
     for row in rows {
         all.push(whole(&mut db, row).await?);
@@ -256,10 +256,7 @@ pub async fn invite(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     if name.is_empty() || name.len() > 200 {
         return Err(Error::invalid("name", "Give their name."));
     }
-    let good = email.len() < 255
-        && !email.chars().any(|c| c.is_whitespace() || c.is_control())
-        && email.split_once('@').is_some_and(|(a, d)| !a.is_empty() && d.contains('.') && !d.contains('@'));
-    if !good {
+    if !crate::mail::good_address(&email) {
         return Err(Error::invalid("email", "That does not look like an email address."));
     }
     one_each(&body.roles)?;

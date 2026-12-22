@@ -2,6 +2,7 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
+import { frontDoor, HOSTED } from "../hosting";
 import { arrived } from "./settings/door";
 import { Button, Failed, Logo } from "../ui";
 import "./sign-in.css";
@@ -88,13 +89,14 @@ export function SignIn() {
     return (
       <>
         {ways.length > 0 && <div className="ways">{ways.map((w, n) => <Button key={w.id} kind={n === 0 ? "main" : "plain"} onClick={() => start(w.id)}>{w.kind === "password" ? "Use your email and password" : `Continue with ${w.name}`}</Button>)}</div>}
-        {!ways.length && options.data.links && (
+        {!ways.length && options.data.links && !HOSTED && (
           <>
             <p>Sign in with a one time link. Make one where Harbor is running:</p>
             <pre tabIndex={0}><code>harbor sign-in-link you@example.com</code></pre>
           </>
         )}
-        {!ways.length && !options.data.links && <p>No way to sign in is turned on. Ask whoever installed Harbor.</p>}
+        {!ways.length && (HOSTED || !options.data.links) && <p>No way to sign in is turned on. Ask whoever {HOSTED ? "looks after your team" : "installed Harbor"}.</p>}
+        {HOSTED && <p><a className="link" href={frontDoor()}>Find another team</a></p>}
       </>
     );
   };
@@ -102,7 +104,7 @@ export function SignIn() {
     <div className="sign-in">
       <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
-        <h1>{closing ? "You are signed in" : working ? "Signing you in" : error !== undefined ? "That did not work" : "Sign in"}</h1>
+        <h1>{closing ? "You are signed in" : working ? "Signing you in" : error !== undefined ? "That did not work" : options.data?.team ? `Sign in to ${options.data.team}` : "Sign in"}</h1>
         {error !== undefined && <Failed error={error} />}
         {options.error && <Failed error={options.error} again={() => options.refetch()} />}
         {content()}

@@ -25,6 +25,7 @@ pub mod files;
 pub mod hosted;
 pub mod imports;
 pub mod keys;
+pub mod mail;
 pub mod mapping;
 pub mod memberships;
 pub mod merge;

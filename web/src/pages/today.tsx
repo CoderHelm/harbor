@@ -21,7 +21,7 @@ export function Today() {
   if (!clubs.length) {
     return (
       <Page title={title()}>
-        <Empty title="Nothing here yet" action={<LinkButton kind="main" to="/move">Move your data in</LinkButton>}>Bring your clubs, people and memberships from your old system. Nothing is saved until you have checked it.</Empty>
+        <Empty title="Nothing here yet" action={<div className="actions"><LinkButton kind="main" to="/move">Move your data in</LinkButton>{may(session, ["settings.manage"]) && <LinkButton to="/settings/clubs/new">Add a club</LinkButton>}</div>}>Bring your clubs, people and memberships from your old system. Nothing is saved until you have checked it. Or start with an empty club.</Empty>
       </Page>
     );
   }

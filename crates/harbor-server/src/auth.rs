@@ -319,7 +319,9 @@ pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid
          SELECT r.everything, r.permissions, g.clubs FROM platform.staff_identity i
          JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
          JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) JOIN platform.role r ON r.id = g.role_id
-         WHERE i.id = $2 AND i.staff_user_id = $1",
+         WHERE i.id = $2 AND i.staff_user_id = $1
+         UNION ALL
+         SELECT false, permissions, NULL FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
     )
     .bind(staff)
     .bind(identity)
