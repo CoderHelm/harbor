@@ -12,9 +12,9 @@ const states: Record<string, string> = { waiting: "Waiting", sending: "On its wa
 const stateOf = (m: Message) => (["failed", "unsure"].includes(m.state) ? <Problem>{states[m.state]}</Problem> : states[m.state] ?? m.state);
 
 export const useMessages = (filter: { state?: string; person_id?: string }) => useInfiniteQuery({
-  queryKey: ["messages", filter], initialPageParam: undefined as string | undefined, placeholderData: (b) => b,
+  queryKey: ["messages", filter], initialPageParam: undefined as string | undefined,
   queryFn: ({ pageParam }) => ask(api.GET("/v1/messages", { params: { query: { ...filter, after: pageParam } } })),
-  getNextPageParam: (last) => last.next ?? undefined,
+  getNextPageParam: (last) => last.next ?? undefined, placeholderData: (before) => before,
 });
 
 export function MessageList({ query, person }: { query: ReturnType<typeof useMessages>; person?: boolean }) {

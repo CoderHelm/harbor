@@ -224,8 +224,9 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     assert_eq!(p.post("/v1/desk/sales", sale(500, json!([{ "method": "on_account", "amount_minor": 1080, "payer_id": stranger }]))).await.status, 422);
 
     // Two returns of the same two, at once: only one goes through.
+    let returns = format!("/v1/desk/sales/{}/returns", id(&sold));
     let back = || {
-        p.post(&format!("/v1/desk/sales/{}/returns", id(&sold)), json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 2, "to_shelf": true }], "payments": [{ "method": "cash", "amount_minor": 80 }, { "method": "on_account", "amount_minor": 1000, "payer_id": p.ada }] }))
+        p.post(&returns, json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 2, "to_shelf": true }], "payments": [{ "method": "cash", "amount_minor": 80 }, { "method": "on_account", "amount_minor": 1000, "payer_id": p.ada }] }))
     };
     let mut codes: Vec<u16> = futures(vec![back(), back()]).await.iter().map(|r| r.status.as_u16()).collect();
     codes.sort_unstable();
@@ -235,7 +236,8 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
 
     // Ten short: it needs a note, and the difference is posted.
     p.made("/v1/desk/sales", sale(500, cash(1080))).await;
-    let count = |n: i64, note: Value| p.post(&format!("/v1/desk/drawers/{drawer}/count"), json!({ "counted_minor": n, "note": note }));
+    let path = format!("/v1/desk/drawers/{drawer}/count");
+    let count = |n: i64, note: Value| p.post(&path, json!({ "counted_minor": n, "note": note }));
     assert_eq!(count(11_070, json!(null)).await.status, 422);
     let counted = count(11_070, json!("A coin fell behind the counter")).await;
     assert_eq!((counted.status.as_u16(), &counted.body["expected_minor"]), (200, &json!(11_080)));

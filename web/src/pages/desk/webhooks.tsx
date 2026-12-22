@@ -65,11 +65,11 @@ export function Webhook() {
   const show = query.get("show") ?? "", one = query.get("delivery") ?? undefined;
   const q = useQuery({ queryKey: ["webhooks", id], queryFn: () => ask(api.GET("/v1/webhooks/{id}", { params: { path: { id } } })) });
   const sent = useInfiniteQuery({
-    queryKey: ["webhooks", id, "deliveries", show], initialPageParam: undefined as string | undefined, placeholderData: (b) => b,
+    queryKey: ["webhooks", id, "deliveries", show], initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => ask(api.GET("/v1/webhooks/{id}/deliveries", { params: { path: { id }, query: { state: show || undefined, after: pageParam } } })),
+    getNextPageParam: (last) => last.next ?? undefined, placeholderData: (before) => before,
     // Something on its way is soon over, so it is looked at again.
     refetchInterval: (s) => (s.state.data?.pages[0]?.deliveries.some((d) => ["waiting", "sending"].includes(d.state)) ? 3_000 : false),
-    queryFn: ({ pageParam }) => ask(api.GET("/v1/webhooks/{id}/deliveries", { params: { path: { id }, query: { state: show || undefined, after: pageParam } } })),
-    getNextPageParam: (last) => last.next ?? undefined,
   });
   const test = useChange((_: null, key) => ask(api.POST("/v1/webhooks/{id}/test", { params: { path: { id } }, headers: key })), { fresh: ["webhooks"], done: (d) => go(d.id) });
   const rotate = useChange((version: number, key) => ask(api.POST("/v1/webhooks/{id}/secret", { params: { path: { id }, header: { "If-Match": `"${version}"` } }, headers: key })), { fresh: ["webhooks"], done: (made) => { setOpen(undefined); setSecret(made.secret); } });

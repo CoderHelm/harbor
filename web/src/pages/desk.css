@@ -16,7 +16,7 @@
 
 /* A text as it is read */
 .words { font-size: 1.0625rem; line-height: 1.6875rem; overflow-wrap: anywhere; } .words > * + * { margin-top: 14px; } .words h3 { margin-top: 28px; font-size: 1.0625rem; } .words li { padding-left: 20px; position: relative; } .words li::before { content: ""; position: absolute; left: 4px; top: .75em; width: 5px; height: 5px; border-radius: 50%; background: currentColor; } .words li + li { margin-top: 6px; }
-.writing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-bottom: 44px; } .reads { padding-top: 28px; } .reads h2 { margin-bottom: 16px; } .writing form > .menu-of { justify-self: start; align-self: start; }
+.writing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-bottom: 44px; } .reads { padding-top: 28px; } .reads h2 { margin-bottom: 16px; } .writing form { align-content: start; } .writing form > .menu-of { justify-self: start; align-self: start; }
 .question { display: grid; grid-template-columns: minmax(0, 1fr) 200px 40px; align-items: end; gap: 12px 16px; padding: 18px 0; border-bottom: 1px solid var(--line); } .question > :is(.quick, .field:has(textarea)) { grid-column: 1 / -1; }
 
 /* The front desk: full screen, read from two steps away */

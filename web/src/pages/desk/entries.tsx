@@ -8,9 +8,9 @@ import { Empty, Failed, LinkButton, List, Loading, Page, Problem, Views } from "
 const how: Record<string, string> = { code: "Code on a phone", card: "Card", no_card: "Without a card", guest: "Guest" };
 
 export const useEntries = (filter: { club_id?: string; person_id?: string; let_in?: boolean }) => useInfiniteQuery({
-  queryKey: ["entries", filter], initialPageParam: undefined as string | undefined, placeholderData: (before) => before,
+  queryKey: ["entries", filter], initialPageParam: undefined as string | undefined,
   queryFn: ({ pageParam }) => ask(api.GET("/v1/desk/entries", { params: { query: { ...filter, after: pageParam } } })),
-  getNextPageParam: (last) => last.next ?? undefined,
+  getNextPageParam: (last) => last.next ?? undefined, placeholderData: (before) => before,
 });
 
 export function EntryList({ query, person }: { query: ReturnType<typeof useEntries>; person?: boolean }) {
