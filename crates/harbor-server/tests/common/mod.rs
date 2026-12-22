@@ -15,7 +15,16 @@ use tower::ServiceExt;
 
 pub fn app(pool: PgPool) -> App {
     let dir = tempfile::tempdir().unwrap().keep();
-    App { pool, files: Files::Folder(dir), work: Work::Caller, secure_cookie: false, sign_in: Arc::default(), may_call: Arc::default(), place: None }
+    App {
+        pool,
+        files: Files::Folder(dir),
+        work: Work::Caller,
+        secure_cookie: false,
+        sign_in: Arc::default(),
+        may_call: Arc::default(),
+        address: None,
+        place: None,
+    }
 }
 
 pub fn actor() -> Value {

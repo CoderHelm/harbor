@@ -94,7 +94,9 @@ struct Member {
 
 const MEMBERS: &str = "SELECT m.id, m.account_id, w.method_id, w.rule, a.collect = 'invoice' AS invoice,
     coalesce((SELECT bool_or(l.amount_minor > 0) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= $2)), false) AS pays,
-    x.proof, coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
+    -- one that runs out before the next run is no matter when the usual one can take over
+    CASE WHEN x.proof = 'expiring' AND EXISTS (SELECT 1 FROM billing.payment_method u WHERE u.account_id = a.id AND u.id <> x.id AND u.is_default AND u.proof = 'matched' AND billing.usable(u, $2)) THEN 'matched' ELSE x.proof END AS proof,
+    coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
   FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id CROSS JOIN LATERAL billing.pays_with(m.id) w
     LEFT JOIN billing.payment_method x ON x.id = w.method_id
     LEFT JOIN billing.provider_account v ON v.club_id = m.club_id AND v.state = 'on' AND v.provider = x.provider AND x.kind = ANY(v.kinds)
@@ -109,6 +111,37 @@ fn proof_problem(proof: Option<&str>) -> Option<&'static str> {
         Some(FINE) => None,
         Some(other) => harbor_core::paying::Finding::ALL.iter().map(|f| f.code()).find(|c| *c == other).or(Some("unproven")),
     }
+}
+
+impl Member {
+    /// Why Harbor could not charge for this membership, or nothing.
+    fn problem(&self) -> Option<&'static str> {
+        if !self.pays || self.invoice {
+            return None;
+        }
+        match self.rule.as_deref() {
+            Some("no_method") => Some("no_method"),
+            Some("no_usual") => Some("no_usual"),
+            Some("several_usual") => Some("several_usual"),
+            Some("other_payer") => Some("other_payer"),
+            _ if !self.provider_on => Some("no_provider"),
+            _ if self.merchant_differs => Some("wrong_account"),
+            // It may have run out since it was looked up.
+            _ if self.expired => Some("expired"),
+            _ => proof_problem(self.proof.as_deref()),
+        }
+    }
+}
+
+/// Problems that go away when the payer stores another card. For the others somebody has to decide.
+const NEEDS_ANOTHER: [&str; 5] = ["no_method", "expired", "expiring", "not_found", "not_for_subscriptions"];
+
+/// The payers of a club who have to store a way to pay.
+pub(super) async fn need_another(db: &mut PgConnection, club: Uuid) -> Result<Vec<Uuid>> {
+    let accounts: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.account WHERE club_id = $1").bind(club).fetch_all(&mut *db).await?;
+    let today: NaiveDate = sqlx::query_scalar("SELECT billing.today($1)").bind(club).fetch_one(&mut *db).await?;
+    let members: Vec<Member> = sqlx::query_as(MEMBERS).bind(club).bind(today).bind(&accounts).fetch_all(db).await?;
+    Ok(members.iter().filter(|m| m.problem().is_some_and(|p| NEEDS_ANOTHER.contains(&p))).map(|m| m.account_id).collect())
 }
 
 /// The people a turn of the guided move brings over early. None for a turn of a whole club.
@@ -136,21 +169,7 @@ async fn look(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Res
     .fetch_all(&mut *db)
     .await?;
     let members: Vec<Member> = sqlx::query_as(MEMBERS).bind(club).bind(today).bind(&accounts).fetch_all(&mut *db).await?;
-    let mut found = Vec::new();
-    for m in members.iter().filter(|m| m.pays && !m.invoice) {
-        let problem = match m.rule.as_deref() {
-            Some("no_method") => Some("no_method"),
-            Some("no_usual") => Some("no_usual"),
-            Some("several_usual") => Some("several_usual"),
-            Some("other_payer") => Some("other_payer"),
-            _ if !m.provider_on => Some("no_provider"),
-            _ if m.merchant_differs => Some("wrong_account"),
-            // It may have run out since it was looked up.
-            _ if m.expired => Some("expired"),
-            _ => proof_problem(m.proof.as_deref()),
-        };
-        found.extend(problem.map(|p| Found::new(p, Some(m.account_id), Some(m.id))));
-    }
+    let mut found: Vec<Found> = members.iter().filter_map(|m| m.problem().map(|p| Found::new(p, Some(m.account_id), Some(m.id)))).collect();
     match last_run::hold(db, club, None).await? {
         // Said of each of them, so that taking it on for a few does not cover the whole club later.
         None if payers.is_some() => {

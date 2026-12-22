@@ -117,6 +117,7 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         secure_cookie: true,
         sign_in: Arc::new(serde_json::from_str(&var("HARBOR_SIGN_IN").unwrap_or_else(|_| "{}".into())).context("HARBOR_SIGN_IN could not be read")?),
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
+        address: var("HARBOR_URL").ok().map(Into::into),
         place: None,
     })
 }

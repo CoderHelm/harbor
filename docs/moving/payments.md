@@ -58,7 +58,7 @@ Plan some weeks for this. Bank debits often cannot be moved this way, because th
 ## C. The cards cannot be moved
 
 1. Choose the people, or everybody without a way to pay that works, and press **Make links**.
-2. Send each link to its member yourself. A link is shown once, works for 30 days, opens the provider's own page and names the club and nobody else.
+2. Send each link to its member yourself. A link is shown once, works for 30 days, opens the provider's own page and names the club and nobody else. Its secret part never reaches a log or the provider.
 3. Follow who has used it on the same page. Make a new link for whoever lost theirs, and the old one stops working.
 
 A card stored this way needs no proving. The provider has just said that it is there.

@@ -22,6 +22,25 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
 test.describe.configure({ mode: "serial" });
 
+test("the secret of a link to add a card is never part of a request's address", async ({ browser }) => {
+  const visitor = await browser.newPage();
+  const asked: string[] = [];
+  visitor.on("request", (r) => asked.push(r.url()));
+  await visitor.goto("/pay#made-up-secret");
+  await expect(visitor.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
+  await expect(visitor).toHaveURL("/pay");
+  await visitor.goto("/pay?sessionId=CS1");
+  await expect(visitor.getByRole("heading", { name: "This link no longer works" })).toBeVisible();
+  await expect(visitor).toHaveURL("/pay");
+  expect(asked.filter((url) => url.includes("method-links")).length).toBeGreaterThan(1);
+  expect(asked.filter((url) => new URL(url).href.split("#")[0]!.includes("made-up-secret"))).toEqual([]);
+  await visitor.close();
+  const elsewhere = await browser.newPage();
+  await elsewhere.goto("/pay");
+  await expect(elsewhere.getByRole("heading", { name: "Open your link again" })).toBeVisible();
+  await elsewhere.close();
+});
+
 test("a link signs in once, and never stays in the address", async ({ browser }) => {
   const url = link();
   await page.goto(url);

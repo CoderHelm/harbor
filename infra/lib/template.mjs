@@ -212,6 +212,7 @@ export function template({ version, files, source, helper, updater }) {
       ...database("harbor_app"),
       HARBOR_EDGE_KEY: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] },
       HARBOR_MAY_CALL: sub(`https://${bucketName("files")}.s3.\${AWS::Region}.amazonaws.com https://\${SignInDomain}.auth.\${AWS::Region}.amazoncognito.com`),
+      HARBOR_URL: withAddress("https://${Address}"),
       HARBOR_SIGN_IN: sub(['{"authorize_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/authorize"',
         '"token_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"',
         '"sign_out_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/logout"', '"client_id":"${SignInClient}"}'].join(",")),

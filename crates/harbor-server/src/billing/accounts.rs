@@ -520,8 +520,7 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_at("billing.write", payer.club_id)?;
-    // The page sends them back to the address this was asked from.
-    let origin = origin(&headers);
+    let origin = origin(&app, &headers);
     let (setup, ask) = begin_store(tx, &payer, &body.kind, |setup| format!("{origin}/billing/stored/{setup}")).await?;
     let row = setup_row(tx, setup).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &row)?;
@@ -532,8 +531,12 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     Ok(answer)
 }
 
-/// Where the browser says it is, when that is an address a page may lead back to.
-pub(crate) fn origin(headers: &HeaderMap) -> String {
+/// Where a page may lead back to: this Harbor's own address, or where the browser says it is
+/// when Harbor was not told.
+pub(crate) fn origin(app: &App, headers: &HeaderMap) -> String {
+    if let Some(address) = &app.address {
+        return address.to_string();
+    }
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|o| o.to_str().ok())

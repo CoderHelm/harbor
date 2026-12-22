@@ -32,6 +32,8 @@ pub struct App {
     pub sign_in: Arc<SignInOptions>,
     /// Other addresses the back office may call: the upload bucket and the sign-in page.
     pub may_call: Arc<Vec<String>>,
+    /// Where people open this Harbor, when it was told. Links are built from it.
+    pub address: Option<Arc<str>>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
 }
@@ -322,7 +324,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::history::invoices))
         .routes(routes!(moving_payments::history::take_on))
         .routes(routes!(moving_payments::links::list, moving_payments::links::create))
-        .routes(routes!(moving_payments::links::read, moving_payments::links::open))
+        .routes(routes!(moving_payments::links::read))
+        .routes(routes!(moving_payments::links::open))
         .routes(routes!(moving_payments::stored_file::to_send))
         .routes(routes!(moving_payments::stored_file::read).layer(DefaultBodyLimit::max(moving_payments::stored_file::MAX_BYTES)))
 }

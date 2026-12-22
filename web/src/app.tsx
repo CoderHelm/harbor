@@ -14,7 +14,7 @@ import { type Action, Empty, Failed, Icon, Keys, lettersOf, LinkButton, Logo, Me
 export function App() {
   const { pathname } = useLocation();
   if (pathname === "/sign-in") return <SignIn />;
-  if (pathname.startsWith("/pay/")) return <Routes><Route path="/pay/:secret" element={<PayLink />} /></Routes>;
+  if (pathname === "/pay") return <PayLink />;
   return <SignedIn />;
 }
 

@@ -218,6 +218,28 @@ async fn a_usual_card_that_cannot_be_charged_is_named_before_the_switch(pool: Pg
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_is_listed_for_want_of_a_card_gets_a_link(pool: PgPool) {
+    let m = moved(app(pool), files(5), 5).await;
+    m.proved().await;
+    let everybody = json!({ "account_ids": [], "kind": "card" });
+    assert_eq!(m.desk.send("POST", &m.at("method-links"), Some(everybody.clone())).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    for (label, change) in
+        [("1001", "expires_on = current_date - 40"), ("1002", "proof = 'not_found'"), ("1003", "ended_at = now()"), ("1004", "proof = 'expiring'")]
+    {
+        let sql = format!("UPDATE billing.payment_method SET {change} WHERE last_four = '{label}'");
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&m.pool).await.unwrap();
+    }
+    let listed = m.get(&m.at("moving/open")).await;
+    let mut listed: Vec<&str> = listed.as_array().unwrap().iter().map(|o| o["account_id"].as_str().unwrap()).collect();
+    let made = m.done("POST", &m.at("method-links"), everybody).await;
+    let mut linked: Vec<&str> = made.as_array().unwrap().iter().map(|l| l["account_id"].as_str().unwrap()).collect();
+    listed.sort();
+    listed.dedup();
+    linked.sort();
+    assert_eq!((linked.len(), &linked), (4, &listed));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_import_without_a_move_charges_nobody(pool: PgPool) {
     let m = moved(app(pool), files(2), 2).await;
     m.proved().await;
@@ -680,7 +702,10 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
 async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let mut f = files(3);
     f[4].1 = f[4].1.replace(",adyen,", ",otherpay,");
-    let m = moved(app(pool), f, 0).await;
+    let mut app = app(pool);
+    app.address = Some("https://harbor.example.com".into());
+    let mut m = moved(app, f, 0).await;
+    m.desk.headers.push(("origin".into(), "https://elsewhere.example.com".into()));
     let send = String::from_utf8(m.desk.get(&m.at("moving/to-send.csv")).await.bytes).unwrap();
     assert_eq!(send.lines().count(), 4);
     let (one, two) = (m.account(1).await, m.account(2).await);
@@ -721,18 +746,27 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     // Whoever is left gets a link of their own.
     let three = m.account(3).await;
     let made = m.done("POST", &m.at("method-links"), json!({ "account_ids": [three], "kind": "card" })).await;
-    let secret = made[0]["url"].as_str().unwrap().rsplit('/').next().unwrap().to_string();
+    let (address, secret) = made[0]["url"].as_str().unwrap().split_once('#').unwrap();
+    assert_eq!(address, "https://harbor.example.com/pay", "built from Harbor's own address, whatever the request says");
     assert_eq!(m.number("SELECT count(*) FROM billing.method_link WHERE secret_hash LIKE 'hbr%'").await, 0);
     let member = common::Client::new(&m.app);
-    let page = member.send("POST", &format!("/v1/method-links/{secret}"), Some(json!({}))).await;
+    let body = json!({ "secret": secret });
+    assert_eq!(member.send("POST", "/v1/method-links/read", Some(body.clone())).await.body["state"], "new");
+    let page = member.send("POST", "/v1/method-links/open", Some(body)).await;
     assert_eq!(
         (page.status, page.body["state"].as_str(), page.body["url"].as_str()),
         (StatusCode::OK, Some("ready"), Some("https://test.adyen.link/PL1")),
         "{}",
         page.body
     );
-    assert_eq!(member.get("/v1/method-links/somethingelse").await.status, StatusCode::NOT_FOUND);
+    let wrong = member.send("POST", "/v1/method-links/read", Some(json!({ "secret": "somethingelse" }))).await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
     let session = m.fake.books.lock().unwrap().sessions[0].clone();
+    assert_eq!(session["returnUrl"], "https://harbor.example.com/pay");
+    assert!(!session.to_string().contains(secret), "the provider never sees it");
+    assert_eq!(m.number(&format!("SELECT count(*) FROM billing.provider_ask x WHERE x::text LIKE '%{secret}%'")).await, 0);
+    let paths = m.get("/v1/openapi.json").await["paths"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert!(paths.iter().all(|p| !p.contains("{secret}")), "no address takes it");
     let details = json!({ "additionalData": { "tokenization.storedPaymentMethodId": "NEW3", "tokenization.shopperReference": session["shopperReference"], "cardSummary": "1003", "expiryDate": "12/2039" } });
     let stored = item("AUTHORISATION", "SETUP1", "", session["reference"].as_str().unwrap(), 0, true, details);
     assert_eq!(m.notice(&[stored]).await, StatusCode::OK);

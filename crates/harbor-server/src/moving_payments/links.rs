@@ -11,6 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::ready;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::billing::accounts::{begin_store, origin};
@@ -54,17 +55,17 @@ pub async fn create(
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
     let mut tx = app.pool.begin().await?;
+    // Nobody named, so everybody whom the state of the club's payments lists for want of a card.
+    let chosen = if body.account_ids.is_empty() { ready::need_another(&mut tx, id).await? } else { body.account_ids };
     let sql = format!(
         "SELECT a.id, {PAYER}, (SELECT value FROM people.person_contact WHERE person_id = a.person_id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) FROM billing.account a
-         WHERE a.club_id = $1 AND CASE WHEN cardinality($2::uuid[]) > 0 THEN a.id = ANY($2)
-           ELSE a.collect = 'charge' AND EXISTS (SELECT 1 FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w LEFT JOIN billing.payment_method x ON x.id = w.method_id
-             WHERE m.account_id = a.id AND m.state <> 'ended' AND (w.method_id IS NULL OR x.proof IN ('not_found', 'expired', 'not_for_subscriptions'))) END ORDER BY 2, 1 LIMIT 5000"
+         WHERE a.club_id = $1 AND a.id = ANY($2) ORDER BY 2, 1 LIMIT 5000"
     );
-    let payers: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).bind(&body.account_ids).fetch_all(&mut *tx).await?;
+    let payers: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).bind(&chosen).fetch_all(&mut *tx).await?;
     if payers.is_empty() {
         return Err(Error::invalid("account_ids", "Nobody here needs a link."));
     }
-    let (origin, actor) = (origin(&headers), caller.actor());
+    let (origin, actor) = (origin(&app, &headers), caller.actor());
     let mut out = Vec::with_capacity(payers.len());
     for (account_id, payer, email) in payers {
         let secret = auth::secret();
@@ -82,7 +83,7 @@ pub async fn create(
         .bind(&actor)
         .execute(&mut *tx)
         .await?;
-        out.push(MadeLink { account_id, payer, email, url: format!("{origin}/pay/{secret}") });
+        out.push(MadeLink { account_id, payer, email, url: format!("{origin}/pay#{secret}") });
     }
     audit(&mut tx, &actor, "method_links.made", ("club", id), None, None, Some(json!({ "links": out.len(), "kind": body.kind }))).await?;
     event(&mut tx, &actor, "method_links.made", ("club", id), 1, json!({ "links": out.len() })).await?;
@@ -116,6 +117,13 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
            ORDER BY l.account_id, s.state = 'done' DESC NULLS LAST, l.created_at DESC) x ORDER BY state = 'done', payer, id LIMIT 5000"
     );
     Ok(Json(sqlx::query_as(fixed(sql)).bind(id).fetch_all(&app.pool).await?))
+}
+
+/// A link's secret. It is only ever sent in a body, because addresses end up in logs.
+#[derive(Deserialize, ToSchema)]
+pub struct LinkSecret {
+    /// What follows the # in the link.
+    pub secret: String,
 }
 
 /// What the page behind a link shows. It names the club and nobody else.
@@ -155,15 +163,15 @@ fn page(b: Behind) -> LinkPage {
 }
 
 /// Read a link. Whoever has it needs no sign in.
-#[utoipa::path(get, path = "/v1/method-links/{secret}", operation_id = "readMethodLink", tag = "Moving payments", params(("secret" = String, Path)), responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
-pub async fn read(State(app): State<App>, Path(secret): Path<String>) -> Result<Json<LinkPage>> {
-    Ok(Json(page(behind(&mut *app.pool.acquire().await?, &secret).await?)))
+#[utoipa::path(post, path = "/v1/method-links/read", operation_id = "readMethodLink", tag = "Moving payments", request_body = LinkSecret, responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
+pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Result<Json<LinkPage>> {
+    Ok(Json(page(behind(&mut *app.pool.acquire().await?, &body.secret).await?)))
 }
 
 /// Go to the provider's page from a link. Asking twice gives the same page while it is fresh.
-#[utoipa::path(post, path = "/v1/method-links/{secret}", operation_id = "openMethodLink", tag = "Moving payments", params(("secret" = String, Path)),
+#[utoipa::path(post, path = "/v1/method-links/open", operation_id = "openMethodLink", tag = "Moving payments", request_body = LinkSecret,
     responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn open(State(app): State<App>, Path(secret): Path<String>, headers: HeaderMap) -> Result<Answer> {
+pub async fn open(State(app): State<App>, headers: HeaderMap, Json(LinkSecret { secret }): Json<LinkSecret>) -> Result<Answer> {
     let mut tx = app.pool.begin().await?;
     let link = behind(&mut tx, &secret).await?;
     let payer = hold(&mut tx, link.account_id).await?;
@@ -171,8 +179,8 @@ pub async fn open(State(app): State<App>, Path(secret): Path<String>, headers: H
     let link = behind(&mut tx, &secret).await?;
     let mut ask = None;
     if !matches!((link.state.as_deref(), link.stale), (Some("done"), _) | (Some("asked" | "ready"), false)) {
-        let origin = origin(&headers);
-        let (setup, question) = begin_store(&mut tx, &payer, &link.kind, |_| format!("{origin}/pay/{secret}")).await?;
+        let origin = origin(&app, &headers);
+        let (setup, question) = begin_store(&mut tx, &payer, &link.kind, |_| format!("{origin}/pay")).await?;
         sqlx::query("UPDATE billing.method_link SET setup_id = $2, opened_at = coalesce(opened_at, now()) WHERE id = $1")
             .bind(link.id)
             .bind(setup)
