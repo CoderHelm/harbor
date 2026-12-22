@@ -75,14 +75,23 @@ The page says the same thing for every address: "If this address can sign in, a 
 
 A code has eight digits, lasts ten minutes and allows five tries. Five codes can be asked for in fifteen minutes from one place for one address, and twenty in an hour for one address from everywhere. So a guesser has at best one chance in a million each hour.
 
-When a family shares one address, the page asks which adult it is, after the code is proven. People under 18 do not sign in. The adults responsible for them act for them.
+When a family shares one address, the page asks which adult it is, after the code is proven. Children do not sign in. The adults responsible for them act for them.
+
+### Who is an adult
+
+`people.is_adult` in the database decides, for signing in, for keeping a sign-in, for joining and for acting for a child. No route has a rule of its own.
+
+- With a birth date, the date decides: 18 years old today.
+- Without one, somebody is an adult unless anything on record says child: a guardian or caregiver, now or before, the place of a child in a household, or a category such as "junior". Records from another system often have no birth dates, and a child there often has a parent's email. Somebody turned away by mistake can sign in once staff add their birth date.
+
+If staff correct a record so that it says child, the sign-in ends with the next request.
 
 ## Acting for a child
 
 A member acts for themselves, and for a person when **all** of these are true today:
 
-1. the member is 18 or older, or has no birth date on record;
-2. the other person is under 18, with a birth date on record;
+1. the member is an adult;
+2. the other person is not;
 3. a relationship from the member to that person is in force, and holds the right that is needed: `view`, `book_for`, `sign_for` or `pay_for`.
 
 Living in the same household is not enough, and no right reaches an adult, a partner included. Anybody else is answered with "not found", which is also the answer for an id that does not exist. The rule is one function, `may` in `developer/me.rs`, and every route goes through it.
@@ -138,5 +147,7 @@ Until a module answers, its routes return `501` with the type `not_ready`. For t
 | `@harborforclubs/client` | The API in TypeScript, for browsers and servers: types from the API description, sign-in with PKCE, safe retries, typed errors, webhook signatures |
 | `@harborforclubs/react` | Elements for a club's site, and the hooks they are made of |
 | `harbor.js` | The same elements as custom elements, for a site without React. Served by Harbor itself |
+
+Neither is on npm yet. Until then the guide says how to build them from the repository.
 
 The elements never touch card data. Paying and storing a card happen on the payment provider's own page, whose address comes from billing.

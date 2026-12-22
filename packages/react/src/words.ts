@@ -2,6 +2,7 @@
 export const english = {
   signIn: "Sign in",
   signOut: "Sign out",
+  yourAccount: "Your account",
   signInFirst: "Sign in to see your membership, bookings and receipts.",
   tryAgain: "Try again",
   loading: "Loading",

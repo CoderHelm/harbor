@@ -23,7 +23,7 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
       { id: "p2", name: "Corporate", description: null, billing_cadence: "monthly", people_covered: 1, commitment_months: null, notice_days: null, price: null, includes: [], can_join: true },
     ],
     bookings: [] as Record<string, unknown>[],
-    household: options.children ? [{ id: "ben", first_name: "Ben", last_name: "Moss", birth_date: "2020-05-06", rights: ["view", "book_for", "pay_for", "sign_for"] }] : [],
+    household: options.children ? [{ id: "ben", first_name: "Ben", last_name: "Moss", birth_date: "2020-05-06" as string | null, rights: ["view", "book_for", "pay_for", "sign_for"] }] : [],
     owes: 28900,
     fail: {} as Record<string, unknown>,
     seen: [] as { route: string; body: Record<string, unknown> | null }[],

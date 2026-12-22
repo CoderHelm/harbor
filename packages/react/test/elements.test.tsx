@@ -125,9 +125,10 @@ test("joining shows the price first and then goes to the provider's page", async
 
 test("the account shows a member's things and changes them", async () => {
   const w = world({ signedIn: true, children: true });
+  w.state.household.push({ id: "gil", first_name: "Gil", last_name: "Moss", birth_date: null, rights: ["view"] });
   const { container } = render(<w.Wrap><Account /></w.Wrap>);
   expect(await screen.findByRole("heading", { name: "Ada Moss" })).toBeTruthy();
-  for (const text of ["$289.00 is due", "Liability waiver", "Family, $289.00 a month", "Ada and Ben", "Family, January", "Nothing booked.", "Visa ending 4242", "Expires 08/31"]) expect(await screen.findByText(text)).toBeTruthy();
+  for (const text of ["$289.00 is due", "Liability waiver", "Family, $289.00 a month", "Ada and Ben", "Family, January", "Nothing booked.", "Visa ending 4242", "Expires 08/31", "Gil Moss"]) expect(await screen.findByText(text)).toBeTruthy();
   await clean(container);
   fireEvent.click(await screen.findByRole("button", { name: "Cancel membership" }));
   // Pressed first to see, then to do.

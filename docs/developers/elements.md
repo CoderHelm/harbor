@@ -57,7 +57,7 @@ Set any of these on `:root` or on an element around ours:
 | `--harbor-font` | Typeface | Figtree, then the system's |
 | `--harbor-main`, `--harbor-on-main` | The main button and its words | black, white |
 | `--harbor-accent`, `--harbor-on-accent` | Links, focus and the button that pays | `#0058d6`, white |
-| `--harbor-chosen` | The chosen day | `#171717` |
+| `--harbor-chosen`, `--harbor-on-chosen` | The chosen day and its words | `#171717`, white |
 | `--harbor-ink`, `--harbor-text`, `--harbor-quiet` | Headings, text, less important text | `#0a0a0a`, `#18181b`, `#5f5f69` |
 | `--harbor-line`, `--harbor-edge` | Lines between rows, edges of controls | `#e4e4e7`, `#8e8e98` |
 | `--harbor-page` | Behind controls | white |
@@ -65,6 +65,20 @@ Set any of these on `:root` or on an element around ours:
 | `--harbor-round`, `--harbor-corner` | Corners of buttons, of cards | `20px`, `10px` |
 
 Keep 4.5 to 1 between text and what is behind it.
+
+The elements are light until you say otherwise, since only you know whether your site has a dark version. If it does, these are the values Harbor uses:
+
+```css
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --harbor-page: #0f0f10; --harbor-ink: #fafafa; --harbor-text: #e4e4e7; --harbor-quiet: #a1a1aa;
+    --harbor-line: #2e2e33; --harbor-edge: #71717a; --harbor-problem: #ff8080;
+    --harbor-main: #fff; --harbor-on-main: #000; --harbor-chosen: #fff; --harbor-on-chosen: #000;
+    --harbor-accent: #6ea8ff; --harbor-on-accent: #000;
+  }
+}
+```
 
 Every part has a class: `hb-title`, `hb-day`, `hb-day-on`, `hb-row`, `hb-cell`, `hb-strong`, `hb-quiet`, `hb-button`, `hb-main`, `hb-finish`, `hb-link`, `hb-panel`, `hb-section`, `hb-fact`, `hb-input`, `hb-problem` and the rest of `PartName`. Our rules begin with `.hb`, so yours win with `.hb .hb-title { ... }` later in the page. They reach nothing outside the elements, and rules of yours for plain elements such as `button` do not reach in. A rule with an id or `!important` still does. Leave `styles.css` out to start from nothing.
 

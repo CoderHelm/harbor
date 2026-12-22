@@ -4,6 +4,7 @@ node_modules
 /packages/*/dist
 /packages/react/elements
 /examples/club-site/dist
+/examples/club-site/shots
 /examples/club-site/test-results
 /examples/club-site/playwright-report
 /web/test-results

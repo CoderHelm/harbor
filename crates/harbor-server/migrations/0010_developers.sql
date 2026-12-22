@@ -41,6 +41,7 @@ CREATE TABLE members.attempt (
   expires_at       timestamptz NOT NULL,
   created_at       timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX attempt_browser ON members.attempt (browser_hash);
 
 -- A member signed in through one app, on one device.
 CREATE TABLE members.session (
@@ -85,3 +86,16 @@ CREATE UNLOGGED TABLE members.rate (
 
 -- Signing in looks people up by their whole email.
 CREATE INDEX person_contact_email ON people.person_contact (lower(value)) WHERE kind = 'email' AND ended_at IS NULL;
+
+CREATE FUNCTION people.of_age(born date) RETURNS boolean LANGUAGE sql STABLE
+  RETURN born <= current_date - interval '18 years';
+
+-- Whether somebody is an adult. The birth date decides. Records from other systems often have none, and a
+-- child there often has a parent's email, so without a date anything that says child is enough to say no,
+-- also when it is over: a tie that has ended does not say how old somebody is.
+CREATE FUNCTION people.is_adult(who people.person) RETURNS boolean LANGUAGE sql STABLE
+  RETURN CASE WHEN (who).birth_date IS NOT NULL THEN people.of_age((who).birth_date)
+    ELSE NOT EXISTS (SELECT 1 FROM people.relationship r WHERE r.to_person_id = (who).id AND r.kind IN ('guardian', 'caregiver'))
+     AND NOT EXISTS (SELECT 1 FROM people.household_member h WHERE h.person_id = (who).id AND h.role = 'child')
+     AND coalesce((who).category, '') !~* '\m(child|children|kids?|juniors?|youths?|teens?|minors?|infants?|bab(y|ies)|toddlers?)\M'
+    END;

@@ -168,6 +168,16 @@ impl World {
         self.trade(&back).await.body
     }
 
+    /// The same, for one of several people who share the email.
+    async fn sign_in_as(&self, email: &str, person: Uuid) -> Value {
+        sqlx::query("DELETE FROM members.rate").execute(&self.app.pool).await.unwrap();
+        let (cookie, attempt, _) = self.ask_code(email, &[]).await;
+        let (code, person) = (self.code(&attempt).await.unwrap(), person.to_string());
+        self.form("/v1/oauth/code", &[("cookie", &cookie)], &[("attempt", &attempt), ("code", &code)]).await;
+        let back = self.form("/v1/oauth/person", &[("cookie", &cookie)], &[("attempt", &attempt), ("person", &person)]).await;
+        self.trade(&back).await.body
+    }
+
     async fn trade(&self, back: &Reply) -> Reply {
         let code = came_back(back).0;
         self.token(&[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", BACK), ("code_verifier", VERIFIER)]).await
@@ -321,7 +331,8 @@ async fn an_app_shows_only_its_clubs(pool: PgPool) {
         .await
         .unwrap();
     let ada = w.sign_in("ada@example.com", &[]).await;
-    let far = w.public(&format!("/v1/public/schedule?club_id={other}&from={}", common::day() + chrono::Days::new(2))).await.body["classes"][0]["id"].clone();
+    let far = w.public(&format!("/v1/public/schedule?club_id={other}&from={}", common::day() + chrono::Days::new(2))).await.body;
+    let far = far["classes"].as_array().unwrap().iter().find(|c| c["state"] == "open").unwrap()["id"].clone();
     assert_eq!(w.me(&ada, "POST", "/v1/me/bookings", Some(json!({ "class_id": far }))).await.status, 201);
     w.key = w.site(json!({ "clubs": [w.club] })).await.1;
     assert_eq!(w.public("/v1/public/clubs").await.body.as_array().unwrap().len(), 1);
@@ -412,7 +423,7 @@ async fn a_member_signs_in_and_the_app_gets_tokens_once(pool: PgPool) {
         policy.contains("default-src 'none'") && policy.contains("frame-ancestors 'none'") && policy.contains("form-action 'self' https://www.example.com")
     );
     assert!(!policy.contains("script-src") && !page.text.contains("<script"));
-    assert!(page.headers["set-cookie"].to_str().unwrap().contains("HttpOnly; SameSite=Strict"));
+    assert!(page.headers["set-cookie"].to_str().unwrap().contains("HttpOnly; SameSite=Lax"));
     assert!(page.text.contains("Your name, contact details") && !page.text.contains("Your balance"));
 
     let (cookie, attempt, next) = w.ask_code(" ADA@example.com ", &[("scope", "bookings profile")]).await;
@@ -430,7 +441,7 @@ async fn a_member_signs_in_and_the_app_gets_tokens_once(pool: PgPool) {
     assert_eq!((tokens.status, tokens.body["scope"].as_str(), tokens.body["expires_in"].as_i64()), (200, Some("profile bookings"), Some(600)));
     assert_eq!(tokens.headers["cache-control"], "no-store");
     let me = w.me(&tokens.body, "GET", "/v1/me", None).await;
-    assert_eq!((me.body["first_name"].as_str(), me.body["email"].as_str()), (Some("Ada"), Some("Ada@Example.com")));
+    assert_eq!((me.body["first_name"].as_str(), me.body["email"].as_str()), (Some("Ada"), Some("ada@example.com")));
     assert_eq!(w.me(&tokens.body, "GET", "/v1/me/balance", None).await.body["type"], "scope_needed");
     // The code a second time means somebody else saw it: the sign-in it made ends.
     let again = w.token(&good).await;
@@ -551,7 +562,8 @@ async fn tokens_run_out_and_signing_out_ends_them(pool: PgPool) {
     assert_eq!((w.me(&one, "GET", "/v1/me", None).await.status, w.refresh(&one).await.status), (401, 400));
     let staff = with_key(&w.app, &["settings.manage"]).await;
     assert_eq!(staff.send("DELETE", &format!("/v1/apps/{}", w.id), None).await.status, 204);
-    assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 401);
+    let bearer = format!("Bearer {}", eve["access_token"].as_str().unwrap());
+    assert_eq!(w.call("GET", "/v1/me", &[("authorization", &bearer)], None).await.status, 401);
     assert_eq!(w.call("GET", "/v1/public/clubs", &[("x-harbor-key", &w.key)], None).await.status, 401);
 }
 
@@ -569,6 +581,85 @@ async fn nobody_can_tell_whose_email_is_known(pool: PgPool) {
         pages.push((page.status, plain(&page), wrong.status, plain(&wrong)));
     }
     assert!(pages.iter().all(|p| *p == pages[0]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_tabs_can_both_finish(pool: PgPool) {
+    let w = World::new(pool).await;
+    let (cookie, first, _) = w.ask_code("ada@example.com", &[]).await;
+    let headers = [("cookie", cookie.as_str())];
+    let page = w.call("GET", &w.address(&[]), &headers, None).await;
+    assert_eq!(page.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap(), cookie);
+    let second = page.text.split("name=\"attempt\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    assert_ne!(first, second);
+    for attempt in [&second, &first] {
+        if w.code(attempt).await.is_none() {
+            assert_eq!(w.form("/v1/oauth/email", &headers, &[("attempt", attempt), ("email", "ada@example.com")]).await.status, 200);
+            w.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+        }
+        let code = w.code(attempt).await.unwrap();
+        came_back(&w.form("/v1/oauth/code", &headers, &[("attempt", attempt), ("code", &code)]).await);
+    }
+    // Neither a value somebody planted nor one whose attempts are all over is used again.
+    let name = cookie.split('=').next().unwrap();
+    for old in [format!("{name}=planted"), cookie.clone()] {
+        let page = w.call("GET", &w.address(&[]), &[("cookie", &old)], None).await;
+        assert_ne!(page.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap(), old);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_child_without_a_birth_date_is_still_a_child(pool: PgPool) {
+    let w = World::new(pool).await;
+    let run = async |sql: &'static str| {
+        sqlx::query(sql).execute(&w.app.pool).await.unwrap();
+    };
+    run("UPDATE people.person SET birth_date = NULL WHERE first_name <> 'Ada'").await;
+    run("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'ada@example.com' FROM people.person WHERE first_name IN ('Ben', 'Cal', 'Dee')").await;
+    let offered = async || {
+        sqlx::query("DELETE FROM members.rate").execute(&w.app.pool).await.unwrap();
+        let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
+        let code = w.code(&attempt).await.unwrap();
+        let r = w.form("/v1/oauth/code", &[("cookie", &cookie)], &[("attempt", &attempt), ("code", &code)]).await;
+        (cookie, attempt, r)
+    };
+    // Cal has no date either, but nothing says child. Ben has a guardian, and Dee had one.
+    let (cookie, attempt, page) = offered().await;
+    assert!(page.text.contains("Ada Moss") && page.text.contains("Cal Moss") && !page.text.contains("Ben") && !page.text.contains("Dee"));
+    for child in ["Ben", "Dee"] {
+        let id = w.person(child).await.to_string();
+        assert_eq!(w.form("/v1/oauth/person", &[("cookie", &cookie)], &[("attempt", &attempt), ("person", &id)]).await.status, 200, "{child}");
+    }
+    // An email that only a child has leads to somebody new, never to the child.
+    let (cookie, attempt, _) = w.ask_code("ben@example.com", &[]).await;
+    let code = w.code(&attempt).await.unwrap();
+    let page = w.form("/v1/oauth/code", &[("cookie", &cookie)], &[("attempt", &attempt), ("code", &code)]).await;
+    assert!(page.status == 200 && page.text.contains("Your details") && !page.text.contains("Ben"));
+
+    // The guardian acts for Ben, and Cal, who has none, is not acted for.
+    let ada = w.sign_in_as("ada@example.com", w.person("Ada").await).await;
+    let home = w.me(&ada, "GET", "/v1/me/household", None).await.body;
+    let ben = home.as_array().unwrap().iter().find(|c| c["first_name"] == "Ben").unwrap();
+    assert_eq!(ben["birth_date"], Value::Null);
+    for (name, status) in [("Ben", 200), ("Cal", 404), ("Dee", 404)] {
+        let id = w.person(name).await;
+        assert_eq!(w.me(&ada, "GET", &format!("/v1/me/bookings?person_id={id}"), None).await.status, status, "{name}");
+    }
+
+    // The place in a household or the club's own grouping says it too, and ends a sign-in that was open.
+    let cal = w.sign_in_as("ada@example.com", w.person("Cal").await).await;
+    assert_eq!(w.me(&cal, "GET", "/v1/me", None).await.status, 200);
+    run("UPDATE people.person SET category = 'Junior swim' WHERE first_name = 'Cal'").await;
+    assert_eq!((w.me(&cal, "GET", "/v1/me", None).await.status, w.refresh(&cal).await.status), (401, 400));
+    came_back(&offered().await.2);
+    run("UPDATE people.person SET category = 'staff' WHERE first_name = 'Cal'").await;
+    assert!(offered().await.2.text.contains("Cal Moss"));
+    run("INSERT INTO people.household (id, name, primary_person_id) SELECT id, 'Moss', id FROM people.person WHERE first_name = 'Ada'").await;
+    run("INSERT INTO people.household_member (id, household_id, person_id, role) SELECT c.id, h.id, c.id, 'child' FROM people.person c, people.household h WHERE c.first_name = 'Cal'").await;
+    came_back(&offered().await.2);
+    // A birth date settles it, whatever else is on record.
+    run("UPDATE people.person SET birth_date = '1981-02-03' WHERE first_name = 'Cal'").await;
+    assert!(offered().await.2.text.contains("Cal Moss"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -761,7 +852,7 @@ async fn a_member_changes_only_their_contact_details(pool: PgPool) {
     assert_eq!(after.status, 200, "{}", after.text);
     assert_eq!(
         (after.body["preferred_name"].as_str(), after.body["last_name"].as_str(), after.body["email"].as_str()),
-        (Some("Addie"), Some("Moss"), Some("Ada@Example.com"))
+        (Some("Addie"), Some("Moss"), Some("ada@example.com"))
     );
     assert_eq!((after.body["address"]["country"].as_str(), after.body["phone"].as_str().unwrap().ends_with("0199")), (Some("US"), true));
     assert_eq!(send(&version, json!({ "phone": "" })).await.status, 412);

@@ -42,11 +42,13 @@ export function Account({ className, level = 2, returnUrl }: AccountProps) {
   const { p, words, parts } = useInside();
   const { ready, signedIn, signIn, signOut, error, may } = useSignIn();
   const me = useMember();
+  const Title = `h${level}` as "h2";
   if (!ready) return <Frame className={className}><parts.Loading /></Frame>;
   if (!signedIn) {
     return (
       <Frame className={className}>
         {error && <parts.Problem error={error} />}
+        <Title {...p("title")}>{words.yourAccount}</Title>
         <p {...p("lead")}>{words.signInFirst}</p>
         <div {...p("buttons")}>
           <parts.Button kind="main" onClick={() => void signIn()}>{words.signIn}</parts.Button>
@@ -54,7 +56,6 @@ export function Account({ className, level = 2, returnUrl }: AccountProps) {
       </Frame>
     );
   }
-  const Title = `h${level}` as "h2";
   return (
     <Below.Provider value={level === 1 ? "h2" : "h3"}>
       <Frame className={className}>
@@ -413,7 +414,7 @@ function Children() {
   return (
     <section>
       <Heading>{words.household}</Heading>
-      {all.map((c) => <p key={c.id}>{words.age(`${c.first_name} ${c.last_name}`, yearsSince(c.birth_date))}</p>)}
+      {all.map((c) => { const name = `${c.first_name} ${c.last_name}`; return <p key={c.id}>{c.birth_date ? words.age(name, yearsSince(c.birth_date)) : name}</p>; })}
     </section>
   );
 }

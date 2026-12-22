@@ -4,7 +4,7 @@ import { link } from "./sign-in";
 test("staff let a website in, change it and switch it off", async ({ page }) => {
   const name = `Tidewater shop ${Date.now()}`;
   await page.goto(link());
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
   await page.goto("/developers");
   await page.getByRole("link", { name: "Add a website or app" }).click();
   await page.getByRole("textbox", { name: "Name" }).fill(name);

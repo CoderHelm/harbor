@@ -19,9 +19,17 @@ Every Harbor has its own API reference at `https://your-harbor-address/v1/refere
 
 **2. Show the classes.** With React:
 
+The two packages are **not on npm yet**. Do not install `@harborforclubs/client` or `@harborforclubs/react` by name until this page says you can: whatever answers to those names there is not ours. Build them from the repository, and install the two files together:
+
 ```sh
-npm install @harborforclubs/client @harborforclubs/react
+git clone https://github.com/CoderHelm/harbor.git
+cd harbor/packages && npm ci && npm run build
+npm pack -w client -w react --pack-destination /path/to/your/site
+cd /path/to/your/site
+npm install ./harborforclubs-client-0.1.0.tgz ./harborforclubs-react-0.1.0.tgz
 ```
+
+Keep the two files with your site's code, so that it installs anywhere. The script further down needs no packages at all.
 
 ```tsx
 import { createHarbor } from "@harborforclubs/client";

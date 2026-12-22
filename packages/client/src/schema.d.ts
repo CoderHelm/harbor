@@ -64,6 +64,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List clubs. */
         get: operations["listClubs"];
         put?: never;
         post?: never;
@@ -97,6 +98,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read export. */
         get: operations["readExport"];
         put?: never;
         post?: never;
@@ -182,6 +184,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read import. */
         get: operations["readImport"];
         put?: never;
         post?: never;
@@ -714,6 +717,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** List plans. */
         get: operations["listPlans"];
         put?: never;
         post?: never;
@@ -781,10 +785,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read session. */
         get: operations["readSession"];
         put?: never;
         /** Sign in with a link that works once. */
         post: operations["signInWithLink"];
+        /** Sign out. */
         delete: operations["signOut"];
         options?: never;
         head?: never;
@@ -815,6 +821,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Sign in options. */
         get: operations["signInOptions"];
         put?: never;
         post?: never;
@@ -993,8 +1000,11 @@ export interface components {
         };
         /** @description A child the member may act for. */
         Child: {
-            /** Format: date */
-            birth_date: string;
+            /**
+             * Format: date
+             * @description Null when the club does not have it.
+             */
+            birth_date?: string | null;
             first_name: string;
             /** Format: uuid */
             id: string;
@@ -2493,24 +2503,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -4974,15 +4966,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
         };
     };
     signOut: {
@@ -5048,15 +5031,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
         };
     };
     signInOptions: {
@@ -5075,24 +5049,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInOptions"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

@@ -73,11 +73,14 @@ fn describe(path: &str, o: &mut Operation) {
         p if p.starts_with("/v1/oauth/") => (vec![], true),
         p if p.starts_with("/v1/public/") => (vec![SecurityRequirement::new("publishable_key", none)], true),
         p if p == "/v1/me" || p.starts_with("/v1/me/") => (vec![SecurityRequirement::new("member", scope(path))], true),
-        "/v1/sign-in" => (vec![], false),
+        _ if matches!(o.operation_id.as_deref(), Some("health" | "signInOptions" | "signInWithLink" | "signInWithDirectory")) => (vec![], false),
         _ => (vec![SecurityRequirement::new("staff", none), SecurityRequirement::new("secret_key", none)], false),
     };
     let open = needs.is_empty();
     o.security = Some(needs);
+    if o.summary.is_none() {
+        o.summary = o.operation_id.as_deref().map(title);
+    }
     let answers = &mut o.responses.responses;
     let mut say = |code: &str, about: &str| {
         answers.entry(code.into()).or_insert_with(|| {
@@ -160,13 +163,32 @@ fn prose(s: &str) -> String {
     safe(s).split("\n\n").map(code).collect::<Vec<_>>().join("</p><p>")
 }
 
+/// `listClubs` reads "List clubs."
+fn title(id: &str) -> String {
+    let mut out = String::new();
+    for (n, c) in id.chars().enumerate() {
+        match c {
+            _ if n == 0 => out.extend(c.to_uppercase()),
+            _ if c.is_uppercase() => {
+                out.push(' ');
+                out.extend(c.to_lowercase());
+            }
+            _ => out.push(c),
+        }
+    }
+    out + "."
+}
+
 fn slug(s: &str) -> String {
     s.to_lowercase().replace(' ', "-")
 }
 
+/// The method, the address and the description of a route.
+type Route<'a> = (&'a str, &'a str, &'a Value);
+
 fn render(spec: &Value) -> String {
     // The parts for other people's apps first, then the back office in order of name.
-    let mut groups: Vec<(String, Vec<(&str, &str, &Value)>)> = TAGS.iter().map(|t| (t.0.to_string(), vec![])).collect();
+    let mut groups: Vec<(String, Vec<Route>)> = TAGS.iter().map(|t| (t.0.to_string(), vec![])).collect();
     let empty = serde_json::Map::new();
     for (path, item) in spec["paths"].as_object().unwrap_or(&empty) {
         for method in ["get", "post", "put", "patch", "delete"] {

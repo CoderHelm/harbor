@@ -3,7 +3,7 @@
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
-use chrono::{NaiveDate, Utc};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
@@ -152,10 +152,6 @@ async fn may_join(db: &mut PgConnection, me: &Member, ask: &JoinAsk) -> Result<(
     let (_, today) = club_today(db, &me.site, ask.club_id).await?;
     if ask.starts_on.is_some_and(|d| d < today) {
         return Err(Error::invalid("starts_on", "Choose today or a later day."));
-    }
-    let born: Option<NaiveDate> = sqlx::query_scalar("SELECT birth_date FROM people.person WHERE id = $1").bind(me.id).fetch_one(&mut *db).await?;
-    if born.is_some_and(|b| Utc::now().date_naive().years_since(b).is_none_or(|y| y < 18)) {
-        return Err(refuse(403, "forbidden", "Somebody under 18 cannot join by themselves."));
     }
     for child in &ask.children {
         may(db, me, *child, "pay_for").await?;

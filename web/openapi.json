@@ -372,6 +372,7 @@
         "tags": [
           "Clubs"
         ],
+        "summary": "List clubs.",
         "operationId": "listClubs",
         "responses": {
           "200": {
@@ -472,6 +473,7 @@
         "tags": [
           "Moving data"
         ],
+        "summary": "Read export.",
         "operationId": "readExport",
         "parameters": [
           {
@@ -631,36 +633,9 @@
                 }
               }
             }
-          },
-          "401": {
-            "description": "Nobody is signed in, or the key or token is not known",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       }
     },
     "/v1/imports": {
@@ -841,6 +816,7 @@
         "tags": [
           "Moving data"
         ],
+        "summary": "Read import.",
         "operationId": "readImport",
         "parameters": [
           {
@@ -3717,6 +3693,7 @@
         "tags": [
           "Catalog"
         ],
+        "summary": "List plans.",
         "operationId": "listPlans",
         "responses": {
           "200": {
@@ -3986,6 +3963,7 @@
         "tags": [
           "Session"
         ],
+        "summary": "Read session.",
         "operationId": "readSession",
         "responses": {
           "200": {
@@ -4064,31 +4042,15 @@
                 }
               }
             }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       },
       "delete": {
         "tags": [
           "Session"
         ],
+        "summary": "Sign out.",
         "operationId": "signOut",
         "responses": {
           "204": {
@@ -4152,26 +4114,9 @@
                 }
               }
             }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       }
     },
     "/v1/session/options": {
@@ -4179,6 +4124,7 @@
         "tags": [
           "Session"
         ],
+        "summary": "Sign in options.",
         "operationId": "signInOptions",
         "responses": {
           "200": {
@@ -4190,36 +4136,9 @@
                 }
               }
             }
-          },
-          "401": {
-            "description": "Nobody is signed in, or the key or token is not known",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       }
     },
     "/v1/updates": {
@@ -4751,13 +4670,16 @@
           "id",
           "first_name",
           "last_name",
-          "birth_date",
           "rights"
         ],
         "properties": {
           "birth_date": {
-            "type": "string",
-            "format": "date"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Null when the club does not have it."
           },
           "first_name": {
             "type": "string"

@@ -9,6 +9,7 @@
   --_main: var(--harbor-main, #000);
   --_on-main: var(--harbor-on-main, #fff);
   --_chosen: var(--harbor-chosen, #171717);
+  --_on-chosen: var(--harbor-on-chosen, #fff);
   --_accent: var(--harbor-accent, #0058d6);
   --_on-accent: var(--harbor-on-accent, #fff);
   --_problem: var(--harbor-problem, #c01c1c);
@@ -57,7 +58,7 @@
 .hb .hb-day-name { font-size: 14px; line-height: 20px; color: var(--_quiet); }
 .hb .hb-day-number { font-size: 30px; line-height: 36px; font-weight: 600; color: var(--_ink); }
 .hb .hb-day.hb-day-on { background: var(--_chosen); border-color: var(--_chosen); }
-.hb .hb-day-on .hb-day-name, .hb .hb-day-on .hb-day-number { color: #fff; }
+.hb .hb-day-on .hb-day-name, .hb .hb-day-on .hb-day-number { color: var(--_on-chosen); }
 
 .hb .hb-head, .hb .hb-row { display: grid; gap: 0 24px; border-bottom: 1px solid var(--_line); }
 .hb .hb-table > * { grid-template-columns: 1.1fr 2.2fr 1.6fr 1.4fr 1.6fr minmax(120px, auto); }

@@ -2,6 +2,8 @@
 
 A typed client for the API of a [Harbor](https://github.com/CoderHelm/harbor) install. No framework. Runs in browsers and in Node 20 or later.
 
+Not on npm yet: do not install it by name until this page says you can. [Build it from the repository](https://github.com/CoderHelm/harbor/blob/main/docs/developers/README.md#five-minutes) for now.
+
 ```ts
 import { ask, createHarbor } from "@harborforclubs/client";
 

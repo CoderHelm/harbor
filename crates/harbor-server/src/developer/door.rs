@@ -169,7 +169,7 @@ impl FromRequestParts<App> for Site {
     }
 }
 
-/// A member with a sign-in that still stands. No route for staff takes one.
+/// An adult with a sign-in that still stands. No route for staff takes one.
 pub struct Member {
     pub id: Uuid,
     pub name: String,
@@ -204,7 +204,7 @@ impl FromRequestParts<App> for Member {
         let row: Option<(Uuid, String, Uuid, Vec<String>, Uuid)> = sqlx::query_as(
             "SELECT p.id, p.first_name || ' ' || p.last_name, s.id, s.scopes, s.app_id
              FROM members.token t JOIN members.session s ON s.id = t.session_id JOIN people.person p ON p.id = s.person_id
-             WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND p.status = 'active'",
+             WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND p.status = 'active' AND people.is_adult(p)",
         )
         .bind(auth::hash(token))
         .fetch_optional(&app.pool)

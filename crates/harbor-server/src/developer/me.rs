@@ -33,10 +33,10 @@ pub(super) use begun;
 
 // ------------------------------------------------------------ who may act for whom
 
-/// The children this member may act for today: the member is an adult, the other is under 18, and a
-/// relationship in force holds the right. `$1` is the member and `$2` the right. The one place the rule is written.
-const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'active' AND c.id <> $1 AND c.birth_date > current_date - interval '18 years'
-    AND EXISTS (SELECT 1 FROM people.person m WHERE m.id = $1 AND m.status = 'active' AND (m.birth_date IS NULL OR m.birth_date <= current_date - interval '18 years'))
+/// The children this member may act for today: the member is an adult, the other is not, and a relationship
+/// in force holds the right. `$1` is the member and `$2` the right. The one place the rule is written.
+const CHILDREN: &str = "SELECT c.id FROM people.person c WHERE c.status = 'active' AND c.id <> $1 AND NOT people.is_adult(c)
+    AND EXISTS (SELECT 1 FROM people.person m WHERE m.id = $1 AND m.status = 'active' AND people.is_adult(m))
     AND EXISTS (SELECT 1 FROM people.relationship r WHERE r.from_person_id = $1 AND r.to_person_id = c.id AND $2 = ANY(r.rights)
       AND (r.starts_on IS NULL OR r.starts_on <= current_date) AND (r.ends_on IS NULL OR r.ends_on >= current_date))";
 
@@ -237,7 +237,8 @@ pub struct Child {
     pub id: Uuid,
     pub first_name: String,
     pub last_name: String,
-    pub birth_date: NaiveDate,
+    /// Null when the club does not have it.
+    pub birth_date: Option<NaiveDate>,
     /// What the member may do for them: any of `view`, `book_for`, `sign_for`, `pay_for`.
     pub rights: Vec<String>,
 }
@@ -252,7 +253,7 @@ pub async fn household(State(app): State<App>, me: Member) -> Result<Json<Vec<Ch
         all.extend(acts_for(&mut db, &me, right).await?.into_iter().filter(|p| *p != me.id).map(|p| (p, right.to_string())));
     }
     let ids: Vec<Uuid> = all.iter().map(|a| a.0).collect();
-    let rows: Vec<(Uuid, String, String, NaiveDate)> =
+    let rows: Vec<(Uuid, String, String, Option<NaiveDate>)> =
         sqlx::query_as("SELECT id, first_name, last_name, birth_date FROM people.person WHERE id = ANY($1) ORDER BY birth_date, id")
             .bind(&ids)
             .fetch_all(&mut *db)

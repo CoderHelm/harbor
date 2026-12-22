@@ -1,9 +1,18 @@
 /* The club's own styles. Harbor's elements bring theirs and leave these alone. */
+:root { color-scheme: light dark; --page: #fff; --ink: #0a0a0a; --text: #18181b; --quiet: #5f5f69; --line: #e4e4e7; --edge: #8e8e98; --link: #0058d6; --main: #000; --on-main: #fff; }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0f0f10; --ink: #fafafa; --text: #e4e4e7; --quiet: #a1a1aa; --line: #2e2e33; --edge: #71717a; --link: #6ea8ff; --main: #fff; --on-main: #000;
+    --harbor-page: var(--page); --harbor-ink: var(--ink); --harbor-text: var(--text); --harbor-quiet: var(--quiet); --harbor-line: var(--line); --harbor-edge: var(--edge);
+    --harbor-main: var(--main); --harbor-on-main: var(--on-main); --harbor-chosen: var(--main); --harbor-on-chosen: var(--on-main);
+    --harbor-accent: var(--link); --harbor-on-accent: #000; --harbor-problem: #ff8080;
+  }
+}
 * { box-sizing: border-box; }
-body { margin: 0; font: 400 15px/22px Figtree, system-ui, sans-serif; color: #18181b; background: #fff; -webkit-font-smoothing: antialiased; }
-a { color: #0058d6; font-weight: 600; text-decoration: none; }
+body { margin: 0; font: 400 15px/22px Figtree, system-ui, sans-serif; color: var(--text); background: var(--page); -webkit-font-smoothing: antialiased; }
+a { color: var(--link); font-weight: 600; text-decoration: none; }
 a:hover { text-decoration: underline; }
-:focus-visible { outline: 2px solid #0058d6; outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
 .bar { background: #171717; }
 .bar > div { display: flex; align-items: center; gap: 32px; max-width: 1280px; min-height: 64px; margin: 0 auto; padding: 0 32px; }
@@ -14,20 +23,20 @@ a:hover { text-decoration: underline; }
 .bar .sign { margin-left: auto; --harbor-text: #fff; --harbor-main: #fff; --harbor-on-main: #000; --harbor-accent: #fff; }
 
 main { max-width: 1280px; margin: 0 auto; padding: 44px 32px 88px; }
-main > h1 { margin: 0; font-size: 36px; line-height: 42px; font-weight: 700; letter-spacing: -.022em; color: #0a0a0a; }
-main > h2 { margin: 44px 0 0; padding-bottom: 12px; border-bottom: 1px solid #0a0a0a; font-size: 21px; line-height: 28px; letter-spacing: -.012em; color: #0a0a0a; }
+main > h1 { margin: 0; font-size: 36px; line-height: 42px; font-weight: 700; letter-spacing: -.022em; color: var(--ink); }
+main > h2 { margin: 44px 0 0; padding-bottom: 12px; border-bottom: 1px solid var(--ink); font-size: 21px; line-height: 28px; letter-spacing: -.012em; color: var(--ink); }
 main > h2 + harbor-memberships { margin-top: 24px; }
-.lead { margin: 6px 0 28px; font-size: 17px; line-height: 26px; color: #5f5f69; }
+.lead { margin: 6px 0 28px; font-size: 17px; line-height: 26px; color: var(--quiet); }
 .ways { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
-.go, .own button { display: inline-flex; align-items: center; height: 40px; padding: 0 20px; border: 1px solid #000; border-radius: 20px; background: #000; color: #fff; font: inherit; font-weight: 600; }
+.go, .own button { display: inline-flex; align-items: center; height: 40px; padding: 0 20px; border: 1px solid var(--main); border-radius: 20px; background: var(--main); color: var(--on-main); font: inherit; font-weight: 600; }
 dl { margin: 0; }
-main > dl > div { display: grid; grid-template-columns: 160px 1fr; padding: 14px 0; border-bottom: 1px solid #e4e4e7; }
-dt { color: #5f5f69; }
+main > dl > div { display: grid; grid-template-columns: 160px 1fr; padding: 14px 0; border-bottom: 1px solid var(--line); }
+dt { color: var(--quiet); }
 dd { margin: 0; }
-.own { list-style: none; margin: 0; padding: 0; border-top: 1px solid #0a0a0a; }
-.own li { display: grid; grid-template-columns: 200px 1fr auto; align-items: center; gap: 4px 24px; padding: 14px 0; border-bottom: 1px solid #e4e4e7; }
-.own button { background: #fff; border-color: #8e8e98; color: #0a0a0a; cursor: pointer; }
-.own button:disabled { border-color: #e4e4e7; color: #5f5f69; cursor: default; }
+.own { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.own li { display: grid; grid-template-columns: 200px 1fr auto; align-items: center; gap: 4px 24px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.own button { background: var(--page); border-color: var(--edge); color: var(--ink); cursor: pointer; }
+.own button:disabled { border-color: var(--line); color: var(--quiet); cursor: default; }
 
 @media (max-width: 640px) {
   .bar > div { flex-wrap: wrap; gap: 0 20px; padding: 10px 20px; }

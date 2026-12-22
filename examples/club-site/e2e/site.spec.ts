@@ -23,9 +23,12 @@ async function look(page: Page, name: string) {
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${name} at ${width} scrolls sideways`).toBe(0);
-    if (shots) await page.screenshot({ path: `${shots}/${name}-${width}.png`, fullPage: true });
-    const found = await new AxeBuilder({ page }).analyze();
-    expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), `${name} at ${width}`).toEqual([]);
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      if (shots) await page.screenshot({ path: `${shots}/${name}-${width}-${colorScheme}.png`, fullPage: true });
+      const found = await new AxeBuilder({ page }).analyze();
+      expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), `${name} at ${width}, ${colorScheme}`).toEqual([]);
+    }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
@@ -127,6 +130,28 @@ test("somebody new joins, sees the account, freezes and signs out", async ({ pag
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   await look(page, "account-signed-out");
+});
+
+test("two tabs can both sign in, coming from another site", async ({ context }) => {
+  // localhost and 127.0.0.1 are different sites to a browser, as a club's site and its Harbor are.
+  const site = "http://localhost:4620/account.html", email = fresh("tess");
+  const tabs = [await context.newPage(), await context.newPage()];
+  for (const tab of tabs) {
+    await tab.goto(site);
+    await tab.getByRole("button", { name: "Sign in" }).click();
+    await expect(tab.getByLabel("Email")).toBeVisible();
+  }
+  for (const [n, tab] of tabs.entries()) {
+    await signIn(tab, email);
+    if (n === 0) {
+      await tab.getByLabel("First name").fill("Tess");
+      await tab.getByLabel("Last name").fill("Okoro");
+      await tab.getByLabel("Birth date").fill("1988-04-05");
+      await tab.getByRole("button", { name: "Continue" }).click();
+    }
+    await tab.waitForURL(site);
+    await expect(tab.getByRole("heading", { name: "Tess Okoro" })).toBeVisible();
+  }
 });
 
 test("a family's account shows what is due, the children and the receipts", async ({ page }) => {

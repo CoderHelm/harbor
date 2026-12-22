@@ -69,4 +69,5 @@ Members see this list before they sign in. Ask only for what you use.
 - Harbor never says whether an email belongs to a member. The next page is the same either way.
 - When more than one adult has the same email, Harbor asks who is signing in.
 - With `may_join`, somebody new gives their name and birth date and can join. They have to be 18.
-- An adult acts for children under 18 they are responsible for, with exactly the rights the club gave them. On the eighteenth birthday that ends. A partner is an adult, and signs in alone.
+- Children do not sign in. Without a birth date on record, somebody with a guardian, or listed as a child in any other way, counts as one.
+- An adult acts for children under 18 they are responsible for, with exactly the rights the club gave them. On the eighteenth birthday that ends. A child's `birth_date` is null when the club does not have it. A partner is an adult, and signs in alone.

@@ -62,6 +62,17 @@ fn browser(headers: &HeaderMap, secure: bool) -> Option<String> {
     all.filter_map(|c| c.trim().split_once('=')).find(|(n, _)| *n == cookie_name(secure)).map(|(_, v)| v.to_string())
 }
 
+/// The token this browser already has, while an attempt made with it is open. Every tab then shares
+/// one, so a second tab does not end the sign-in of the first. A value we never gave out is not kept.
+async fn kept(app: &App, headers: &HeaderMap) -> Result<Option<String>> {
+    let Some(token) = browser(headers, app.secure_cookie) else { return Ok(None) };
+    let ours: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM members.attempt WHERE browser_hash = $1 AND ended_at IS NULL AND expires_at > now())")
+        .bind(hash(&token))
+        .fetch_one(&app.pool)
+        .await?;
+    Ok(ours.then_some(token))
+}
+
 /// The app's address with these added to it.
 fn way_back(redirect: &str, with: &[(&str, &str)]) -> Result<String> {
     let mut url = url::Url::parse(redirect).map_err(|e| Error::Broken(e.into()))?;
@@ -80,7 +91,7 @@ fn go(address: &str) -> Result<Response> {
 #[utoipa::path(get, path = "/v1/oauth/authorize", operation_id = "authorizeMember", tag = "Member sign-in", params(Authorize),
     responses((status = 200, description = "The sign-in page"), (status = 303, description = "Back to the app, with `error` and `state`"),
       (status = 400, description = "A page that says the app or its address is not known. Nobody is sent anywhere")))]
-pub async fn authorize(State(app): State<App>, from: Address, Query(q): Query<Authorize>) -> Result<Response> {
+pub async fn authorize(State(app): State<App>, from: Address, headers: HeaderMap, Query(q): Query<Authorize>) -> Result<Response> {
     if count(&app.pool, None, &limits::SIGN_IN, &from.0).await.is_err() {
         return Ok(page::sorry(429, "Too many tries", "Wait a minute, then try again."));
     }
@@ -112,7 +123,7 @@ pub async fn authorize(State(app): State<App>, from: Address, Query(q): Query<Au
         return back("invalid_scope", "The app may not ask for this.");
     }
     let scopes = if asked.is_empty() { site.scopes.clone() } else { site.scopes.iter().filter(|s| asked.contains(s)).cloned().collect() };
-    let (id, token) = (Uuid::now_v7(), secret());
+    let (id, token) = (Uuid::now_v7(), kept(&app, &headers).await?.unwrap_or_else(secret));
     sqlx::query(
         "INSERT INTO members.attempt (id, app_id, redirect, state, challenge, scopes, browser_hash, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '30 minutes')",
     )
@@ -126,7 +137,9 @@ pub async fn authorize(State(app): State<App>, from: Address, Query(q): Query<Au
     .execute(&app.pool)
     .await?;
     let secure = if app.secure_cookie { "; Secure" } else { "" };
-    let cookie = format!("{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800{secure}", cookie_name(app.secure_cookie));
+    // Lax, since the browser arrives here from another site and has to show the token it already has.
+    // A form another site sends still comes without it.
+    let cookie = format!("{}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1800{secure}", cookie_name(app.secure_cookie));
     let mut response = page::email(&Shown { id, site: &site, redirect: &redirect, scopes: &scopes }, None, "");
     response.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).map_err(|e| Error::Broken(e.into()))?);
     Ok(response)
@@ -208,7 +221,7 @@ pub async fn email(State(app): State<App>, from: Address, headers: HeaderMap, fo
 async fn adults(db: &mut PgConnection, email: &str) -> Result<Vec<(Uuid, String)>> {
     Ok(sqlx::query_as(
         "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.person p
-         WHERE p.status = 'active' AND (p.birth_date IS NULL OR p.birth_date <= current_date - interval '18 years')
+         WHERE p.status = 'active' AND people.is_adult(p)
            AND EXISTS (SELECT 1 FROM people.person_contact c WHERE c.person_id = p.id AND c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = $1)
          ORDER BY p.created_at, p.id",
     )
@@ -336,7 +349,7 @@ pub async fn person(State(app): State<App>, headers: HeaderMap, form: Result<For
     if born > today || today.years_since(born).is_none_or(|y| y > 120) {
         return again("Check the birth date.");
     }
-    if today.years_since(born).is_none_or(|y| y < 18) {
+    if !sqlx::query_scalar::<_, bool>("SELECT people.of_age($1)").bind(born).fetch_one(&mut *tx).await? {
         return again("You need to be 18 to join by yourself. Ask a parent or guardian to join and add you.");
     }
     let id = Uuid::now_v7();
@@ -524,7 +537,7 @@ async fn with_refresh(pool: &PgPool, site: &Site, ask: &TokenAsk) -> Result<Opti
     let row: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "UPDATE members.token t SET used_at = now() FROM members.session s JOIN people.person p ON p.id = s.person_id
          WHERE t.hash = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.expires_at > now() AND s.id = t.session_id AND s.app_id = $2 AND s.ended_at IS NULL AND s.expires_at > now()
-           AND p.status = 'active' RETURNING s.id, s.scopes",
+           AND p.status = 'active' AND people.is_adult(p) RETURNING s.id, s.scopes",
     )
     .bind(hash(token))
     .bind(site.id)

@@ -28,15 +28,17 @@ export function Developers() {
             columns={[{ name: "Publishable key", cell: (a) => a.key }, { name: "Members signed in", right: true, phone: true, cell: (a) => a.signed_in }]}
           />
         )}
-      <Section title="For whoever builds it">
-        <Facts rows={[
-          ["Guide", <a href={guide}>Start in five minutes</a>],
-          ["API", <a href="/v1/reference">Every route, with examples</a>],
-          ["OpenAPI file", <a href="/v1/openapi.json">{`${window.location.origin}/v1/openapi.json`}</a>],
-          ["React", "@harborforclubs/react"],
-          ["Without React", `${window.location.origin}/elements/harbor.js`],
-        ]} />
-      </Section>
+      <div className="builders">
+        <Section title="For whoever builds it">
+          <Facts rows={[
+            ["Guide", <a className="link" href={guide}>Start in five minutes</a>],
+            ["API", <a className="link" href="/v1/reference">Every route, with examples</a>],
+            ["OpenAPI file", <a className="link" href="/v1/openapi.json">{window.location.origin}<wbr />/v1/openapi.json</a>],
+            ["React", <a className="link" href={guide}>Build the packages from the repository</a>],
+            ["Without React", <>{window.location.origin}<wbr />/elements/harbor.js</>],
+          ]} />
+        </Section>
+      </div>
     </Page>
   );
 }
@@ -52,7 +54,7 @@ export function DeveloperApp() {
   if (!apps.data) return <Page title="Website or app"><Loading rows={5} /></Page>;
   if (!app) return <Page title="Not found"><Empty title="This one is gone" action={<LinkButton to="/developers">See the others</LinkButton>} /></Page>;
   // A new version is a new form, so what is typed always starts from what is saved.
-  return <Page title={app.name} about={app.signed_in === 1 ? "1 member is signed in." : `${app.signed_in} members are signed in.`}><Key app={app} /><Form key={app.version} app={app} /></Page>;
+  return <Page title={app.name} about={app.signed_in === 1 ? "1 member is signed in." : `${app.signed_in || "No"} members are signed in.`}><Key app={app} /><Form key={app.version} app={app} /></Page>;
 }
 
 function Key({ app }: { app: App }) {
