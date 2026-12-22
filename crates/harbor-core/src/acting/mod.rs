@@ -77,6 +77,7 @@ pub enum Act {
 
 /// What is left out stays as it is there.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Details {
     pub first_name: Option<String>,
     pub last_name: Option<String>,
@@ -118,7 +119,8 @@ impl Act {
 }
 
 impl Kind {
-    /// It decides what somebody pays. Then only a person says that it was not done, however sure Harbor is.
+    /// It decides what somebody pays. Then a payer has one at a time, it is never held back for later, and only a person
+    /// says that it was not done, however sure Harbor is.
     pub fn is_money(self) -> bool {
         matches!(self, Self::Join | Self::Freeze | Self::EndFreeze | Self::CancelMembership)
     }

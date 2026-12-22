@@ -18,18 +18,22 @@ const CODE_SECONDS: i64 = 60;
 pub const LATE_SECONDS: u32 = 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct System {
     pub people: BTreeMap<String, Person>,
     pub sessions: BTreeMap<String, Session>,
     pub bookings: BTreeMap<String, Booking>,
     pub memberships: BTreeMap<String, Membership>,
     pub visits: Vec<Visit>,
+    /// Taken there by its own staff or its own monthly run. No connector takes one yet.
+    pub payments: Vec<Payment>,
     /// What each plan costs, in the smallest unit.
     pub prices: BTreeMap<String, i64>,
     changes: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Person {
     pub details: Details,
     pub card: Option<String>,
@@ -67,6 +71,13 @@ pub struct Membership {
 pub struct Visit {
     pub person: String,
     pub place: String,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Payment {
+    pub person: String,
+    pub amount_minor: i64,
     pub at: DateTime<Utc>,
 }
 
@@ -194,6 +205,13 @@ impl System {
                 Ok(json!({}))
             }
             "/visits/list" => Ok(json!(self.visits.iter().filter(|v| v.person == text("person")).collect::<Vec<_>>())),
+            "/payments/new" => {
+                self.people.get(&text("person")).ok_or(GONE)?;
+                let amount_minor = body["amount_minor"].as_i64().filter(|a| *a > 0).ok_or((400, "bad_request", "The amount is missing."))?;
+                let id = self.id("payment");
+                self.payments.push(Payment { person: text("person"), amount_minor, at: now });
+                Ok(json!({ "id": id }))
+            }
             "/people/new" => {
                 let details: Details = serde_json::from_value(body["details"].clone()).unwrap_or_default();
                 let id = self.id("person");

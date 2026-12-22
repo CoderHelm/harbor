@@ -59,6 +59,9 @@ pub fn refused(e: &sqlx::Error) -> Option<Error> {
             let some = if area == "1" { "One request is" } else { "Some requests are" };
             Some(Error::conflict(format!("{some} still being checked in the current system. Nothing was switched. Wait until none is open.")))
         }
+        "HB019" => Some(Error::conflict(format!(
+            "Nobody knows yet how a request about money of {area} ended in the current system. Nothing was switched. Look there, and say how it ended."
+        ))),
         "HB018" => Some(there(&area)),
         "HB015" => Some(Error::conflict(crate::imports::HALF_WRITTEN)),
         _ => None,

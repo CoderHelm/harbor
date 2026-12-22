@@ -98,6 +98,8 @@ pub struct New<'a> {
     pub about: About,
     /// What it is about, such as `booking <class> <person>`. Two of these are never open at once.
     pub key: String,
+    /// Who pays, when it decides what somebody pays.
+    pub payer: Option<Uuid>,
     /// The id here of what it makes or changes.
     pub subject: Uuid,
     pub act: Act,
@@ -107,18 +109,30 @@ pub struct New<'a> {
     pub member: Option<Uuid>,
 }
 
-/// Saves an action. When the same one is open already, that one is the answer.
+/// What somebody hears who asks for something about money while an earlier one has no certain end.
+const PAYING: &str = "We are checking whether something about money that was asked for a moment ago went through. Please do not do it again yet.";
+
+/// Saves an action. When the same one is open already, that one is the answer. For anything about money the one open
+/// request is the payer's, whatever the amount, the card, the bill or whoever asks.
 pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Command> {
     let kind = new.act.kind();
     if link.connector.about().can(kind).is_none() {
         let words = "Harbor cannot do this in your current system. Do it there, and it shows here after the next update.";
         return Err(Error::because(409, "not_possible_there", words));
     }
+    if kind.is_money() {
+        if new.payer.is_none() {
+            return Err(anyhow::anyhow!("a request about money names no payer").into());
+        }
+        if link.holding {
+            return Err(Error::because(503, "not_reachable", NOT_DONE));
+        }
+    }
     for _ in 0..3 {
         let made: Option<Command> = sqlx::query_as(fixed(format!(
-            "INSERT INTO platform.command (id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, actor, member_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-             ON CONFLICT (about) WHERE state IN ('held', 'saved', 'sent', 'not_known') DO NOTHING RETURNING {COLUMNS}"
+            "INSERT INTO platform.command (id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, actor, member_id, payer_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             ON CONFLICT DO NOTHING RETURNING {COLUMNS}"
         )))
         .bind(Uuid::now_v7())
         .bind(new.about.club)
@@ -133,18 +147,22 @@ pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Co
         .bind(if link.holding { "held" } else { "saved" })
         .bind(new.actor)
         .bind(new.member)
+        .bind(new.payer)
         .fetch_optional(&mut *db)
         .await?;
         if let Some(made) = made {
             return Ok(made);
         }
         let there: Option<Command> =
-            sqlx::query_as(fixed(format!("SELECT {COLUMNS} FROM platform.command WHERE about = $1 AND state IN ('held', 'saved', 'sent', 'not_known')")))
+            sqlx::query_as(fixed(format!("SELECT {COLUMNS} FROM platform.command WHERE (about = $1 OR (club_id = $2 AND payer_id = $3)) AND state IN ('held', 'saved', 'sent', 'not_known') LIMIT 1")))
                 .bind(&new.key)
+                .bind(new.about.club)
+                .bind(new.payer)
                 .fetch_optional(&mut *db)
                 .await?;
         match there {
-            Some(there) if there.kind == kind.text() => return Ok(there),
+            Some(there) if there.kind == kind.text() && there.about == new.key && (new.payer.is_none() || there.act.0 == new.act) => return Ok(there),
+            Some(_) if new.payer.is_some() => return Err(Error::because(409, "still_checking", PAYING)),
             Some(_) => return Err(Error::because(409, "still_checking", "Something else was asked for this a moment ago and is still being checked.")),
             // It was decided in between.
             None => {}
@@ -357,7 +375,8 @@ async fn go_on(app: &App, id: Uuid, state: &str) -> Result<()> {
         "held" => release(app, id).await,
         "saved" => {
             let command = read(&mut *app.pool.acquire().await?, id).await?;
-            if command.age() > TOO_LATE_TO_SEND && command.kind != "write_visit" {
+            // Whoever asked for something about money was there, and is told to try again.
+            if command.act.kind().is_money() || (command.age() > TOO_LATE_TO_SEND && command.kind != "write_visit") {
                 return decide(app, id, End::NeverSent).await;
             }
             send(app, id).await

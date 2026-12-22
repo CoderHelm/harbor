@@ -9,6 +9,7 @@ use harbor::connected::command::{Command, New, due, open, read, settled};
 use harbor::connected::{About, Way, way};
 use harbor_core::acting::Act;
 use harbor_core::acting::faults::Fault;
+use harbor_core::acting::pretend::{Membership, Person, System};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -20,7 +21,7 @@ async fn ask(f: &Front, key: &str) -> Command {
     let Way::There(link) = way(&mut tx, about).await.unwrap() else { panic!("Harbor decides") };
     let act = Act::WriteVisit { person: "P1".into(), place: "Front".into(), at: Utc::now() };
     let actor = common::actor();
-    let new = New { about, key: key.into(), subject: Uuid::now_v7(), act, asked: json!({}), actor: &actor, member: None };
+    let new = New { about, key: key.into(), subject: Uuid::now_v7(), act, asked: json!({}), actor: &actor, payer: None, member: None };
     let made = open(&mut tx, &link, new).await.unwrap();
     tx.commit().await.unwrap();
     made
@@ -326,4 +327,107 @@ async fn what_somebody_just_sent_is_not_given_up(pool: PgPool) {
     given_up.unwrap();
     let ended = now(&f, made.id).await;
     assert_eq!(ended.sent_at.is_some(), ended.state != "refused", "refused only when nobody sent it: {ended:?}");
+}
+
+/// A club that passes memberships on, where Ada and somebody else each have one there.
+async fn with_memberships(pool: PgPool) -> (Front, Uuid) {
+    let f = connected(pool, &["memberships"]).await;
+    let mut system = System::default();
+    for id in ["1", "2"] {
+        system.people.insert(format!("P{id}"), Person::default());
+        let one = Membership { person: format!("P{id}"), plan: "monthly".into(), starts_on: common::day(), ends_on: None, frozen: None, mark: None };
+        system.memberships.insert(format!("M{id}"), one);
+    }
+    f.faults(system, &[]).await;
+    let other = sqlx::query_scalar("SELECT id FROM people.person WHERE id <> $1 ORDER BY id LIMIT 1").bind(f.ada).fetch_one(&f.pool).await.unwrap();
+    (f, other)
+}
+
+/// Asks for a freeze there. It decides what the payer pays.
+async fn freeze(f: &Front, membership: &str, payer: Uuid, days: u64) -> harbor::error::Result<Command> {
+    let mut tx = f.pool.begin().await.unwrap();
+    let about = About { club: f.club, area: "memberships", person: Some(payer), activity: None };
+    let Way::There(link) = way(&mut tx, about).await? else { panic!("Harbor decides") };
+    let act = Act::Freeze { membership: membership.into(), from: common::day(), until: common::day() + chrono::Days::new(days) };
+    let actor = common::actor();
+    let key = format!("membership {membership}");
+    let new = New { about, key, subject: Uuid::now_v7(), act, asked: json!({}), actor: &actor, payer: Some(payer), member: None };
+    let made = open(&mut tx, &link, new).await?;
+    tx.commit().await.unwrap();
+    Ok(made)
+}
+
+fn kind(refused: harbor::error::Result<Command>) -> (u16, String) {
+    match refused {
+        Err(harbor::error::Error::Told(no)) => (no.status, no.kind),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[sqlx::test]
+async fn a_payer_has_one_request_about_money_at_a_time(pool: PgPool) {
+    let (f, other) = with_memberships(pool).await;
+    f.next(&[Fault::LostOnTheWay]).await;
+    let first = freeze(&f, "M1", f.ada, 7).await.unwrap();
+    assert_eq!(settled(&f.app, first.id).await.unwrap().state, "not_known");
+    assert_eq!(freeze(&f, "M1", f.ada, 7).await.unwrap().id, first.id, "the same again is the first one");
+    for (membership, days) in [("M1", 14), ("M2", 7)] {
+        assert_eq!(kind(freeze(&f, membership, f.ada, days).await), (409, "still_checking".into()), "{membership} for {days} days");
+    }
+    let made = freeze(&f, "M2", other, 7).await.unwrap();
+    assert_eq!(settled(&f.app, made.id).await.unwrap().state, "done", "somebody else does not wait for it");
+
+    // Harbor looks again and again, finds nothing, and still does not say that it was not done.
+    for _ in 0..4 {
+        later(&f, 4000).await;
+    }
+    let open = now(&f, first.id).await;
+    assert_eq!(open.state, "not_known");
+    assert!(open.by_hand.is_some(), "a person has to look");
+    assert_eq!(kind(freeze(&f, "M1", f.ada, 14).await), (409, "still_checking".into()));
+    let said = json!({ "done": false, "note": "It is not there" });
+    let settled_by_hand = f.boss.send("POST", &format!("/v1/requests/{}/settle", first.id), Some(said)).await;
+    assert_eq!(settled_by_hand.status, 200, "{}", settled_by_hand.body);
+    assert_ne!(freeze(&f, "M1", f.ada, 14).await.unwrap().id, first.id);
+}
+
+#[sqlx::test]
+async fn nothing_about_money_waits_for_a_switch(pool: PgPool) {
+    let (f, _) = with_memberships(pool).await;
+    // Saved a moment before, and nobody has sent it.
+    let made = freeze(&f, "M1", f.ada, 7).await.unwrap();
+    hold(&f).await;
+    let held = sqlx::query("UPDATE platform.command SET state = 'held' WHERE id = $1").bind(made.id).execute(&f.pool).await;
+    assert!(held.is_err(), "the database refuses it as well");
+    later(&f, 11).await;
+    let ended = now(&f, made.id).await;
+    assert_eq!((ended.state.as_str(), ended.sent_at), ("refused", None));
+
+    let refused = freeze(&f, "M1", f.ada, 7).await;
+    let Err(harbor::error::Error::Told(no)) = &refused else { panic!("{refused:?}") };
+    assert_eq!((no.status, no.detail.as_str()), (503, "This was not done. Please try again."));
+    let open: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE decided_at IS NULL").fetch_one(&f.pool).await.unwrap();
+    assert_eq!(open, 0, "nothing is left that a switch could carry over");
+    assert_eq!(f.system().await.other.memberships["M1"].frozen, None);
+}
+
+#[sqlx::test]
+async fn a_switch_waits_for_money_and_names_the_payer(pool: PgPool) {
+    let (f, _) = with_memberships(pool).await;
+    f.next(&[Fault::AnswerLost]).await;
+    let made = freeze(&f, "M1", f.ada, 7).await.unwrap();
+    settled(&f.app, made.id).await.unwrap();
+    let name: String =
+        sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(f.ada).fetch_one(&f.pool).await.unwrap();
+    // Also when another area is the one that changes.
+    for area in ["memberships", "access"] {
+        let mut tx = f.pool.begin().await.unwrap();
+        sqlx::query("SELECT platform.changing_hands()").execute(&mut *tx).await.unwrap();
+        let taken = sqlx::query("UPDATE platform.run_by SET runner = 'here' WHERE club_id = $1 AND area = $2").bind(f.club).bind(area).execute(&mut *tx).await;
+        let Some(harbor::error::Error::Told(no)) = harbor::moves::owner::refused(&taken.unwrap_err()) else { panic!("{area}") };
+        assert!(no.status == 409 && no.detail.contains(&name), "{area}: {}", no.detail);
+    }
+    later(&f, 6).await;
+    assert_eq!(now(&f, made.id).await.state, "done");
+    assert_eq!(take(&f).await, Ok(()));
 }

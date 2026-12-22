@@ -41,16 +41,22 @@ async fn run<T>(app: &App, link: &Link, mark: Uuid, next: impl Fn(Place<'_>, &[R
 }
 
 async fn answer(pool: &PgPool, club: Uuid, call: &Call) -> Result<Result<Reply, Lost>> {
+    let said = invented(pool, club, |system| system.send(call, Utc::now())).await?;
+    Ok(said.unwrap_or_else(|| Err(Lost { left: false, words: NO_WAY.into() })))
+}
+
+/// Does something in the invented system of a club, or nothing where there is none.
+pub async fn invented<T>(pool: &PgPool, club: Uuid, work: impl FnOnce(&mut Pretend) -> T) -> Result<Option<T>> {
     let mut tx = pool.begin().await?;
     let found: Option<Option<Json<Pretend>>> =
         sqlx::query_scalar("SELECT pretend FROM platform.connected WHERE club_id = $1 FOR UPDATE").bind(club).fetch_optional(&mut *tx).await?;
     let Some(Json(mut system)) = found.flatten() else {
-        return Ok(Err(Lost { left: false, words: NO_WAY.into() }));
+        return Ok(None);
     };
-    let said = system.send(call, Utc::now());
+    let said = work(&mut system);
     sqlx::query("UPDATE platform.connected SET pretend = $2 WHERE club_id = $1").bind(club).bind(Json(&system)).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(said)
+    Ok(Some(said))
 }
 
 pub async fn act(app: &App, link: &Link, command: Uuid, act: &Act) -> Ended<Came> {

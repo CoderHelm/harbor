@@ -34,6 +34,8 @@ CREATE TABLE platform.command (
   kind         text NOT NULL,
   person_id    uuid REFERENCES people.person (id),
   activity_id  uuid REFERENCES bookings.activity (id),
+  -- who pays, when it decides what somebody pays. A payer has one of these at a time at a club, whatever it is for
+  payer_id     uuid REFERENCES people.person (id),
   -- what it is about, in Harbor's ids. Only one can be open for the same
   about        text NOT NULL,
   -- the id here of what it makes or changes. It is given before anything is sent and never changes
@@ -70,9 +72,13 @@ CREATE TABLE platform.command (
   CHECK (state NOT IN ('sent', 'not_known') OR (sent_at IS NOT NULL AND look_at IS NOT NULL)),
   CHECK (state <> 'refused' OR (reason IS NOT NULL AND words IS NOT NULL)),
   CHECK (NOT here OR sent_at IS NULL),
+  -- nothing about money waits for later, and none is carried over a switch
+  CHECK (payer_id IS NULL OR (state <> 'held' AND NOT here)),
+  CHECK ((payer_id IS NOT NULL) = (kind IN ('join', 'freeze', 'end_freeze', 'cancel_membership'))),
   CHECK (settled_by IS NULL OR coalesce(note, '') <> '')
 );
 CREATE UNIQUE INDEX command_one_open ON platform.command (about) WHERE state IN ('held', 'saved', 'sent', 'not_known');
+CREATE UNIQUE INDEX command_one_for_a_payer ON platform.command (club_id, payer_id) WHERE state IN ('saved', 'sent', 'not_known');
 CREATE INDEX command_open ON platform.command (club_id, asked_at) WHERE state IN ('held', 'saved', 'sent', 'not_known');
 CREATE INDEX command_club ON platform.command (club_id, asked_at DESC);
 CREATE INDEX command_member ON platform.command (member_id, asked_at DESC) WHERE member_id IS NOT NULL;
@@ -81,8 +87,8 @@ CREATE INDEX command_member ON platform.command (member_id, asked_at DESC) WHERE
 CREATE FUNCTION platform.command_goes_forward() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'UPDATE' THEN
-    IF (OLD.id, OLD.club_id, OLD.area, OLD.kind, OLD.about, OLD.subject_id, OLD.asked, OLD.actor, OLD.asked_at)
-      IS DISTINCT FROM (NEW.id, NEW.club_id, NEW.area, NEW.kind, NEW.about, NEW.subject_id, NEW.asked, NEW.actor, NEW.asked_at) THEN
+    IF (OLD.id, OLD.club_id, OLD.area, OLD.kind, OLD.about, OLD.subject_id, OLD.asked, OLD.actor, OLD.asked_at, OLD.payer_id)
+      IS DISTINCT FROM (NEW.id, NEW.club_id, NEW.area, NEW.kind, NEW.about, NEW.subject_id, NEW.asked, NEW.actor, NEW.asked_at, NEW.payer_id) THEN
       RAISE EXCEPTION 'what was asked does not change' USING ERRCODE = 'HB017';
     END IF;
     IF OLD.state <> NEW.state AND NOT CASE OLD.state
@@ -113,8 +119,16 @@ CREATE TRIGGER command_stays BEFORE DELETE OR TRUNCATE ON platform.command FOR E
 
 -- Harbor does not take over what the other system may still be working on. What is held was not sent, and goes on after.
 CREATE FUNCTION platform.nothing_on_its_way() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE open int; r jsonb := to_jsonb(NEW);
+DECLARE open int; payer text; r jsonb := to_jsonb(NEW);
 BEGIN
+  -- Whatever is about money stops every switch of the club, and says whose it is.
+  SELECT p.first_name || ' ' || p.last_name INTO payer FROM platform.command c JOIN people.person p ON p.id = c.payer_id
+  WHERE c.club_id = NEW.club_id AND c.state IN ('saved', 'sent', 'not_known')
+    AND (TG_TABLE_NAME <> 'person_here' OR (r ->> 'person_id')::uuid IN (c.payer_id, c.person_id))
+  ORDER BY c.asked_at LIMIT 1;
+  IF payer IS NOT NULL THEN
+    RAISE EXCEPTION 'something about money is still being checked there' USING ERRCODE = 'HB019', DETAIL = payer;
+  END IF;
   SELECT count(*) INTO open FROM platform.command c
   WHERE c.club_id = NEW.club_id AND c.state IN ('saved', 'sent', 'not_known')
     AND CASE TG_TABLE_NAME

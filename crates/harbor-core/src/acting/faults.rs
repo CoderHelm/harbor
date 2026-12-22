@@ -34,6 +34,8 @@ pub enum Fault {
     LostOnTheWay,
     /// It is done, and the answer never comes back.
     AnswerLost,
+    /// It arrives twice, as after a line that tries again by itself.
+    Twice,
     /// The caller gives up, and it is done after this many seconds.
     Late(u32),
     /// It is done, and the answer is a page in place of the usual one.
@@ -78,6 +80,11 @@ impl<O: Other> Faulty<O> {
             Some(Fault::AnswerLost) => {
                 self.other.answer(call, now);
                 Err(silence())
+            }
+            Some(Fault::Twice) => {
+                let first = self.other.answer(call, now);
+                self.other.answer(call, now);
+                Ok(first)
             }
             Some(Fault::Late(seconds)) => {
                 self.waiting.push((now + Duration::seconds(seconds.into()), call.clone()));

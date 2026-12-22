@@ -315,7 +315,15 @@ pub async fn came_in(tx: &mut PgConnection, actor: &Value, visit: Visit<'_>) -> 
     let Way::There(link) = way(&mut *tx, whom).await? else { return Ok(None) };
     let Some(theirs) = their_id(&mut *tx, &link.source, "people", visit.person).await? else { return Ok(None) };
     let act = Act::WriteVisit { person: theirs, place: visit.place.into(), at: visit.at };
-    let new =
-        New { about: whom, key: format!("visit {}", visit.entry), subject: visit.entry, act, asked: json!({ "entry_id": visit.entry }), actor, member: None };
+    let new = New {
+        about: whom,
+        key: format!("visit {}", visit.entry),
+        subject: visit.entry,
+        act,
+        asked: json!({ "entry_id": visit.entry }),
+        actor,
+        payer: None,
+        member: None,
+    };
     Ok(Some(command::open(tx, &link, new).await?.id))
 }

@@ -24,7 +24,7 @@ Each action is a command: one row, saved before anything is sent.
 
 | State | Meaning | What follows |
 | --- | --- | --- |
-| `held` | A switch is under way, and nobody was asked | It goes on once, in the system that decides after it. After ten minutes it is refused |
+| `held` | A switch is under way, and nobody was asked. Never for anything about money | It goes on once, in the system that decides after it. After ten minutes it is refused |
 | `saved` | Nothing was sent | It is sent once |
 | `sent` | It left, and there is no answer yet | After its time is up it becomes `not_known` |
 | `not_known` | It may or may not have been done | Harbor looks it up there. It never sends it again |
@@ -35,6 +35,8 @@ Each action is a command: one row, saved before anything is sent.
 - **"Not there" counts only later.** A request can still arrive after the one who asked gave up. Each connector says how late, and until then the command stays `not_known`.
 - **What cannot be looked up waits for a person.** It is on a list, with what to check.
 - **One open command for one thing.** Whoever books a class again while the first is being checked gets the first one's answer. The database holds this.
+- **For anything about money, the one thing is the payer** at that club, whatever the amount, the card, the bill or whoever asks. While one of those has no certain end, no other goes out for that payer.
+- **Nothing about money waits for later.** If it cannot be sent now, it is refused on the spot, also when it gives money back, and nothing about it is carried over a switch.
 - **Saved and sent are apart**, as in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html). A queue may deliver twice, so the sender first leaves a mark that only one can leave.
 
 `refused` is said only when it is certain: the other system said no, nothing ever left, it was turned away unread, or it can no longer arrive and is not there. Anything else is `not_known`, however long it was held before. For whatever decides what somebody pays, a person looks and says so, even when Harbor finds nothing there.
@@ -110,6 +112,12 @@ Off, and the screen says so. These are open, and each could charge somebody twic
 | It is written there as a payment, and that system charges a card for it | Proven with one test payer |
 | A bank takes a payment back | The system that took it writes it to both |
 
+These hold from the first day it is built:
+
+- A payer has one payment on its way at a time, as with [every request about money](#one-path-for-an-action).
+- Cash over the counter is taken in between only after somebody has read that a payment may still be on its way.
+- A payment that cannot be sent now is refused, and never kept for later.
+
 When it is built, the other system takes the payments by its own payment call, because then one system knows the debt. Harbor as the taker stays off until a connector can show the first row. There is one taker for each club, never two. A lost answer about writing a payment never touches the card again.
 
 ## Rehearsal
@@ -123,17 +131,18 @@ Each difference has a reason in words, and stays open until somebody has looked 
 One page for each club, one button. Nothing can be switched while
 
 - an action is still being checked,
+- a payment, a bank debit or anything else about money has no certain end, there or here. The page names the payer,
 - a difference about money is open, or others were not looked at,
 - the copy is older than the club allows,
 - Harbor cannot do that part itself yet, such as a waitlist whose order the other system did not say.
 
 Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on with the copy. Then one transaction checks everything again and changes who decides. An action is either before it or after it, never both: each saves who decided while the switch cannot happen.
 
-- **People see "One moment"**, at the desk and in the app, and not an error. What they asked for is saved as `held`.
+- **People see "One moment"**, at the desk and in the app, and not an error. What they asked for is saved as `held`. Anything about money is refused, and they are asked to try again.
 - **What was held goes on by itself**, once, in the system that then decides.
 - **If the quiet minute does not come, nothing has changed.** The page says what was still open, and what was held goes on where it would have gone.
 
-Going back is the same button until Harbor has billed. After that it is the [careful handover](12-side-by-side.md).
+Going back is the same button until Harbor has billed or taken any money. A sale at the desk and a booking fee count. After that it is the [careful handover](12-side-by-side.md).
 
 ## What could go wrong
 
@@ -142,6 +151,8 @@ The last column is the test that proves it. A row without one is not proven yet.
 | Question | Answer | Test |
 | --- | --- | --- |
 | One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
+| A payer charged again while the first try is unknown? | A payer has one request about money at a time, and only a person says that it was not done | `a_payer_has_one_request_about_money_at_a_time` for memberships. Payments are not built |
+| Money carried over a switch? | It is never held, and a switch waits until its end is known | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer` |
 | A payment missed? | Whoever is charged by neither side is listed with the days and the amount | |
 | A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | |
 | A booking lost? | An older delivery from the other system never removes what was done after it was taken | |
@@ -160,6 +171,18 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 
 `harbor_core::acting::trial` holds the tests that every connector has to pass, against its own recorded answers. They are the ones the pretend system passes: lost answers before and after the work was done, late arrivals, refusals, answers nobody expected, and the same command twice.
 
+## Making it fail on purpose
+
+`cargo run -p harbor-server --example old_system` starts a program beside Harbor that puts the pretend system behind a club. It needs `DATABASE_URL`, prints its address, and is in no install.
+
+| Route | What it does |
+| --- | --- |
+| `POST /clubs/{id}/known` | Says that the club moves from the pretend system. The club needs a move. After it, `PUT /v1/clubs/{id}/front` of Harbor chooses what is passed on |
+| `PUT /clubs/{id}/system` | What the system knows: `people`, `sessions`, `bookings`, `memberships`, `prices`. All can be left out |
+| `GET /clubs/{id}/system` | Everything in it now, with visits and payments |
+| `PUT /clubs/{id}/next` | A list, one for each of the next calls: `"down"`, `"lost_on_the_way"`, `"answer_lost"`, `"twice"`, `{"late": 8}`, `"nonsense"`, `"bad_gateway"`, `"bad_gateway_after"`, `"wrong_key"` |
+| `POST /clubs/{id}/staff/payments/new` | Its own staff take a payment: `person`, `amount_minor`. `bookings/new` and the others work the same way |
+
 ## What is built
 
 | Part | State |
@@ -171,4 +194,4 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Classes | Not built |
 | Memberships and people | Not built |
 | Payments | Not built, and off |
-| Rehearsal, the page and the switch | Not built |
+| Rehearsal, the page and the switch | Not built. The database already refuses a change of who decides while a request is open |
