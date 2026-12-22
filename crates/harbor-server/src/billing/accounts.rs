@@ -55,7 +55,7 @@ pub struct SplitRow {
 
 /// One thing that changed what an account owes or holds.
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct LedgerLine {
+pub struct AccountEntry {
     /// `opening`, `invoice`, `payment`, `refund`, `credit_note` and so on.
     pub kind: String,
     pub source_id: Option<Uuid>,
@@ -109,7 +109,7 @@ pub struct BillingAccount {
     pub splits: Vec<SplitRow>,
     pub debt: Option<Debt>,
     /// The latest first.
-    pub entries: Vec<LedgerLine>,
+    pub entries: Vec<AccountEntry>,
     /// The provider that new ways to pay are stored with. Empty when none is switched on.
     pub provider: Option<String>,
     pub version: i32,
