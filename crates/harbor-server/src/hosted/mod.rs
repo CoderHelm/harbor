@@ -26,8 +26,9 @@ use crate::{auth, db};
 /// The most one import may hold in the demo, as sent and unpacked.
 pub const IMPORT_BYTES: i64 = 5 * 1024 * 1024;
 pub const UNPACKED_BYTES: usize = 25 * 1024 * 1024;
+const IMAGE_BYTES: i64 = 5 * 1024 * 1024;
 const IMPORT_FILES: usize = 10;
-/// How many imports and copies one place may hold. The one it is made with counts.
+/// How many imports, copies and added images one place may hold. The one it is made with counts.
 const EACH: i64 = 10;
 
 #[derive(Debug, Clone)]
@@ -75,6 +76,14 @@ impl Place {
 
     pub async fn allow_export(&self, tx: &mut PgConnection) -> Result<()> {
         self.allow_another(tx, "SELECT count(*) FROM platform.export").await
+    }
+
+    pub async fn allow_image(&self, tx: &mut PgConnection, bytes: i64) -> Result<()> {
+        if bytes > IMAGE_BYTES {
+            return Err(Error::invalid("size", "The demo takes images of up to 5 MB. Your own Harbor takes 15 MB."));
+        }
+        // The invented ones are part of the program and take no room.
+        self.allow_another(tx, "SELECT count(*) FROM catalog.image WHERE id::text NOT LIKE '71de0000-%'").await
     }
 
     async fn allow_another(&self, tx: &mut PgConnection, count: &'static str) -> Result<()> {

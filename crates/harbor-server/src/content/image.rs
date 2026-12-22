@@ -200,6 +200,9 @@ pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMa
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
     };
+    if let Some(place) = &app.place {
+        place.allow_image(&mut change.tx, body.size).await?;
+    }
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO catalog.image (id, name, alt, state, size_bytes, added_by) VALUES ($1, $2, $3, 'waiting', $4, $5)")
         .bind(id)
@@ -241,15 +244,10 @@ pub async fn receive_image(State(app): State<App>, caller: Caller, Path(id): Pat
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Keeps the web sizes of a picture Harbor drew itself, for the demo.
-pub(super) async fn keep(app: &App, id: Uuid, bytes: &[u8]) -> Result<(i32, i32, Vec<Size>)> {
-    let made = make(bytes).map_err(|m| Error::invalid("file", m))?;
-    let mut sizes = Vec::new();
-    for (size, bytes) in made.sizes {
-        app.files.put(&kept(id, size.width), bytes).await?;
-        sizes.push(size);
-    }
-    Ok((made.width as i32, made.height as i32, sizes))
+/// The only size of a photograph that is part of the program.
+pub(super) fn whole(jpeg: &[u8]) -> Result<Size> {
+    let (width, height) = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg).into_dimensions().map_err(|e| Error::Broken(e.into()))?;
+    Ok(Size { width, height, kind: "image/jpeg".into() })
 }
 
 /// Look at the file that was sent and make its web sizes. Doing it twice changes nothing.
@@ -334,7 +332,10 @@ async fn picture(app: &App, id: Uuid, width: u32, keep: &'static str) -> Result<
     let sizes: Vec<Size> = serde_json::from_value(sizes.ok_or_else(|| Error::not_found("image"))?)?;
     let best =
         sizes.iter().filter(|s| s.width >= width).min_by_key(|s| s.width).or(sizes.iter().max_by_key(|s| s.width)).ok_or_else(|| Error::not_found("image"))?;
-    let bytes = app.files.get(&kept(id, best.width)).await?.ok_or_else(|| Error::not_found("image"))?;
+    let bytes = match super::photos::read(id) {
+        Some(photo) => photo.to_vec(),
+        None => app.files.get(&kept(id, best.width)).await?.ok_or_else(|| Error::not_found("image"))?,
+    };
     Ok(([(header::CONTENT_TYPE, best.kind.as_str()), (header::CACHE_CONTROL, keep)], bytes).into_response())
 }
 

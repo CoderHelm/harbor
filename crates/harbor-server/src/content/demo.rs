@@ -8,8 +8,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::photos::PHOTOS;
-use super::{Kinds, arrive, by_code, hold, ids_in, image, kind_of, names, title};
+use super::{Kinds, arrive, by_code, hold, ids_in, image, kind_of, names, photos, title};
 use crate::app::App;
 use crate::auth::ensure_staff;
 use crate::error::{Error, Result};
@@ -179,9 +178,8 @@ pub async fn tidewater(app: &App) -> Result<()> {
     {
         ids.insert(word, sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = $1").bind(name).fetch_one(&mut *tx).await?);
     }
-    for photo in PHOTOS {
-        let id = Uuid::now_v7();
-        let (width, height, sizes) = image::keep(app, id, photo.bytes).await?;
+    for (id, photo) in photos::all() {
+        let size = image::whole(photo.bytes)?;
         sqlx::query(
             "INSERT INTO catalog.image (id, name, alt, state, size_bytes, width, height, sizes, added_by) VALUES ($1, $2, $3, 'ready', $4, $5, $6, $7, $8)",
         )
@@ -189,9 +187,9 @@ pub async fn tidewater(app: &App) -> Result<()> {
         .bind(photo.file)
         .bind(photo.shows)
         .bind(photo.bytes.len() as i64)
-        .bind(width)
-        .bind(height)
-        .bind(json!(sizes))
+        .bind(size.width as i32)
+        .bind(size.height as i32)
+        .bind(json!([size]))
         .bind(&kofi)
         .execute(&mut *tx)
         .await?;

@@ -41,7 +41,7 @@ They come in as the invented general manager, and can become a club manager, som
 - Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
 - Send anything out. No event, message or call leaves a copy.
-- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports and 10 exports.
+- Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, one image up to 5 MB, and a copy takes 10 imports, 10 exports and 10 images.
 
 An address is kept only as a hash, until its copy ends. The firewall limits how often one address may call. Visitors are told on every page that it is a demo, and at the upload box never to send real members.
 
