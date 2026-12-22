@@ -698,6 +698,14 @@ impl World {
         self.bar(n, "the card was removed")
     }
 
+    /// Somebody bills a member for something that is no membership. Gives the bill.
+    pub async fn rents_a_locker(&mut self, n: usize, amount: i64) -> Result<String> {
+        let bill = json!({ "account_id": self.account(n), "lines": [{ "description": "Locker", "amount_minor": amount }] });
+        let bill = self.post("/v1/invoices", bill).await?.done()?;
+        self.told[n].owed_besides += amount;
+        Ok(string(&bill, "/id"))
+    }
+
     pub async fn use_spare_card(&self, n: usize) -> Result<bool> {
         self.change_method(n, &format!("200{n}"), "use").await
     }
@@ -913,6 +921,13 @@ impl World {
         Ok(c.with_context(|| format!("nothing was taken from {}", self.told[n].name))?.psp.clone())
     }
 
+    /// The provider's number of the last charge of a member, whatever became of it.
+    pub async fn last_asked_for(&self, n: usize) -> Result<String> {
+        let id = self.shopper(n);
+        let last = self.book().await?.charges.into_iter().rfind(|c| c.shopper == id).context("the provider was never asked")?;
+        Ok(last.psp)
+    }
+
     /// The refund the provider gave last.
     pub async fn last_refund(&self) -> Result<String> {
         Ok(self.book().await?.refunds.iter().rev().find(|r| r.state == Back::Given).context("nothing was given back")?.psp.clone())
@@ -1079,9 +1094,10 @@ impl World {
 
     // ------------------------------------------------------------- the three books
 
-    async fn listed(&self, n: usize, owes: i64) -> Result<Vec<String>> {
+    /// Every list a payer is on, and what the days are worth that a list calls not billed.
+    async fn listed(&self, n: usize, owes: i64) -> Result<(Vec<String>, i64)> {
         let account = self.account(n);
-        let mut why = Vec::new();
+        let (mut why, mut not_billed) = (Vec::new(), 0);
         let debts = self.get(&format!("/v1/billing/debts?club_id={}&limit=200", self.club)).await?;
         if list(&debts["debts"]).iter().any(|d| d["account_id"] == account) {
             why.push("debts".to_string());
@@ -1094,7 +1110,14 @@ impl World {
         let runs = self.get(&format!("/v1/billing/runs?club_id={}&kind=bill", self.club)).await?;
         for run in list(&runs).iter().filter(|r| r["state"] == "done") {
             let check = self.get(&format!("/v1/billing/runs/{}/check", string(run, "/id"))).await?;
-            why.extend(list(&check["listed"]).iter().filter(|l| l["account_id"] == account).map(|l| format!("the check of a run: {}", string(l, "/reason"))));
+            for l in list(&check["listed"]).iter().filter(|l| l["account_id"] == account) {
+                why.push(format!("the check of a run: {}", string(l, "/reason")));
+                if l["reason"] == "not_billed" {
+                    let day = |path: &str| string(run, path).parse::<NaiveDate>().with_context(|| format!("the run has no {path}"));
+                    let whole = (day("/period_end")? - day("/period_start")?).num_days() + 1;
+                    not_billed += plain::part(self.told[n].monthly, number(l, "/days"), whole).max(number(l, "/amount_minor"));
+                }
+            }
         }
         // A bill that is a few days old, or is sent with terms, is nobody's work yet.
         let (due,): (Option<NaiveDate>,) = sqlx::query_as("SELECT min(due_on) FROM billing.invoice_standing WHERE account_id = $1::uuid AND open_minor > 0")
@@ -1104,7 +1127,7 @@ impl World {
         if owes > 0 && due.is_some_and(|d| (self.today().unwrap_or(d) - d).num_days() <= GRACE) {
             why.push(NOT_LATE.into());
         }
-        Ok(why)
+        Ok((why, not_billed))
     }
 
     pub async fn books(&self) -> Result<Books> {
@@ -1113,11 +1136,13 @@ impl World {
         for n in (0..self.told.len()).filter(|n| self.told[*n].gone_into.is_none()) {
             let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
             let owes = number(&account, "/owes_minor");
+            let (listed, not_billed) = self.listed(n, owes).await?;
             let mut p = Payer {
                 name: self.told[n].name.clone(),
                 harbor_owes: owes,
                 harbor_credit: number(&account, "/credit_minor"),
-                listed: self.listed(n, owes).await?,
+                listed,
+                not_billed,
                 ..Payer::default()
             };
             if self.old.is_some() {
@@ -1232,6 +1257,25 @@ impl World {
         self.days(3).await?;
         self.rested = true;
         Ok(())
+    }
+
+    /// The books are held against each other in the middle of a story.
+    pub async fn holds(&self) -> Result<()> {
+        let broken = self.books().await?.broken();
+        ensure!(broken.is_empty(), "{}", broken.iter().map(|b| format!("\nrule {}: {}", b.rule, b.what)).collect::<String>());
+        Ok(())
+    }
+
+    /// What waits for a decision about a member's payments, as the page Owed shows it.
+    pub async fn to_decide(&self, n: usize) -> Result<Vec<Value>> {
+        let all = self.get(&format!("/v1/billing/failures?club_id={}&held=true", self.club)).await?;
+        Ok(list(&all).iter().filter(|f| f["account_id"] == self.account(n)).cloned().collect())
+    }
+
+    /// Somebody says that the provider will not collect a payment any more. Gives whether Harbor took their word.
+    pub async fn was_not_collected(&self, payment: &str) -> Result<bool> {
+        let body = json!({ "action": "not_collected", "reason": "The provider was asked" });
+        self.post_as(FINANCE, &format!("/v1/billing/failures/{payment}"), body).await?.went()
     }
 
     /// The end of every story: the books are held against each other, then the power goes, Harbor

@@ -31,7 +31,9 @@ pub struct Payer {
     pub harbor_owes: i64,
     /// What is listed as open elsewhere: days nobody is known to have billed, or a debt in another system that still collects it.
     pub open_elsewhere: i64,
-    /// What the provider holds back in disputes that Harbor shows as open. It is neither owed nor paid until they end.
+    /// What the days are worth that the check of a run lists as not billed.
+    pub not_billed: i64,
+    /// What the provider holds back in disputes, or could not collect yet, that Harbor shows as open. It is neither owed nor paid until they end.
     pub disputed: i64,
     /// What another system took after it was no longer allowed to. Harbor cannot prevent it, and has to show it.
     pub taken_wrongly: i64,
@@ -150,6 +152,11 @@ impl Books {
             + self.provider.disputes.iter().filter(|d| d.withdrawn && theirs(&d.payment)).map(|d| d.amount).sum::<i64>()
     }
 
+    /// What was authorised, and the provider could not collect so far.
+    fn not_collected(&self, p: &Payer) -> i64 {
+        self.provider.charges.iter().filter(|c| p.shoppers.contains(&c.shopper) && c.state == State::CaptureFailed).map(|c| c.amount).sum()
+    }
+
     pub fn broken(&self) -> Vec<Broken> {
         let mut out = Vec::new();
         let mut say = |rule, what: String| out.push(Broken { rule, what });
@@ -172,9 +179,9 @@ impl Books {
             } else if paid > p.owed && !theirs {
                 say(1, format!("{} paid {} and owed {}", p.name, money(paid), money(p.owed)));
             }
-            let disputed = p.disputed.min(returned);
+            let disputed = p.disputed.min(returned + self.not_collected(p));
             let short = p.owed - p.forgiven - p.goodwill - paid;
-            if short > 0 && (p.listed.is_empty() || p.harbor_owes.max(p.open_elsewhere) + disputed < short) {
+            if short > 0 && (p.listed.is_empty() || (p.harbor_owes + p.not_billed).max(p.open_elsewhere) + disputed < short) {
                 say(2, format!("{} has not paid {}. Harbor says they owe {}, and lists them for {:?}", p.name, money(short), money(p.harbor_owes), p.listed));
             }
             let back = returned + p.hand_out + p.harbor_credit + p.gifts_spent;
@@ -517,6 +524,11 @@ mod tests {
         let mut b = good();
         b.provider.charges[0].state = State::CaptureFailed;
         assert_eq!(rules(&b), [2, 6]);
+        b.payments[0].look = true;
+        assert_eq!(rules(&b), [2], "a payment to look at, and nothing says what is missing");
+        b.payers[0].disputed = 12_900;
+        b.payers[0].listed = vec!["a payment in dispute".into()];
+        assert_eq!(b.broken(), []);
         let mut b = good();
         b.payments.clear();
         assert_eq!(rules(&b), [6], "unknown to Harbor");

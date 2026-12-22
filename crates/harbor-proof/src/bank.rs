@@ -161,6 +161,10 @@ pub enum Event {
     CaptureFailed {
         payment: String,
     },
+    /// The provider tried again by itself, and this time it got the money.
+    CapturedAfterAll {
+        payment: String,
+    },
     RefundReturned {
         refund: String,
     },
@@ -669,6 +673,22 @@ impl Bank {
                     "CAPTURE_FAILED",
                     &psp,
                     About { original: &payment, reference: &c.reference, amount: c.amount, success: true, reason: "Capture failed" },
+                    now,
+                );
+            }
+            Event::CapturedAfterAll { payment } => {
+                let n = self.charge_at(&payment)?;
+                if self.book.charges[n].state != State::CaptureFailed {
+                    return Err(format!("{payment} did not fail"));
+                }
+                self.book.charges[n].state = State::Taken;
+                let (c, psp) = (self.book.charges[n].clone(), self.number());
+                self.moved(&c, "", "Settled", c.amount, now);
+                self.tell(
+                    &c,
+                    "CAPTURE",
+                    &psp,
+                    About { original: &payment, reference: &c.reference, amount: c.amount, success: true, reason: "Transaction Auto-recaptured" },
                     now,
                 );
             }

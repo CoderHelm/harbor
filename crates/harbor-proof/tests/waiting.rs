@@ -64,7 +64,7 @@ async fn a_company_at_the_reader_is_charged_for_the_month() -> Result<()> {
 async fn at_the_reader_when_a_step_is_due(company: bool, pays: bool) -> Result<()> {
     let (mut w, n) = payer(company).await?;
     let reader = w.add_reader(DESK).await?;
-    w.next(n, vec![Next::Refuse("51".into())]).await?;
+    w.next(n, vec![Next::Refuse("12".into())]).await?;
     w.bill().await?;
     w.days(2).await?;
     w.at_reader(DESK, vec![AtReader::Waits]).await?;

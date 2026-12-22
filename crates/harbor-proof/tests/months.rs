@@ -51,14 +51,14 @@ async fn a_year_goes_by() -> Result<()> {
 #[tokio::test]
 async fn a_bill_is_paid_in_parts() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
-    w.next(0, vec![Next::Refuse("51".into())]).await?;
+    w.next(0, vec![Next::Refuse("12".into())]).await?;
     w.bill().await?;
     let (bill, today) = (w.bill_for(0).await?, w.today()?);
     let part = |amount: i64, days: u64| json!({ "amount_minor": amount, "due_on": today + Days::new(days) });
     let body = json!({ "parts": [part(4_300, 5), part(4_301, 10), part(PRICE - 8_601, 15)] });
     w.post(&format!("/v1/invoices/{bill}/installments"), body).await?.done()?;
     w.days(7).await?;
-    w.next(0, vec![Next::Refuse("51".into())]).await?;
+    w.next(0, vec![Next::Refuse("12".into())]).await?;
     // It ends before the next month begins.
     w.days(20).await?;
     let paid: i64 = taken_from(&w, 0).await?.iter().map(|c| c.amount).sum();
@@ -75,7 +75,7 @@ async fn debt(w: &World) -> Result<Value> {
 #[tokio::test]
 async fn a_debt_is_charged_once_whoever_asks() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
-    w.next(0, vec![Next::Refuse("51".into())]).await?;
+    w.next(0, vec![Next::Refuse("12".into())]).await?;
     w.bill().await?;
     let id = debt(&w).await?["id"].as_str().unwrap_or_default().to_string();
     let path = format!("/v1/billing/debts/{id}/charge");
@@ -91,7 +91,7 @@ async fn a_debt_is_charged_once_whoever_asks() -> Result<()> {
 #[tokio::test]
 async fn a_debt_with_a_charge_under_way_is_left_alone() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
-    w.next(0, vec![Next::Refuse("51".into()), Next::LoseAnswer, Next::LoseAnswer, Next::LoseAnswer]).await?;
+    w.next(0, vec![Next::Refuse("12".into()), Next::LoseAnswer, Next::LoseAnswer, Next::LoseAnswer]).await?;
     w.bill().await?;
     let id = debt(&w).await?["id"].as_str().unwrap_or_default().to_string();
     let path = format!("/v1/billing/debts/{id}/charge");

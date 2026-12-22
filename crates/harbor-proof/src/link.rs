@@ -78,6 +78,13 @@ impl World {
         Ok(now)
     }
 
+    /// The payer is back and presses again and again. Harbor may say no, and it has to say something.
+    pub async fn is_impatient(&self, secret: &str) -> Result<()> {
+        let said = self.http.post(format!("{}/v1/method-links/back", self.doors[0])).json(&json!({ "secret": secret })).send().await?;
+        ensure!(!said.status().is_server_error(), "coming back was answered {}", said.status());
+        Ok(())
+    }
+
     /// What the payer does on the page, and whether the page let them.
     pub async fn on_page(&self, url: &str, how: OnPage) -> Result<bool> {
         let event = Event::OnPage { url: url.into(), how };

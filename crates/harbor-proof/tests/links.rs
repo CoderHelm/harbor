@@ -2,6 +2,10 @@
 //! paid on, or unknown, nothing else may take the same money, and no missing answer means that
 //! nobody paid.
 
+use std::future::poll_fn;
+use std::task::Poll;
+use std::time::Duration;
+
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
 use harbor_proof::beside::Stop;
@@ -17,7 +21,7 @@ const SILENT: Habits = Habits { shows_begun: false, remembers_begun: false };
 const OPEN: Habits = Habits { shows_begun: true, remembers_begun: true };
 
 fn empty_card(times: usize) -> Vec<Next> {
-    vec![Next::Refuse("51".into()); times]
+    vec![Next::Refuse("12".into()); times]
 }
 
 /// A member's card was empty on the day of the run. It would work again now, so Harbor could take
@@ -244,7 +248,7 @@ async fn nobody_goes_back_with_a_page_open() -> Result<()> {
     let link = w.link_to_pay(0, "card", SILENT).await?;
     let page = w.page_behind(&link).await?;
     w.on_page(&page, OnPage::Begins).await?;
-    ensure!(!w.ask_to_give_back().await?, "they were given back while they were paying on a page");
+    w.going_back_waits_for(0).await?;
     ensure!(w.on_page(&page, OnPage::Confirms).await?, "what was begun could not be confirmed");
     w.deliver().await?;
     w.half_hours(4).await?;
@@ -253,6 +257,104 @@ async fn nobody_goes_back_with_a_page_open() -> Result<()> {
     w.old_run().await?;
     w.follow().await?;
     w.proven().await
+}
+
+/// Longer than Harbor waits for a connection to its database. Whatever takes more hangs.
+const LIMIT: Duration = Duration::from_secs(45);
+
+async fn in_time<T>(what: &str, does: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(LIMIT, does).await.with_context(|| format!("{what} hung for {} seconds", LIMIT.as_secs()))?
+}
+
+/// Does all of it at the same time, and gives the first thing that went wrong once all has ended.
+async fn all(does: Vec<impl Future<Output = Result<()>>>) -> Result<()> {
+    let (mut left, mut wrong) = (does.into_iter().map(Box::pin).collect::<Vec<_>>(), Ok(()));
+    poll_fn(|now| {
+        left.retain_mut(|one| match one.as_mut().poll(now) {
+            Poll::Pending => true,
+            Poll::Ready(said) => {
+                if wrong.is_ok() {
+                    wrong = said;
+                }
+                false
+            }
+        });
+        if left.is_empty() { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await;
+    wrong
+}
+
+/// Everything that asks for the same payers at one moment, while one of them has a page open: staff
+/// go back, the page is paid, a run starts, and the payer and the desk ask after the page. There are
+/// more of them than Harbor has connections to its database, and none may wait for another for ever.
+async fn everything_at_once(round: u64) -> Result<()> {
+    let mut w = World::open_beside(vec![Member::card(); 4]).await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    let bill = w.rents_a_locker(0, 5_000).await?;
+    let run = w.approved_preview().await?;
+    let link = w.link_to_pay(0, "card", OPEN).await?;
+    let page = w.page_behind(&link).await?;
+    // Another one is a little ahead in each round.
+    let turn = |place: u64| tokio::time::sleep(Duration::from_millis((round + place) % 5 * 15));
+    let goes_back = async |place| {
+        turn(place).await;
+        in_time("going back", w.ask_to_give_back()).await
+    };
+    let starts = async {
+        turn(1).await;
+        in_time("starting the run", w.starts(&run)).await
+    };
+    let pays = async {
+        turn(2).await;
+        w.on_page(&page, OnPage::Pays).await?;
+        in_time("the notice of the page", w.deliver()).await.map(drop)
+    };
+    let looks = async |place| {
+        turn(place).await;
+        in_time("the payer who comes back", w.is_impatient(&link)).await
+    };
+    let presses = async |place| {
+        turn(place).await;
+        in_time("a charge at the desk", w.charge(0, 5_000, Some(&bill))).await?.went().map(drop)
+    };
+    // A server has ten connections. A function has two or four, and each of these gets one of its own.
+    let many = if w.cloud().is_some() { 6 } else { 20 };
+    let (mut desk, mut payer) = (Vec::new(), Vec::new());
+    for place in 0..many {
+        desk.push(presses(place));
+        payer.push(looks(place));
+    }
+    let (one, other, started, paid, desk, payer) = tokio::join!(goes_back(0), goes_back(3), starts, pays, all(desk), all(payer));
+    paid?;
+    desk?;
+    payer?;
+    let (back, started) = (one? | other?, started?);
+    eprintln!("round {round}: they went back: {back}, the run began: {started}");
+    if started {
+        in_time("the run", w.finished_without_word(&run)).await?;
+    }
+    if back {
+        in_time("the way back", w.they_went_back()).await?;
+        w.old_run().await?;
+        w.follow().await?;
+    } else if !started {
+        ensure!(w.starts(&run).await?, "the run cannot be started any more");
+        in_time("the run", w.finished_without_word(&run)).await?;
+    }
+    w.deliver().await?;
+    w.half_hours(3).await?;
+    w.days(2).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn nothing_hangs_when_all_want_the_same_payer() -> Result<()> {
+    for round in 0..places().min(40) {
+        everything_at_once(round).await.with_context(|| format!("round {round}"))?;
+    }
+    Ok(())
 }
 
 /// A payment begun on a page never ends, as far as the provider says. Only a person who proved who

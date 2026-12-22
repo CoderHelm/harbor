@@ -144,7 +144,7 @@ async fn a_key_never_changes_the_provider() -> Result<()> {
 async fn a_key_never_gives_up_on_a_debt() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
     let key = w.key(&ALL).await?;
-    w.next(0, vec![Next::Refuse("51".into())]).await?;
+    w.next(0, vec![Next::Refuse("12".into())]).await?;
     w.bill().await?;
     let list = format!("/v1/billing/debts?club_id={}&limit=200", w.club);
     let debt = w.get(&list).await?["debts"][0]["id"].as_str().context("nobody is shown to owe anything")?.to_string();

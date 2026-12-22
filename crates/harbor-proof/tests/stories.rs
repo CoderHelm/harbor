@@ -143,10 +143,73 @@ async fn credit_is_used_before_a_card_is_charged() -> Result<()> {
 
 #[tokio::test]
 async fn money_that_never_came_after_all_is_owed_again() -> Result<()> {
+    let (mut w, payment) = not_collected().await?;
+    ensure!(!w.was_not_collected(&payment).await?, "it is owed again while the provider still tries");
+    w.days(8).await?;
+    ensure!(w.book().await?.charges.len() == 1, "it was charged again before anybody decided");
+    // Nothing more comes by itself now, so the list has to say what to do. This is red until
+    // Harbor changes its sentence when the ten days are over.
+    ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown it any more after ten days");
+    let look = w.payment(0).await?["look"].as_str().unwrap_or_default().to_lowercase();
+    ensure!(look.contains("ask the provider"), "after ten days without word it still says: {look}");
+    w.holds().await?;
+    pays_once_more(&w, &payment).await?;
+    w.days(5).await?;
+    ensure!(w.times_taken().await? == 1, "it was not paid once");
+    w.proven().await
+}
+
+/// The provider could not collect a payment that Harbor has as paid. It is on a list the same day,
+/// and nothing else is charged for it while the provider may still get it.
+async fn not_collected() -> Result<(World, String)> {
     let mut w = World::open(members(1)).await?;
     w.bill().await?;
+    let payment = id(&w.payment(0).await?);
     w.bank(Event::CaptureFailed { payment: w.last_taken(0).await? }).await?;
+    w.notices_come(2);
     w.deliver().await?;
+    ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown that it was not collected");
+    w.holds().await?;
+    w.days(3).await?;
+    ensure!(w.book().await?.charges.len() == 1, "it was charged again while the provider still tries");
+    Ok((w, payment))
+}
+
+/// Somebody decides that it will not come, and charges the member again.
+async fn pays_once_more(w: &World, payment: &str) -> Result<()> {
+    ensure!(w.was_not_collected(payment).await?, "nobody can say that it was not collected");
+    w.holds().await?;
+    w.charge(0, PRICE, None).await?.went()?;
+    w.deliver().await?;
+    w.holds().await
+}
+
+/// The provider gets the money at its second try, a few days later.
+#[tokio::test]
+async fn money_that_came_at_the_second_try_counts_once() -> Result<()> {
+    let (mut w, _) = not_collected().await?;
+    w.bank(Event::CapturedAfterAll { payment: w.last_asked_for(0).await? }).await?;
+    w.deliver().await?;
+    w.days(12).await?;
+    ensure!(w.book().await?.charges.len() == 1, "it was charged again although it came");
+    w.proven().await
+}
+
+/// It comes when everybody had given up on it and the member had paid again. Harbor cannot prevent
+/// that, so somebody is shown it the same day, and it counts once however often it is said.
+#[tokio::test]
+async fn money_that_came_after_everybody_gave_up_is_shown() -> Result<()> {
+    let (mut w, payment) = not_collected().await?;
+    let late = w.last_asked_for(0).await?;
+    w.days(8).await?;
+    pays_once_more(&w, &payment).await?;
+    ensure!(w.times_taken().await? == 1, "it was not paid once");
+    w.bank(Event::CapturedAfterAll { payment: late }).await?;
+    w.paid_late(0, PRICE);
+    w.deliver().await?;
+    w.holds().await?;
+    w.days(3).await?;
+    ensure!(w.book().await?.charges.len() == 2, "something was charged after it came");
     w.proven().await
 }
 
@@ -199,9 +262,33 @@ async fn a_card_chosen_after_the_preview_is_not_charged() -> Result<()> {
         assert!(w.use_spare_card(0).await?, "the other card could not be chosen");
         w.act(&run, json!({ "action": "start" })).await?;
         w.finished(&run).await?;
+        ensure!(w.book().await?.charges.is_empty(), "a card that the preview did not show was charged");
+        w.holds().await.with_context(|| format!("the preview showed a card: {shown}"))?;
+        // The next preview shows it, so the month is paid with it.
+        w.bill().await?;
+        ensure!(w.times_taken().await? == 1, "the month was not paid once after the second preview");
         w.proven().await.with_context(|| format!("the preview showed a card: {shown}"))?;
     }
     Ok(())
+}
+
+/// The bank gives a reason that nobody knows. A person has to look first, and until then nothing
+/// tries the card again.
+#[tokio::test]
+async fn a_reason_nobody_knows_waits_for_a_person() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.next(0, vec![Next::Refuse("99".into())]).await?;
+    w.bill().await?;
+    let decide = w.to_decide(0).await?;
+    ensure!(decide.len() == 1 && decide[0]["cause"] == "unknown", "nobody is shown it: {decide:?}");
+    ensure!(!decide[0]["to_say"].as_str().unwrap_or_default().is_empty(), "nothing says what to do: {}", decide[0]);
+    w.holds().await?;
+    w.days(12).await?;
+    ensure!(w.book().await?.charges.len() == 1, "the card was tried again by itself");
+    ensure!(w.charge(0, PRICE, None).await?.went()?, "a person cannot charge it either");
+    w.days(3).await?;
+    ensure!(w.times_taken().await? == 1, "it was not paid once");
+    w.proven().await
 }
 
 /// Several people press the button for the same bill at the same moment.
