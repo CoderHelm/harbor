@@ -499,6 +499,15 @@ fn cards(rows: &[&str]) -> harbor_core::check::Folder {
     folder(&[("clubs", "id,name,time_zone,currency,country\nCa,Tidewater a,America/New_York,USD,US\n"), ("payment_methods", &file)])
 }
 
+/// Cards from another system are still charged there until somebody says that Harbor does.
+async fn harbor_charges(w: &billing_help::World) {
+    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = '2020-01-01' WHERE club_id = $1 AND area = 'payments'")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+}
+
 async fn removed(w: &billing_help::World, n: usize) -> Uuid {
     let method: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment_method WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
     let left = w.done("POST", &format!("/v1/billing/methods/{method}"), json!({ "action": "remove" })).await;
@@ -545,6 +554,7 @@ async fn a_removed_card_is_not_exported_and_no_import_brings_it_back(pool: PgPoo
     assert_eq!(of(&done), (1, 0, 0, 1, 0));
     let account = w.get(&format!("/v1/billing/accounts/{}", w.accounts[0])).await;
     assert_eq!((account["methods"].as_array().unwrap().len(), account["methods"][0]["label"].as_str()), (1, Some("Visa ending 1111")));
+    harbor_charges(&w).await;
     invoice(&w, 0, 1_000).await;
     let paid = charge(&w, 0, 1_000).await;
     let with: Uuid = sqlx::query_scalar("SELECT method_id FROM billing.payment WHERE id = $1::uuid").bind(id(&paid)).fetch_one(&w.pool).await.unwrap();
@@ -596,6 +606,7 @@ async fn removing_the_usual_card_says_what_is_used_from_then_on(pool: PgPool) {
     let left = w.done("POST", &path, json!({ "action": "remove" })).await;
     assert_eq!((left["way_to_pay"].as_str(), left["methods"].as_array().unwrap().len()), (Some("none_chosen"), 1));
     assert_eq!(seen().await, (None, "none_chosen".into(), true, Some("No way to pay is chosen for One Club.".into())));
+    harbor_charges(&w).await;
     let run = w.looked(false).await;
     assert_eq!(w.get(&format!("/v1/billing/runs/{run}")).await["odd"][0]["key"], "no_method");
 

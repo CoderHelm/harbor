@@ -249,6 +249,10 @@ async fn companies(db: &PgPool) -> Result<()> {
             .await?;
         for n in 0..12 {
             let found = if n < 9 { people.next() } else { None };
+            // A small club runs out of people before the last company.
+            if n < 9 && found.is_none() {
+                continue;
+            }
             let waiting = ["Marguerite van der Heijden", "Bo Ek", "Ignacio Larkspur"][n % 3].to_string();
             let mail = found.is_none().then(|| format!("{}@example.com", waiting.to_lowercase().replace(' ', ".")));
             sqlx::query("INSERT INTO people.company_employee (id, company_id, person_id, name, email, number, added_on) VALUES ($1, $2, $3, $4, $5, $6, $7)")

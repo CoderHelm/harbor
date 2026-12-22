@@ -268,11 +268,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Companies that pay for memberships. */
-        get: operations["listCompanies"];
+        /** Companies with what they pay for and what they owe. */
+        get: operations["listPayingCompanies"];
         put?: never;
-        /** Add a company. */
-        post: operations["addCompany"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2226,7 +2225,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What to ask the present provider for, what came, and a letter that asks for the rest. */
+        /** What to ask the current provider for, what came, and a letter that asks for the rest. */
         get: operations["readAsks"];
         put?: never;
         post?: never;
@@ -4246,7 +4245,7 @@ export interface components {
                 string,
                 string
             ][];
-            /** @description A letter to the present provider with what is still wanted. */
+            /** @description A letter to the current provider with what is still wanted. */
             letter: string;
         };
         Assign: {
@@ -4301,7 +4300,10 @@ export interface components {
         BillChange: {
             /** Format: int64 */
             amount_minor: number;
-            /** @description `started`, `ended`, `frozen`, `back`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed` or `shared`. */
+            /**
+             * @description `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
+             *     `leaving` for the price of leaving early, or `left_out` when it changed after the preview and was not billed.
+             */
             kind: string;
             /** Format: uuid */
             membership_id: string;
@@ -4520,6 +4522,8 @@ export interface components {
             id: string;
             /** @description `added`, `changed` or `removed`. */
             kind: string;
+            /** @description The same in words, one for each value to type in. Empty in the answer to settling it. */
+            lines: components["schemas"]["ChangeLine"][];
             person?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -4530,6 +4534,11 @@ export interface components {
             state: string;
             /** Format: int32 */
             version: number;
+        };
+        ChangeLine: {
+            field: string;
+            now: string;
+            was: string;
         };
         /** @description What staff choose from when they change a membership. */
         Choices: {
@@ -4708,23 +4717,9 @@ export interface components {
             /** @description Why they come along. Empty for the ones that were chosen. */
             why?: string | null;
         };
-        Company: {
-            address?: string | null;
-            currency?: string | null;
-            email?: string | null;
-            /** Format: uuid */
-            id: string;
-            /**
-             * Format: int64
-             * @description Memberships it pays a part of today.
-             */
-            members: number;
-            name: string;
-            /** Format: int64 */
-            owes_minor: number;
-            tax_number?: string | null;
-            /** Format: int32 */
-            version: number;
+        Company: components["schemas"]["CompanyRow"] & {
+            agreements_list: components["schemas"]["Agreement"][];
+            people: components["schemas"]["Employee"][];
         };
         CompanyBilling: {
             address?: string | null;
@@ -4763,7 +4758,7 @@ export interface components {
         Compared: {
             amount_column: string;
             /** @description The largest differences first. */
-            differences: components["schemas"]["Difference"][];
+            differences: components["schemas"]["MonthDifference"][];
             /** Format: int64 */
             different: number;
             /** Format: int64 */
@@ -5259,18 +5254,6 @@ export interface components {
             details: components["schemas"]["Detail"][];
             name: string;
         };
-        /** @description A session given to someone without a current qualification, and why. */
-        Exception: {
-            club: string;
-            instructor: string;
-            /** Format: uuid */
-            instructor_id: string;
-            name: string;
-            reason: string;
-            /** Format: uuid */
-            session_id: string;
-            starts_local: string;
-        };
         ExpectedPart: {
             /** Format: int64 */
             amount_minor: number;
@@ -5565,10 +5548,6 @@ export interface components {
         };
         Health: {
             version: string;
-        };
-        Held: {
-            /** Format: uuid */
-            id: string;
         };
         HeldAddon: {
             cadence: string;
@@ -6078,11 +6057,6 @@ export interface components {
             export_code?: string | null;
             name: string;
         };
-        /** @description A kind the club can choose from. */
-        Kind: {
-            code: string;
-            name: string;
-        };
         KindCount: {
             /** Format: int64 */
             count: number;
@@ -6221,7 +6195,11 @@ export interface components {
             /** Format: uuid */
             person_id?: string | null;
             plan: string;
-            /** @description `not_billed`, `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. */
+            /**
+             * @description `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
+             *     `not_paid`, `unknown` when the provider never said what became of a charge, `paid_too_much`, or `cost_changed` when something
+             *     changed after the days were billed. The amount is then what is still owed, or below zero what is to be given back.
+             */
             reason: string;
         };
         Level: {
@@ -6741,10 +6719,9 @@ export interface components {
             waive?: boolean;
         };
         NewCompany: {
-            address?: string | null;
-            email?: string | null;
+            contact_email?: string | null;
+            contact_name?: string | null;
             name: string;
-            tax_number?: string | null;
         };
         NewComparison: {
             amount_column?: string | null;
@@ -7180,7 +7157,8 @@ export interface components {
             person_id?: string | null;
             /**
              * Format: int32
-             * @description A share in millionths, or a fixed amount for each bill.
+             * @description A share in millionths, for a person, or a fixed amount for each bill. A company that pays a
+             *     share does so by an agreement.
              */
             share_ppm?: number | null;
             /** Format: date */
@@ -7284,7 +7262,7 @@ export interface components {
             /** Format: int32 */
             min_age?: number | null;
             name: string;
-            parts: components["schemas"]["Part"][];
+            parts: components["schemas"]["ProgramPart"][];
             /** Format: int64 */
             planned_sessions: number;
             /** Format: uuid */
@@ -7505,21 +7483,6 @@ export interface components {
             other: components["schemas"]["Side"];
             /** @description What has to be put right first. Empty when they can be made one. */
             stops: string[];
-        };
-        Part: {
-            /** Format: int32 */
-            capacity?: number | null;
-            /** @description Parts with the same choice name are alternatives, and one of them is picked. */
-            choice?: string | null;
-            /** Format: date */
-            ends_on?: string | null;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: date */
-            starts_on?: string | null;
-            /** Format: int32 */
-            taken: number;
         };
         PartForm: {
             /** Format: int32 */
@@ -8064,6 +8027,21 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        ProgramPart: {
+            /** Format: int32 */
+            capacity?: number | null;
+            /** @description Parts with the same choice name are alternatives, and one of them is picked. */
+            choice?: string | null;
+            /** Format: date */
+            ends_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            starts_on?: string | null;
+            /** Format: int32 */
+            taken: number;
+        };
         ProvedMethod: {
             /** Format: uuid */
             account_id: string;
@@ -8159,6 +8137,18 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description A session given to someone without a current qualification, and why. */
+        QualificationException: {
+            club: string;
+            instructor: string;
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+            reason: string;
+            /** Format: uuid */
+            session_id: string;
+            starts_local: string;
         };
         QualificationForm: {
             name: string;
@@ -8406,6 +8396,10 @@ export interface components {
             /** Format: int64 */
             sessions: number;
         };
+        RoomHold: {
+            /** Format: uuid */
+            id: string;
+        };
         Rule: {
             /** Format: int32 */
             cancel_minutes: number;
@@ -8498,7 +8492,12 @@ export interface components {
         RunCheck: {
             /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
             billed: components["schemas"]["Tally"][];
-            /** @description Nothing to bill, for a reason: `frozen`, `free`, `paid_ahead`, or `billed_before` by another system. */
+            /** @description The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too. */
+            endless_freezes: components["schemas"]["LeftOver"][];
+            /**
+             * @description Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or
+             *     `billed_before` by another system.
+             */
             excused: components["schemas"]["Tally"][];
             /** @description Somebody has to look at these. */
             listed: components["schemas"]["LeftOver"][];
@@ -8539,6 +8538,11 @@ export interface components {
             total_minor: number;
         };
         RunLine: {
+            /**
+             * Format: int64
+             * @description The price as the club writes prices, with or without tax in it.
+             */
+            amount_minor: number;
             description: string;
             /** @description How the amount came about. */
             detail?: string | null;
@@ -8621,6 +8625,25 @@ export interface components {
             /** @description False when the change goes against it, and saving needs `waive`. */
             ok: boolean;
             text: string;
+        };
+        /** @description A kind the club can choose from. */
+        ScheduleKind: {
+            code: string;
+            name: string;
+        };
+        /** @description Everything a schedule is put together from. */
+        ScheduleSetup: {
+            activities: components["schemas"]["Activity"][];
+            activity_kinds: components["schemas"]["ActivityKind"][];
+            entitlements: components["schemas"]["ScheduleKind"][];
+            groups: components["schemas"]["Group"][];
+            hold_kinds: components["schemas"]["ScheduleKind"][];
+            levels: components["schemas"]["Level"][];
+            qualifications: components["schemas"]["Qualification"][];
+            rules: components["schemas"]["Rule"][];
+            season_kinds: components["schemas"]["ScheduleKind"][];
+            space_kinds: components["schemas"]["ScheduleKind"][];
+            spaces: components["schemas"]["Space"][];
         };
         Score: {
             /** Format: int32 */
@@ -8756,7 +8779,6 @@ export interface components {
             invoice_prefix: string;
             legal_name?: string | null;
             prices_include_tax: boolean;
-            prorate: boolean;
             /** Format: int64 */
             refund_limit_minor: number;
             tax_number?: string | null;
@@ -8778,7 +8800,6 @@ export interface components {
             invoice_prefix?: string | null;
             legal_name?: string | null;
             prices_include_tax?: boolean | null;
-            prorate?: boolean | null;
             /** Format: int64 */
             refund_limit_minor?: number | null;
             tax_number?: string | null;
@@ -8851,7 +8872,7 @@ export interface components {
         SettleBack: {
             /** @description The number the current system gave to something that was added in Harbor. */
             source_key?: string | null;
-            /** @description `open`, `harbor`, `theirs`, or `entered` for a class or booking, which few systems export. */
+            /** @description `open`, `harbor`, `theirs`, or `entered` for a class, a booking or a change to a membership, which few systems export. */
             state: string;
         };
         /** @description Something put against an invoice. */
@@ -8866,20 +8887,6 @@ export interface components {
             label?: string | null;
             /** Format: uuid */
             source_id?: string | null;
-        };
-        /** @description Everything a schedule is put together from. */
-        Setup: {
-            activities: components["schemas"]["Activity"][];
-            activity_kinds: components["schemas"]["ActivityKind"][];
-            entitlements: components["schemas"]["Kind"][];
-            groups: components["schemas"]["Group"][];
-            hold_kinds: components["schemas"]["Kind"][];
-            levels: components["schemas"]["Level"][];
-            qualifications: components["schemas"]["Qualification"][];
-            rules: components["schemas"]["Rule"][];
-            season_kinds: components["schemas"]["Kind"][];
-            space_kinds: components["schemas"]["Kind"][];
-            spaces: components["schemas"]["Space"][];
         };
         SheetLine: {
             /** Format: date */
@@ -9649,55 +9656,6 @@ export interface components {
             label: string;
             value: string;
         };
-        Decision: {
-            approve: boolean;
-        };
-        Difference: {
-            /** Format: uuid */
-            account_id?: string | null;
-            /** Format: int64 */
-            here_minor: number;
-            /** @description `different`, `only_here`, `only_there` or `not_found`. */
-            kind: string;
-            lines: number[];
-            /** @description What Harbor counted, in words. */
-            made_of: string[];
-            payer?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            /** Format: int64 */
-            there_minor: number;
-            why?: string | null;
-            /** @description The payer as the file writes it. */
-            written?: string | null;
-        };
-        /** @description One thing that changed what an account owes or holds. */
-        Entry: {
-            /**
-             * Format: int64
-             * @description Above zero is owed, below zero is paid.
-             */
-            amount_minor: number;
-            /**
-             * Format: int64
-             * @description What it did to account credit.
-             */
-            credit_minor: number;
-            /** @description `opening`, `invoice`, `payment`, `refund`, `credit_note` and so on. */
-            kind: string;
-            /** @description An invoice number, or how something was paid. */
-            label?: string | null;
-            memo?: string | null;
-            /** Format: date */
-            on: string;
-            /**
-             * Format: int64
-             * @description What was owed after it.
-             */
-            owes_after_minor: number;
-            /** Format: uuid */
-            source_id?: string | null;
-        };
     };
     responses: never;
     parameters: never;
@@ -10023,7 +9981,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"][];
+                    "application/json": components["schemas"]["BillingAccount"][];
                 };
             };
         };
@@ -10046,7 +10004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             422: {
@@ -10075,7 +10033,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             404: {
@@ -10110,7 +10068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             412: {
@@ -10151,7 +10109,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             403: {
@@ -10192,7 +10150,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             409: {
@@ -10233,7 +10191,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Setup"];
+                    "application/json": components["schemas"]["StoreSetup"];
                 };
             };
             409: {
@@ -10267,7 +10225,7 @@ export interface operations {
             };
         };
     };
-    listCompanies: {
+    listPayingCompanies: {
         parameters: {
             query?: never;
             header?: never;
@@ -10281,38 +10239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Company"][];
-                };
-            };
-        };
-    };
-    addCompany: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NewCompany"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Company"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/json": components["schemas"]["PayingCompany"][];
                 };
             };
         };
@@ -10716,7 +10643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             404: {
@@ -11133,7 +11060,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Setup"];
+                    "application/json": components["schemas"]["StoreSetup"];
                 };
             };
             404: {
@@ -11166,7 +11093,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Setup"];
+                    "application/json": components["schemas"]["StoreSetup"];
                 };
             };
             409: {
@@ -11197,7 +11124,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             409: {
@@ -11238,7 +11165,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Account"];
+                    "application/json": components["schemas"]["BillingAccount"];
                 };
             };
             404: {
@@ -11270,7 +11197,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Decision"];
+                "application/json": components["schemas"]["DebtDecision"];
             };
         };
         responses: {
@@ -13568,7 +13495,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Exception"][];
+                    "application/json": components["schemas"]["QualificationException"][];
                 };
             };
         };
@@ -16155,7 +16082,7 @@ export interface operations {
                 club_id?: string;
                 /**
                  * @description `active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or
-                 *     what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`.
+                 *     what needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.
                  */
                 standing?: string;
                 after?: string;
@@ -17426,7 +17353,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Held"];
+                    "application/json": components["schemas"]["RoomHold"];
                 };
             };
             409: {
@@ -17463,7 +17390,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Held"];
+                    "application/json": components["schemas"]["RoomHold"];
                 };
             };
             404: {
@@ -17908,7 +17835,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Setup"];
+                    "application/json": components["schemas"]["ScheduleSetup"];
                 };
             };
         };

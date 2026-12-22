@@ -66,7 +66,7 @@ async fn nobody_is_missed_or_charged_twice_on_the_day_of_the_switch(pool: PgPool
     assert_eq!(m.act(&m.desk, run, json!({ "action": "start", "first": 1 })).await.status, StatusCode::OK);
     m.bill(run).await;
     assert_eq!(m.fake.taken().len(), 1);
-    assert_eq!(m.texts("SELECT state FROM billing.run WHERE id = (SELECT run_id FROM billing.run_item LIMIT 1)").await, ["paused"]);
+    assert_eq!(m.get(&format!("/v1/billing/runs/{run}")).await["state"], "paused");
     assert_eq!(m.act(&m.desk, run, json!({ "action": "resume" })).await.status, StatusCode::OK);
     m.bill(run).await;
     // Once more changes nothing.
@@ -266,9 +266,12 @@ async fn whoever_is_listed_for_want_of_a_card_gets_a_link(pool: PgPool) {
     m.proved().await;
     let everybody = json!({ "account_ids": [], "kind": "card" });
     assert_eq!(m.desk.send("POST", &m.at("method-links"), Some(everybody.clone())).await.status, StatusCode::UNPROCESSABLE_ENTITY);
-    for (label, change) in
-        [("1001", "expires_on = current_date - 40"), ("1002", "proof = 'not_found'"), ("1003", "ended_at = now()"), ("1004", "proof = 'expiring'")]
-    {
+    for (label, change) in [
+        ("1001", "expires_on = current_date - 40"),
+        ("1002", "proof = 'not_found'"),
+        ("1003", "ended_at = now(), is_default = false"),
+        ("1004", "proof = 'expiring'"),
+    ] {
         let sql = format!("UPDATE billing.payment_method SET {change} WHERE last_four = '{label}'");
         sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&m.pool).await.unwrap();
     }
