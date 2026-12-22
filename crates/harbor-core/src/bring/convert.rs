@@ -182,7 +182,7 @@ impl Making<'_> {
         let other: Vec<String> = said
             .iter()
             .filter(|(_, column, v)| !v.is_empty() && !first[*column].eq_ignore_ascii_case(v))
-            .map(|(name, column, v)| format!("the {name} {} and not {}", shown(*column, *v), shown(*column, &first[*column])))
+            .map(|(name, column, v)| format!("the {name} {} and not {}", shown(column, v), shown(column, &first[*column])))
             .collect();
         if !other.is_empty() {
             let name = format!("{} {}", first["first_name"], first["last_name"]);

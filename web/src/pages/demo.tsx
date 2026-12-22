@@ -125,7 +125,7 @@ function Door({ title, children }: { title: string; children: ReactNode }) {
   }, [title]);
   return (
     <div className="demo-door">
-      <div className="bar"><div className="wide"><Logo /></div></div>
+      <header className="bar"><div className="wide"><Logo /></div></header>
       <main className="wide"><h1 ref={heading} tabIndex={-1}>{title}</h1>{children}</main>
     </div>
   );
