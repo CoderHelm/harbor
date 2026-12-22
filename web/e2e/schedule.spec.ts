@@ -127,7 +127,7 @@ test("a class is added, stays planned, is published, takes a booking, and is can
   await row.getByRole("button", { name: "Mat Pilates" }).click();
   const panel = page.locator(".drawer");
   await panel.getByRole("button", { name: "Book someone" }).click();
-  await page.getByRole("combobox", { name: "Person" }).fill("a");
+  await page.getByRole("combobox", { name: "Person" }).fill("Calloway");
   await page.getByRole("listbox", { name: "People" }).getByRole("option").first().click();
   const why = page.getByLabel("Let them in anyway because");
   await expect(page.locator(".standing")).toBeVisible();

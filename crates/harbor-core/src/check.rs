@@ -590,8 +590,12 @@ pub fn phone(text: &str) -> Option<String> {
 }
 
 /// A run of 13 to 19 digits, spaces and dashes allowed, that starts like a card
-/// number and passes the card check digit.
+/// number and passes the card check digit. An id like the ones Harbor makes is not
+/// a card, though the digits in one can pass by chance.
 pub fn holds_card_number(text: &str) -> bool {
+    if is_uuid(&text.to_ascii_lowercase()) {
+        return false;
+    }
     let mut run: Vec<u32> = Vec::new();
     for c in text.chars().chain(['x']) {
         match c.to_digit(10) {
@@ -684,6 +688,14 @@ mod tests {
         assert!(!format!("{:?}", c.problems).contains("4111"));
         assert!(!holds_card_number("order 1234567890123 of 2030"));
         assert!(holds_card_number("card is 5555-5555-5555-4444 thanks"));
+    }
+
+    #[test]
+    fn an_id_whose_digits_pass_as_a_card_is_still_an_id() {
+        let id = "019b4a2c-d4f1-7f41-8111-1111111116ab";
+        assert!(holds_card_number(&format!("{id} and more")));
+        let c = run(&[("payment_methods", &format!("id,payer_person_id,club_id,provider,token_ref,kind\n{id},P1,C1,demo,{id},card\n"))]);
+        assert_eq!(messages(&c), Vec::<String>::new());
     }
 
     #[test]

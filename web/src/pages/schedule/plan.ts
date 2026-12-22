@@ -18,8 +18,8 @@ export const weekday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay()
 export const monday = (day: string) => shift(day, 1 - weekday(day));
 export const week = (day: string) => Array.from({ length: 7 }, (_, n) => shift(monday(day), n));
 export const plainClock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-/** The same for reading, the way this device writes a time. Any day without a clock change will do. */
-export const sayTime = (time: string) => shown(`2030-01-15T${time}`);
+/** The same for reading, the way this device writes a time. Any day without a clock change will do. The space does not break, so AM never stands alone on a line. */
+export const sayTime = (time: string) => shown(`2030-01-15T${time}`).replace(" ", "\u00a0");
 export const clock = (minutes: number) => sayTime(plainClock(minutes));
 export const clockOf = (local: string) => sayTime(timeOf(local));
 const onTheHour = new Intl.DateTimeFormat(undefined, { hour: "numeric", timeZone: "UTC" });

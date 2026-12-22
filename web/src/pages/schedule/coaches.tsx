@@ -66,7 +66,7 @@ export function CoverBoard() {
         <>
           {open.length > 0 && (
             <Section title="Needs cover">
-              <div className="with-heads"><List label="Needs cover" first="Class" rows={open} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}`} columns={[
+              <div className="with-heads covers"><List label="Needs cover" first="Class" rows={open} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}`} columns={[
                 { name: "Where", cell: (c) => <>{c.space ?? "No room"}<small>{c.club}</small></> },
                 { name: "Cannot teach", cell: (c) => <>{c.asked_by}{c.note && <small>{c.note}</small>}</> },
                 { name: "Free and qualified", cell: (c) => (c.candidates.length ? c.candidates.map((x) => x.name).join(", ") : <Problem>Nobody</Problem>) },
@@ -157,7 +157,7 @@ export function MyDay() {
         <li key={x}><button type="button" aria-current={x === at ? "date" : undefined} onClick={() => setDay(x)}><span><span className="long">{dayName(x)}</span><span className="short" aria-hidden="true">{dayName(x, true)}</span></span><b>{Number(x.slice(8))}</b>{d.busy_days.includes(x) && <span className="hidden">, you teach</span>}</button></li>
       ))}</ol></nav>
       {d.sessions.length > 0 && (
-        <List label="Your classes" first="Class" rows={d.sessions} id={(s) => s.id} name={(s) => `${clockOf(s.starts_local)} ${s.name}`} sub={(s) => `${s.minutes} min, ${s.space ?? "no room"}`} to={(s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}`} columns={[{ name: "Booked", phone: true, right: true, cell: (s) => (s.state === "cancelled" ? "Cancelled" : places(s)) }]} />
+        <div className="section"><List label="Your classes" first="Class" rows={d.sessions} id={(s) => s.id} name={(s) => `${clockOf(s.starts_local)} ${s.name}`} sub={(s) => `${s.minutes} min, ${s.space ?? "no room"}`} to={(s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}`} columns={[{ name: "Booked", phone: true, right: true, cell: (s) => (s.state === "cancelled" ? "Cancelled" : places(s)) }]} /></div>
       )}
       {d.covers.length > 0 && (
         <Section title="Classes you could take over">
