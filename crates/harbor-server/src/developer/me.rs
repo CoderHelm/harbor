@@ -434,9 +434,6 @@ pub async fn request(State(app): State<App>, Extension(parts): Extension<Shared>
     responses((status = 200, body = Pass), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn pass(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Json(body): Json<PassAsk>) -> Result<Json<Pass>> {
     me.asks("entry")?;
-    if body.phone_key.as_deref().is_some_and(|k| !is_phone_key(k)) {
-        return Err(Error::invalid("phone_key", "Send the 65 bytes of a P-256 public key as base64url without padding."));
-    }
     if body.device.as_ref().is_some_and(|d| d.chars().count() > 100) {
         return Err(Error::invalid("device", "This is longer than 100 characters."));
     }
@@ -447,11 +444,6 @@ pub async fn pass(State(app): State<App>, Extension(parts): Extension<Shared>, m
     tx.commit().await?;
     app.publish().await;
     Ok(Json(made))
-}
-
-/// 65 bytes that begin with 4. Whether the point is on the curve shows when a code is checked with it.
-fn is_phone_key(key: &str) -> bool {
-    key.len() == 87 && key.starts_with('B') && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
 /// End the pass of this phone. Signing out does it too.

@@ -422,6 +422,37 @@ async fn too_many_requests_are_told_when_to_come_back(pool: PgPool) {
     assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 200);
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
+    let w = World::new(pool).await;
+    // What the edge and the gateway in front of Harbor add stands at the end.
+    let ask = async |forwarded: &[&str]| {
+        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key);
+        for line in forwarded {
+            r = r.header("x-forwarded-for", *line);
+        }
+        // Not read, wherever it says it comes from.
+        let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
+        let from = harbor::developer::door::viewer(r.headers());
+        r.extensions_mut().insert(harbor::hosted::front::Address(from));
+        router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
+    };
+    assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
+    sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    for made_up in
+        [&["10.0.0.1, 203.0.113.9, 198.51.100.8"][..], &["203.0.113.10, 10.0.0.2, 203.0.113.9, 198.51.100.7"], &["10.0.0.3", "203.0.113.9, 198.51.100.7"]]
+    {
+        assert_eq!(ask(made_up).await, 429, "{made_up:?}");
+    }
+    assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
+    // With nothing there, everybody counts as one.
+    assert_eq!(ask(&[]).await, 200);
+    assert_eq!(harbor::developer::door::viewer(&HeaderMap::new()), "unknown");
+}
+
 // -------------------------------------------------------------------- signing in
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1342,12 +1373,10 @@ async fn everything_read_says_when_it_was_true(pool: PgPool) {
 async fn one_phone_holds_the_pass_for_a_member_and_their_children(pool: PgPool) {
     let w = World::new(pool).await;
     let ada = w.sign_in("ada@example.com", &[]).await;
-    let key = |c: &str| format!("B{}", c.repeat(86));
-    let put = async |body: Value| w.me(&ada, "PUT", "/v1/me/pass", Some(body)).await;
-    for bad in ["", "short", "B!!"] {
-        assert_eq!(put(json!({ "phone_key": bad })).await.body["field"], "phone_key", "{bad}");
-    }
-    let first = put(json!({ "phone_key": key("a"), "device": "iPhone" })).await;
+    let second = w.sign_in("ada@example.com", &[]).await;
+    let put = async |phone: &Value, body: Value| w.me(phone, "PUT", "/v1/me/pass", Some(body)).await;
+    assert_eq!(put(&ada, json!({ "device": "x".repeat(101) })).await.body["field"], "device");
+    let first = put(&ada, json!({ "device": "iPhone" })).await;
     assert_eq!(first.status, 200, "{}", first.text);
     let mut people: Vec<_> = first.body["people"].as_array().unwrap().iter().map(|p| p["person_id"].as_str().unwrap().to_string()).collect();
     assert_eq!(people[0], w.person("Ada").await.to_string());
@@ -1364,15 +1393,18 @@ async fn one_phone_holds_the_pass_for_a_member_and_their_children(pool: PgPool) 
     people.sort();
     assert_eq!(people, theirs);
     // Renewing keeps the pass, and a second phone has to ask for it.
-    assert_eq!(put(json!({ "phone_key": key("a") })).await.body["people"], first.body["people"]);
-    let other = put(json!({ "phone_key": key("b") })).await;
+    assert_eq!(put(&ada, json!({})).await.body["people"], first.body["people"]);
+    let other = put(&second, json!({})).await;
     assert_eq!((other.status, other.body["type"].as_str()), (409, Some("pass_elsewhere")));
-    let moved = put(json!({ "phone_key": key("b"), "move": true })).await;
+    let moved = put(&second, json!({ "move": true })).await;
     assert_eq!(moved.status, 200);
     assert_ne!(moved.body["people"][0]["code"]["pass_id"], first.body["people"][0]["code"]["pass_id"]);
-    assert_eq!(put(json!({ "phone_key": key("a") })).await.status, 409);
+    assert_eq!(put(&ada, json!({})).await.status, 409);
+    // Ending it on the phone that lost it changes nothing for the one that has it.
     assert_eq!(w.me(&ada, "DELETE", "/v1/me/pass", None).await.status, 204);
-    assert_eq!(put(json!({ "phone_key": key("a") })).await.status, 200);
+    assert_eq!(put(&ada, json!({})).await.status, 409);
+    assert_eq!(w.me(&second, "DELETE", "/v1/me/pass", None).await.status, 204);
+    assert_eq!(put(&ada, json!({})).await.status, 200);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -18,6 +18,13 @@ use crate::auth;
 use crate::error::{Error, Problem, Result};
 use crate::hosted::front::Address;
 
+/// Where the caller is, on AWS. The edge writes the caller's address after anything the caller wrote, and
+/// the gateway writes the edge's after that, so it is the last but one and cannot be made up.
+pub fn viewer(headers: &HeaderMap) -> String {
+    let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
+    all.iter().rev().nth(1).map_or_else(|| "unknown".into(), |a| a.to_string())
+}
+
 fn address(parts: &Parts) -> String {
     let known = parts.extensions.get::<Address>().map(|a| a.0.clone());
     let direct = || parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|a| a.0.ip().to_string());

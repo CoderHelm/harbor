@@ -22992,7 +22992,7 @@
       },
       "PassAsk": {
         "type": "object",
-        "description": "The phone that is to show entry codes.",
+        "description": "The phone that is to show entry codes. Codes are signed with the key its sign-in is tied to.",
         "properties": {
           "device": {
             "type": [
@@ -23004,13 +23004,6 @@
           "move": {
             "type": "boolean",
             "description": "Use this phone in place of the one that has the pass now."
-          },
-          "phone_key": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The public half of a P-256 key the phone made and keeps: the 65 bytes of the point, as base64url without padding.\nLeave it out when the phone signed in with a key of its own, which is then the one codes are signed with."
           }
         }
       },
@@ -23018,7 +23011,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "The phone makes a new one every few seconds, with its key and this id.",
+            "description": "The phone makes a new one every few seconds, with the key of its sign-in and this id.",
             "required": [
               "pass_id",
               "kind"

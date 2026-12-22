@@ -102,12 +102,9 @@ pub struct MyRequest {
     pub detail: Option<String>,
 }
 
-/// The phone that is to show entry codes.
+/// The phone that is to show entry codes. Codes are signed with the key its sign-in is tied to.
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct PassAsk {
-    /// The public half of a P-256 key the phone made and keeps: the 65 bytes of the point, as base64url without padding.
-    /// Leave it out when the phone signed in with a key of its own, which is then the one codes are signed with.
-    pub phone_key: Option<String>,
     /// What to call the phone, such as `iPhone`.
     pub device: Option<String>,
     /// Use this phone in place of the one that has the pass now.
@@ -147,7 +144,7 @@ pub enum Drawn {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PassCode {
-    /// The phone makes a new one every few seconds, with its key and this id.
+    /// The phone makes a new one every few seconds, with the key of its sign-in and this id.
     Made { pass_id: Uuid },
     /// Shown as it is.
     Given {

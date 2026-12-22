@@ -52,7 +52,6 @@ struct Asked {
 
 struct Phone {
     pass: Uuid,
-    key: String,
     session: Uuid,
 }
 
@@ -586,9 +585,8 @@ impl Parts for Sample {
             .bind(people)
             .fetch_all(tx)
             .await?;
-            let key = ask.phone_key.clone().unwrap_or_else(|| session.to_string());
             let mut phones = open(&self.phones);
-            let other = phones.iter().any(|(who, p)| who.0 == by.person && p.key != key);
+            let other = phones.iter().any(|(who, p)| who.0 == by.person && p.session != session);
             if other && !ask.moves {
                 return Err(Error::because(409, "pass_elsewhere", "Your entry code is on another phone."));
             }
@@ -597,9 +595,8 @@ impl Parts for Sample {
             }
             let mut all = Vec::new();
             for (person_id, name) in names {
-                let new = || Phone { pass: Uuid::now_v7(), key: key.clone(), session };
+                let new = || Phone { pass: Uuid::now_v7(), session };
                 let phone = phones.entry((by.person, person_id)).or_insert_with(new);
-                phone.session = session;
                 all.push(PassPerson { person_id, name, code: PassCode::Made { pass_id: phone.pass } });
             }
             let now = Utc::now();

@@ -5484,17 +5484,12 @@ export interface components {
             /** @description The member first, then the children they may act for. */
             people: components["schemas"]["PassPerson"][];
         };
-        /** @description The phone that is to show entry codes. */
+        /** @description The phone that is to show entry codes. Codes are signed with the key its sign-in is tied to. */
         PassAsk: {
             /** @description What to call the phone, such as `iPhone`. */
             device?: string | null;
             /** @description Use this phone in place of the one that has the pass now. */
             move?: boolean;
-            /**
-             * @description The public half of a P-256 key the phone made and keeps: the 65 bytes of the point, as base64url without padding.
-             *     Leave it out when the phone signed in with a key of its own, which is then the one codes are signed with.
-             */
-            phone_key?: string | null;
         };
         /** @description How this person's code comes about. */
         PassCode: {

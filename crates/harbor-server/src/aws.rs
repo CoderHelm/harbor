@@ -19,6 +19,7 @@ use tokio::sync::Mutex;
 
 use crate::app::{App, Job, Work, router};
 use crate::db;
+use crate::developer::door::viewer;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
@@ -119,13 +120,6 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         place: None,
     })
-}
-
-/// Where the caller is. The edge writes the caller's address after anything the caller wrote, and
-/// the gateway writes the edge's after that, so it is the last but one and cannot be made up.
-fn viewer(headers: &axum::http::HeaderMap) -> String {
-    let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
-    all.iter().rev().nth(1).map_or_else(|| "unknown".into(), |a| a.to_string())
 }
 
 async fn api() -> Result<(), lambda_http::Error> {
@@ -294,14 +288,6 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_caller_cannot_make_up_where_they_are() {
-        let mut headers = axum::http::HeaderMap::new();
-        assert_eq!(viewer(&headers), "unknown");
-        headers.insert("x-forwarded-for", "10.0.0.1, 203.0.113.9, 198.51.100.7".parse().unwrap());
-        assert_eq!(viewer(&headers), "203.0.113.9");
-    }
 
     #[test]
     fn files_are_read_from_queue_messages_and_test_notices_ignored() {
