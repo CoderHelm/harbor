@@ -1,6 +1,6 @@
 # Run a public demo
 
-A demo is a whole Harbor that anyone can walk into without an account. Each visitor gets a copy of Tidewater, an invented club, in a database of their own. It is thrown away after three hours with everything they typed.
+A demo is a whole Harbor that anyone can walk into without an account. Each visitor gets a copy of Tidewater, an invented club with members and a week of classes, in a database of their own. It is thrown away after three hours with everything they typed.
 
 **Never use it for a club.** Harbor refuses to run as a demo when its database holds a club or a person that is not invented, and turning the demo on for a real install fails and is taken back.
 

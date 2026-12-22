@@ -63,7 +63,40 @@ test("two visitors work apart, and each sees what this is", async ({ browser }) 
   await start(second).click();
   await expect(bar(second)).toBeVisible();
   await second.goto(`/members/${made.id}`);
-  await expect(second.getByRole("alert")).toBeVisible();
+  await expect(second.getByRole("heading", { name: "There is no such person" })).toBeVisible();
+  await other.close();
+});
+
+test("the invented clubs have a week of classes, and a change is only in the copy it was made in", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const timetable = (of: Page) => of.evaluate(async () => {
+    const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
+    const club = clubs.find((c) => c.name === "Tidewater Harbour")!.id, day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    localStorage.setItem("harbor-club", club);
+    return ((await (await fetch(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(6)}`)).json()) as { sessions: { id: string; name: string; state: string; starts_local: string }[] }).sessions;
+  });
+  await page.goto("/");
+  await expect(bar()).toBeVisible();
+  const before = await timetable(page);
+  const its = before.find((s) => s.state === "published")!;
+  await page.goto(`/schedule?day=${its.starts_local.slice(0, 10)}`);
+  await expect(page.getByRole("button", { name: its.name, exact: true }).first()).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await works("schedule");
+  await page.goto(`/schedule?view=week&day=${its.starts_local.slice(0, 10)}`);
+  await expect(page.locator("[data-column]").first()).toBeVisible();
+  await works("schedule-week");
+  const status = await page.evaluate(async (id) => (await fetch(`/v1/schedule/sessions/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ reason: "The room is being painted." }) })).status, its.id);
+  expect(status).toBe(200);
+  expect((await timetable(page)).find((s) => s.id === its.id)!.state).toBe("cancelled");
+
+  // Whoever comes next finds it as it was.
+  const other = await browser.newContext({ baseURL });
+  const next = await other.newPage();
+  await next.goto("/");
+  await start(next).click();
+  await expect(bar(next)).toBeVisible({ timeout: 30_000 });
+  expect(await timetable(next)).toEqual(before);
   await other.close();
 });
 

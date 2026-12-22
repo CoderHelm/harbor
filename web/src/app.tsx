@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ComponentType, useEffect, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from "react-router";
 import api, { ask, Failure } from "./api";
 import { areas, placeOf, places } from "./areas";
@@ -24,9 +24,8 @@ function SignedIn() {
     return <Navigate to="/sign-in" replace />;
   }
   if (session.error) return <main className="wide"><Failed error={session.error} again={() => session.refetch()} /></main>;
-  const shell = <Shell name={session.data?.name ?? ""} />;
-  if (!DEMO) return shell;
-  return session.data ? <><DemoBar name={session.data.name} />{shell}</> : <Asleep>{shell}</Asleep>;
+  const shell = <Shell name={session.data?.name ?? ""} above={DEMO && session.data && <DemoBar name={session.data.name} />} />;
+  return DEMO && !session.data ? <Asleep>{shell}</Asleep> : shell;
 }
 
 /** One person after another is a new page, and not the same one with old answers in it. */
@@ -35,7 +34,7 @@ function Fresh({ page: Its }: { page: ComponentType }) {
   return <Its key={id} />;
 }
 
-function Shell({ name }: { name: string }) {
+function Shell({ name, above }: { name: string; above?: ReactNode }) {
   const [finding, setFinding] = useState(false);
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
@@ -62,6 +61,7 @@ function Shell({ name }: { name: string }) {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
+      {above}
       {!here?.alone && <Bars name={name} onFind={() => setFinding(true)} />}
       <main id="main" className={here?.alone ? undefined : "wide"} ref={main} tabIndex={-1}>
         <Offline />

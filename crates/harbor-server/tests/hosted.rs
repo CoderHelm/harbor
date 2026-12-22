@@ -185,6 +185,28 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
         assert!(demo.of_job(key).await.unwrap().is_none(), "{key}");
     }
 
+    // The schedule, and a coach's photo.
+    let club = |clubs: &Reply| clubs.body.as_array().unwrap().iter().find(|c| c["name"] == "Tidewater Harbour").unwrap()["id"].as_str().unwrap().to_string();
+    let today = common::day();
+    let week = format!("/v1/schedule?club_id={}&from={}&to={}", club(&a.get("/v1/clubs").await), today + chrono::Days::new(1), today + chrono::Days::new(6));
+    let before = a.get(&week).await.body["sessions"].clone();
+    let session = before.as_array().unwrap().iter().find(|s| s["state"] == "published").unwrap()["id"].as_str().unwrap().to_string();
+    let cancelled = a.send("POST", &format!("/v1/schedule/sessions/{session}/cancel"), json!({ "reason": "The room is being painted." })).await;
+    assert_eq!(cancelled.status, 200, "{:?}", cancelled.body);
+    assert_ne!(a.get(&week).await.body["sessions"], before);
+    assert_eq!(b.get(&week).await.body["sessions"], before);
+    let coach = a.get("/v1/instructors").await.body[0]["id"].as_str().unwrap().to_string();
+    let photo = format!("/v1/instructors/{coach}/photo");
+    assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 204);
+    assert_eq!(a.get(&photo).await.bytes, b"\x89PNG mine");
+    assert_eq!(b.get(&photo).await.status, 404);
+    // Whoever comes next finds everything as it was.
+    keep(&main, &limits(), false).await.unwrap();
+    let mut next = Visitor::new(&demo, "192.0.2.5");
+    next.enter().await;
+    assert_eq!(next.get(&week).await.body["sessions"], before);
+    assert_eq!(next.get(&photo).await.status, 404);
+
     // Copies of everything.
     let export = id(&a.send("POST", "/v1/exports", json!({})).await);
     job(&demo, &of_a, Job::Export(export)).await;
@@ -225,6 +247,7 @@ async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
     let name = of_a.place.as_ref().unwrap().name.clone();
     of_a.files.put("imports/1/0", b"typed".to_vec()).await.unwrap();
     of_a.files.put("exports/1.zip", b"typed".to_vec()).await.unwrap();
+    of_a.files.put("photos/1", b"typed".to_vec()).await.unwrap();
     // Coming back is the same copy, also after signing out.
     a.send("DELETE", "/v1/session", json!({})).await;
     assert_eq!(a.get("/v1/session").await.status, 401);
@@ -250,6 +273,7 @@ async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
     assert_eq!(databases(&main, &gone).await, 0);
     assert_eq!(main.files.get(&format!("imports/{name}/1/0")).await.unwrap(), None);
     assert_eq!(main.files.get(&format!("exports/{name}/1.zip")).await.unwrap(), None);
+    assert_eq!(main.files.get(&format!("photos/{name}/1")).await.unwrap(), None);
     assert_eq!(b.get("/v1/session").await.status, 200);
 
     // The next morning there is new data. Who is inside stays inside.
