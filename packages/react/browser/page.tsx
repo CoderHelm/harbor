@@ -1,12 +1,13 @@
 // Draws one component in one state, as `?show=` asks. The tests open it and take the pictures.
 import { createRoot } from "react-dom/client";
 import "../src/font.css";
-import { BookButton, MemberCard, Schedule, useSchedule } from "../src/index.ts";
 import "../src/styles.css";
-import { klass, world } from "../test/world.tsx";
+// Either package: they have the same names, so the same page shows both.
+import { BookButton, HarborProvider, MemberCard, Schedule, useSchedule } from "@components";
+import { fake, klass } from "../../hooks/test/harbor.ts";
 import { arabic } from "./arabic.ts";
 
-type World = ReturnType<typeof world>;
+type World = ReturnType<typeof fake>;
 const LONG = "Donaudampfschifffahrtsgesellschaft Beckenbodengymnastik";
 const never = () => new Promise<never>(() => {});
 
@@ -16,7 +17,7 @@ function One({ n = 0 }: { n?: number }) {
   return item ? <BookButton item={item} timeZone={week.time_zone} /> : null;
 }
 
-const scenes: Record<string, { options?: Parameters<typeof world>[0]; set?: (w: World) => void; show: () => React.ReactNode }> = {
+const scenes: Record<string, { options?: Parameters<typeof fake>[0]; set?: (w: World) => void; show: () => React.ReactNode }> = {
   schedule: { show: () => <Schedule level={1} /> },
   "schedule-member": { options: { signedIn: true, children: true }, show: () => <Schedule level={1} /> },
   "schedule-loading": { set: (w) => Object.assign(w.harbor, { api: { GET: never } }), show: () => <Schedule level={1} /> },
@@ -46,12 +47,12 @@ const scene = scenes[asked.get("show") ?? ""];
 if (!scene) {
   document.getElementById("at")!.textContent = Object.keys(scenes).join(" ");
 } else {
-  const w = world(scene.options);
+  const w = fake(scene.options);
   scene.set?.(w);
   const rtl = asked.has("rtl");
   if (rtl) {
     document.documentElement.lang = "ar";
     if (!asked.get("show")?.includes("long")) w.state.names = ["نور الهدى محمود", "سليم محمود"];
   }
-  createRoot(document.getElementById("at")!).render(<w.Wrap theme="auto" {...(rtl ? { locale: "ar-EG", words: arabic } : { hour12: false })}>{scene.show()}</w.Wrap>);
+  createRoot(document.getElementById("at")!).render(<HarborProvider harbor={w.harbor} theme="auto" {...(rtl ? { locale: "ar-EG", words: arabic } : { hour12: false })}>{scene.show()}</HarborProvider>);
 }

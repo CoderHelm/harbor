@@ -1,32 +1,12 @@
-import AxeBuilder from "@axe-core/playwright";
 import { type Page, expect, test } from "@playwright/test";
 import { readBarcodes } from "zxing-wasm/reader";
-
-const shots = process.env.SHOTS;
+import { look, open } from "./look.ts";
 
 test.beforeEach(({ page }) => {
   page.on("pageerror", (e) => {
     throw e;
   });
 });
-
-/** Both widths and both themes: nothing scrolls sideways, and axe finds nothing, colors included. */
-async function look(page: Page, name: string) {
-  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-    await page.setViewportSize({ width, height });
-    for (const colorScheme of ["dark", "light"] as const) {
-      await page.emulateMedia({ colorScheme });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${name} at ${width} scrolls sideways`).toBe(0);
-      if (shots) await page.screenshot({ path: `${shots}/${name}-${width}-${colorScheme}.png`, fullPage: true });
-      const found = await new AxeBuilder({ page }).analyze();
-      expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), `${name} at ${width}, ${colorScheme}`).toEqual([]);
-    }
-  }
-}
-const open = async (page: Page, show: string, more = "") => {
-  await page.goto(`/browser/index.html?show=${show}${more}`);
-  await page.evaluate(() => document.fonts.ready);
-};
 
 const still: [show: string, until: string][] = [
   ["schedule", "ready"], ["schedule-member", "ready"], ["schedule-loading", "loading"], ["schedule-empty", "ready"], ["schedule-problem", "problem"], ["schedule-old", "ready"], ["schedule-long", "ready"],

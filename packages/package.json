@@ -6,13 +6,14 @@
     "client",
     "hooks",
     "react",
-    "react-18"
+    "react-18",
+    "react-native"
   ],
   "scripts": {
     "api": "openapi-typescript ../web/openapi.json -o client/src/schema.d.ts",
-    "build": "npm run build -w client && npm run build -w hooks && npm run build -w react",
-    "check": "npm run check -w client && npm run check -w hooks && npm run check -w react",
-    "test": "npm test -w client && npm test -w hooks && npm test -w react",
+    "build": "npm run build -w client && npm run build -w hooks && npm run build -w react && npm run build -w react-native",
+    "check": "npm run check -w client && npm run check -w hooks && npm run check -w react && npm run check -w react-native",
+    "test": "npm test -w client && npm test -w hooks && npm test -w react && npm test -w react-native",
     "size": "node size.mjs"
   },
   "devDependencies": {
