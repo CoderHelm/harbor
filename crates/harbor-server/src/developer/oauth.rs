@@ -16,9 +16,10 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::door::{Address, Site, refuse};
+use super::door::{Site, refuse};
 use super::limits::{self, count};
 use super::{mail, page};
+use crate::address::Address;
 use crate::app::{App, Job};
 use crate::auth::{hash, secret};
 use crate::change::{audit, event};

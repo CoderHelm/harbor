@@ -17,9 +17,9 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
+use crate::address::Address;
 use crate::app::{App, Job, Work, router};
 use crate::db;
-use crate::developer::door::Address;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
@@ -105,9 +105,13 @@ impl Database {
     }
 }
 
+fn store(config: &aws_config::SdkConfig) -> anyhow::Result<Files> {
+    Ok(Files::Bucket { client: aws_sdk_s3::Client::new(config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? })
+}
+
 async fn open(connections: u32) -> anyhow::Result<(Arc<Database>, App)> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
+    let files = store(&config)?;
     let database = Arc::new(Database::open(config, connections).await?);
     let app = app_of(&database, files)?;
     Ok((database, app))
@@ -127,13 +131,6 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
     })
 }
 
-/// Where the caller is. The edge writes the caller's address after anything the caller wrote, and
-/// the gateway writes the edge's after that, so it is the last but one and cannot be made up.
-fn viewer(headers: &axum::http::HeaderMap) -> String {
-    let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
-    all.iter().rev().nth(1).map_or_else(|| "unknown".into(), |a| a.to_string())
-}
-
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
@@ -148,11 +145,8 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
-            // Written by the edge over whatever the caller sent, and only the edge gets this far.
-            let from = request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-            request.extensions_mut().insert(front::Address(from));
-            let address = viewer(request.headers());
-            request.extensions_mut().insert(Address(address));
+            let from = Address::behind_the_edge(request.headers());
+            request.extensions_mut().insert(from);
             next.run(request).await
         }
     }));
@@ -213,10 +207,7 @@ async fn migrate() -> Result<(), lambda_runtime::Error> {
         db::grant(&database.pool).await?;
         if is_demo() {
             // Refuses when there is a real club here, and with it the change that turned the demo on.
-            let app = app_of(
-                &database,
-                Files::Bucket { client: aws_sdk_s3::Client::new(&database.config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? },
-            )?;
+            let app = app_of(&database, store(&database.config)?)?;
             let next = keeper::keep(&app, &Limits::default(), true).await.map_err(anyhow::Error::from)?;
             app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         }
@@ -233,7 +224,7 @@ const NEXT: &str = "demo/next.json";
 async fn keeper() -> Result<(), lambda_runtime::Error> {
     lambda_runtime::run(service_fn(|event: LambdaEvent<Value>| async move {
         let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-        let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
+        let files = store(&config)?;
         if event.payload.get("Records").is_none() {
             let next = files.get(NEXT).await?.and_then(|n| serde_json::from_slice::<keeper::Next>(&n).ok());
             if next.is_some_and(|n| !n.is_due(chrono::Utc::now())) {
@@ -253,7 +244,7 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
 /// Speaks to the directories staff sign in with. Runs outside the database's network and cannot reach the database.
 async fn directory() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
+    let files = store(&config)?;
     let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
     let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::new(&config), pool: var("HARBOR_POOL")? };
     let password: Kept = serde_json::from_str(&var("HARBOR_PASSWORD_PAGE")?).context("HARBOR_PASSWORD_PAGE could not be read")?;
@@ -271,7 +262,7 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
 /// Puts saved events on the event bus. Runs outside the database's network and cannot reach the database.
 async fn relay() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: var("HARBOR_KEPT")? };
+    let files = store(&config)?;
     let (bus, name) = (aws_sdk_eventbridge::Client::new(&config), var("HARBOR_BUS")?);
     let (files, bus, name) = (&files, &bus, &name);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
@@ -465,14 +456,6 @@ async fn email(ses: &aws_sdk_sesv2::Client, set: &str, parcel: &Parcel) -> Outco
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_caller_cannot_make_up_where_they_are() {
-        let mut headers = axum::http::HeaderMap::new();
-        assert_eq!(viewer(&headers), "unknown");
-        headers.insert("x-forwarded-for", "10.0.0.1, 203.0.113.9, 198.51.100.7".parse().unwrap());
-        assert_eq!(viewer(&headers), "203.0.113.9");
-    }
 
     #[test]
     fn only_what_came_back_for_good_stops_an_address() {

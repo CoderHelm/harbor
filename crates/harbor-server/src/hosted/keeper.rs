@@ -41,6 +41,14 @@ BEGIN
   -- Signing in writes down when somebody was last here.
   CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR DELETE OR UPDATE OF name, email, disabled_at, invited_to ON platform.staff_user
     FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo();
+  -- Nor may messages get another way out.
+  FOREACH t IN ARRAY ARRAY['adapter', 'setup'] LOOP
+    EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON messages.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
+  END LOOP;
+  -- Nor may another website, or a member, come in.
+  FOREACH t IN ARRAY ARRAY['app', 'attempt', 'session', 'token'] LOOP
+    EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON members.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
+  END LOOP;
 END $$;";
 
 /// When there is something to do again.
@@ -158,6 +166,14 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
     let staff = staff(&app).await?;
     // A visitor cannot open a locked screen again, so it does not lock while the copy lasts.
     sqlx::query("UPDATE platform.sign_in_setting SET idle_minutes = 240, first_admin_at = now()").execute(pool).await?;
+    // The invented staff look as they would after signing in with a password.
+    sqlx::query(
+        "INSERT INTO platform.staff_identity (id, staff_user_id, issuer, subject, email, last_sign_in_at)
+         SELECT gen_random_uuid(), id, 'demo', id::text, email, coalesce(last_sign_in_at, now()) FROM platform.staff_user u
+         WHERE invited_to IS NULL AND EXISTS (SELECT 1 FROM platform.role_grant WHERE staff_user_id = u.id)",
+    )
+    .execute(pool)
+    .await?;
     sqlx::raw_sql(CLOSED).execute(pool).await?;
     // Every copy starts with what the planner needs to know.
     sqlx::query("VACUUM (FREEZE, ANALYZE)").execute(pool).await?;

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use harbor::address::Address;
 use harbor::app::{App, Work, router};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
@@ -88,7 +89,12 @@ impl Client {
             Some(b) => r.header("content-type", "application/json").body(Body::from(b.to_string())),
             None => r.body(Body::empty()),
         };
-        let reply = router(self.app.clone()).oneshot(r.unwrap()).await.unwrap();
+        let mut r = r.unwrap();
+        if r.headers().contains_key("x-forwarded-for") {
+            let from = Address::behind_the_edge(r.headers());
+            r.extensions_mut().insert(from);
+        }
+        let reply = router(self.app.clone()).oneshot(r).await.unwrap();
         let (parts, body) = reply.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes().to_vec();
         Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }

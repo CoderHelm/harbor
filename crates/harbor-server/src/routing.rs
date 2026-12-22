@@ -151,6 +151,16 @@ pub async fn send(app: &App) -> Result<()> {
     Ok(())
 }
 
+/// What a copy of the demo would have sent, marked as staying there.
+pub async fn stay(db: &sqlx::PgPool) -> Result<()> {
+    sqlx::query(crate::db::fixed(format!(
+        "UPDATE messages.message SET state = 'not_sent', why = 'Nothing is sent from the demo.', {CLEARED} WHERE state IN ('waiting', 'kept')"
+    )))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// A message with no word back may have been read already, so it is never sent again. A webhook may
 /// come twice, and says which event it is about, so it is.
 async fn give_up_on_the_lost(app: &App) -> Result<()> {

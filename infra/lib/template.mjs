@@ -27,11 +27,6 @@ const CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
 const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
 /** The zone every CloudFront address is in, for records that point at one. */
 const CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2";
-/** Tells the demo where a visitor calls from. Setting it replaces whatever the visitor sent under this name. */
-const SAY_ADDRESS = `function handler(event) {
-  event.request.headers["x-harbor-address"] = { value: event.viewer.ip };
-  return event.request;
-}`;
 const demoOnly = { Condition: "IsDemo" };
 
 export function template({ version, files, source, helper, updater }) {
@@ -232,11 +227,10 @@ export function template({ version, files, source, helper, updater }) {
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo") }, { DependsOn: "DatabaseWriter" });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
-
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
-  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves"].map((p) => s3("files", `/${p}/*`)))];
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports/*", "exports/*", "jobs/*", "moves/*", "photos/*", "documents/harbor_demo_*"].map((p) => s3("files", `/${p}`)))];
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
   custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo") }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
@@ -253,7 +247,7 @@ export function template({ version, files, source, helper, updater }) {
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*"))],
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", s3("files", "/documents/photos/*")),
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/documents/photos/*")]),
       allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", s3("files", "/directory/public.json")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/directory/answers/*"))],
   });
@@ -414,9 +408,6 @@ export function template({ version, files, source, helper, updater }) {
   for (const [id, Type] of [["Record", "A"], ["RecordV6", "AAAA"]]) {
     add(id, "AWS::Route53::RecordSet", { HostedZoneId: ref("HostedZone"), Name: ref("Hostname"), Type, AliasTarget: { DNSName: att("Edge", "DomainName"), HostedZoneId: CLOUDFRONT_ZONE } }, { Condition: "HasZone" });
   }
-  add("SayAddress", "AWS::CloudFront::Function", {
-    Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: SAY_ADDRESS, FunctionConfig: { Comment: "Tells the demo where a visitor calls from", Runtime: "cloudfront-js-2.0" },
-  }, demoOnly);
   const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST, ...rest });
   add("Edge", "AWS::CloudFront::Distribution", {
     Tags: tags,
@@ -431,7 +422,7 @@ export function template({ version, files, source, helper, updater }) {
         // Harbor answers only requests that carry this, so nobody goes around the edge.
         OriginCustomHeaders: [{ HeaderName: "x-harbor-edge", HeaderValue: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] } }],
       }],
-      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"], FunctionAssociations: when("IsDemo", [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }]) }),
+      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"] }),
       CacheBehaviors: [behavior(CACHING_OPTIMIZED, { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"] })],
     },
   });

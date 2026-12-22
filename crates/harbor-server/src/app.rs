@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::moves::{self, after, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
@@ -96,6 +96,9 @@ impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
         if self.place.is_some() {
+            if let Err(e) = routing::stay(&self.pool).await {
+                tracing::error!(error = %e, "messages of a demo are still waiting");
+            }
             return;
         }
         match events::publish(&self.pool, &self.files).await {
@@ -133,7 +136,23 @@ impl App {
 
     /// Whether this program may call other addresses itself.
     pub fn calls_out(&self) -> bool {
-        self.work != Work::Queue
+        self.work != Work::Queue && self.place.is_none()
+    }
+
+    /// Refuses to send something from a copy of the demo.
+    pub fn may_send(&self) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("Nothing is sent from the demo. Your own Harbor sends it."));
+        }
+        Ok(())
+    }
+
+    /// Refuses somebody's photo or paper in a copy of the demo.
+    pub fn may_keep_files(&self) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("The demo takes no photos or papers. Your own Harbor does."));
+        }
+        Ok(())
     }
 
     /// Asks to be woken when the next thing is due, so that the database can sleep until then.
@@ -191,6 +210,8 @@ impl App {
     pub async fn run(&self, job: Job, time: Option<Duration>) -> Result<()> {
         let deadline = time.map(|t| Instant::now() + t);
         match job {
+            // In a copy of the demo nothing is sent, nobody is reminded and nothing outside is asked.
+            Job::Route | Job::Send | Job::Word(_) | Job::Remind | Job::Sender(_) if self.place.is_some() => {}
             Job::Check(id) => imports::check(self, id).await?,
             Job::Load(id) => {
                 if !imports::load(self, id, deadline).await? {

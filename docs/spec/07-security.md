@@ -12,7 +12,7 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **Client secrets** are sealed before they leave the API and kept encrypted where only the directory function can read them. That function sends a secret only to the addresses that were checked with it, over TLS, to public addresses, and follows no redirect.
 - **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
-- **Members.** An email and a code on a page of Harbor's own, then OAuth 2.1 with PKCE for the club's website or app. A member's token opens that member's own things and can never reach a staff route. See [developers](09-developers.md).
+- **Members.** An email and a code on a page of Harbor's own, then OAuth 2.1 with PKCE for the club's website or app. A member's token opens that member's own things and can never reach a staff route. See [developers](11-developers.md).
 - **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. A key can never decide who comes in.
 
 A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
@@ -93,7 +93,9 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 
 - **Off unless asked for**, and refused where the database holds a real club or person. None of its routes exist in a normal install.
 - **A database for each visitor.** Which one a request or a job belongs to is decided in one place, from a secret cookie or a file name only the program writes. A session or API key of one copy is unknown in every other, and files are kept apart too.
-- **Nothing goes out.** A copy sends no events, takes no updates and calls nobody.
+- **Who comes in cannot be changed.** Users, roles, sign-in, API keys and updates can be looked at. The program refuses every change to them, and the database of each copy does too.
+- **Nothing goes out.** A copy sends no events, email, text messages or webhooks, takes no updates and calls nobody. How messages leave cannot be changed there. A link to sign works only together with the cookie of the copy it was made in.
+- **Papers stay in the copy.** One that is signed there is not locked and goes with the copy. Photos of members and files from outside are refused.
 - **The program that answers visitors cannot make or remove databases.** Another one does, and it alone may.
 - **Limits** on copies, addresses, uploads and requests. An address is stored as a hash until its copy ends.
 

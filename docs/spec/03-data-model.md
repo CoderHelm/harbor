@@ -34,7 +34,7 @@ Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 
 ### Members on other sites
 
-Kept in the schema `members`. See [developers](09-developers.md).
+Kept in the schema `members`. See [developers](11-developers.md).
 
 | Table | One row is | |
 | --- | --- | --- |

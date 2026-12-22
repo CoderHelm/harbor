@@ -14,9 +14,9 @@ This folder says what Harbor is, how it is built and in what order. When code an
 | [6. The back office](06-back-office.md) | What staff see, and the standard every screen meets |
 | [7. Security and privacy](07-security.md) | Sign-in, permissions, personal data, reporting a problem |
 | [8. Roadmap](08-roadmap.md) | What is built, what is next, and when each part counts as done |
-| [9. Building on Harbor](09-developers.md) | Who may call the API, member sign-in, and the elements for a club's own site |
 | [9. Hosted clubs](09-hosted-clubs.md) | A plan for many clubs in one install, and what the demo already proves |
 | [10. Billing](10-billing.md) | The ledger, the monthly run, payments, debts and matching |
+| [11. Building on Harbor](11-developers.md) | Who may call the API, member sign-in, and the elements for a club's own site |
 | [12. Side by side](12-side-by-side.md) | A design, not built: two systems at once, and no payer charged by both |
 | [13. Harbor in front](13-connected.md) | Being built: working in Harbor while the current system still decides |
 

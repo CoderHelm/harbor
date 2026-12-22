@@ -946,6 +946,7 @@ pub async fn note_done(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     request_body(content = Vec<u8>, content_type = "image/jpeg"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
     let clubs = caller.clubs("desk.use")?;
+    app.may_keep_files()?;
     let kind = documents::kind_of(&bytes, documents::PICTURES).ok_or_else(|| Error::invalid("photo", "Use a JPEG, PNG or WebP picture."))?;
     if bytes.len() > 2_000_000 {
         return Err(Error::invalid("photo", "This picture is larger than 2 MB."));

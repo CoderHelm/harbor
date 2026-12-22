@@ -275,6 +275,7 @@ pub async fn delivery(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     responses((status = 201, body = WebhookDelivery), (status = 409, body = Problem)))]
 pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("webhooks.manage")?;
+    app.may_send()?;
     let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/webhook-deliveries/{id}/resend"));
     let tx = &mut change.tx;
     let made = Uuid::now_v7();
@@ -302,6 +303,7 @@ pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     responses((status = 201, body = WebhookDelivery), (status = 409, body = Problem)))]
 pub async fn test(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need("webhooks.manage")?;
+    app.may_send()?;
     let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/webhooks/{id}/test"));
     let tx = &mut change.tx;
     if endpoint(tx, id).await?.switched_off_at.is_some() {

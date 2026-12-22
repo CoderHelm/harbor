@@ -1,0 +1,219 @@
+import AxeBuilder from "@axe-core/playwright";
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+
+/** `harbor serve --demo`, beside the install the other tests use. */
+const baseURL = process.env.HARBOR_DEMO_URL ?? "http://127.0.0.1:4617";
+let context: BrowserContext;
+let page: Page;
+const trouble: string[] = [];
+
+// One visitor for all of it, because one address can hold only a few copies.
+test.beforeAll(async ({ browser }) => {
+  context = await browser.newContext({ baseURL });
+  page = await context.newPage();
+  page.on("pageerror", (e) => trouble.push(e.message));
+  page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
+});
+test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
+test.describe.configure({ mode: "serial", timeout: 120_000 });
+
+const start = (of = page) => of.getByRole("button", { name: "Start the demo" });
+const bar = (of = page) => of.getByRole("region", { name: "About this demo" });
+
+/** Looks at the page on every screen, and keeps a picture of it. */
+async function works(name: string) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/demo-${name}-${width}-${colorScheme}.png`, fullPage: true });
+      // Soft, so every width is looked at. The test still fails.
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      expect.soft(violations.map((v) => `${width} ${colorScheme}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+/** The server's answer to somebody who wants to come in. */
+const answers = (status: number, state: string, next_at: string | null = null) =>
+  page.route("**/v1/demo", (r) => (r.request().method() === "POST" ? r.fulfill({ status, json: { state, next_at } }) : r.continue()));
+
+test("two visitors work apart, and each sees what this is", async ({ browser }) => {
+  await page.goto("/members");
+  await expect(start()).toBeVisible();
+  await works("start");
+  await start().click();
+  // The page that was asked for.
+  await expect(page.getByRole("heading", { name: "Members", level: 1 })).toBeVisible();
+  await expect(bar()).toContainText(/Your copy is deleted at \d/);
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await works("members");
+  const made = await page.evaluate(async () => {
+    const reply = await fetch("/v1/people", { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ first_name: "Quillon", last_name: "Zebedee" }) });
+    return (await reply.json()) as { id: string };
+  });
+  await page.goto(`/members/${made.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Zebedee");
+
+  const other = await browser.newContext({ baseURL });
+  const second = await other.newPage();
+  await second.goto("/");
+  await start(second).click();
+  await expect(bar(second)).toBeVisible();
+  await second.goto(`/members/${made.id}`);
+  await expect(second.getByRole("heading", { name: "There is no such person" })).toBeVisible();
+  await other.close();
+});
+
+test("the invented clubs have a week of classes, and a change is only in the copy it was made in", async ({ browser }) => {
+  const timetable = (of: Page) => of.evaluate(async () => {
+    const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
+    const club = clubs.find((c) => c.name === "Tidewater Harbour")!.id, day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    localStorage.setItem("harbor-club", club);
+    return ((await (await fetch(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(6)}`)).json()) as { sessions: { id: string; name: string; state: string; starts_local: string }[] }).sessions;
+  });
+  await page.goto("/");
+  await expect(bar()).toBeVisible();
+  const before = await timetable(page);
+  const its = before.find((s) => s.state === "published")!;
+  await page.goto(`/schedule?day=${its.starts_local.slice(0, 10)}`);
+  await expect(page.getByRole("button", { name: its.name, exact: true }).first()).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await works("schedule");
+  await page.goto(`/schedule?view=week&day=${its.starts_local.slice(0, 10)}`);
+  await expect(page.getByRole("table", { name: "Week" })).toBeVisible();
+  await works("schedule-week");
+  const status = await page.evaluate(async (id) => (await fetch(`/v1/schedule/sessions/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ reason: "The room is being painted." }) })).status, its.id);
+  expect(status).toBe(200);
+  expect((await timetable(page)).find((s) => s.id === its.id)!.state).toBe("cancelled");
+
+  // Whoever comes next finds it as it was.
+  const other = await browser.newContext({ baseURL });
+  const next = await other.newPage();
+  await next.goto("/");
+  await start(next).click();
+  await expect(bar(next)).toBeVisible({ timeout: 30_000 });
+  expect(await timetable(next)).toEqual(before);
+  await other.close();
+});
+
+test("somebody frozen, a household and a company that helps pay are there to be tried", async () => {
+  const settled = async () => { await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); await expect(page.locator(".loading")).toHaveCount(0); };
+  await page.goto("/members?standing=frozen");
+  await settled();
+  await page.getByRole("table", { name: "Members" }).getByRole("link").first().click();
+  await expect(page.getByText(/^Frozen (until|since) /).first()).toBeVisible();
+  await settled();
+  await works("frozen");
+
+  const home = await page.evaluate(async () => {
+    const { people } = (await (await fetch("/v1/people?standing=active")).json()) as { people: { id: string; plan: string | null }[] };
+    return people.find((p) => p.plan === "Family")!.id;
+  });
+  await page.goto(`/members/${home}/household`);
+  await expect(page.getByText("Main contact").first()).toBeVisible();
+  await settled();
+  await works("household");
+
+  await page.goto("/companies");
+  await page.getByRole("link", { name: "Gannet Ferries" }).click();
+  await expect(page.getByText("50% of any plan")).toBeVisible();
+  await settled();
+  await works("company");
+});
+
+test("who comes in can be looked at, and the page says it cannot be changed", async () => {
+  for (const [name, path, title] of [["users", "/settings/staff", "Users"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign-in"], ["keys", "/settings/keys", "API keys"], ["developers", "/developers", "Developers"], ["updates", "/updates", "Updates"]] as const) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    await expect(page.getByText("To look at only.")).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+    await works(name);
+  }
+  await page.goto("/settings/staff/invite");
+  await page.getByLabel("Name").fill("Iris Vale");
+  await page.getByLabel("Work email").fill("iris.vale@tidewater.example.com");
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.getByText("switched off in the demo")).toBeVisible();
+  await works("refused");
+  await page.goto("/move");
+  await expect(page.getByText("To look at only.")).toHaveCount(0);
+});
+
+test("the invented export is moved in, from its own headings to its members", async () => {
+  await page.goto("/move");
+  await expect(page.getByText("Do not upload real members.")).toBeVisible();
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await works("move");
+  await page.getByRole("button", { name: "Import Saltmarsh" }).click();
+  await page.getByLabel("What do you call the old system?").fill("Saltmarsh");
+  for (const [question, answer] of [["Your time zone", "America/New_York"], ["Currency", "USD"], ["Country", "US"], ["Memberships are billed", "monthly"]] as const) {
+    const field = page.getByLabel(question, { exact: true });
+    if (await field.count()) await field.selectOption(answer);
+  }
+  await expect(page.getByRole("button", { name: "Check every row" })).toBeEnabled();
+  await works("matching");
+  await page.getByRole("button", { name: "Check every row" }).click();
+  // The person with an impossible birth date is named by number, and everybody else can be loaded.
+  await expect(page.getByText("birth_date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("20233").first()).toBeVisible();
+  await works("checked");
+  await page.getByRole("button", { name: /^Load [\d,]+ rows$/ }).click();
+  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
+});
+
+test("a visitor can become another of the invented staff", async () => {
+  await page.goto("/members");
+  await page.getByRole("button", { name: "Signed in as Grace Lin. Change" }).click();
+  await expect(page.getByRole("menuitemradio")).toHaveCount(4);
+  await works("staff");
+  await page.getByRole("menuitemradio", { name: "Priya Santoro, coach" }).click();
+  // A coach has a day and no members.
+  await expect(page).toHaveURL("/my-day");
+  await expect(bar()).toContainText("Signed in as Priya Santoro");
+  await expect(page.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
+  await expect(page.locator(".loading")).toHaveCount(0);
+  // On any day of the week.
+  await expect(page.getByRole("table", { name: "Your classes" }).getByRole("button", { name: /Boxing Basics/ }).first()).toBeVisible();
+  await works("coach");
+  await page.getByRole("button", { name: "Signed in as Priya Santoro. Change" }).click();
+  await page.getByRole("menuitemradio", { name: "Grace Lin, general manager" }).click();
+  await expect(bar()).toContainText("Signed in as Grace Lin");
+  await expect(page).toHaveURL("/");
+});
+
+test("a stopped database is said to be starting, and the visitor is let in when it has", async () => {
+  await answers(202, "waking");
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: /^Start/ }).click();
+  await expect(page.getByRole("heading", { name: "Starting the demo" })).toBeVisible();
+  await expect(page.getByText(/^\d+ s$/)).toBeVisible();
+  await works("starting");
+  await page.unrouteAll();
+  await expect(bar()).toBeVisible({ timeout: 20_000 });
+});
+
+test("a full demo says when there is room, and too many copies are told apart from it", async () => {
+  await answers(503, "full", new Date(Date.now() + 3_600_000).toISOString());
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: /^Start/ }).click();
+  await expect(page.getByRole("heading", { name: "The demo is full" })).toBeVisible();
+  await expect(page.getByText(/free at \d/)).toBeVisible();
+  await works("full");
+  await page.unrouteAll();
+  await answers(429, "enough");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Too many copies are open" })).toBeVisible();
+  await works("too-many");
+  await page.unrouteAll();
+});
+
+test("a copy that has ended offers a new one", async () => {
+  await page.evaluate(() => sessionStorage.setItem("harbor-demo-ends", new Date(Date.now() - 60_000).toISOString()));
+  await page.goto("/sign-in");
+  await expect(page.getByRole("heading", { name: "Your copy has ended" })).toBeVisible();
+  await works("ended");
+  await page.getByRole("button", { name: "Start a new copy" }).click();
+  await expect(bar()).toBeVisible();
+});

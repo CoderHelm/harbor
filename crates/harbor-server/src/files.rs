@@ -22,8 +22,8 @@ pub enum Files {
 }
 
 /// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
-/// such as `events/`, so nothing can leave a place.
-pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos"];
+/// such as `events/` or `outgoing/`, so nothing can leave a place.
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs", "moves", "photos", "documents"];
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -51,6 +51,8 @@ impl Files {
             bail!("this place does not keep files from change");
         }
         match self {
+            // A place is thrown away with all that is in it, so nothing there is locked.
+            Files::Within { files, place } => Box::pin(files.put(&Self::within(place, key)?, bytes)).await,
             Files::Folder(folder) => {
                 let _ = until;
                 let path = Self::path(folder, key)?;
@@ -90,7 +92,7 @@ impl Files {
     /// Deletes a kept file for good. The storage refuses before its day.
     pub async fn let_go(&self, key: &str) -> anyhow::Result<()> {
         match self {
-            Files::Folder(_) => self.remove(key).await,
+            Files::Within { .. } | Files::Folder(_) => self.remove(key).await,
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, kept } => {
                 let home = Self::home(bucket, kept, key);
@@ -277,6 +279,15 @@ mod tests {
         assert_eq!(b.get("imports/1/0").await.unwrap(), None);
         for key in ["events/1", "updates/status.json", "hosted/1", "imports", ""] {
             assert!(a.put(key, vec![]).await.is_err() && a.get(key).await.is_err(), "{key}");
+        }
+        // A signed paper is one of its own too. It is not locked, so it can go when the place does.
+        a.keep("documents/signed/1.pdf", b"paper".to_vec(), chrono::Utc::now() + chrono::Duration::days(9)).await.unwrap();
+        assert_eq!(whole.get("documents/a/signed/1.pdf").await.unwrap().unwrap(), b"paper");
+        assert_eq!(b.get("documents/signed/1.pdf").await.unwrap(), None);
+        whole.remove_under("documents/a/").await.unwrap();
+        assert_eq!(a.get("documents/signed/1.pdf").await.unwrap(), None);
+        for key in ["outgoing/1", "outbox/1", "sent/1", "seals/1"] {
+            assert!(a.put(key, vec![]).await.is_err(), "{key}");
         }
         // Not even with a key made to climb out.
         assert!(b.get("imports/../a/1/0").await.is_err());

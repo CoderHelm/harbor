@@ -509,7 +509,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let logged: Vec<Logged> = sqlx::query_as(
         "SELECT l.id, l.occurred_at, l.actor, l.action, l.before, l.after FROM platform.audit_log l
          WHERE l.person_id IN (SELECT id FROM people.person WHERE id = $1 OR merged_into = $1)
-           AND split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
+           AND (split_part(l.action, '.', 1) IN ('household', 'relationship', 'person', 'block', 'company') OR (l.action = 'member.signed_out' AND l.subject_type = 'person')) ORDER BY l.occurred_at DESC, l.id DESC LIMIT 200",
     )
     .bind(id)
     .fetch_all(&mut *db)
@@ -524,6 +524,15 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
                 let said = after.as_object().into_iter().flatten().map(|(k, v)| format!("{}: {}, now {}", k.replace('_', " "), word(&was[k]), word(v)));
                 ("Details changed", said.collect::<Vec<_>>().join(". "))
             }
+            "person.adult_said" => {
+                let title = match after["adult_said"].as_bool() {
+                    Some(true) => "Said they are an adult",
+                    Some(false) => "Said they are a child",
+                    None => "Took back whether they are an adult",
+                };
+                (title, after["how"].as_str().unwrap_or_default().to_string())
+            }
+            "member.signed_out" => ("Signed out everywhere", String::new()),
             _ => (after["title"].as_str().unwrap_or("Changed"), after["says"].as_str().unwrap_or_default().to_string()),
         };
         past.push(MembershipEntry {
