@@ -39,7 +39,7 @@ export function build(dist = join(HERE, "dist")) {
 
   const pages = [], index = [], whole = [];
   const add = (path, options) => { pages.push({ path, ...options }); };
-  add("/", { title: "Harbor: club software that belongs to your club", front: true, kind: "home-page", about: "Members, families, memberships and classes in one place. Open source, in your own AWS account. Moving in starts with the files your old system exports.", body: home({ photo, code: codeBlock, status }) });
+  add("/", { title: "Harbor: club software that belongs to your club", front: true, kind: "home-page", about: "Members, families, memberships and classes in one place. Open source, in your own AWS account. Moving in starts with the files your old system exports.", body: home({ photo, code: codeBlock }) });
   add("/docs/", { title: "Docs", about: "How to try Harbor, install it on AWS, move your club in and out, and use its API.", kind: "docs-page", body: docsHome({ status }) });
   for (const p of PAGES) {
     const out = render(p.body, p.file, { picture });

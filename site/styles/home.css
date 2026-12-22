@@ -12,9 +12,6 @@
 .hero p { max-width: 640px; margin-top: 20px; font-size: 20px; line-height: 30px; color: #fff; }
 .hero .go { margin-top: 30px; }
 
-.stands { border-bottom: 1px solid var(--line); font-size: 17px; }
-.stands .wrap { display: flex; justify-content: space-between; align-items: center; gap: 12px 56px; padding-block: 26px; }
-.stands p:first-child { max-width: 860px; } .stands .wrap > p:last-child { flex: none; font-weight: 600; }
 
 .day { padding-block: 104px; }
 .at { display: grid; grid-template-columns: 120px minmax(0, 700px); gap: 0 24px; margin: 64px 0 32px; }
@@ -41,7 +38,7 @@
 .moving ol { list-style: none; padding: 0; margin: 56px 0 48px; counter-reset: step; }
 .moving li { counter-increment: step; display: grid; grid-template-columns: 72px minmax(0, 4fr) minmax(0, 7fr); gap: 0 32px; padding-block: 44px; border-top: 1px solid #4a4a50; }
 .moving li::before { content: counter(step); font-size: 44px; line-height: 40px; font-weight: 700; color: #fff; }
-.moving li p { margin-top: 10px; } .moving .stage { margin: 4px 0 0; }
+.moving li p { margin-top: 10px; }
 .moving .screen, .moving .glass { color-scheme: light; } [data-theme="dark"] .moving .glass { color-scheme: dark; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme]) .moving .glass { color-scheme: dark; } }
 .moving .screen figcaption { color: #c4c4cc; } .moving .glass strong { color: var(--ink); }
@@ -56,11 +53,6 @@
 .build h2 { font-size: 36px; line-height: 42px; } .build h2 ~ p { margin-top: 14px; }
 .build .aws { grid-column: 1 / -1; max-width: 860px; padding-top: 24px; } .build .aws p { margin-top: 10px; }
 
-.today { padding-block: 80px; border-top: 1px solid var(--line); }
-.today h2 { font-size: 36px; line-height: 42px; }
-.today .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 72px; margin: 32px 0 24px; }
-.today h3 { font-size: 21px; line-height: 28px; padding-bottom: 12px; border-bottom: 1px solid var(--ink); }
-.today ul { list-style: none; padding: 0; font-size: 16px; line-height: 25px; } .today li { padding-block: 13px; border-bottom: 1px solid var(--line); }
 
 /* The product's own screens, in the product's own measures. */
 .glass { border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: var(--text); overflow: hidden; font-size: 15px; line-height: 22px; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1px transparent; }
@@ -98,11 +90,11 @@
 @media (max-width: 700px) {
   .day, .moving { padding-block: 64px; } .promises { padding-bottom: 64px; } .day .screen + .at { margin-top: 72px; } .wide-photo + .day { padding-top: 48px; }
   .hero { padding-bottom: 170px; } .hero .photo img { height: 480px; object-position: 18% 50%; } .hero::after { background: linear-gradient(to top, #0c1a1d 170px, rgb(12 26 29 / .55) 330px, transparent 470px); } .hero .wrap { padding-bottom: 36px; } .hero p { font-size: 18px; line-height: 27px; }
-  .lead { font-size: 18px; line-height: 27px; } .stands .wrap { display: block; } .stands .wrap > p:last-child { margin-top: 10px; }
+  .lead { font-size: 18px; line-height: 27px; }
   .at, .split .at { grid-template-columns: 1fr; margin: 44px 0 24px; } .at .time { margin-bottom: 4px; }
   .with-text .photo img { height: 560px; object-position: 30% 50%; } .with-text::after { background: linear-gradient(to top, rgb(0 0 0 / .9), rgb(0 0 0 / .1)); } .with-text .wrap { align-content: end; padding-bottom: 36px; }
   .moving li { display: block; padding-block: 32px; } .moving li::before { display: block; margin-bottom: 14px; } .moving li > :last-child { margin-top: 20px; }
-  .promises dl > div, .today .two { grid-template-columns: minmax(0, 1fr); }
+  .promises dl > div { grid-template-columns: minmax(0, 1fr); }
   .ui-top .pill { padding-inline: 16px; } .ui-bar { padding-inline: 18px; gap: 18px; } .ui-bar span:not(.on) { display: none; } .ui-bar i { margin-left: auto; } .ui-pick { min-width: 0; } .ui { padding: 24px 18px; } .ui-top { flex-wrap: wrap; } .ui-top > div:first-child { flex-basis: 100%; }
   .glass .ui-title { font-size: 26px; line-height: 32px; } .ui-views { gap: 18px; } .ui-days { gap: 6px; } .ui-days span { padding: 8px 0; font-size: 13px; } .ui-days span:nth-child(n+6) { display: none; } .ui-days { grid-template-columns: repeat(5, 1fr); } .ui-days b { font-size: 20px; line-height: 26px; }
   /* A row becomes two lines, with the fact that matters most on the right. */
