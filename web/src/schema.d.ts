@@ -1871,7 +1871,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.
+         * Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["undoMembershipChange"];
@@ -1907,7 +1907,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Sell a membership.
+         * Sell a membership. A key can name somebody else as the payer only when they pay for a membership of the holder already.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["joinMembership"];
@@ -1961,7 +1961,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Make or schedule a change. Needs `If-Match` with the version its preview gave.
+         * Make or schedule a change. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMembership"];

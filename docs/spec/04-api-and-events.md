@@ -40,6 +40,8 @@ The `type` of an error says when a session needs something: `signed_out`, `locke
 
 Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider or who shares a bill, and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
 
+Changing the payer of a membership takes such a person too, now or for a later day, as a change of its own or because the membership goes to somebody else. So does taking such a change back. A key that sells a membership names the holder as the payer, or somebody who pays for a membership of the holder already.
+
 With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
 ## Events
