@@ -39,5 +39,9 @@ name = "stories"
 required-features = ["stories"]
 
 [[test]]
+name = "readers"
+required-features = ["stories"]
+
+[[test]]
 name = "beside"
 required-features = ["beside"]

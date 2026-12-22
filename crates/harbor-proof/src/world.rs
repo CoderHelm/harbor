@@ -20,6 +20,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use crate::bank::{Back, Book, Event, Next, State, Stored};
 use crate::beside::Before;
 use crate::checks::{Bar, Books, Broken, GivenBack, Paid, PaidOut, Payer, Shown};
+use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
 
@@ -634,6 +635,26 @@ impl World {
     /// Charges the stored method for a bill, as staff do with one press.
     pub async fn charge(&self, n: usize, amount: i64, invoice: Option<&str>) -> Result<Reply> {
         self.post("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "stored", "invoice_id": invoice })).await
+    }
+
+    /// Puts a card reader on the desk and gives Harbor's id of it.
+    pub async fn add_reader(&self, device: &str) -> Result<String> {
+        let body = json!({ "provider_account_id": self.provider_account, "device": device, "name": format!("Desk {device}") });
+        Ok(string(&self.post(&format!("/v1/clubs/{}/terminals", self.club), body).await?.done()?, "/id"))
+    }
+
+    /// What happens at a reader when it is next asked.
+    pub async fn at_reader(&self, device: &str, what: Vec<AtReader>) -> Result<()> {
+        self.bank(Event::AtReader { device: device.into(), what }).await
+    }
+
+    /// Staff send an amount to a card reader for a member.
+    pub async fn pay_at_reader(&self, reader: &str, n: usize, amount: i64) -> Result<Reply> {
+        self.post(&format!("/v1/terminals/{reader}/payments"), json!({ "account_id": self.account(n), "amount_minor": amount, "invoice_id": null })).await
+    }
+
+    pub fn minutes(&self, minutes: i64) -> Result<()> {
+        self.clock.set(self.clock.shift()? + minutes * 60)
     }
 
     /// Makes two records of one person one. The second goes into the first.

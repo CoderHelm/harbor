@@ -8,6 +8,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::reader::{AtReader, READER, Readers};
+
 /// Keys are kept for 7 to 14 days. The shortest is the hardest on whoever relies on them.
 const KEYS_LAST: TimeDelta = TimeDelta::days(7);
 
@@ -156,6 +158,16 @@ pub enum Event {
     /// Whether notices about a dispute name the payment in `originalReference`, which a
     /// merchant has to switch on for some of them.
     NameOriginals(bool),
+    /// What happens at a card reader when it is next asked for a payment.
+    AtReader {
+        device: String,
+        what: Vec<AtReader>,
+    },
+    /// The member a reader waits for holds the card to it.
+    FinishAtReader {
+        device: String,
+        shopper: String,
+    },
     /// Pays out all that moved since the last time, and announces the report.
     Payout,
 }
@@ -171,6 +183,7 @@ pub struct Bank {
     pub book: Book,
     stored: Vec<Stored>,
     next: HashMap<String, VecDeque<Next>>,
+    pub(crate) readers: Readers,
     keys: HashMap<String, Answered>,
     keys_refused: bool,
     name_originals: bool,
@@ -188,6 +201,7 @@ impl Default for Bank {
             book: Book::default(),
             stored: Vec::new(),
             next: HashMap::new(),
+            readers: Readers::default(),
             keys: HashMap::new(),
             keys_refused: false,
             name_originals: true,
@@ -216,12 +230,12 @@ pub struct Notice {
     pub at: DateTime<Utc>,
 }
 
-struct About<'a> {
-    original: &'a str,
-    reference: &'a str,
-    amount: i64,
-    success: bool,
-    reason: &'a str,
+pub(crate) struct About<'a> {
+    pub original: &'a str,
+    pub reference: &'a str,
+    pub amount: i64,
+    pub success: bool,
+    pub reason: &'a str,
 }
 
 /// An answer. None is one that never arrives.
@@ -231,7 +245,7 @@ fn no(status: u16, code: &str, message: &str) -> (u16, Value) {
     (status, json!({ "status": status, "errorCode": code, "message": message, "errorType": "validation" }))
 }
 
-fn text(v: &Value, path: &str) -> String {
+pub(crate) fn text(v: &Value, path: &str) -> String {
     v.pointer(path).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
@@ -241,7 +255,7 @@ fn debit(method: &str) -> bool {
 }
 
 impl Bank {
-    fn number(&mut self) -> String {
+    pub(crate) fn number(&mut self) -> String {
         self.made += 1;
         format!("PSP{:013}", self.made)
     }
@@ -266,7 +280,7 @@ impl Bank {
     }
 
     /// A fee is taken from what comes in, and not given back with a refund.
-    fn moved(&mut self, c: &Charge, by: &str, kind: &str, amount: i64, now: DateTime<Utc>) {
+    pub(crate) fn moved(&mut self, c: &Charge, by: &str, kind: &str, amount: i64, now: DateTime<Utc>) {
         let fee = if kind == "Settled" { 30 } else { 0 };
         self.book.moves.push(Move { psp: c.psp.clone(), by: by.into(), kind: kind.into(), amount, fee, at: now, batch: None });
     }
@@ -305,7 +319,7 @@ impl Bank {
     }
 
     /// Puts a notice about a payment in the outbox. It says success, unless told otherwise.
-    fn tell(&mut self, c: &Charge, event: &str, psp: &str, about: About, now: DateTime<Utc>) {
+    pub(crate) fn tell(&mut self, c: &Charge, event: &str, psp: &str, about: About, now: DateTime<Utc>) {
         self.outbox.push(Notice {
             merchant: c.merchant.clone(),
             event: event.into(),
@@ -317,7 +331,8 @@ impl Bank {
             success: about.success,
             method: c.method.clone(),
             reason: about.reason.into(),
-            shopper: c.shopper.clone(),
+            // The provider does not know who held a card to a reader.
+            shopper: if c.token == READER { String::new() } else { c.shopper.clone() },
             at: now,
         });
     }
@@ -526,6 +541,8 @@ impl Bank {
             Event::KeysRefused(refused) => self.keys_refused = refused,
             Event::NameOriginals(named) => self.name_originals = named,
             Event::Payout => self.pay_out(now)?,
+            Event::AtReader { device, what } => self.at_reader(device, what),
+            Event::FinishAtReader { device, shopper } => self.finish_at_reader(&device, &shopper, now)?,
             Event::Settle { payment } => {
                 let n = self.charge_at(&payment)?;
                 if self.book.charges[n].state != State::Pending {

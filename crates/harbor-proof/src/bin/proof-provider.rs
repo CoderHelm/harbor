@@ -46,6 +46,17 @@ async fn pay(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value
     }
 }
 
+async fn sync(State(s): State<Shared>, headers: HeaderMap, Path((merchant, device)): Path<(String, String)>, Json(body): Json<Value>) -> Response {
+    let who = head(&headers, "x-api-key");
+    if who.is_empty() {
+        return signed_out();
+    }
+    match s.bank().sync(&who, &merchant, &device, &body, Utc::now()) {
+        Some(said) => answer(said),
+        None => (StatusCode::BAD_GATEWAY, "").into_response(),
+    }
+}
+
 async fn refund(State(s): State<Shared>, headers: HeaderMap, Path(payment): Path<String>, Json(body): Json<Value>) -> Response {
     if head(&headers, "x-api-key").is_empty() {
         return signed_out();
@@ -127,6 +138,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/checkout/v72/payments/{psp}/refunds", post(refund))
         .route("/checkout/v72/cancels", post(cancel))
         .route("/checkout/v72/storedPaymentMethods", get(stored))
+        .route("/v1/merchants/{merchant}/devices/{device}/sync", post(sync))
         .route("/reports/download/MerchantAccount/{merchant}/{file}", get(report))
         .route("/bank/book", get(book))
         .route("/bank/happen", post(happen))
