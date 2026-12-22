@@ -2,8 +2,6 @@
 -- posts to the ledger from the first schema, which still only gets additions.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
--- ------------------------------------------------------- what a club decides
-
 CREATE TABLE billing.club_settings (
   club_id             uuid PRIMARY KEY REFERENCES platform.club (id),
   legal_name          text,
@@ -89,8 +87,6 @@ CREATE TABLE billing.accounting_map (
   FOREIGN KEY (club_id, tax_category) REFERENCES billing.tax_category (club_id, code)
 );
 
--- ------------------------------------------------------------------ who pays
-
 -- Somebody who pays and is not a person.
 CREATE TABLE billing.company (
   id          uuid PRIMARY KEY,
@@ -137,8 +133,6 @@ CREATE TABLE billing.split (
 );
 CREATE INDEX split_account ON billing.split (account_id);
 
--- -------------------------------------------------------------- the ledger
-
 -- What a ledger transaction is for. One thing that happened is posted once.
 CREATE TABLE billing.ledger_txn (
   id         uuid PRIMARY KEY,
@@ -158,8 +152,6 @@ CREATE VIEW billing.ledger_line AS
       (SELECT oa.club_id FROM billing.ledger_entry o JOIN billing.account oa ON oa.id = o.account_id WHERE o.txn_id = e.txn_id LIMIT 1)) AS club_id,
     coalesce(t.kind, 'opening') AS kind, t.source_id
   FROM billing.ledger_entry e LEFT JOIN billing.account a ON a.id = e.account_id LEFT JOIN billing.ledger_txn t ON t.id = e.txn_id;
-
--- ----------------------------------------------------------------- invoices
 
 CREATE TABLE billing.invoice_counter (
   club_id  uuid NOT NULL REFERENCES platform.club (id),
@@ -255,8 +247,6 @@ CREATE TABLE billing.invoice_tax (
   PRIMARY KEY (invoice_id, position)
 );
 
--- ------------------------------------------------------------ payment providers
-
 CREATE TABLE billing.provider_account (
   id          uuid PRIMARY KEY,
   club_id     uuid NOT NULL REFERENCES platform.club (id),
@@ -319,8 +309,6 @@ CREATE TABLE billing.method_setup (
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now()
 );
-
--- ----------------------------------------------------------------- the run
 
 CREATE TABLE billing.run (
   id            uuid PRIMARY KEY,
@@ -389,8 +377,6 @@ CREATE TABLE billing.comparison (
 );
 CREATE INDEX comparison_run ON billing.comparison (run_id, created_at DESC);
 
--- ----------------------------------------------------------- paying over time
-
 CREATE TABLE billing.installment_plan (
   id          uuid PRIMARY KEY,
   invoice_id  uuid NOT NULL UNIQUE REFERENCES billing.invoice (id),
@@ -406,8 +392,6 @@ CREATE TABLE billing.installment (
   amount_minor  bigint NOT NULL CHECK (amount_minor > 0),
   UNIQUE (plan_id, position)
 );
-
--- ----------------------------------------------------------------- payments
 
 CREATE TABLE billing.payment (
   id              uuid PRIMARY KEY,
@@ -525,8 +509,6 @@ CREATE VIEW billing.invoice_standing AS
   CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS settled_minor FROM billing.settlement WHERE invoice_id = i.id) s
   WHERE i.kind = 'invoice';
 
--- ------------------------------------------------------------------- debts
-
 CREATE TABLE billing.debt_step (
   id          uuid PRIMARY KEY,
   club_id     uuid NOT NULL REFERENCES platform.club (id),
@@ -583,8 +565,6 @@ CREATE TABLE billing.write_off (
 );
 CREATE UNIQUE INDEX write_off_asked ON billing.write_off (case_id) WHERE state = 'asked';
 
--- ---------------------------------------------------------------- matching
-
 CREATE TABLE billing.payout (
   id                   uuid PRIMARY KEY,
   provider_account_id  uuid NOT NULL REFERENCES billing.provider_account (id),
@@ -637,8 +617,6 @@ CREATE TABLE billing.deposit_payment (
   payment_id  uuid PRIMARY KEY REFERENCES billing.payment (id),
   deposit_id  uuid NOT NULL REFERENCES billing.deposit (id)
 );
-
--- ------------------------------------------- what the database itself refuses
 
 DO $$ DECLARE t text; BEGIN
   FOREACH t IN ARRAY ARRAY['ledger_txn', 'invoice', 'invoice_line', 'invoice_tax', 'settlement', 'gift_card_move', 'installment_plan', 'installment', 'deposit_payment'] LOOP
@@ -764,8 +742,6 @@ BEGIN
 END $$;
 CREATE CONSTRAINT TRIGGER installments_add_up AFTER INSERT ON billing.installment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION billing.installments_add_up();
 
--- ---------------------------------------------------------- what is due when
-
 -- How much of an invoice should have been paid before a day. With installments, only the ones due by then.
 CREATE FUNCTION billing.late(invoice uuid, before date) RETURNS bigint LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN p.id IS NULL THEN CASE WHEN i.due_on < before THEN i.open_minor ELSE 0 END
@@ -780,3 +756,6 @@ CREATE FUNCTION billing.overdue(account uuid, before date) RETURNS bigint LANGUA
   FROM (SELECT coalesce(sum(amount_minor), 0) AS owes FROM billing.ledger_entry WHERE account_id = account AND ledger_code = 'receivable') o,
     (SELECT coalesce(sum(open_minor), 0) AS open, coalesce(sum(billing.late(id, before)), 0) AS late FROM billing.invoice_standing WHERE account_id = account AND open_minor > 0) s
 $$;
+
+-- Whether Harbor may take money from a payer at a club. Asked again before every charge is sent.
+CREATE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;

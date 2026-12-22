@@ -617,3 +617,57 @@ async fn an_old_charge_is_looked_up_and_never_sent_again(pool: PgPool) {
     assert_eq!(w.owes(0).await, 5_000);
     w.sound().await;
 }
+
+/// Says who may be charged, in place of the answer every club starts with.
+async fn may_be_charged(pool: &PgPool, yes: bool) {
+    let sql = if yes { "SELECT true" } else { "SELECT false" };
+    let sql = format!("CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ {sql} $$");
+    sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_asks_again_whether_it_may_be_sent(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good", "good"]).await;
+    let mut asks = Vec::new();
+    for account in &w.accounts {
+        let mut tx = w.pool.begin().await.unwrap();
+        let payer = harbor::billing::invoices::hold(&mut tx, *account).await.unwrap();
+        let actor = common::actor();
+        let want = payments::Want { amount: 5_000, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
+        let payments::Began::Asked(_, ask) = payments::begin_charge(&mut tx, &payer, want).await.unwrap() else { panic!("it was allowed then") };
+        tx.commit().await.unwrap();
+        asks.push(*ask);
+    }
+    may_be_charged(&w.pool, false).await;
+    // One is about to leave for the first time. The other never left, and is tried again later.
+    payments::send(&app, asks.remove(0)).await.unwrap();
+    payments::loose_ends(&app, w.club, None).await.unwrap();
+    assert_eq!(w.provider_took().await, 0);
+    assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state = 'missed'").await, 2);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_is_billed_charged_or_chased_who_may_not_be_charged(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good", "good"]).await;
+    invoice(&w, 0, 5_000).await;
+    may_be_charged(&w.pool, false).await;
+    w.billed().await;
+    harbor::billing::debts::installments(&app, w.club).await.unwrap();
+    sqlx::query("UPDATE billing.club_settings SET grace_days = 0").execute(&w.pool).await.unwrap();
+    harbor::billing::debts::daily(&app, w.club).await.unwrap();
+    let r = w.ask("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+    assert_eq!(w.provider_took().await, 0);
+    for nothing in [
+        "SELECT count(*) FROM billing.payment WHERE club_id = $1",
+        "SELECT count(*) FROM billing.debt_case WHERE club_id = $1",
+        "SELECT count(*) FROM billing.invoice WHERE club_id = $1 AND run_id IS NOT NULL",
+        "SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.state <> 'held'",
+    ] {
+        assert_eq!(w.number(nothing).await, 0, "{nothing}");
+    }
+    w.sound().await;
+}

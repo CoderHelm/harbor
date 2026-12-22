@@ -432,8 +432,6 @@ pub async fn credit_note(tx: &mut PgConnection, club: &Club, payer: &Payer, invo
     Ok(id)
 }
 
-// --------------------------------------------------------------------- the API
-
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct InvoiceFind {

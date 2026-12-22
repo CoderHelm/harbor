@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::invoices::{Payer, hold, put, reason};
 use super::ledger::{self, PAYER, Post, post};
-use super::payments::{Began, Want, begin_charge, send};
+use super::payments::{Began, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -58,6 +58,9 @@ pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<(
 
 /// Opens a debt now, unless there is one.
 pub async fn open(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<()> {
+    if !may_charge(tx, account).await? {
+        return Ok(());
+    }
     let id = Uuid::now_v7();
     let made = sqlx::query("INSERT INTO billing.debt_case (id, club_id, account_id, opened_on) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING")
         .bind(id)
@@ -98,7 +101,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let grace = c.today - Days::new(c.settings.grace_days as u64);
     // Not while a run is still working on them.
     let late: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open')
+        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND platform.may_charge(a.club_id, a.person_id) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open')
            AND (EXISTS (SELECT 1 FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable' GROUP BY account_id HAVING sum(amount_minor) > 0))
            AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending'))
            AND NOT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = a.id AND r.state IN ('running', 'paused') AND i.state IN ('new', 'invoiced', 'charging'))
@@ -114,10 +117,13 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
         look(&mut tx, &c, account).await?;
         tx.commit().await?;
     }
-    let cases: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT id, account_id FROM billing.debt_case WHERE club_id = $1 AND state = 'open' ORDER BY id")
-        .bind(club)
-        .fetch_all(&app.pool)
-        .await?;
+    let cases: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT d.id, d.account_id FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id
+         WHERE d.club_id = $1 AND d.state = 'open' AND platform.may_charge(a.club_id, a.person_id) ORDER BY d.id",
+    )
+    .bind(club)
+    .fetch_all(&app.pool)
+    .await?;
     for (case, account) in cases {
         if let Err(e) = steps(app, &c, case, account).await {
             tracing::error!(%case, error = %e, "the steps of a debt could not be taken");
@@ -228,7 +234,7 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
     let tomorrow = c.today + Days::new(1);
     let due: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT i.account_id, i.id FROM billing.installment_plan p JOIN billing.invoice i ON i.id = p.invoice_id JOIN billing.account a ON a.id = i.account_id
-         WHERE i.club_id = $1 AND a.collect = 'charge' AND billing.late(i.id, $2) > 0 AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open') ORDER BY i.id",
+         WHERE i.club_id = $1 AND a.collect = 'charge' AND platform.may_charge(a.club_id, a.person_id) AND billing.late(i.id, $2) > 0 AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open') ORDER BY i.id",
     )
     .bind(club)
     .bind(tomorrow)
@@ -248,8 +254,6 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
     }
     Ok(())
 }
-
-// --------------------------------------------------------------------- the API
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

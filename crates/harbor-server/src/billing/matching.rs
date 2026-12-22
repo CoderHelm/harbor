@@ -223,8 +223,6 @@ async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()>
     post(tx, p, &[("unmatched", None, held), ("clearing", None, -held)]).await
 }
 
-// --------------------------------------------------------------------- the API
-
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct MatchFind {
