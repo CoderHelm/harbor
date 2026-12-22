@@ -24,11 +24,20 @@ function inZone(zone: string | undefined, options: Intl.DateTimeFormatOptions) {
   if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone }));
   return formats.get(key)!;
 }
-/** A moment where a club is: the time today, and with the day before that. The zone is said when it is not the one of this device. */
-export function stamp(text: string, zone?: string | null) {
+/** The day a moment is on where a club is, as 2030-01-31. */
+export function dayIn(text: string, zone?: string | null) {
+  const parts = Object.fromEntries(inZone(zone ?? undefined, { calendar: "gregory", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(text)).map((p) => [p.type, p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+/** Today, Yesterday, or the day of the week and its date. */
+export function dayWord(day: string, zone?: string | null) {
+  const ago = (days: number) => dayIn(new Date(Date.now() - days * 86_400_000).toISOString(), zone);
+  return day === ago(0) ? "Today" : day === ago(1) ? "Yesterday" : weekdayDate(day);
+}
+/** A moment where a club is: the time today, and with the day before that. The zone is said when it is not the one of this device. `said` is a day that stands above it already. */
+export function stamp(text: string, zone?: string | null, said?: string) {
   const at = new Date(text), there = zone ?? undefined;
-  const day = inZone(there, { dateStyle: "short" });
-  const full: Intl.DateTimeFormatOptions = { ...(day.format(at) === day.format(new Date()) ? {} : { year: "numeric", month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" };
+  const full: Intl.DateTimeFormatOptions = { ...(dayIn(text, zone) === (said ?? dayIn(new Date().toISOString(), zone)) ? {} : { year: "numeric", month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" };
   const clock = { hour: "numeric", minute: "2-digit", day: "numeric" } as const;
   const away = there && inZone(there, clock).format(at) !== inZone(undefined, clock).format(at);
   return inZone(there, away ? { ...full, timeZoneName: "short" } : full).format(at);
@@ -81,6 +90,9 @@ export function readMoney(text: string, currency: string): number | null {
   const minor = Number(whole + (split ? after : "").padEnd(digits, "0"));
   return Number.isSafeInteger(minor) ? minor : null;
 }
+
+/** How long something takes: 45 min, and 6 h 30 min for a whole day. */
+export const length = (minutes: number) => (minutes < 120 ? `${minutes} min` : [`${Math.floor(minutes / 60)} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(" "));
 
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
 export const weekdayDate = (text: string) => `${weekday.format(day(text))}, ${date(text)}`;

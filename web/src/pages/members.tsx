@@ -5,7 +5,8 @@ import api, { ask, Failure, once } from "../api";
 import { useClub } from "../club";
 import { age, count, money, phone } from "../format";
 import { useMay } from "../session";
-import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Problem, Search, stateWord, Views } from "../ui";
+import { Button, Choose, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Search, stateWord, Views } from "../ui";
+import { wrongIn } from "./memberships/saving";
 import { howMany, useCount, useOverview } from "./people";
 
 const views = [["", "All"], ["owes", "Owing"], ["frozen", "Frozen"], ["ending_soon", "Leaving soon"]] as const;
@@ -18,13 +19,14 @@ export function Members() {
   const [text, setText] = useState(query.get("search") ?? "");
   const search = useDeferredValue(text.trim());
   const working = useClub();
-  // What the address says wins over the club chosen at the top.
-  const club = query.get("club") ?? working.id, standing = query.get("standing") ?? "";
+  // A link to the members of one club chooses that club at the top, which is the one place where it is said.
+  const linked = query.get("club"), club = linked ?? working.id, standing = query.get("standing") ?? "";
   const at = working.clubs.find((c) => c.id === club);
-  const set = (name: string, value: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); return q; }, { replace: true });
+  const set = (name: string, value: string) => setQuery((q) => { if (value) q.set(name, value); else q.delete(name); q.delete("club"); return q; }, { replace: true });
   const setRef = useRef(set);
   setRef.current = set;
-  useEffect(() => { setRef.current("search", search); }, [search]);
+  const { choose } = working;
+  useEffect(() => { if (linked) choose(linked); setRef.current("search", search); }, [search, linked, choose]);
   const people = useInfiniteQuery({
     queryKey: ["people", search, club, standing],
     initialPageParam: undefined as string | undefined,
@@ -43,15 +45,14 @@ export function Members() {
   return (
     <Page title="Members" about={!nobody && about} actions={<>{!nobody && sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{writes && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>}>
       <Views label="Views" items={views.map(([value, name], n) => ({ to: address(value), name, count: counts[n], on: standing === value }))} />
-      <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText}>
-        {working.clubs.length > 1 && <select aria-label="Club" value={at?.id ?? ""} onChange={(e) => { if (query.has("club")) set("club", e.target.value); else working.choose(e.target.value); }}><option value="">Any club</option>{working.clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}
+      <Search label="Search members" hint="Name, email, phone or card number" value={text} onChange={setText} results={total > 0 && (search || standing) && `${howMany(total)} ${total === 1 ? "person" : "people"}`}>
         <select aria-label="Status" value={standing} onChange={(e) => set("standing", e.target.value)}>{statuses.map(([v, w]) => <option key={v} value={v}>{w}</option>)}</select>
       </Search>
       <p className="hidden" role="status">{people.data && `${howMany(total)} ${total === 1 ? "person" : "people"}`}</p>
       {people.error ? <Failed error={people.error} again={() => people.refetch()} /> : !people.data ? <Loading rows={8} /> : !rows.length ? (
         nobody
           ? <Empty title="No members yet" action={<LinkButton to="/move">Move your data in</LinkButton>}>Bring them from your old system, or add one by hand.</Empty>
-          : <Empty title="Nobody matches" action={<Button onClick={() => { setText(""); setQuery({}, { replace: true }); }}>Show everyone</Button>} />
+          : <Empty title="Nobody matches" action={<Button onClick={() => { setText(""); setQuery({}, { replace: true }); }}>Show everyone</Button>}>{at ? `Only people of ${at.name} are searched. Choose another club at the top, or try part of a name.` : "Try part of a name, or another status."}</Empty>
       ) : (
         <List
           label="Members" rows={rows} old={people.isPlaceholderData} id={(p) => p.id} to={(p) => `/members/${p.id}`} name={(p) => `${p.first_name} ${p.last_name}`}
@@ -59,7 +60,7 @@ export function Members() {
           columns={[
             { name: "Plan", cell: (p) => (p.plan ? <>{p.plan}{p.membership_state !== "active" && <small>{stateWord(p.membership_state ?? "")}</small>}</> : <span className="quiet">None</span>) },
             ...(at ? [] : [{ name: "Club", cell: (p: (typeof rows)[number]) => p.home_club }]),
-            { name: "Account", right: true, phone: true, cell: (p) => (p.status === "closed" ? "Closed" : p.owes_minor && p.currency ? (p.owes_minor > 0 ? <Problem>Owes {money(p.owes_minor, p.currency)}</Problem> : `${money(-p.owes_minor, p.currency)} credit`) : p.owes_minor === 0 ? "Nothing due" : null) },
+            { name: "Account", right: true, phone: true, cell: (p) => (p.status === "closed" ? "Closed" : p.owes_minor && p.currency ? (p.owes_minor > 0 ? <strong>Owes {money(p.owes_minor, p.currency)}</strong> : `${money(-p.owes_minor, p.currency)} credit`) : p.owes_minor === 0 ? <span className="quiet">Nothing due</span> : null) },
           ]}
           more={people.hasNextPage ? { busy: people.isFetchingNextPage, load: () => people.fetchNextPage() } : undefined}
         />
@@ -84,7 +85,7 @@ export function AddPerson({ onClose, clubs, club, typed = "", onAdded }: { onClo
     // Something was put right, so the next press is a new request.
     onError: () => Object.assign(key, once()),
   });
-  const wrong = (field: string) => (add.error instanceof Failure && add.error.field === field ? add.error.message : undefined);
+  const wrong = wrongIn(add, ["first_name", "last_name"]);
   const placed = add.error instanceof Failure && ["first_name", "last_name", "birth_date", "email", "phone"].includes(add.error.field ?? "");
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); if (!add.isPending) add.mutate(new FormData(e.currentTarget)); };
   return (

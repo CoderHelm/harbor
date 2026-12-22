@@ -30,7 +30,8 @@ test("a question is answered, and what was understood can be changed", async ({ 
   await askIt(page, "who gave Omar Dahl access");
   await expect(page.getByRole("status")).toContainText(/^Grace Lin/);
   await expect(page.getByRole("combobox", { name: "What" })).toHaveValue("access give");
-  await expect(page.getByRole("row").nth(1)).toContainText("Omar Dahl");
+  await expect(page.locator(".log tbody tr:not(.group)").first()).toContainText("Omar Dahl");
+  await expect(page.getByRole("combobox", { name: "Club" })).toHaveValue("");
   await pictures(page, "activity answered");
 
   // The filter wins over the question, and the answer to the question goes.

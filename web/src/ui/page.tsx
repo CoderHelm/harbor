@@ -86,11 +86,11 @@ export function Failed({ error, again }: { error: unknown; again?: () => void })
 }
 
 /** Holds the place of what is coming, so nothing jumps. Shows only when it takes a moment. */
-export function Loading({ rows = 6, label = "Loading" }: { rows?: number; label?: string }) {
+export function Loading({ rows = 6, label = "Loading", low }: { rows?: number; label?: string; /** For rows of one line. */ low?: boolean }) {
   const [long, setLong] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLong(true), 10_000); return () => clearTimeout(t); }, []);
   return (
-    <div className="loading" role="status" aria-label={label}>
+    <div className={low ? "loading low" : "loading"} role="status" aria-label={label}>
       {long && <p>This takes longer than usual.</p>}
       {Array.from({ length: rows }, (_, n) => <span key={n} />)}
     </div>

@@ -41,7 +41,9 @@ pub struct Month {
 
 #[derive(Serialize, ToSchema)]
 pub struct Attention {
+    /// The `standing` that finds these people.
     pub code: String,
+    /// How many people it finds, counted up to 1,000.
     pub count: i64,
 }
 
@@ -54,9 +56,16 @@ pub struct Overview {
     pub attention: Vec<Attention>,
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Stand {
+    /// Counts what needs someone at this club only. The rest stays about every club.
+    pub club_id: Option<Uuid>,
+}
+
 /// How the clubs stand today.
-#[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", responses((status = 200, body = Overview)))]
-pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Overview>> {
+#[utoipa::path(get, path = "/v1/overview", operation_id = "readOverview", tag = "Overview", params(Stand), responses((status = 200, body = Overview)))]
+pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
     let totals: Totals = sqlx::query_as(
         "SELECT (SELECT count(*) FROM people.person p WHERE status = 'active' AND people.at_clubs(p.id, $1)) AS people,
@@ -86,17 +95,7 @@ pub async fn overview(State(app): State<App>, caller: Caller) -> Result<Json<Ove
            (SELECT count(*) FROM memberships.membership WHERE state = 'ended' AND ends_on >= month AND ends_on < month + interval '1 month' AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS ended
          FROM generate_series(date_trunc('month', current_date) - interval '11 months', date_trunc('month', current_date), interval '1 month') month ORDER BY month",
     ).bind(&mine).fetch_all(&app.pool).await?;
-    let counts: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT 'owes', count(*) FROM (SELECT a.id FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable' WHERE $1::uuid[] IS NULL OR a.club_id = ANY($1) GROUP BY a.id HAVING sum(l.amount_minor) > 0) x
-         UNION ALL SELECT 'no_payment_method', count(DISTINCT m.account_id) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id
-           WHERE m.state = 'active' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND p.billing_cadence <> 'once' AND NOT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = m.account_id AND is_default)
-             AND EXISTS (SELECT 1 FROM memberships.membership_price_line WHERE membership_id = m.id AND amount_minor > 0)
-         UNION ALL SELECT 'nobody_covered', count(*) FROM memberships.membership m WHERE m.state IN ('active', 'frozen') AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND NOT EXISTS (SELECT 1 FROM memberships.membership_person WHERE membership_id = m.id)
-         UNION ALL SELECT 'no_guardian', count(*) FROM people.person p WHERE p.status = 'active' AND people.at_clubs(p.id, $1) AND p.birth_date > current_date - interval '18 years'
-           AND NOT EXISTS (SELECT 1 FROM people.relationship WHERE to_person_id = p.id AND 'sign_for' = ANY(rights) AND (ends_on IS NULL OR ends_on >= current_date))
-         UNION ALL SELECT 'endless_freeze', count(DISTINCT person_id) FROM memberships.endless_freeze WHERE $1::uuid[] IS NULL OR club_id = ANY($1)
-         UNION ALL SELECT 'ending_soon', count(*) FROM memberships.membership WHERE state = 'active' AND ends_on BETWEEN current_date AND current_date + 30 AND ($1::uuid[] IS NULL OR club_id = ANY($1))",
-    ).bind(&mine).fetch_all(&app.pool).await?;
+    let counts = crate::people::count_each(&app.pool, q.club_id, &mine).await?;
     let attention = counts.into_iter().filter(|c| c.1 > 0).map(|(code, count)| Attention { code, count }).collect();
     Ok(Json(Overview { totals, clubs, months, attention }))
 }

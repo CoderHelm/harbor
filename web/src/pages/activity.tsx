@@ -5,7 +5,7 @@ import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
 import { local, many, moment, today } from "../format";
 import { may, useSession } from "../session";
-import { Button, Choose, DateField, Empty, Failed, Now, Page, PersonField, TextButton } from "../ui";
+import { Button, DateField, Empty, Failed, Filters, Now, Page, PersonField, TextButton } from "../ui";
 import { addDays } from "../ui/dates";
 import { type Find, History } from "./history";
 
@@ -26,12 +26,14 @@ export function Activity() {
   if (!params.has("club_id") && here) find.club_id = here;
   const answer = useQuery({ queryKey: ["audit", "ask", asked], queryFn: () => ask(api.GET("/v1/audit-log/ask", { params: { query: { q: asked } } })), enabled: asked !== "" });
 
-  // What was understood goes into the address, where the filters read it and a person can change it.
+  // What was understood goes into the address, where the filters read it and anyone can change it.
   const got = answer.data;
   useEffect(() => {
     if (!got || params.has("read")) return;
     const next = new URLSearchParams({ q: asked, read: "1" });
     for (const [k, v] of Object.entries(got.find)) if (v !== null && v !== undefined) next.set(k, String(v));
+    // The answer is from every club when the question names none, so the lines below it are too.
+    if (!got.find.club_id) next.set("club_id", "");
     setParams(next, { replace: true });
   }, [got, asked, params, setParams]);
 
@@ -44,13 +46,12 @@ export function Activity() {
     setParams(next);
   };
   return (
-    <Page title="Activity" about="Who did what, and when. Nobody can change or delete it.">
+    <Page title="Activity" about="Who did what, and when. Nobody can change or delete it." actions={<a className="button" href={file(find)} download>Download these lines</a>}>
       <Gaps />
       <Question key={asked} asked={asked} busy={answer.isFetching} ask={(q) => setParams(q ? { q } : {})} />
       {answer.error ? <Failed error={answer.error} /> : got && <Answer got={got} choose={change} />}
-      <Filters find={find} about={got?.shown.find((s) => s.field === "about")?.label} change={change} />
-      {asked && !params.has("read") ? null : <History find={find} empty={<Empty title="Nothing was found" action={params.size > 0 && <Button onClick={() => setParams({})}>Show everything</Button>} />} />}
-      <Take find={find} />
+      <Narrow find={find} about={got?.shown.find((s) => s.field === "about")?.label} change={change} />
+      {asked && !params.has("read") ? null : <History days find={find} empty={<Empty title="Nothing was found" action={params.size > 0 && <Button onClick={() => setParams({})}>Show everything</Button>} />} />}
     </Page>
   );
 }
@@ -91,7 +92,7 @@ function Answer({ got, choose }: { got: Schemas["AuditAnswer"]; choose: (to: Par
   );
 }
 
-function Filters({ find, about, change }: { find: Find; about?: string; change: (to: Partial<Record<keyof Find, string | null>>) => void }) {
+function Narrow({ find, about, change }: { find: Find; about?: string; change: (to: Partial<Record<keyof Find, string | null>>) => void }) {
   const choices = useQuery({ queryKey: ["audit-filters"], queryFn: () => ask(api.GET("/v1/audit-log/filters")), staleTime: 300_000, placeholderData: keepPreviousData }).data;
   const people = may(useSession().data, ["people.read"]);
   const [whom, setWhom] = useState<Name | null>(null);
@@ -102,21 +103,19 @@ function Filters({ find, about, change }: { find: Find; about?: string; change: 
   const span = spans.find(([, , s]) => s.from === find.from && s.to === find.to)?.[0] ?? (find.from || find.to || other ? "other" : "");
   const options = (all?: Schemas["AuditChoice"][], value?: string | null) => <>{all?.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}{value && !all?.some((c) => c.value === value) && <option value={value}>{value.replaceAll(" ", ", ")}</option>}</>;
   return (
-    <div className="filters" role="group" aria-label="Filters">
-      <Choose label="Who" value={find.by ?? ""} onChange={(e) => change({ by: e.target.value })}><option value="">Anyone</option>{find.by && choices && !choices.by.some((c) => c.value === find.by) ? <option value={find.by}>A member</option> : options(choices?.by)}</Choose>
-      {people && <div className="about"><PersonField label="To whom" value={chosen} onChange={(p) => { setWhom(p); change({ person_id: p?.id ?? null, subject_type: null, subject_id: null }); }} /></div>}
-      <Choose label="What" value={find.what ?? ""} onChange={(e) => change({ what: e.target.value })}><option value="">Anything</option>{options(choices?.what, find.what)}</Choose>
-      <Choose label="Club" value={find.club_id ?? ""} onChange={(e) => change({ club_id: e.target.value })}><option value="">All clubs</option>{options(choices?.clubs)}</Choose>
-      <Choose label="When" value={span} onChange={(e) => { const s = spans.find(([k]) => k === e.target.value); setOther(e.target.value === "other"); if (e.target.value !== "other") change({ from: s?.[2].from ?? null, to: s?.[2].to ?? null }); }}>
+    <Filters>
+      <select aria-label="Who" value={find.by ?? ""} onChange={(e) => change({ by: e.target.value })}><option value="">By anyone</option>{find.by && choices && !choices.by.some((c) => c.value === find.by) ? <option value={find.by}>A member</option> : options(choices?.by)}</select>
+      {people && <PersonField label="To whom" quiet="To anyone" value={chosen} onChange={(p) => { setWhom(p); change({ person_id: p?.id ?? null, subject_type: null, subject_id: null }); }} />}
+      <select aria-label="What" value={find.what ?? ""} onChange={(e) => change({ what: e.target.value })}><option value="">Anything done</option>{options(choices?.what, find.what)}</select>
+      <select aria-label="Club" value={find.club_id ?? ""} onChange={(e) => change({ club_id: e.target.value })}><option value="">Any club</option>{options(choices?.clubs)}</select>
+      <select aria-label="When" value={span} onChange={(e) => { const s = spans.find(([k]) => k === e.target.value); setOther(e.target.value === "other"); if (e.target.value !== "other") change({ from: s?.[2].from ?? null, to: s?.[2].to ?? null }); }}>
         <option value="">Any time</option>{spans.map(([k, name]) => <option key={k} value={k}>{name}</option>)}<option value="other">Other days</option>
-      </Choose>
-      {span === "other" && <><DateField label="From" value={find.from ?? null} max={find.to ?? undefined} onChange={(d) => change({ from: d })} /><DateField label="To" value={find.to ?? null} min={find.from ?? undefined} onChange={(d) => change({ to: d })} /></>}
-    </div>
+      </select>
+      {span === "other" && <DateField label="First day" quiet="First day" value={find.from ?? null} max={find.to ?? undefined} onChange={(d) => change({ from: d })} />}
+      {span === "other" && <DateField label="Last day" quiet="Last day" value={find.to ?? null} min={find.from ?? undefined} onChange={(d) => change({ to: d })} />}
+    </Filters>
   );
 }
 
-/** The same lines as a file. The browser takes it, so a long one does not wait in this page. */
-function Take({ find }: { find: Find }) {
-  const query = new URLSearchParams(Object.entries(find).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
-  return <p className="more"><a className="link" href={`/v1/audit-log.csv?${query}`} download>Download these lines</a></p>;
-}
+/** Where the same lines are as a file. */
+const file = (find: Find) => `/v1/audit-log.csv?${new URLSearchParams(Object.entries(find).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`;

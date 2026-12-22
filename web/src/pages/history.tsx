@@ -1,8 +1,8 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { count, local, stamp } from "../format";
+import { count, dayIn, dayWord, local, stamp } from "../format";
 import { may, type Session, useSession } from "../session";
 import { Failed, Loading, More, TextButton } from "../ui";
 import { Addresses } from "./settings/email";
@@ -51,13 +51,13 @@ function Title({ entry: e, here }: { entry: AuditEntry; here?: string }) {
 
 type Shown = { /** The id of what the page is about. */ here?: string; /** What can be done about a line, such as undoing it. */ action?: (entry: AuditEntry) => ReactNode };
 
-function Line({ entry: e, here, action, inner }: { entry: AuditEntry; inner?: boolean } & Shown) {
+function Line({ entry: e, here, action, inner, under }: { entry: AuditEntry; inner?: boolean; /** The day it stands under, which need not be said again. */ under?: string } & Shown) {
   const [open, setOpen] = useState(false);
   const by = <><Addresses text={e.by} />{e.from && `, ${e.from}`}</>;
   return (
     <>
       <tr className={inner ? "inner" : undefined}>
-        <td><time dateTime={e.occurred_at}>{stamp(e.occurred_at, e.time_zone)}</time></td>
+        <td><time dateTime={e.occurred_at}>{stamp(e.occurred_at, e.time_zone, under)}</time></td>
         <td>
           <Title entry={e} here={here} />
           {e.details.map((d) => <small key={d}><Addresses text={local(d)} /></small>)}
@@ -69,13 +69,14 @@ function Line({ entry: e, here, action, inner }: { entry: AuditEntry; inner?: bo
         </td>
         <td><Addresses text={e.by} />{e.from && <small>{e.from}</small>}</td>
       </tr>
-      {open && <Inner part={e.part_of!} />}
+      {open && <Inner part={e.part_of!} under={under} />}
     </>
   );
 }
 
-function useLines(find: Find) {
+export function useLines(find: Find, enabled = true) {
   return useInfiniteQuery({
+    enabled,
     queryKey: ["audit", find], initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/audit-log", { params: { query: { ...find, after: pageParam } } })),
     getNextPageParam: (last) => last.next ?? undefined,
@@ -83,30 +84,38 @@ function useLines(find: Find) {
 }
 
 /** The lines one line stands for, under it. */
-function Inner({ part }: { part: string }) {
+function Inner({ part, under }: { part: string; under?: string }) {
   const q = useLines({ part_of: part });
   return (
     <>
-      {q.data?.pages.flatMap((p) => p.entries).map((e) => <Line key={e.id} entry={e} inner />)}
+      {q.data?.pages.flatMap((p) => p.entries).map((e) => <Line key={e.id} entry={e} inner under={under} />)}
       {(!q.data || q.hasNextPage) && <tr className="inner"><td colSpan={3}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={1} /> : <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</td></tr>}
     </>
   );
 }
 
-/** Lines of the history as sentences: when, what and by whom. */
-export const Lines = ({ entries, ...shown }: { entries: AuditEntry[] } & Shown) => (
-  <table className="log">
-    <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
-    <tbody>{entries.map((e) => <Line key={e.id} entry={e} {...shown} />)}</tbody>
-  </table>
-);
+/** Lines of the history as sentences: when, what and by whom. With `days` each day has a heading. */
+export function Lines({ entries, days, ...shown }: { entries: AuditEntry[]; days?: boolean } & Shown) {
+  // One clock for the headings, or lines of clubs in two time zones would go back and forth between two days.
+  const zone = entries[0]?.time_zone;
+  return (
+    <table className={days ? "log days" : "log"}>
+      <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">By</th></tr></thead>
+      <tbody>{entries.map((e, n) => {
+        const under = days ? dayIn(e.occurred_at, zone) : undefined;
+        const first = under && (n === 0 || dayIn(entries[n - 1]!.occurred_at, zone) !== under);
+        return <Fragment key={e.id}>{first && <tr className="group"><th colSpan={3} scope="rowgroup">{dayWord(under, zone)}</th></tr>}<Line entry={e} under={under} {...shown} /></Fragment>;
+      })}</tbody>
+    </table>
+  );
+}
 
 /** What was done, for one person, one thing, or whatever is asked for. The same everywhere in Harbor. */
-export function History({ find, empty = "Nothing has changed yet.", most, ...shown }: { find: Find; empty?: ReactNode; /** Only the first page. */ most?: boolean } & Shown) {
+export function History({ find, empty = "Nothing has changed yet.", most, days, ...shown }: { find: Find; empty?: ReactNode; /** Only the first page. */ most?: boolean; days?: boolean } & Shown) {
   const q = useLines(find);
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={find.limit ?? 6} />;
   const entries = q.data.pages.flatMap((p) => p.entries);
   if (!entries.length) return typeof empty === "string" ? <p className="quiet">{empty}</p> : empty;
-  return <><Lines entries={entries} {...shown} />{q.hasNextPage && !most && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</>;
+  return <><Lines entries={entries} days={days} {...shown} />{q.hasNextPage && !most && <More busy={q.isFetchingNextPage} load={() => q.fetchNextPage()} />}</>;
 }

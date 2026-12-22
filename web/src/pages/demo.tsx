@@ -48,7 +48,7 @@ export function DemoBar({ name }: { name: string }) {
   return (
     <div className="demo-bar" role="region" aria-label="About this demo">
       <div className="wide">
-        <p><strong>Demo.</strong> Everyone here is invented.{ends && <> Your copy is deleted at {clock(ends)}.</>}{problem && <span role="alert" className="problem"> {problem}</span>}</p>
+        <p><strong>Demo.</strong><span className="if-room"> Everyone here is invented.</span>{ends && <> Your copy is deleted at {clock(ends)}.</>}{problem && <span role="alert" className="problem"> {problem}</span>}</p>
         {staff.length > 1 && <span>Signed in as <Menu look="link" label={`Signed in as ${name}. Change`} words={name} items={staff.map((s) => ({ name: `${s.name}, ${s.job.toLowerCase()}`, on: s.name === name, do: () => become(s.id) }))} /></span>}
         <a className="link" href={INSTALL}>Install Harbor</a>
       </div>
@@ -142,7 +142,7 @@ function Waiting({ since, making, onStop }: { since: number; making?: boolean; o
   const gone = Math.max(0, Math.floor((Date.now() - since) / 1000));
   return (
     <Door title={making ? "Making your copy" : "Starting the demo"}>
-      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "The database stops when nobody uses the demo. Starting it takes about 15 seconds, or up to a minute after a quiet day."}</p>
+      <p role="status">{gone >= 60 ? "This is taking longer than usual. Harbor is still trying." : making ? "This takes a few seconds, or up to a minute when many people start at once." : "This takes about 15 seconds, or up to a minute after a quiet day."}</p>
       <div className="so-far"><progress aria-label={making ? "Making your copy" : "Starting"} /><span className="quiet">{count(gone)} s</span></div>
       {onStop && <div className="actions"><Button onClick={onStop}>Stop waiting</Button></div>}
     </Door>
