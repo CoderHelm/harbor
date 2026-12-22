@@ -1,22 +1,25 @@
 //! What a move needs to know from billing, payments and the timetable, in one place.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use harbor_core::moving::Facts;
 use serde::Serialize;
-use sqlx::{FromRow, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::Turn;
+use crate::billing::invoices::Line;
 use crate::billing::owed::{self, Owed, Since};
-use crate::billing::settings;
+use crate::billing::{runs, settings};
 use crate::error::Result;
 
 /// What Harbor would bill one payer for a month, and what may explain another amount.
 pub struct Expected {
-    pub person: Uuid,
+    /// The person, or the company.
+    pub payer: Uuid,
+    pub person: Option<Uuid>,
     pub name: String,
     pub minor: i64,
     pub facts: Facts,
@@ -24,9 +27,11 @@ pub struct Expected {
 
 #[derive(FromRow)]
 struct Held {
-    membership: Uuid,
-    person: Uuid,
+    payer: Uuid,
+    person: Option<Uuid>,
     name: String,
+    /// Somebody else pays a part of it too.
+    shared: bool,
     state: String,
     starts_on: NaiveDate,
     ends_on: Option<NaiveDate>,
@@ -37,36 +42,81 @@ struct Held {
     frozen_to: Option<NaiveDate>,
 }
 
+/// What one payer pays of one membership.
+pub struct PartOf {
+    pub membership: Uuid,
+    pub account: Uuid,
+    pub payer: Uuid,
+    pub person: Option<Uuid>,
+    pub name: String,
+    pub minor: i64,
+    pub lines: Vec<Line>,
+}
+
+/// Who pays which part of what is owed, by the rules of a billing run. The parts come to the whole.
+pub async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
+    // A company gets its account with its first bill. Asking who pays leaves nothing behind.
+    let mut tx = db.begin().await?;
+    let parts = parts_for_good(&mut tx, club, owed).await?;
+    tx.rollback().await?;
+    Ok(parts)
+}
+
+/// The same, and a company that has no account yet gets one.
+pub async fn parts_for_good(tx: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
+    let club = settings::club(tx, club).await?;
+    let mut held: BTreeMap<(Uuid, Uuid), Vec<Line>> = BTreeMap::new();
+    for (account, line) in runs::parts(tx, &club, owed).await? {
+        if let Some(membership) = line.membership_id {
+            held.entry((membership, account)).or_default().push(line);
+        }
+    }
+    let accounts: Vec<Uuid> = held.keys().map(|k| k.1).collect();
+    let known: Vec<(Uuid, Uuid, Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT a.id, coalesce(p.id, co.id, a.id), p.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.account a
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id WHERE a.id = ANY($1)",
+    )
+    .bind(accounts)
+    .fetch_all(tx)
+    .await?;
+    let known: HashMap<Uuid, (Uuid, Option<Uuid>, String)> = known.into_iter().map(|(id, payer, person, name)| (id, (payer, person, name))).collect();
+    Ok(held
+        .into_iter()
+        .filter_map(|((membership, account), lines)| {
+            let (payer, person, name) = known.get(&account).cloned()?;
+            let minor = lines.iter().map(|l| l.amount_minor).sum();
+            Some(PartOf { membership, account, payer, person, name, minor, lines })
+        })
+        .collect())
+}
+
 /// The month as Harbor would bill it, by the same rules as a billing run. Bills nobody.
 pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<HashMap<Uuid, Expected>> {
     let end = month + Months::new(1);
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT m.id AS membership, a.person_id AS person, p.first_name || ' ' || p.last_name AS name, m.state, m.starts_on, m.ends_on, c.billing_cadence AS cadence, c.name AS plan,
-           coalesce((SELECT sum(e.amount_minor) FROM billing.ledger_entry e WHERE e.account_id = a.id AND e.ledger_code = 'receivable'), 0)::bigint AS owed,
+        "SELECT w.payer, w.person_id AS person, w.name, count(*) OVER (PARTITION BY m.id) > 1 AS shared, m.state, m.starts_on, m.ends_on, c.billing_cadence AS cadence, c.name AS plan,
+           coalesce((SELECT sum(e.amount_minor) FROM billing.ledger_entry e WHERE e.account_id = w.account_id AND e.ledger_code = 'receivable'), 0)::bigint AS owed,
            f.starts_on AS frozen_from, f.ends_on AS frozen_to
-         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
+         FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
          LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id AND starts_on < $3 AND (ends_on IS NULL OR ends_on >= $2) ORDER BY starts_on LIMIT 1) f ON true
-         WHERE m.club_id = $1",
+         WHERE (w.starts_on IS NULL OR w.starts_on < $3) AND (w.ends_on IS NULL OR w.ends_on >= $2)",
     )
     .bind(club)
     .bind(month)
     .bind(end)
     .fetch_all(&mut *db)
     .await?;
-    let mut amounts: HashMap<Uuid, i64> = HashMap::new();
-    for o in owed::owed(db, club, month, Since::Never, None).await? {
-        *amounts.entry(o.membership_id).or_default() += o.amount();
-    }
     let mut out: HashMap<Uuid, Expected> = HashMap::new();
     let mut plans: HashMap<Uuid, Vec<String>> = HashMap::new();
+    let mut sharing: HashSet<Uuid> = HashSet::new();
     for h in held {
-        let e = out.entry(h.person).or_insert_with(|| Expected {
+        let e = out.entry(h.payer).or_insert_with(|| Expected {
+            payer: h.payer,
             person: h.person,
             name: h.name.clone(),
             minor: 0,
             facts: Facts { owed_minor: h.owed, ..Facts::default() },
         });
-        e.minor += amounts.get(&h.membership).copied().unwrap_or(0);
         let f = &mut e.facts;
         let over = h.starts_on >= end || h.ends_on.is_some_and(|d| d < month) || h.cadence == "once";
         if over {
@@ -79,7 +129,10 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
             f.frozen = true;
             continue;
         }
-        plans.entry(h.person).or_default().push(h.plan);
+        if h.shared {
+            sharing.insert(h.payer);
+        }
+        plans.entry(h.payer).or_default().push(h.plan);
         if h.cadence == "yearly" {
             f.yearly = true;
             if h.starts_on.month() != month.month() {
@@ -90,9 +143,15 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
         f.part_of_month =
             f.part_of_month.or(inside(h.starts_on)).or(h.ends_on.and_then(inside)).or(h.frozen_from.and_then(inside)).or(h.frozen_to.and_then(inside));
     }
-    for (person, mut plans) in plans {
+    let owed = owed::owed(db, club, month, Since::Never, None).await?;
+    for p in parts(db, club, &owed).await? {
+        let new = || Expected { payer: p.payer, person: p.person, name: p.name.clone(), minor: 0, facts: Facts::default() };
+        out.entry(p.payer).or_insert_with(new).minor += p.minor;
+    }
+    // A reason for a plan holds for everyone on it, and says nothing about how a bill is shared.
+    for (payer, mut plans) in plans.into_iter().filter(|(p, _)| !sharing.contains(p)) {
         plans.dedup();
-        if let ([one], Some(e)) = (plans.as_slice(), out.get_mut(&person)) {
+        if let ([one], Some(e)) = (plans.as_slice(), out.get_mut(&payer)) {
             e.facts.plan = Some(one.clone());
         }
     }
@@ -146,7 +205,7 @@ pub async fn forget_due(tx: &mut PgConnection, move_id: Uuid, club: Uuid, turn: 
     Ok(())
 }
 
-/// Days Harbor billed one membership for.
+/// Days of a membership Harbor billed to one payer. With several payers there is a row for each.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct BilledHere {
     pub old_id: Option<String>,
@@ -158,6 +217,7 @@ pub struct BilledHere {
     #[serde(rename = "to")]
     #[sqlx(rename = "last_day")]
     pub to: NaiveDate,
+    /// Their part, with tax.
     pub amount_minor: i64,
     pub currency: String,
     /// `paid`, `open`, or `on its way` for a bank payment that is not settled.
@@ -166,15 +226,24 @@ pub struct BilledHere {
 
 pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: &Turn) -> Result<Vec<BilledHere>> {
     Ok(sqlx::query_as(
-        "SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
-           p.first_name || ' ' || p.last_name AS payer, c.name AS plan, d.first_day, d.last_day, coalesce(d.amount_minor, 0)::bigint AS amount_minor, a.currency::text AS currency,
-           CASE WHEN bill.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = bill.id) <= 0 THEN 'paid'
-             WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = bill.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
-         FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account a ON a.id = m.account_id
-         JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
-         LEFT JOIN LATERAL (SELECT i.id FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = m.id AND l.period_start = d.first_day ORDER BY i.id DESC LIMIT 1) bill ON true
-         WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3 AND ($4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = p.id))
-         ORDER BY lower(p.last_name), lower(p.first_name), d.first_day",
+        "WITH bills AS (
+         SELECT d.membership_id, d.first_day, d.last_day, own.id AS own, own.person_id AS holder, bill.id, bill.account_id, coalesce(bill.amount_minor, d.amount_minor, 0) AS amount_minor
+         FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account own ON own.id = m.account_id
+         LEFT JOIN LATERAL (SELECT i.id, i.account_id, sum(l.net_minor + l.tax_minor) AS amount_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+           WHERE l.billed_days_id = d.id AND i.kind = 'invoice' GROUP BY i.id) bill ON true
+         WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3
+         UNION ALL
+         SELECT x.membership_id, x.first_day, x.last_day, x.account_id, own.person_id, i.id, i.account_id, i.total_minor
+         FROM platform.move_part x JOIN memberships.membership m ON m.id = x.membership_id JOIN billing.account own ON own.id = m.account_id JOIN billing.invoice i ON i.id = x.invoice_id
+         WHERE m.club_id = $1 AND i.created_at >= $3)
+         SELECT (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
+           coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS payer, c.name AS plan, b.first_day, b.last_day, b.amount_minor::bigint AS amount_minor,
+           a.currency::text AS currency, CASE WHEN b.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = b.id) <= 0 THEN 'paid'
+             WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
+         FROM bills b JOIN memberships.membership m ON m.id = b.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account a ON a.id = coalesce(b.account_id, b.own)
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
+         WHERE $4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id IN (b.holder, p.id))
+         ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), b.first_day",
     )
     .bind(club)
     .bind(source)
@@ -185,11 +254,13 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
     .await?)
 }
 
-/// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment.
+/// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment. For some people it
+/// is everyone who pays a part of what they have, also a company or a parent who is not one of them.
 pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT DISTINCT p.first_name || ' ' || p.last_name FROM billing.payment y JOIN billing.account a ON a.id = y.account_id JOIN people.person p ON p.id = a.person_id
-         WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $2 AND h.person_id = p.id)) ORDER BY 1",
+        "SELECT DISTINCT coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.payment y JOIN billing.account a ON a.id = y.account_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
+         WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND ($2::uuid IS NULL OR y.account_id IN (SELECT account_id FROM platform.pays_for($1, ARRAY(SELECT person_id FROM platform.person_here WHERE turn_id = $2)))) ORDER BY 1",
     )
     .bind(club)
     .bind(turn)
@@ -197,13 +268,38 @@ pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>)
     .await?)
 }
 
+/// Whoever pays a part of what these people have, is not one of them, and is still charged by the current system.
+/// Harbor bills nobody for a membership while it may not charge everyone who pays for it.
+#[derive(FromRow)]
+pub struct Outside {
+    pub name: String,
+    pub company: bool,
+}
+
+pub async fn pays_from_outside(db: &mut PgConnection, club: Uuid, people: &[Uuid]) -> Result<Option<Outside>> {
+    Ok(sqlx::query_as(
+        "SELECT w.name, w.company_id IS NOT NULL AS company FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND (w.person_id = ANY($2)) IS NOT TRUE AND platform.runner($1, 'payments', w.person_id) = 'there'
+           AND (o.person_id = ANY($2) OR EXISTS (SELECT 1 FROM memberships.membership_person p WHERE p.membership_id = m.id AND p.person_id = ANY($2) AND p.ends_on IS NULL))
+         ORDER BY 1 LIMIT 1",
+    )
+    .bind(club)
+    .bind(people)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Whether Harbor can collect from one payer after the switch.
 #[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
 pub struct PayerReady {
-    pub person_id: Uuid,
+    /// The person or the company. A reason names the payer by it.
+    pub id: Uuid,
+    /// Nothing for a company.
+    pub person_id: Option<Uuid>,
     pub name: String,
     /// `matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference
-    /// nobody has checked with the provider. `missing`: there is none.
+    /// nobody has checked with the provider. `missing`: there is none a run could charge. `invoice`: they get a
+    /// bill and pay it themselves.
     pub state: String,
     pub label: Option<String>,
     /// Why this payer needs none, and who said so.
@@ -211,19 +307,30 @@ pub struct PayerReady {
     pub reason_by: Option<String>,
 }
 
-/// Every active payer of a club. One who pays with several is only `matched` when all of them are.
+impl PayerReady {
+    /// Harbor collects from them, or a person said why it need not.
+    pub fn ready(&self) -> bool {
+        matches!(self.state.as_str(), "matched" | "invoice") || self.reason.is_some()
+    }
+}
+
+/// Every active payer of a club, also of a part of a bill. One who pays with several is only `matched` when all of them are.
 pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<PayerReady>> {
     Ok(sqlx::query_as(
-        "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, CASE WHEN t.id IS NULL THEN 'missing' WHEN t.proof = 'matched' THEN 'matched' ELSE 'unproven' END AS state, t.label,
-           r.reason, r.actor ->> 'name' AS reason_by
-         FROM billing.account a JOIN people.person p ON p.id = a.person_id
-         LEFT JOIN LATERAL (SELECT x.id, x.label, x.proof FROM memberships.membership m CROSS JOIN LATERAL billing.pays_with(m.id) w JOIN billing.payment_method x ON x.id = w.method_id
-           WHERE m.account_id = a.id AND m.state <> 'ended' ORDER BY x.proof = 'matched' NULLS FIRST, x.id LIMIT 1) t ON true
-         LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = p.id::text AND r.ended_at IS NULL
-         WHERE a.club_id = $1 AND EXISTS (SELECT 1 FROM memberships.membership m JOIN catalog.plan c ON c.id = m.plan_id WHERE m.account_id = a.id AND m.state <> 'ended'
-           AND c.billing_cadence <> 'once' AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
-             OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= current_date))))
-         ORDER BY t.id IS NOT NULL, lower(p.last_name), lower(p.first_name), p.id",
+        "WITH paid AS (
+           SELECT w.payer, w.account_id, w.person_id, w.name, w.sorted_by, w.collect, CASE WHEN w.own THEN (billing.pays_with(w.membership_id)).method_id ELSE u.id END AS method_id
+           FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
+             LEFT JOIN billing.payment_method u ON u.account_id = w.account_id AND u.is_default AND billing.usable(u, billing.today($1))
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= billing.today($1)) AND c.billing_cadence <> 'once'
+             AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
+               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= billing.today($1)))))
+         SELECT w.payer AS id, w.person_id, w.name, w.state, w.label, r.reason, r.actor ->> 'name' AS reason_by
+         FROM (SELECT DISTINCT ON (p.payer, p.account_id) p.*, t.label,
+             CASE WHEN p.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' WHEN t.proof = 'matched' THEN 'matched' ELSE 'unproven' END AS state
+           FROM paid p LEFT JOIN billing.payment_method t ON t.id = p.method_id AND p.collect <> 'invoice'
+           ORDER BY p.payer, p.account_id, t.id IS NOT NULL, t.proof = 'matched' NULLS FIRST, t.id) w
+         LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = w.payer::text AND r.ended_at IS NULL
+         ORDER BY w.state <> 'missing', w.sorted_by, w.payer",
     )
     .bind(club)
     .bind(move_id)

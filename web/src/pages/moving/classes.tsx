@@ -43,7 +43,7 @@ export function Classes({ move: m }: { move: Move }) {
       )}
       <Incoming move={m} />
       <Section title="Who writes what">
-        <List label="Who writes what" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Before", cell: (p) => p.before }, { name: "After Harbor takes over", phone: true, cell: (p) => p.after }]} />
+        <List label="Who writes what" first="Part of a class" rows={parts} id={(p) => p.part} name={(p) => p.part} columns={[{ name: "Before", cell: (p) => p.before }, { name: "After Harbor takes over", phone: true, wraps: true, cell: (p) => p.after }]} />
       </Section>
       {turns.length > 0 && (
         <Section title="Taken over so far">

@@ -114,6 +114,31 @@ CREATE TABLE platform.move_reason (
 );
 CREATE UNIQUE INDEX move_reason_live ON platform.move_reason (move_id, about, key) WHERE ended_at IS NULL;
 
+-- What one of several payers still owes for days the current system billed only to somebody else.
+CREATE TABLE platform.move_part (
+  id             uuid PRIMARY KEY,
+  move_id        uuid NOT NULL REFERENCES platform.move (id),
+  turn_id        uuid NOT NULL REFERENCES platform.move_turn (id),
+  membership_id  uuid NOT NULL REFERENCES memberships.membership (id),
+  account_id     uuid NOT NULL REFERENCES billing.account (id),
+  first_day      date NOT NULL,
+  last_day       date NOT NULL CHECK (last_day >= first_day),
+  amount_minor   bigint NOT NULL CHECK (amount_minor > 0),
+  currency       char(3) NOT NULL,
+  -- the lines of its bill, as they were worked out when the answer was given
+  lines          jsonb NOT NULL,
+  because        text NOT NULL CHECK (because <> ''),
+  invoice_id     uuid UNIQUE REFERENCES billing.invoice (id),
+  waived_why     text CHECK (waived_why <> ''),
+  settled_by     jsonb,
+  settled_at     timestamptz,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  CHECK (num_nonnulls(invoice_id, waived_why) <= 1),
+  CHECK ((num_nonnulls(invoice_id, waived_why) = 1) = (settled_at IS NOT NULL AND settled_by IS NOT NULL))
+);
+CREATE INDEX move_part_move ON platform.move_part (move_id);
+CREATE INDEX move_part_membership ON platform.move_part (membership_id);
+
 CREATE TABLE platform.move_look (
   id          uuid PRIMARY KEY,
   move_id     uuid NOT NULL REFERENCES platform.move (id),
@@ -235,9 +260,15 @@ CREATE TRIGGER membership_start_only_added_to BEFORE UPDATE OR TRUNCATE ON membe
 CREATE TRIGGER membership_start_stays BEFORE DELETE ON memberships.membership_start
   FOR EACH STATEMENT WHEN (current_setting('harbor.gives_back', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION platform.only_added_to();
 
--- The club's day on which it was last given back to another system. What it cost before that day can
--- no longer be worked out from its rows, so nothing may settle those days again.
-ALTER TABLE memberships.membership ADD COLUMN given_back_on date;
+-- When it was last given back to another system. Its rows follow that system from then on, so they no
+-- longer say what the days cost, or who paid for them, that Harbor had billed until then.
+ALTER TABLE memberships.membership ADD COLUMN given_back_at timestamptz;
+
+-- The days Harbor billed and may still correct. What was billed before a membership was given back stays
+-- as it is, with whoever was billed for it, also when Harbor runs it again.
+CREATE VIEW billing.days_to_settle AS
+  SELECT d.* FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id
+  WHERE d.billed_by = 'harbor' AND (m.given_back_at IS NULL OR d.created_at > m.given_back_at);
 
 -- What is left reads as if it had just been moved in, at the price it has now. One that was called off
 -- stays called off.
@@ -263,8 +294,8 @@ BEGIN
     (SELECT x.id FROM memberships.membership_price_line x WHERE x.membership_id = l.membership_id ORDER BY x.for_a_while, x.starts_on DESC LIMIT 1);
   UPDATE memberships.membership_price_line l SET reason = 'imported', note = NULL, approved_by = NULL, for_a_while = false, starts_on = m.starts_on, ends_on = NULL
     FROM memberships.membership m WHERE m.id = l.membership_id AND m.id = ANY(changed);
-  UPDATE memberships.membership m SET given_back_on = (now() AT TIME ZONE c.time_zone)::date, next_on = CASE WHEN m.id = ANY(changed) THEN NULL ELSE m.next_on END,
-    version = m.version + 1, updated_at = now() FROM platform.club c WHERE c.id = m.club_id AND m.id = ANY(ids);
+  UPDATE memberships.membership m SET given_back_at = clock_timestamp(), next_on = CASE WHEN m.id = ANY(changed) THEN NULL ELSE m.next_on END,
+    version = m.version + 1, updated_at = now() WHERE m.id = ANY(ids);
 END $$;
 
 CREATE TABLE platform.move_day (
@@ -362,6 +393,64 @@ CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS b
   END
 $$;
 
+-- The same for a fee, which goes by the moment it happened and not by the day as dues do. The current system may
+-- already have taken a fee from the morning of the day Harbor began, so a person decides about that one.
+CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT platform.may_charge(club, person) AND coalesce(happened_at >= coalesce(
+      (SELECT h.charge_from FROM platform.person_here h WHERE h.person_id = person AND h.club_id = club AND h.ended_at IS NULL AND h.since IS NOT NULL),
+      (SELECT r.charge_from FROM platform.run_by r WHERE r.club_id = club AND r.area = 'payments')), true)
+$$;
+
+-- Why Harbor bills nobody for something that happened at a moment, or NULL when it does. A person decides what becomes of it.
+-- before_harbor: Harbor did not charge this payer yet. went_back: it did, and the payer went back since.
+-- theirs: the current system ran it then and charges now.
+CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
+  WITH ours AS (
+    SELECT t.switched_at, t.returned_at, t.confirmed_at <= happened_at AS charged
+    FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id
+    WHERE m.club_id = club AND NOT t.rehearsal AND t.switched_at IS NOT NULL AND (t.returned_at IS NULL OR happened_at <= t.returned_at)
+      AND (t.what = 'club' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = t.id AND h.person_id = person AND h.club_id = club)))
+  SELECT CASE
+    WHEN platform.may_charge_for(club, person, happened_at) THEN NULL
+    WHEN EXISTS (SELECT 1 FROM ours WHERE charged AND returned_at IS NOT NULL) THEN 'went_back'
+    WHEN platform.may_charge(club, person) OR EXISTS (SELECT 1 FROM ours WHERE switched_at <= happened_at) THEN 'before_harbor'
+    ELSE 'theirs'
+  END
+$$;
+
+-- Everyone who pays for a membership of a club: its own payer, whoever else pays a part of the bill, and a
+-- company by its agreement, which has no account before its first bill. The own payer pays the rest, and has no days.
+CREATE FUNCTION platform.who_pays(club uuid) RETURNS TABLE (membership_id uuid, payer uuid, account_id uuid, person_id uuid, company_id uuid, name text, sorted_by text,
+  own boolean, company_share boolean, rest boolean, share_ppm int, fixed_minor bigint, made_at timestamptz, split_id uuid, collect text, starts_on date, ends_on date) LANGUAGE sql STABLE AS $$
+  SELECT x.membership_id, coalesce(p.id, co.id, x.account_id), x.account_id, p.id, co.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name'),
+    lower(coalesce(p.last_name || ' ' || p.first_name, co.name)), x.own, x.company_share, x.rest, x.share_ppm, x.fixed_minor, x.made_at, x.split_id, x.collect, x.starts_on, x.ends_on
+  FROM (
+    SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, false AS company_share, true AS rest, NULL::int AS share_ppm, NULL::bigint AS fixed_minor,
+        NULL::timestamptz AS made_at, NULL::uuid AS split_id, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
+      FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.club_id = $1
+    UNION ALL
+    SELECT m.id, a.id, a.person_id, a.company_id, false, false, false, s.share_ppm, s.amount_minor, s.created_at, s.id, a.collect, s.starts_on, s.ends_on
+      FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account a ON a.id = s.account_id WHERE m.club_id = $1
+    UNION ALL
+    SELECT m.id, a.id, NULL, s.company_id, false, true, false, s.basis_points * 100, NULL, NULL, NULL, coalesce(a.collect, 'invoice'), s.starts_on, s.ends_on
+      FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = m.account_id
+      LEFT JOIN billing.account a ON a.company_id = s.company_id AND a.club_id = m.club_id AND a.currency = o.currency WHERE m.club_id = $1
+  ) x LEFT JOIN people.person p ON p.id = x.person_id LEFT JOIN people.company co ON co.id = x.company_id
+$$;
+
+-- Every account that pays, or ever paid, a part of what these people have at a club, whoever it belongs to:
+-- their own, a parent's, a company's.
+CREATE FUNCTION platform.pays_for(club uuid, people uuid[]) RETURNS TABLE (account_id uuid) LANGUAGE sql STABLE AS $$
+  WITH theirs AS MATERIALIZED (
+    SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+    WHERE m.club_id = $1 AND (a.person_id = ANY($2) OR EXISTS (SELECT 1 FROM memberships.membership_person p WHERE p.membership_id = m.id AND p.person_id = ANY($2))))
+  SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND a.person_id = ANY($2)
+  UNION SELECT w.account_id FROM platform.who_pays($1) w WHERE w.account_id IS NOT NULL AND w.membership_id IN (SELECT id FROM theirs)
+  UNION SELECT i.account_id FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+    WHERE i.club_id = $1 AND (l.membership_id IN (SELECT id FROM theirs) OR l.person_id = ANY($2))
+  UNION SELECT x.account_id FROM platform.move_part x WHERE x.membership_id IN (SELECT id FROM theirs)
+$$;
+
 -- An import says so in its own transaction. Everything else is a person or a program at work in Harbor.
 CREATE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
 DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';
@@ -430,6 +519,14 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- How a bill is shared may be set up under either system, but not while one hands over to the other.
+CREATE FUNCTION platform.guard_split() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM platform.steady();
+  RETURN NEW;
+END $$;
+CREATE TRIGGER steady BEFORE INSERT OR UPDATE ON billing.split FOR EACH ROW EXECUTE FUNCTION platform.guard_split();
+
 CREATE TRIGGER person_run_by BEFORE INSERT OR UPDATE ON people.person FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
 CREATE TRIGGER person_contact_run_by BEFORE INSERT OR UPDATE ON people.person_contact FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
 CREATE TRIGGER person_note_run_by BEFORE INSERT OR UPDATE ON people.person_note FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
@@ -459,8 +556,13 @@ END $$;
 
 -- A class, its times and its places belong to whoever runs that type of class at that club.
 CREATE FUNCTION platform.guard_classes() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE r jsonb := to_jsonb(NEW);
+DECLARE r jsonb := to_jsonb(NEW); own text[] := ARRAY['penalty', 'fee_minor', 'reason', 'version', 'updated_at'];
 BEGIN
+  -- Letting go of a fee is about what Harbor would bill, whoever runs the class today.
+  IF TG_TABLE_NAME = 'booking' AND TG_OP = 'UPDATE' AND r ->> 'penalty' IS DISTINCT FROM 'fee' AND r - own = to_jsonb(OLD) - own
+    AND coalesce(current_setting('harbor.follows', true), '') <> 'on' THEN
+    RETURN NEW;
+  END IF;
   PERFORM platform.steady();
   IF NOT r ? 'activity_id' THEN
     IF r ? 'session_id' THEN

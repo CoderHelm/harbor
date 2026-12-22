@@ -385,6 +385,15 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
     out
 }
 
+/// The lines each account would get for what is owed. Gives a company an account when it has none.
+pub async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Vec<(Uuid, Line)>> {
+    let (payers, books) = (payers(db, club, owed).await?, books(db, club.id).await?);
+    Ok(dues(owed, &payers, &books, &Ways::default(), club)
+        .into_iter()
+        .flat_map(|((account, _), due)| due.lines.into_iter().map(move |(_, line)| (account, line)))
+        .collect())
+}
+
 /// Why a payer's bill is not what it was last month.
 #[derive(Serialize, Deserialize, Clone, ToSchema)]
 pub struct BillChange {

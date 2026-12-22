@@ -4114,7 +4114,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Publish planned sessions, or with `dry_run` see which they are. */
+        /** Publish planned sessions, or with `dry_run` see which they are. Classes that another system still runs are never among them. */
         post: operations["publishSchedule"];
         delete?: never;
         options?: never;
@@ -4745,6 +4745,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/moves/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Parts of bills that the previous system left out. Each stays open until it is billed or somebody lets it go. */
+        get: operations["listOpenParts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/parts/{part}/bill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bill a part that the previous system left out. It is billed once.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["billOpenPart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/parts/{part}/waive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a part go that nobody has billed. Your name and the reason stay with it. */
+        post: operations["waiveOpenPart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bills that several pay together, which the current system has to know before this goes back to it. */
+        get: operations["listSharedBills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/shares.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same as a spreadsheet, for whoever types them in there. */
+        get: operations["sharedBillsFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5102,9 +5190,12 @@ export interface components {
             /** @description Yes, the other system has not charged this fee and will not. */
             not_charged_elsewhere: boolean;
         };
-        /** @description Days Harbor billed one membership for. */
+        /** @description Days of a membership Harbor billed to one payer. With several payers there is a row for each. */
         BilledHere: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Their part, with tax.
+             */
             amount_minor: number;
             currency: string;
             /** Format: date */
@@ -8284,10 +8375,18 @@ export interface components {
         };
         /** @description A payer to take out of the billing of the previous system. */
         OffPayer: {
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            id: string;
             name: string;
             old_id?: string | null;
-            /** Format: uuid */
-            person_id: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
             /** @description What they pay for at this club. */
             plans: string;
             /** @description What the previous system must go on billing them, because it is at another club. */
@@ -8768,16 +8867,25 @@ export interface components {
         };
         /** @description Whether Harbor can collect from one payer after the switch. */
         PayerReady: {
+            /**
+             * Format: uuid
+             * @description The person or the company. A reason names the payer by it.
+             */
+            id: string;
             label?: string | null;
             name: string;
-            /** Format: uuid */
-            person_id: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
             /** @description Why this payer needs none, and who said so. */
             reason?: string | null;
             reason_by?: string | null;
             /**
              * @description `matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference
-             *     nobody has checked with the provider. `missing`: there is none.
+             *     nobody has checked with the provider. `missing`: there is none a run could charge. `invoice`: they get a
+             *     bill and pay it themselves.
              */
             state: string;
         };
@@ -10853,7 +10961,10 @@ export interface components {
         };
         /** @description A bill that has fallen due and that neither system is known to have made. */
         Unbilled: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The whole amount, whoever pays it.
+             */
             amount_minor: number;
             currency: string;
             /**
@@ -10874,6 +10985,8 @@ export interface components {
             reason_by?: string | null;
             /** Format: date */
             to: string;
+            /** @description Everyone who pays a part of it. The parts come to the whole. */
+            parts: components["schemas"]["BillPart"][];
         };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
@@ -11212,6 +11325,8 @@ export interface components {
              * @description The last day the previous system billed. Left out when it did not bill these days and Harbor should.
              */
             through?: string | null;
+            /** @description When several pay one bill and it billed only some of them: their ids. The parts of the others stay open until each is billed or let go. For one membership at a time. */
+            only?: string[] | null;
         };
         Whose: {
             /** Format: uuid */
@@ -11231,6 +11346,104 @@ export interface components {
             text: string;
             /** @description Sent back to say that the payer agreed to these words and no others. */
             version: string;
+        };
+        BillOpenPart: {
+            /** @description Yes, the previous system has not billed this part and will not. */
+            not_billed_elsewhere: boolean;
+        };
+        /** @description What one payer pays of a bill. */
+        BillPart: {
+            /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+        };
+        GoBack: {
+            reason: string;
+            /** @description The `mark` of the list of shared bills, which says that the current system has all of them. Needed when there are any. */
+            shares?: string | null;
+        };
+        /** @description The part of a bill that one payer still owes, because the previous system billed only somebody else's part. */
+        OpenPart: {
+            /** Format: uuid */
+            account_id: string;
+            /** Format: int64 */
+            amount_minor: number;
+            /** @description What the answer rested on that somebody else's part was billed there. */
+            because: string;
+            currency: string;
+            /** Format: date */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoice_id?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /** @description Why it was let go. */
+            reason?: string | null;
+            settled_by?: string | null;
+            /** @description `open`, `billed` or `waived`. */
+            state: string;
+            /** Format: date */
+            to: string;
+        };
+        /** @description What one of several payers pays of one membership. */
+        SharedBill: {
+            /**
+             * Format: int64
+             * @description Their part of the plan for one whole period, at the price of today, on the first day of a part that begins later.
+             */
+            amount_minor: number;
+            currency: string;
+            /** Format: date */
+            from?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            /** @description Their number in the current system. */
+            old_id?: string | null;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            payer_id: string;
+            /** @description Such as `33 percent`, `13.33 USD` or `the rest`. */
+            pays: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: date
+             * @description The last day they pay it.
+             */
+            to?: string | null;
+            /** Format: int64 */
+            whole_minor: number;
+        };
+        /** @description The shared bills of a switch, and a mark that is another one as soon as anything on the list is. */
+        SharedBills: {
+            mark: string;
+            shares: components["schemas"]["SharedBill"][];
         };
     };
     responses: never;
@@ -17483,7 +17696,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Why"];
+                "application/json": components["schemas"]["GoBack"];
             };
         };
         responses: {
@@ -17496,6 +17709,14 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21347,6 +21568,155 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOpenParts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenPart"][];
+                };
+            };
+        };
+    };
+    billOpenPart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                part: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillOpenPart"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    waiveOpenPart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                part: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Why"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenPart"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSharedBills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedBills"];
+                };
+            };
+        };
+    };
+    sharedBillsFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
         };

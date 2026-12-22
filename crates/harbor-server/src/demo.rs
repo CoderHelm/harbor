@@ -8,6 +8,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::app::App;
+use crate::demo_staff;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 

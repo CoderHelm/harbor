@@ -23,7 +23,12 @@ fn spec() -> Vec<(String, String, String)> {
     let mut all = Vec::new();
     for (path, methods) in spec["paths"].as_object().unwrap() {
         for (method, about) in methods.as_object().unwrap() {
-            let path = path.replace("{id}", NOBODY).replace("{rule}", NOBODY).replace("{other}", NOBODY);
+            let filled = path.split('/').map(|part| match part {
+                "{day}" => "2030-01-07",
+                part if part.starts_with('{') && part.ends_with('}') => NOBODY,
+                part => part,
+            });
+            let path = filled.collect::<Vec<_>>().join("/");
             all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
         }
     }

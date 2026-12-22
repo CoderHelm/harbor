@@ -2,6 +2,8 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[allow(dead_code)]
+mod routes;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -16,6 +18,8 @@ use harbor::hosted::keeper::keep;
 use harbor::hosted::{Limits, Places};
 use harbor::imports::run_folder;
 use http_body_util::BodyExt;
+use routes::Asks::{Both, May};
+use routes::NOBODY;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -367,6 +371,114 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     end(&main).await;
 }
 
+/// Tables that say who comes in and what they may do.
+const DOORS: [&str; 10] = [
+    "role",
+    "role_grant",
+    "group_rule",
+    "sign_in_provider",
+    "sign_in_setting",
+    "sign_in_link",
+    "sign_in_attempt",
+    "staff_identity",
+    "api_key",
+    // When somebody was last here is the one thing that changes.
+    "(SELECT id, email, name, disabled_at, invited_to, asked, problem FROM platform.staff_user)",
+];
+
+async fn doors(app: &App) -> Vec<Value> {
+    let mut all = Vec::new();
+    for table in DOORS {
+        let from = if table.starts_with('(') { table.to_string() } else { format!("platform.{table}") };
+        let sql = format!("SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM {from} t");
+        all.push(sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).fetch_one(&app.pool).await.unwrap());
+    }
+    all
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo, "192.0.2.1"), Visitor::new(&demo, "192.0.2.2"));
+    a.enter().await;
+    b.enter().await;
+    let (of_a, of_b) = (a.place(&main).await, b.place(&main).await);
+    let before = doors(&of_a).await;
+    assert_eq!(doors(&of_b).await, before);
+    let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
+    let (role, key, staff) = (first(0), first(8), first(9));
+
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut routes = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for (method, about) in methods.as_object().unwrap() {
+            routes.push((about["operationId"].as_str().unwrap(), method.to_uppercase(), path));
+        }
+    }
+    let (mut read, mut refused) = (0, 0);
+    let table = routes::all();
+    // Every route about it there is, also those added later.
+    for (name, asks, body) in &table {
+        if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _)) {
+            continue;
+        }
+        let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
+        // Things that are there, so that only the demo itself can be what refuses.
+        let its = if path.starts_with("/v1/roles") {
+            &role
+        } else if path.starts_with("/v1/keys") {
+            &key
+        } else {
+            &staff
+        };
+        let path = path.replace("{id}", its).replace("{rule}", NOBODY);
+        a.extra = vec![("if-match".into(), "\"1\"".into())];
+        let reply = a.send(method, &path, body.clone()).await;
+        if method == "GET" {
+            read += 1;
+            assert_eq!(reply.status, 200, "{name}: {}", reply.body);
+        } else {
+            refused += 1;
+            assert_eq!(reply.status, 403, "{name}: {}", reply.body);
+            assert!(reply.body["detail"].as_str().unwrap().contains("switched off in the demo"), "{name}: {}", reply.body);
+        }
+    }
+    assert!(read >= 6 && refused >= 16, "{read} {refused}");
+    a.extra.clear();
+
+    // Past that refusal, the database of a copy says no as well.
+    let sure: Vec<String> = vec!["people.read".into()];
+    assert!(harbor::auth::create_key(&of_a.pool, "mine", &sure).await.is_err());
+    assert!(harbor::auth::ensure_staff(&mut *of_a.pool.acquire().await.unwrap(), "mine@example.com", "Mine").await.is_err());
+    assert!(harbor::auth::sign_in_link(&of_a.pool, "grace.lin@tidewater.example.com", "Grace Lin").await.is_err());
+    for sql in [
+        "UPDATE platform.role SET permissions = '{}'",
+        "DELETE FROM platform.role_grant",
+        "UPDATE platform.staff_user SET disabled_at = now()",
+        "UPDATE platform.sign_in_setting SET idle_minutes = 5",
+        "UPDATE platform.api_key SET revoked_at = now()",
+    ] {
+        let error = sqlx::query(sql).execute(&of_a.pool).await.unwrap_err().to_string();
+        assert!(error.contains("cannot be changed in the demo"), "{sql}: {error}");
+    }
+    assert_eq!(doors(&of_a).await, before);
+    assert_eq!(doors(&of_b).await, before);
+    // Someone who has been here a while is not asked to prove who they are.
+    sqlx::query("UPDATE platform.staff_session SET created_at = now() - interval '2 hours', last_seen_at = now() - interval '2 hours'")
+        .execute(&of_a.pool)
+        .await
+        .unwrap();
+    assert!(a.send("POST", "/v1/exports", json!({})).await.status.is_success());
+    // Whoever comes next finds the same.
+    keep(&main, &limits(), false).await.unwrap();
+    let mut next = Visitor::new(&demo, "192.0.2.3");
+    next.enter().await;
+    assert_eq!(doors(&next.place(&main).await).await, before);
+    end(&main).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_real_club_is_never_run_as_a_demo(pool: PgPool) {
     let main = app(pool);
@@ -392,7 +504,7 @@ async fn a_real_club_is_never_run_as_a_demo(pool: PgPool) {
 async fn an_install_that_is_no_demo_has_none_of_it(pool: PgPool) {
     let main = app(pool);
     demo::fill(&main, 60, false).await.unwrap();
-    let client = Client::new(&main);
+    let client = Client::new(&main).with("x-harbor-request", "1");
     for (method, path) in [("POST", "/v1/demo"), ("GET", "/v1/demo"), ("POST", "/v1/demo/staff"), ("GET", "/v1/demo/old-system.zip")] {
         assert!([404, 405].contains(&client.send(method, path, Some(json!({}))).await.status.as_u16()), "{method} {path}");
     }
@@ -400,5 +512,5 @@ async fn an_install_that_is_no_demo_has_none_of_it(pool: PgPool) {
     let visit = Client::new(&main).with("cookie", "harbor-visit=x");
     assert_eq!(visit.get("/v1/session").await.status, 401);
     let (link, _) = harbor::auth::sign_in_link(&main.pool, "ada@example.com", "Ada Moss").await.unwrap();
-    assert_eq!(client.send("POST", "/v1/session", Some(json!({ "token": link }))).await.status, 200);
+    assert_eq!(client.send("POST", "/v1/session", Some(json!({ "token": link }))).await.status, 204);
 }

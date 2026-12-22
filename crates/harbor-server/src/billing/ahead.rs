@@ -19,7 +19,7 @@ pub struct Ahead {
     pub next: Option<ExpectedPayment>,
     /// What the next bill changes by for days that were billed and cost something else now, with tax.
     pub corrected_minor: i64,
-    /// The last day that another system billed.
+    /// The last day that a person settles by hand: another system billed it, or the membership was given back since.
     pub billed_elsewhere: Option<NaiveDate>,
 }
 
