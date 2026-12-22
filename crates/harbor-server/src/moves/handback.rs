@@ -14,7 +14,7 @@ use super::{classes, owner};
 use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::schedule::outside::{self, Ref};
-use crate::{export, imports};
+use crate::{export, imports, memberships};
 
 /// Rows by file and id, each column as the text of an export. Money is in the smallest unit.
 pub type Snapshot = BTreeMap<String, BTreeMap<String, Map<String, Value>>>;
@@ -26,6 +26,9 @@ pub enum Scope {
     People(Uuid, Vec<Uuid>),
     Classes(Uuid, Vec<Uuid>),
 }
+
+/// Not a file of an export: what was changed on memberships beside their rows.
+pub const MEMBERSHIP_CHANGES: &str = "membership_changes";
 
 const BALANCES: &str = "SELECT coalesce(o.id, a.id)::text AS id, a.person_id::text, a.club_id::text, l.sum::text AS amount, a.currency::text, coalesce(o.as_of, current_date)::text AS as_of
     FROM billing.account a LEFT JOIN billing.opening_balance o ON o.account_id = a.id
@@ -187,6 +190,33 @@ pub fn diff(before: &Snapshot, now: &Snapshot) -> Vec<Change> {
     out
 }
 
+/// The memberships among these that carry changes made in Harbor.
+async fn changed_here(db: &mut PgConnection, now: &Snapshot) -> Result<Vec<Uuid>> {
+    let ids: Vec<Uuid> = now.get("memberships").into_iter().flat_map(|r| r.keys()).filter_map(|id| id.parse().ok()).collect();
+    // One that was moved to a club Harbor still runs stays as it is.
+    Ok(sqlx::query_scalar(
+        "SELECT s.membership_id FROM memberships.membership_start s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account a ON a.id = m.account_id
+         WHERE m.id = ANY($1) AND platform.runner(m.club_id, 'memberships', a.person_id) = 'there'",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Changes to memberships that no row of an export shows, such as one planned for next month.
+pub async fn beyond_the_rows(db: &mut PgConnection, now: &Snapshot) -> Result<Vec<Change>> {
+    let ids = changed_here(db, now).await?;
+    let made = memberships::reading::beyond_the_rows(db, &ids).await?;
+    let row = |person: Option<Uuid>, e: &memberships::reading::MembershipEntry| json!({ "person_id": person, "what": e.title, "says": e.text, "on": e.on, "reason": e.reason });
+    Ok(made
+        .into_iter()
+        .filter_map(|(person, e)| match row(person, &e) {
+            Value::Object(after) => Some(Change { file: MEMBERSHIP_CHANGES.into(), id: e.id.to_string(), kind: "added", before: Map::new(), after }),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Keeps the changes of a turn. Doing it twice keeps them once.
 pub async fn keep(db: &mut PgConnection, move_id: Uuid, turn: Uuid, source: &str, changes: &[Change], now: &Snapshot) -> Result<()> {
     let payer = |membership: Option<&Value>| {
@@ -224,13 +254,15 @@ pub async fn keep(db: &mut PgConnection, move_id: Uuid, turn: Uuid, source: &str
 }
 
 /// From here on the current system is in charge again, so what is in Harbor counts as loaded from it.
-pub async fn hand_over(db: &mut PgConnection, source: &str, scope: &Scope, now: &Snapshot) -> Result<()> {
+pub async fn hand_over(db: &mut PgConnection, turn: Uuid, source: &str, scope: &Scope, now: &Snapshot) -> Result<()> {
     imports::follow(db).await?;
     match scope {
         Scope::Club(club) => classes::give_back(db, *club, None).await?,
         Scope::Classes(club, activities) => classes::give_back(db, *club, Some(activities)).await?,
         Scope::People(..) => {}
     }
+    let ids = changed_here(db, now).await?;
+    sqlx::query("SELECT memberships.give_back($1, $2)").bind(turn).bind(ids).execute(&mut *db).await?;
     let balances: Vec<Value> = now.get("balances").into_iter().flat_map(|b| b.values()).cloned().map(Value::Object).collect();
     // The ledger already holds every line. This only moves the point the next import counts from.
     sqlx::query(

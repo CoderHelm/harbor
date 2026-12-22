@@ -16,6 +16,8 @@ use uuid::Uuid;
 const ALL: &[&str] = &[
     "people.read",
     "people.write",
+    "memberships.read",
+    "memberships.write",
     "imports.run",
     "export.read",
     "audit.read",
@@ -511,6 +513,67 @@ async fn there_and_back_loses_no_change_and_doubles_no_money(pool: PgPool) {
 
     // Switching again starts from fresh decisions.
     assert_eq!(boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await.status, 409);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_changed_in_harbor_follows_its_exports_again_after_going_back(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+
+    let m4 = id(&pool, "memberships", "m4").await;
+    let change = async |body: Value| {
+        let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(m4).fetch_one(&pool).await.unwrap();
+        let made = Client { app: boss.app.clone(), headers: boss.headers.clone() }
+            .with("if-match", &format!("\"{version}\""))
+            .send("POST", &format!("/v1/memberships/{m4}/changes"), Some(body))
+            .await;
+        assert!(made.status.is_success(), "{}", made.body);
+    };
+    change(json!({ "kind": "price", "price_minor": 9000, "price_reason": "staff_override", "reason": "Agreed at the desk" })).await;
+    change(json!({ "kind": "free_days", "until": day() + chrono::Days::new(3), "reason": "The pool was closed" })).await;
+    change(
+        json!({ "kind": "freeze", "freeze_kind": "medical", "on": day() + chrono::Days::new(10), "until": day() + chrono::Days::new(20), "reason": "A knee" }),
+    )
+    .await;
+
+    back(&app, &boss, &north, &switched).await;
+    let changes = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
+    let list = boss.get(&changes).await.body;
+    let list = list.as_array().unwrap();
+    let beside: Vec<_> = list.iter().filter(|c| c["file"] == "membership_changes").map(|c| c["after"]["what"].as_str().unwrap()).collect();
+    assert_eq!(beside.len(), 2, "what no export shows is on the list too: {list:?}");
+    assert!(list.iter().any(|c| c["file"] == "freezes" && c["kind"] == "added"), "{list:?}");
+    let price = list.iter().find(|c| c["file"] == "memberships").unwrap();
+    assert!(price["lines"].as_array().unwrap().contains(&json!({ "field": "amount", "was": "80.00", "now": "90.00" })), "{price}");
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM memberships.membership_change").fetch_one(&pool).await.unwrap(), 0);
+    let kept: i32 = sqlx::query_scalar("SELECT jsonb_array_length(changes) FROM platform.move_membership WHERE membership_id = $1")
+        .bind(m4)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 3, "nothing about it is forgotten");
+
+    let paid = async || {
+        let sql = "SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = $1";
+        sqlx::query_scalar::<_, i64>(sql).bind(m4).fetch_all(&pool).await.unwrap()
+    };
+    assert_eq!(paid().await, [9000]);
+    let at = |amount: &str| clubs(&[("memberships", "fay,active,2020-01-01,80.00", &format!("fay,active,2020-01-01,{amount}"))]);
+    load(&app, &at("80.00")).await;
+    assert_eq!(paid().await, [9000], "an export without the change does not undo it");
+    load(&app, &at("90.00")).await;
+    assert_eq!((now_of(&boss, &changes, "memberships").await, paid().await), ("entered".into(), vec![9000]));
+    load(&app, &at("95.00")).await;
+    assert_eq!(paid().await, [9500], "from then on its exports count as before");
+}
+
+async fn now_of(boss: &Client, changes: &str, file: &str) -> String {
+    let list = boss.get(changes).await.body;
+    list.as_array().unwrap().iter().find(|c| c["file"] == file).unwrap()["state"].as_str().unwrap().into()
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -28,6 +28,8 @@ Harbor gives it to you in two ways:
 
 Type each change into your old system. You do not have to tick them off: when the next export has a change, Harbor marks it as done.
 
+What no export shows is on the list too: a freeze or a cancellation planned for next month, an extra, free days, a price for a while. For these, and for classes and bookings, you say yourself **It is there now**.
+
 ![The changes to type into the old system](images/back.png)
 
 For a change your old system has no place for, say **Only in Harbor**. If the old value was right after all, say **Keep theirs**. For a new member, write the number your old system gave, so that Harbor recognises them.

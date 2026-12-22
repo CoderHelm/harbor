@@ -427,9 +427,10 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             let mut before: Snapshot = serde_json::from_slice(&before)?;
             let now = handback::snapshot(&mut tx, &scope, &source, Some(&before)).await?;
             handback::known_there(&mut tx, &mut before, &now).await?;
-            let changes = handback::diff(&before, &now);
+            let mut changes = handback::diff(&before, &now);
+            changes.extend(handback::beyond_the_rows(&mut tx, &now).await?);
             handback::keep(&mut tx, work.move_id, id, &source, &changes, &now).await?;
-            handback::hand_over(&mut tx, &source, &scope, &now).await?;
+            handback::hand_over(&mut tx, id, &source, &scope, &now).await?;
             sqlx::query("UPDATE platform.move_turn SET state = 'back', returned_at = now(), failure = NULL WHERE id = $1").bind(id).execute(&mut *tx).await?;
             if work.what == "club" {
                 // The club follows again, so the next export has to be able to change it.
@@ -840,6 +841,13 @@ pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)):
     )
 }
 
+#[derive(Debug, Clone, Default, Serialize, ToSchema)]
+pub struct ChangeLine {
+    pub field: String,
+    pub was: String,
+    pub now: String,
+}
+
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct ChangeBack {
     pub id: Uuid,
@@ -858,6 +866,9 @@ pub struct ChangeBack {
     pub state: String,
     pub settled_by: Option<String>,
     pub version: i32,
+    /// The same in words, one for each value to type in. Empty in the answer to settling it.
+    #[sqlx(skip)]
+    pub lines: Vec<ChangeLine>,
 }
 
 const CHANGES: &str = "SELECT c.id, c.file, c.harbor_id, c.source_key, c.kind, c.person_id, p.first_name || ' ' || p.last_name AS person, c.before, c.after, c.state, c.actor ->> 'name' AS settled_by, c.version
@@ -865,7 +876,14 @@ const CHANGES: &str = "SELECT c.id, c.file, c.harbor_id, c.source_key, c.kind, c
 
 async fn changes_of(db: &mut PgConnection, move_id: Uuid, at: Uuid) -> Result<Vec<ChangeBack>> {
     let sql = format!("{CHANGES} AND c.turn_id = $2 ORDER BY c.state <> 'open', lower(p.last_name), lower(p.first_name), c.person_id, c.file, c.id");
-    Ok(sqlx::query_as(crate::db::fixed(sql)).bind(move_id).bind(at).fetch_all(db).await?)
+    let mut all: Vec<ChangeBack> = sqlx::query_as(crate::db::fixed(sql)).bind(move_id).bind(at).fetch_all(&mut *db).await?;
+    let values = all.iter().flat_map(|c| [&c.before, &c.after]).filter_map(Value::as_object).flat_map(|m| m.values());
+    let ids: Vec<Uuid> = values.filter_map(|v| v.as_str()?.parse().ok()).collect();
+    let names = classes::names(db, &ids).await?;
+    for c in &mut all {
+        c.lines = lines(c, &names);
+    }
+    Ok(all)
 }
 
 /// What changed in Harbor between the switch and going back.
@@ -889,6 +907,27 @@ fn shown(row: &Value, column: &str) -> String {
     }
 }
 
+/// The changed values in words: names for ids, and amounts in their currency.
+fn lines(c: &ChangeBack, names: &HashMap<String, String>) -> Vec<ChangeLine> {
+    let row = if c.kind == "removed" { &c.before } else { &c.after };
+    let fields = if c.kind == "changed" { &c.before } else { row }.as_object();
+    // A changed amount is written in the currency of its row, which did not change itself.
+    let mut was = c.before.clone();
+    if let (Some(was), Some(currency)) = (was.as_object_mut(), c.after.get("currency")) {
+        was.entry("currency").or_insert_with(|| currency.clone());
+    }
+    let say = |text: String| names.get(&text).cloned().unwrap_or(text);
+    let mut out = Vec::new();
+    for name in fields.into_iter().flat_map(|m| m.keys()).filter(|k| *k != "id") {
+        let was = if c.kind == "added" { String::new() } else { say(shown(&was, name)) };
+        let now = if c.kind == "removed" { String::new() } else { say(shown(&c.after, name)) };
+        if was != now {
+            out.push(ChangeLine { field: name.strip_suffix("_id").unwrap_or(name).replace('_', " "), was, now });
+        }
+    }
+    out
+}
+
 /// One line for each changed value, to type into the current system by hand.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.csv", operation_id = "changesBackList", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
@@ -902,46 +941,14 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
         .into_iter()
         .collect();
     let all = changes_of(&mut db, id, at).await?;
-    let ids: Vec<Uuid> = all
-        .iter()
-        .flat_map(|c| [&c.before, &c.after])
-        .flat_map(|r| r.as_object().into_iter().flat_map(|m| m.values()))
-        .filter_map(|v| v.as_str()?.parse().ok())
-        .collect();
-    let names = classes::names(&mut db, &ids).await?;
-    let say = |text: String| names.get(&text).cloned().unwrap_or(text);
-    let mut rows = Vec::new();
-    for c in all {
-        let row = if c.kind == "removed" { &c.before } else { &c.after };
-        let names: Vec<&String> =
-            if c.kind == "changed" { &c.before } else { row }.as_object().into_iter().flat_map(|m| m.keys()).filter(|k| *k != "id").collect();
-        // A changed amount is written in the currency of its row, which did not change itself.
-        let mut was = c.before.clone();
-        if let (Some(was), Some(currency)) = (was.as_object_mut(), c.after.get("currency")) {
-            was.entry("currency").or_insert_with(|| currency.clone());
-        }
-        for name in names {
-            let (old, new) = (
-                if c.kind == "added" { String::new() } else { say(shown(&was, name)) },
-                if c.kind == "removed" { String::new() } else { say(shown(&c.after, name)) },
-            );
-            if old == new {
-                continue;
-            }
-            let number = c.person_id.and_then(|p| numbers.get(&p).cloned()).unwrap_or_default();
-            rows.push(vec![
-                number,
-                c.person.clone().unwrap_or_default(),
-                c.file.replace('_', " "),
-                c.kind.clone(),
-                name.replace('_', " "),
-                old,
-                new,
-                c.state.clone(),
-            ]);
-        }
-    }
-    csv_file("changed-in-harbor.csv", &["number", "name", "kind", "what happened", "field", "was", "now", "state"], rows.into_iter())
+    let rows = all.iter().flat_map(|c| {
+        let number = c.person_id.and_then(|p| numbers.get(&p).cloned()).unwrap_or_default();
+        c.lines.iter().map(move |l| {
+            let person = c.person.clone().unwrap_or_default();
+            vec![number.clone(), person, c.file.replace('_', " "), c.kind.clone(), l.field.clone(), l.was.clone(), l.now.clone(), c.state.clone()]
+        })
+    });
+    csv_file("changed-in-harbor.csv", &["number", "name", "kind", "what happened", "field", "was", "now", "state"], rows)
 }
 
 /// The changed rows in the import format, for a system that can load it.
@@ -957,7 +964,7 @@ pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at))
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct SettleBack {
-    /// `open`, `harbor`, `theirs`, or `entered` for a class or booking, which few systems export.
+    /// `open`, `harbor`, `theirs`, or `entered` for a class, a booking or a change to a membership, which few systems export.
     pub state: String,
     /// The number the current system gave to something that was added in Harbor.
     pub source_key: Option<String>,
@@ -985,16 +992,17 @@ pub async fn settle(
     if expected_version(&headers)? != before.version {
         return Err(Error::stale());
     }
-    let class = before.file.starts_with("class_");
+    // No export has a file for these.
+    let by_hand = before.file.starts_with("class_") || before.file == handback::MEMBERSHIP_CHANGES;
     match body.state.as_str() {
         "open" | "harbor" | "theirs" => {}
-        "entered" if class => {}
+        "entered" if by_hand => {}
         "entered" => return Err(Error::invalid("state", "Harbor marks this entered itself, once an export from your present system has it.")),
         _ => return Err(Error::invalid("state", "Say open, harbor or theirs.")),
     }
     let key = body.source_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
     if let Some(key) = key.filter(|k| before.source_key.as_deref() != Some(k)) {
-        if before.source_key.is_some() || before.kind != "added" {
+        if before.source_key.is_some() || before.kind != "added" || before.file == handback::MEMBERSHIP_CHANGES {
             return Err(Error::invalid("source_key", "Only something that was added in Harbor needs its number."));
         }
         let batch: Option<Uuid> =

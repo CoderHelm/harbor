@@ -135,8 +135,8 @@ function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
 }
 
 type Change = Schemas["ChangeBack"];
-const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "nothing" : typeof v === "object" ? JSON.stringify(v) : String(v));
-const named = (v: unknown) => Object.entries((v ?? {}) as Record<string, unknown>);
+/** No export has a file for these, so a person says that they are done. */
+const byHand = (c: Change) => c.file.startsWith("class_") || c.file === "membership_changes";
 
 function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "changes", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/changes", { params: { path: { id: m.id, turn: t.id } } })) });
@@ -153,11 +153,11 @@ function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <>
           <p>{open ? `${many(open, "change is", "changes are")} not in your current system yet. Type each in there. Harbor ticks it when the next export has it, and no export writes over it before.` : "Every change is dealt with."}</p>
           <List label="Changed in Harbor" first="Who or what" rows={q.data} id={(c) => c.id} name={(c) => c.person ?? c.file.replaceAll("_", " ")} sub={(c) => `${kinds[c.kind] ?? c.kind}, ${c.file.replaceAll("_", " ")}${c.source_key ? ` ${c.source_key}` : ""}`} columns={[
-            { name: "What to type in", cell: (c) => (c.kind === "removed" ? "Take it out there" : named(c.after).map(([k, v]) => { const was = (c.before as Record<string, unknown> | null)?.[k]; return <span className="line" key={k}>{k.replaceAll("_", " ")}: <strong>{shown(v)}</strong>{c.kind === "changed" && `, was ${shown(was)}`}</span>; })) },
+            { name: "What to type in", cell: (c) => (c.kind === "removed" ? "Take it out there" : c.lines.map((l) => <span className="line" key={l.field}>{l.field}: <strong>{l.now || "nothing"}</strong>{c.kind === "changed" && `, was ${l.was || "nothing"}`}</span>)) },
             { name: "Status", phone: true, right: true, cell: (c) => <Menu look="link" label={`${words[c.state]}, ${c.person ?? c.file}`} words={words[c.state] ?? c.state} items={[
               { name: "To type in", on: c.state === "open", do: () => settle.mutate({ c, state: "open" }) },
-              ...(c.kind === "added" ? [{ name: "Write its number there", do: () => setNumbering(c) }] : []),
-              ...(c.file.startsWith("class_") ? [{ name: "It is there now", on: c.state === "entered", do: () => settle.mutate({ c, state: "entered" }) }] : []),
+              ...(c.kind === "added" && c.file !== "membership_changes" ? [{ name: "Write its number there", do: () => setNumbering(c) }] : []),
+              ...(byHand(c) ? [{ name: "It is there now", on: c.state === "entered", do: () => settle.mutate({ c, state: "entered" }) }] : []),
               { name: "Only in Harbor", on: c.state === "harbor", do: () => settle.mutate({ c, state: "harbor" }) },
               { name: "Keep theirs", on: c.state === "theirs", do: () => settle.mutate({ c, state: "theirs" }) },
             ]} /> },

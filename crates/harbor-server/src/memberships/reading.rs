@@ -133,6 +133,36 @@ pub struct HeldMembership {
     pub ahead: Vec<MembershipEntry>,
 }
 
+/// Changes made in Harbor that no row of an export shows: what is planned, and extras, shared bills,
+/// free days and prices for a while. With who holds each membership.
+pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<(Option<Uuid>, MembershipEntry)>> {
+    let mut out = Vec::new();
+    for r in store::load(db, ids, Utc::now()).await? {
+        let names = Names::load(db, std::slice::from_ref(&r)).await?;
+        let person = super::changes::holder(&r, &r.built()?.life);
+        let hidden: Vec<Uuid> = r
+            .changes
+            .iter()
+            .filter(|c| {
+                let apart = matches!(
+                    c.details.0,
+                    What::BuyOut { .. }
+                        | What::FreeDays { .. }
+                        | What::Price { until: Some(_), .. }
+                        | What::AddAddon { .. }
+                        | What::EndAddon { .. }
+                        | What::StartShare { .. }
+                        | What::EndShare
+                );
+                c.state == "scheduled" || c.state == "done" && apart
+            })
+            .map(|c| c.id)
+            .collect();
+        out.extend(entries(&r, &names)?.into_iter().filter(|e| hidden.contains(&e.id)).map(|e| (person, e)));
+    }
+    Ok(out)
+}
+
 fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
     let built = r.built()?;
     let plan = |on: NaiveDate| built.life.term_on(on).plan.clone();
