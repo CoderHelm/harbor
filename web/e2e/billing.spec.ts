@@ -112,7 +112,7 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
   const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-1)!;
   await page.goto(`/members/${debt.person_id}/payments`);
-  await page.getByRole("button", { name: "More", exact: true }).first().click();
+  await page.getByRole("button", { name: "More about this balance" }).first().click();
   await page.getByRole("menuitem", { name: "Make a link to pay" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Make the link" }).click();
