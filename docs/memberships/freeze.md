@@ -21,7 +21,7 @@ A frozen membership is a pause. The member pays what the plan asks for a freeze,
 ## What the box tells you
 
 - **The next payment**, with the days it was made from.
-- **Billed too much**, if the member already paid for days that are now frozen. It is not given back by itself. Somebody has to give it as credit.
+- **Less on the next bill**, if the member already paid for days that are now frozen. Harbor takes it off by itself.
 - **Lost**: nobody on the membership can come in while it is frozen.
 - **Terms**: how many days of freeze the plan allows in twelve months, and how many this makes.
 

@@ -137,6 +137,37 @@ await rec("readProgram", { path: "/v1/programs/{program}" });
 const place2 = await rec("enroll", { path: "/v1/programs/{program}/enrolments", body: { person_id: "{child}", reason: "Swam here before" } }); id.enrolment = place2.id;
 await rec("cancelEnrollment", { path: "/v1/enrolments/{enrolment}/cancel", body: { reason: "Moved to another day" } });
 
+// Bills and payments, with the pretend provider. No route here is asked against a real one.
+const account = await rec("openAccount", { body: { club_id: "{club}", person_id: "{person}" } }); id.account = account.id ?? account.account_id;
+const setup1 = await rec("storePaymentMethod", { path: "/v1/billing/accounts/{account}/methods", body: { kind: "card" } }); id.setup = setup1.id ?? setup1.setup_id;
+await rec("readSetup", { path: "/v1/billing/setups/{setup}" });
+await rec("pretendToStore", { path: "/v1/billing/setups/{setup}/pretend", body: { behaves: "good" } });
+await new Promise((r) => setTimeout(r, 2500));
+const payer = await rec("readAccount", { path: "/v1/billing/accounts/{account}" }); id.method = payer.methods?.[0]?.id;
+await rec("changePaymentMethod", { path: "/v1/billing/methods/{method}", body: { action: "use" } });
+await rec("changeAccount", { path: "/v1/billing/accounts/{account}", version: (await get("/v1/billing/accounts/{account}")).version, body: { collect: "charge" } });
+const bill = await rec("createInvoice", { body: { account_id: "{account}", lines: [{ description: "Locker for a year", amount_minor: 12000 }] } }); id.invoice = bill.id;
+const invoice = await rec("readInvoice", { path: "/v1/invoices/{invoice}" }), owed = invoice.open_minor ?? invoice.owed_minor ?? invoice.total_minor ?? 12000;
+const paid = await rec("takePayment", { body: { account_id: "{account}", invoice_id: "{invoice}", amount_minor: owed, how: "stored" } }); id.payment = paid.id;
+await new Promise((r) => setTimeout(r, 2500));
+await rec("readPayment", { path: "/v1/payments/{payment}" }); await rec("askAboutPayment", { path: "/v1/payments/{payment}/ask" });
+await rec("refundPayment", { path: "/v1/payments/{payment}/refunds", body: { amount_minor: 2000, owes_less: true, reason: "Locker was broken for a week" } });
+await rec("giveCredit", { path: "/v1/billing/accounts/{account}/credit", body: { amount_minor: 1500, reason: "Class was called off late", something_else: true } });
+const second = (await send("POST", "/v1/invoices", { key: true, body: { account_id: "{account}", lines: [{ description: "Swim camp", amount_minor: 30000 }] } })).said; id.second = second?.id;
+await rec("creditInvoice", { path: "/v1/invoices/{second}/credit", body: { amount_minor: 5000, reason: "One day less" } });
+const left = await get("/v1/invoices/{second}"), rest = left.open_minor ?? left.owed_minor;
+await rec("payInInstallments", { path: "/v1/invoices/{second}/installments", body: { parts: [{ due_on: day(14), amount_minor: Math.floor(rest / 2) }, { due_on: day(44), amount_minor: Math.ceil(rest / 2) }] } });
+await rec("readBilling", { path: "/v1/billing?club_id={club}" });
+await rec("findAccounts", { path: "/v1/billing/accounts?club_id={club}&limit=2" }); await rec("findInvoices", { path: "/v1/invoices?club_id={club}&limit=2" });
+await rec("findPayments", { path: "/v1/payments?club_id={club}&limit=2" }); await rec("findDebts", { path: "/v1/billing/debts?club_id={club}&limit=2" });
+await rec("listPayingCompanies", { path: "/v1/billing/companies?club_id={club}" }); await rec("readLedger", { path: "/v1/billing/ledger?club_id={club}&limit=2" });
+await rec("readMatching", { path: "/v1/billing/matching?club_id={club}" });
+await rec("readJournal", { path: `/v1/billing/journal?club_id={club}&from=${day(-30)}&to=${day(-1)}` }); await rec("downloadJournal", { path: `/v1/billing/journal.csv?club_id={club}&from=${day(-30)}&to=${day(-1)}` });
+await rec("sellGiftCard", { body: { account_id: "{account}", amount_minor: 5000, how: "cash", note: "A birthday" } });
+const runs = await rec("listBillingRuns", { path: "/v1/billing/runs?club_id={club}" }), old = (Array.isArray(runs) ? runs : runs.runs ?? [])[0]; id.run = old?.id;
+await rec("readBillingRun", { path: "/v1/billing/runs/{run}" }); await rec("listBillingRunItems", { path: "/v1/billing/runs/{run}/items?limit=2" }); await rec("checkBillingRun", { path: "/v1/billing/runs/{run}/check" });
+await rec("previewBillingRun", { body: { club_id: "{club}", month: day(35).slice(0, 8) + "01", compare: true } });
+
 // Moving data, staff and the install.
 await rec("importTemplate"); if (typeof out.importTemplate?.answer === "string") delete out.importTemplate.answer;
 await rec("listImports"); const copy = await rec("startExport"); id.export = copy.id;

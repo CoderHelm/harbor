@@ -235,6 +235,21 @@ pub async fn provider_account(db: &mut PgConnection, id: Uuid) -> Result<Provide
     sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("payment provider"))
 }
 
+async fn pretend_key(db: &mut PgConnection, account: Uuid) -> Result<String> {
+    Ok(sqlx::query_scalar("SELECT pretend_key FROM billing.provider_account WHERE id = $1").bind(account).fetch_one(db).await?)
+}
+
+/// Sends a notice the way the pretend provider would: signed, and through the same door.
+pub(super) async fn pretend_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
+    let body = serde_json::to_vec(notice)?;
+    let key = pretend_key(&mut *app.pool.acquire().await?, account).await?;
+    let mut headers = HeaderMap::new();
+    let signature = provider::sign_demo_notice(&key, &body).parse().map_err(|_| Error::Broken(anyhow::anyhow!("a signature is not a header")))?;
+    headers.insert("x-demo-signature", signature);
+    self::notice(State(app.clone()), Path(account), headers, body.into()).await?;
+    Ok(())
+}
+
 /// Whether something was asked for so long ago that it must not be asked for again.
 fn old(asked_at: DateTime<Utc>) -> bool {
     Utc::now() - asked_at > provider::KEYS_LAST
@@ -936,12 +951,17 @@ async fn stored(
 /// signature was checked, by whoever holds the keys.
 pub async fn notice(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderMap, body: axum::body::Bytes) -> Result<StatusCode> {
     use base64::Engine;
-    let account = provider_account(&mut *app.pool.acquire().await?, id).await?;
+    let mut account = provider_account(&mut *app.pool.acquire().await?, id).await?;
+    if account.provider == provider::PRETEND {
+        let key = pretend_key(&mut *app.pool.acquire().await?, id).await?;
+        account.settings = json!({ (provider::PRETEND_KEY): key });
+    }
     let kept = ["stripe-signature", "hmacsignature", "x-demo-signature"];
     let headers = kept.iter().filter_map(|k| Some(((*k).to_string(), headers.get(*k)?.to_str().ok()?.to_string()))).collect();
     let what = What::Notice { headers, body: base64::prelude::BASE64_STANDARD.encode(&body) };
     let ask = Ask { id: Uuid::now_v7(), provider_account: id, provider: account.provider, key_name: account.key_name, settings: account.settings, what };
-    if app.work == Work::Queue && app.place.is_none() {
+    // The pretend one needs no network, and answered here its key is never in a file.
+    if app.work == Work::Queue && app.place.is_none() && ask.provider != provider::PRETEND {
         send(&app, ask).await?;
         return Ok(StatusCode::OK);
     }

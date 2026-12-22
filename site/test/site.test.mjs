@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { build } from "../build.mjs";
 import { MOVED, SITE } from "../config.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
+import { different, pages as files } from "../infra/live.mjs";
 import { store } from "../lib/files.mjs";
 import { gaps } from "../lib/pages.mjs";
 import { page as render } from "../lib/markdown.mjs";
@@ -154,4 +155,15 @@ test("the front door sends each address to the right place", () => {
   assert.equal(goes("www.harborforclubs.com", "/docs/"), "https://harborforclubs.com/docs/");
   assert.equal(goes("www.harborforclubs.com", "/"), "https://harborforclubs.com/");
   assert.equal(goes("harborforclubs.com", "//example"), "https://harborforclubs.com//example/");
+});
+
+test("the check of the live pages finds one that is old, and one that is missing", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "harbor-live-"));
+  mkdirSync(join(folder, "docs"));
+  for (const [name, text] of [["index.html", "home"], ["docs/index.html", "docs"], ["robots.txt", "all"]]) writeFileSync(join(folder, name), text);
+  assert.deepEqual(files(folder).map((p) => p.address), ["/", "/docs/", "/robots.txt"]);
+  const there = { "https://x/": "home", "https://x/docs/": "older docs" };
+  const get = async (url) => (there[url] ? Buffer.from(there[url]) : undefined);
+  assert.deepEqual(await different("https://x", folder, get), { looked: 3, wrong: ["/docs/", "/robots.txt"] });
+  await assert.rejects(different("https://x", mkdtempSync(join(tmpdir(), "harbor-live-")), get), /Build the site first/);
 });

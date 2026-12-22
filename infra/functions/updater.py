@@ -135,6 +135,11 @@ def handler(event, _context):
         for record in json.loads(message["body"]).get("Records", []):
             body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
             asked.append(json.loads(body))
+    if not os.environ["DEPLOY_ROLE"]:
+        # A pipeline outside this stack does it, and this function may not touch the stack.
+        if asked:
+            write_status(state="current", detail="This Harbor is kept up to date by the people who run it for you.")
+        return
     try:
         status = settle(read_status())
         release = latest()

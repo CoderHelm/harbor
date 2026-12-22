@@ -1,0 +1,65 @@
+---
+title: Deploying from GitHub
+menu: Deploying from GitHub
+description: For people who run Harbor for others. GitHub puts each release up by itself, with a role in AWS and no stored key.
+order: 1
+---
+
+# Deploying from GitHub
+
+> [!NOTE]
+> This is written and tested without AWS. No deploy has gone this way yet.
+
+A club that runs its own Harbor does not need this: Harbor [updates itself](../updating.md). This page is for people who run Harbor for others, or a public demo, from their own copy of the repository. GitHub then does every deploy, and nobody signs in to AWS for it.
+
+## What happens
+
+| What | When | What goes up |
+| --- | --- | --- |
+| Website | CI is green on `main`, and the pages people see are not the ones it makes | `site/` and `docs/` |
+| Demo | At 09:17 UTC, when `main` changed since the day before. Also after each release, and by hand | `main`, or the release |
+| Hosted | After the demo ran a release and a browser could visit it | That same release |
+
+Only one deploy of each runs at a time, and none is stopped halfway. A deploy of the demo ends every copy that is open, which is why it waits for a quiet hour.
+
+A deploy to the hosted Harbor goes like this:
+
+1. The release's files are fetched, and their signature is checked against Harbor's own release workflow.
+2. CI has to be green for the commit the release was made from.
+3. The change is prepared and refused if it would replace the database, the files or a list of people.
+4. It is applied. If requests start to fail within ten minutes, AWS takes it back.
+5. The address is asked for its version. If it does not answer with the new one within five minutes, the version before goes in again.
+
+If step 4 or 5 takes the release back, the run is red. Going back never undoes a change to the database: such changes always work with the release before, and the older program leaves alone what it does not know.
+
+## What GitHub may do
+
+There is no AWS key on GitHub. A job proves with a signed note from GitHub which environment of which repository it runs in, and AWS gives it a role for an hour or two.
+
+| Role | What it can do | What it cannot |
+| --- | --- | --- |
+| Website | Write the site's bucket, clear its cache, change its stack | Anything else |
+| Demo, Hosted | Start CloudFormation on its one stack, always with the service role | Delete the stack, look into it, use another role |
+| Service role | Make and change what a Harbor stack holds, by name, by tag or by exact id | Reach another product, people in IAM, billing, the organisation or these roles |
+| Roles inside the stack | What Harbor needs to run | Go past the limit every one of them carries, or change the stack |
+
+The job that builds has no role. The job that has the role runs only scripts of this repository without other people's packages.
+
+The repository is public, and so is every log. Account numbers, ARNs, zones, addresses inside AWS and email addresses are left out of what the scripts print, also when AWS puts them in an error. The whole error is in the CloudFormation console.
+
+## Setting it up
+
+An administrator of the AWS account applies one template, makes three environments on GitHub and fills in their secrets. Each step with its command is in [infra/deploys](https://github.com/CoderHelm/harbor/blob/main/infra/deploys/README.md).
+
+A Harbor made this way has `RolesBoundary` filled in. It has no role to update itself with, and **Settings**, **Updates** does not offer to.
+
+## What still needs a person
+
+- A change to the roles themselves.
+- A first deploy, and a release that adds or replaces something AWS names by an id, such as the gateway. For that time the service role gets wider rights, and an administrator takes them away again.
+- A change to the website's certificate, headers or records.
+- A red run. Look at it before you start the next one.
+
+## By hand
+
+Each of the three can be started on GitHub under **Actions**. For the demo you choose between `main` and the newest release. If the hosted Harbor did not get a release because the demo moved on to `main` in between, run the demo with the release again.

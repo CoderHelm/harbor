@@ -16,8 +16,9 @@ also: today dashboard home start tasks attention
 
 | The line | What to do |
 | --- | --- |
-| People owe money | Open the person and see what is owed. |
-| People have no way to pay stored | Ask for a card before the next payment. |
+| People owe money | Open the person and choose **Payments**. |
+| People have no way to pay chosen | Open the person, choose **Payments** and press **Add a way to pay**. |
+| People pay for a membership without anyone on it | Open the person and see who should be on it. |
 | Children have nobody who can sign for them | Add a parent and [say what they may do](../members/households.md). |
 | People have a freeze with no last day | Ask when they come back, and [end the freeze](../memberships/freeze.md#end-a-freeze). |
 | People have a membership ending in the next 30 days | Call them. |
