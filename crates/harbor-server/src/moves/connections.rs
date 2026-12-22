@@ -18,7 +18,7 @@ use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, expected_version};
 use crate::db::lock_key;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::providers::when_ready;
 use crate::reader::outside::{self, FoundThere, Place, Question};
 
@@ -331,8 +331,7 @@ fn password(text: Option<&str>) -> Result<Option<&str>> {
 fn admin(app: &App, caller: &Caller) -> Result<()> {
     caller.need("imports.run")?;
     not_the_demo(app)?;
-    caller.person()?;
-    caller.just_proved()
+    caller.proved_person()
 }
 
 fn not_the_demo(app: &App) -> Result<()> {
@@ -347,8 +346,9 @@ fn not_trying(kept: Option<&Kept>) -> Result<()> {
 /// Connect a system's database, or change how. Harbor tries it at once and keeps nothing of what it reads.
 #[utoipa::path(put, path = "/v1/feeds/{source}/connection", operation_id = "saveConnection", tag = "Moving data", request_body = ConnectTo, params(("source" = String, Path)),
     responses((status = 200, body = Connection), (status = 403, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<ConnectTo>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<ConnectTo>) -> Result<Answer> {
     admin(&app, &caller)?;
+    let Json(body) = body?;
     feeds::named_well(&source)?;
     catch_up(&app).await?;
     let was = Kept::of(&mut *app.pool.acquire().await?, &source).await?;
@@ -469,9 +469,10 @@ pub struct DoConnection {
 /// Try a connection, start reading, or stop.
 #[utoipa::path(post, path = "/v1/feeds/{source}/connection", operation_id = "useConnection", tag = "Moving data", request_body = DoConnection, params(("source" = String, Path)),
     responses((status = 200, body = Connection), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<DoConnection>) -> Result<Answer> {
+pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<DoConnection>) -> Result<Answer> {
     caller.need("imports.run")?;
     not_the_demo(&app)?;
+    let Json(body) = body?;
     settle(&app).await?;
     let mut change = begin_change!(app, caller, headers, (&source, &body), "useConnection");
     let tx = &mut change.tx;
@@ -565,11 +566,11 @@ pub struct FixAddress {
 /// Give the reader an address that never changes, or take it away. It costs money for as long as it is there.
 #[utoipa::path(put, path = "/v1/connections/address", operation_id = "fixReaderAddress", tag = "Moving data", request_body = FixAddress,
     responses((status = 202, body = ReaderAddress), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn fix_address(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<FixAddress>) -> Result<Answer> {
+pub async fn fix_address(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<FixAddress>) -> Result<Answer> {
     caller.need("settings.manage")?;
     not_the_demo(&app)?;
-    caller.person()?;
-    caller.just_proved()?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     let now = address_now(&app).await?;
     if !now.can {
         return Err(Error::conflict("This copy of Harbor is not installed on AWS, so it reads from the address of the computer it runs on."));

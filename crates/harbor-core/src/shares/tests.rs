@@ -270,6 +270,30 @@ fn harbor_never_chooses_between_two_prices_for_one_membership() {
 }
 
 #[test]
+fn harbor_never_chooses_between_two_ends_for_one_membership() {
+    let columns = "id,payer_person_id,club_id,plan_id,state,amount,currency,starts_on,billed_through,ends_on\n";
+    let both = |first: &str, second: &str| with(&[("memberships", &format!("{columns}M1,ada,C1,L1,{first}\nM1,ada,C1,L1,{second}\n"))], &Known::new());
+    let (open, past) = ("active,129.00,USD,2030-01-01,2030-03-31,", "ended,129.00,USD,2030-01-01,2030-03-31,2030-03-31");
+    // The first would go on being billed, or the second would not be.
+    for (first, second) in [(open, past), (past, open), (open, "active,129.00,USD,2030-01-01,2030-04-30,"), (open, "frozen,129.00,USD,2030-01-01,2030-03-31,")]
+    {
+        let c = both(first, second);
+        let said: Vec<_> = c.problems.iter().filter(|p| p.file == "memberships").map(|p| p.message.as_str()).collect();
+        assert_eq!((rows(&c.files, "memberships").len(), said.len(), c.unbilled.len()), (0, 2, 1), "{first} and {second}: {said:?}");
+        assert!(said[0] == said[1] && said[0].contains("they do not have the same state and days: "), "{}", said[0]);
+        assert_eq!(c.unbilled[0].lines, [2, 3]);
+    }
+    let said = both(open, past).problems.iter().find(|p| p.file == "memberships").unwrap().message.clone();
+    assert!(
+        said.contains("active, from 2030-01-01, billed through 2030-03-31; or ended, from 2030-01-01, billed through 2030-03-31, last day 2030-03-31."),
+        "{said}"
+    );
+    // Nobody would be billed by either.
+    let c = both(past, "ended,129.00,USD,2030-01-01,2030-02-28,2030-02-28");
+    assert_eq!((rows(&c.files, "memberships").len(), c.unbilled.len()), (1, 0));
+}
+
+#[test]
 fn a_membership_that_is_over_is_nobodys_only_when_no_row_says_otherwise() {
     let over = MEMBERSHIPS.replace(",active,", ",ended,");
     let payers = format!("{HEAD}S1,M1,ben,,amount,200.00,USD,,,\n");

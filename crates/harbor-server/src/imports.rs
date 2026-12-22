@@ -25,7 +25,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
 use crate::moves::choose::Chosen;
@@ -2293,15 +2293,10 @@ pub struct SayNobodyShares {
 /// It counts for every club that comes from the same system.
 #[utoipa::path(post, path = "/v1/imports/{id}/nobody-shares", operation_id = "sayNobodyShares", tag = "Moving data", params(("id" = Uuid, Path)), request_body = SayNobodyShares,
     responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn nobody_shares(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<SayNobodyShares>,
-) -> Result<Answer> {
+pub async fn nobody_shares(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SayNobodyShares>) -> Result<Answer> {
     caller.need("imports.run")?;
-    crate::moves::decides(&caller)?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/nobody-shares"));
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {

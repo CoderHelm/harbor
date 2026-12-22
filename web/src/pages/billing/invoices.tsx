@@ -7,7 +7,7 @@ import { date, dayOf, many, money, today } from "../../format";
 import { addMonths } from "../../ui/dates";
 import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, List, Loading, Menu, MoneyField, Page, Problem, Section, Sum, toast, Views } from "../../ui";
 import { TakePayment } from "./payment";
-import { how, NothingHere, sums, useDo, wrong, Wrong } from "./shared";
+import { how, NothingHere, sums, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Invoice = Schemas["Invoice"];
 const word: Record<string, string> = { paid: "Paid", open: "Not paid yet", overdue: "Overdue", credited: "Taken back", credit_note: "Credit note" };
@@ -49,6 +49,7 @@ export function InvoicePage() {
   const [asking, setAsking] = useState<"pay" | "credit" | "parts">();
   const q = useQuery({ queryKey: ["billing", "invoice", id], queryFn: () => ask(api.GET("/v1/invoices/{id}", { params: { path: { id } } })) });
   const account = useQuery({ queryKey: ["billing", "account", q.data?.account_id], enabled: Boolean(q.data), queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: q.data!.account_id } } })) });
+  const writes = useCan(q.data?.club_id ?? "")("billing.write");
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to="/invoices">Go to invoices</LinkButton>} /></Page>;
   if (q.error) return <Page title="Invoice"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Invoice"><Loading rows={8} /></Page>;
@@ -58,11 +59,12 @@ export function InvoicePage() {
   return (
     <Page title={i.number} about={bill ? (open ? <>{money(i.open_minor, i.currency)} of {money(i.total_minor, i.currency)} is not paid, due {date(i.due_on)}.</> : `${money(i.total_minor, i.currency)}, ${(word[i.state] ?? i.state).toLowerCase()}.`) : `Credit note for ${money(i.total_minor, i.currency)}.`} actions={
       <>
-        {bill && i.state !== "credited" && <Menu words="More" items={[{ name: "Take an amount off", do: () => setAsking("credit") }, ...(open && !i.installments.length ? [{ name: "Pay in parts", do: () => setAsking("parts" as const) }] : [])]} />}
+        {writes && bill && i.state !== "credited" && <Menu words="More" items={[{ name: "Take an amount off", do: () => setAsking("credit") }, ...(open && !i.installments.length ? [{ name: "Pay in parts", do: () => setAsking("parts" as const) }] : [])]} />}
         <Button onClick={() => window.print()}>Print</Button>
-        {open && <Button kind="blue" disabled={!account.data} onClick={() => setAsking("pay")}>Take payment</Button>}
+        {writes && open && <Button kind="blue" disabled={!account.data} onClick={() => setAsking("pay")}>Take payment</Button>}
       </>
     }>
+      {bill && i.state !== "credited" && <WhoCan to={open ? "take a payment or change what is owed" : "take an amount off"} needs={["billing.write"]} club={i.club_id} />}
       {i.installments.length > 0 && <Section title="Paid in parts"><Facts rows={i.installments.map((p) => [date(p.due_on), <>{money(p.amount_minor, i.currency)}<small>{p.paid_minor >= p.amount_minor ? "Paid" : p.paid_minor > 0 ? `${money(p.paid_minor, i.currency)} paid` : p.due_on < today() ? <Problem>Overdue</Problem> : "Not due yet"}</small></>])} /></Section>}
       {(i.settlements.length > 0 || i.credit_notes.length > 0) && (
         <Section title="What was paid">

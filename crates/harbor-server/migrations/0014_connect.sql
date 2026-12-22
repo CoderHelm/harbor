@@ -9,7 +9,9 @@ ALTER TABLE platform.import_batch ADD COLUMN refreshed boolean NOT NULL DEFAULT 
 -- It counts as the whole, so that nothing which looks only at the part takes it for less.
 ALTER TABLE billing.split
   ADD COLUMN rest boolean NOT NULL DEFAULT false,
-  ADD CONSTRAINT split_rest_is_whole CHECK (NOT rest OR share_ppm IS NOT DISTINCT FROM 1000000),
+  ADD CONSTRAINT split_rest_is_whole CHECK (NOT rest OR share_ppm IS NOT DISTINCT FROM 1000000);
+UPDATE billing.split SET rest = true WHERE share_ppm = 1000000;
+ALTER TABLE billing.split
   ADD CONSTRAINT split_one_rest EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&) WHERE (rest);
 
 -- Everyone who pays for a membership, now that its own payer can have a part and somebody else the rest.

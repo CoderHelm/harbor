@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { type Schemas } from "../../api";
+import { useClub } from "../../club";
 import { date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Empty, Failed, List, Loading, Problem, Section, TextButton } from "../../ui";
 import { AppointmentForm } from "./appointment";
-import { ask, clubMoment, longDay, useOneClub } from "./data";
+import { ask, clubMoment, longDay } from "./data";
 import { dayOf, span } from "./plan";
 import { CancelBooking } from "./session";
 import "../schedule.css";
@@ -17,7 +18,7 @@ const states: Record<string, string> = { attended: "Came", no_show: "Did not com
 /** What a member has booked, what is left in their packs, and what they came to. */
 export function MemberBookings({ person }: { person: { id: string; first_name: string } }) {
   const q = useQuery({ queryKey: ["schedule", "person", person.id], queryFn: () => ask(api.GET("/v1/people/{id}/bookings", { params: { path: { id: person.id } } })) });
-  const { clubs } = useOneClub();
+  const { clubs } = useClub();
   const [cancelling, setCancelling] = useState<Booking>();
   const [timing, setTiming] = useState(false);
   const books = useMay("bookings.write");

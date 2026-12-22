@@ -3,7 +3,7 @@ export const SITE = "https://harborforclubs.com";
 export const REPO = "https://github.com/CoderHelm/harbor";
 
 /** The public demo of Tidewater. Turn `live` on when it answers, and the first button on the front page goes there. */
-export const DEMO = { url: "https://demo.harborforclubs.com", live: false };
+export const DEMO = { url: "https://demo.harborforclubs.com", live: true };
 
 /**
  * The docs, in reading order. `file` is where the text lives in the repository. There is no second copy.

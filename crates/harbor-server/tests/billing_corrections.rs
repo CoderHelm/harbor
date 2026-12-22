@@ -138,6 +138,8 @@ async fn killed_at_any_step_every_correction_is_made_once(pool: PgPool) {
     for n in 1.. {
         let (w, owed) = changed(app.clone(), &format!("c{n}x")).await;
         let run = w.started().await;
+        // The worker does this on a thread of the usual size.
+        assert!(size_of_val(&runs::bill(&app, run, None)) < 16 * 1024);
         let finished = stops::run(n, runs::bill(&app, run, None)).await;
         if finished.is_none() {
             steps += 1;

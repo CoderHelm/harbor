@@ -11,11 +11,11 @@ use sqlx::{FromRow, PgConnection, Row as _};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{MoveRow, asks_now, decides, feeds, hold, joins, one, payers, proof, reasons, shares};
+use super::{MoveRow, asks_now, feeds, hold, joins, one, payers, proof, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::Reconcile;
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -313,13 +313,10 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         .collect();
 
     let switched = matches!(about.state.as_str(), "switched" | "closed");
-    let mut switch = found(
-        switched,
-        about
-            .switched_at
-            .filter(|_| switched)
-            .map_or("Your current system is still in charge.".into(), |t| format!("Harbor runs this club since {}.", t.format("%Y-%m-%d %H:%M UTC"))),
-    );
+    let mut switch = match about.switched_at.filter(|_| switched) {
+        Some(at) => found(true, format!("Harbor runs this club since {}.", super::clock(&mut *db, about.club_id, at).await?)),
+        None => found(switched, "Your current system is still in charge."),
+    };
     if !switched {
         for g in gates.iter().filter(|g| !g.passed && g.passed_over.is_none()) {
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
@@ -381,10 +378,13 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
         "SELECT state, held_why <> '{}' FROM platform.import_batch WHERE feed_id = $1 AND state NOT IN ('receiving', 'checking', 'loading') ORDER BY created_at DESC LIMIT 3",
     )
     .bind(feed.id)
-    .fetch_all(db)
+    .fetch_all(&mut *db)
     .await?;
     let good = runs.iter().filter(|r| r.0 == "done").count();
-    let old = feed.data_from.map_or("Nothing came yet.".into(), |t| format!("The newest data is from {}.", t.format("%Y-%m-%d %H:%M UTC")));
+    let old = match feed.data_from {
+        Some(at) => format!("The newest data is from {}.", super::clock(db, about.club_id, at).await?),
+        None => "Nothing came yet.".into(),
+    };
     let mut out = found(
         good == 3 && !feed.late && !feed.full_late && feed.stopped_at.is_none() && explained,
         format!("{good} of the last three deliveries went through. {old}"),
@@ -429,15 +429,10 @@ pub struct PassOver {
 
 /// Let a club switch although this gate is not passed.
 #[utoipa::path(put, path = "/v1/moves/{id}/gates/{gate}/pass", operation_id = "passGateOver", tag = "Moving data", params(("id" = Uuid, Path), ("gate" = String, Path)), request_body = PassOver, responses((status = 200, body = PassOver), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn pass(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, gate)): Path<(Uuid, String)>,
-    headers: HeaderMap,
-    Json(body): Json<PassOver>,
-) -> Result<Answer> {
+pub async fn pass(State(app): State<App>, caller: Caller, Path((id, gate)): Path<(Uuid, String)>, headers: HeaderMap, body: Sent<PassOver>) -> Result<Answer> {
     caller.need("settings.manage")?;
-    decides(&caller)?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     if !GATES.iter().any(|g| g.0 == gate) {
         return Err(Error::not_found("gate"));
     }
@@ -515,14 +510,9 @@ pub async fn staff(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 
 /// Say who works the desk on the first day. Whoever is not in the list is taken off it.
 #[utoipa::path(put, path = "/v1/moves/{id}/staff", operation_id = "saveDeskStaff", tag = "Moving data", params(("id" = Uuid, Path)), request_body = [DeskStaffChoice], responses((status = 200, body = [DeskStaff]), (status = 422, body = Problem)))]
-pub async fn save_staff(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<Vec<DeskStaffChoice>>,
-) -> Result<Answer> {
+pub async fn save_staff(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Vec<DeskStaffChoice>>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     if let Some(s) = body.iter().find(|s| s.name.trim().is_empty() || !s.email.contains('@')) {
         return Err(Error::invalid("email", format!("{} needs a name and the email they sign in with.", if s.name.is_empty() { "Everyone" } else { &s.name })));
     }

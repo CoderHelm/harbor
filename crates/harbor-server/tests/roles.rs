@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Both, May, Nothing, SignedIn};
+use routes::Asks::{Any, Both, May, Nothing, PersonOnly, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -33,6 +33,11 @@ fn spec() -> Vec<(String, String, String)> {
         }
     }
     all
+}
+
+/// What a line asks for, with or without the rest of it being for people only.
+fn inside(asks: &Asks) -> &Asks {
+    if let PersonOnly(inner) = asks { inner } else { asks }
 }
 
 /// Someone who can do exactly these things, at every club.
@@ -62,7 +67,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         .await
         .unwrap();
     // Three people for each permission: with everything but it, with it and little else, and with that at one club.
-    let needs = |a: &Asks| match a {
+    let needs = |a: &Asks| match inside(a) {
         May(p, _) => vec![*p],
         Both(p, q) => vec![*p, *q],
         Any(list) => list.to_vec(),
@@ -80,7 +85,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         people.insert(p, (without, with, at_one));
     }
     for (_, asks, _) in &table {
-        if let Any(list) = asks
+        if let Any(list) = inside(asks)
             && !none_of.contains_key(list)
         {
             let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| !list.contains(x)).collect();
@@ -89,7 +94,10 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         }
     }
     let guest = Browser::new(&app);
+    // A key that was given all there is.
+    let key = common::with_key(&app, auth::PERMISSIONS).await;
     for (name, asks, body) in &table {
+        let (asks, person_only) = (inside(asks), matches!(asks, PersonOnly(_)));
         let (method, path, _) = spec.iter().find(|r| r.2 == *name).unwrap();
         let path = &body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
         let ask = async |b: &Browser| b.send(method, path, Some(1), (method != "GET").then(|| body.clone())).await;
@@ -107,6 +115,15 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("no_role")), "{name} without a role");
+        let sent = Client { app: app.clone(), headers: key.headers.clone() }.with("idempotency-key", name).with("if-match", "\"1\"");
+        let r = sent.send(method, path, (method != "GET").then(|| body.clone())).await;
+        assert_eq!(
+            r.status == 403,
+            person_only,
+            "{name} with a key that may do everything: {} {}. Write person(...) in tests/routes for what only a person can do",
+            r.status,
+            r.body
+        );
         let without: Vec<&Browser> = match asks {
             Any(list) => vec![&none_of[list]],
             _ => needs(asks).into_iter().map(|p| &people[p].0).collect(),
@@ -114,6 +131,10 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         for b in without {
             let r = ask(b).await;
             assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs: {}", r.body);
+            if *method != "GET" && path.starts_with("/v1/moves") {
+                let r = b.send(method, path, Some(1), Some(json!({}))).await;
+                assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{name} without what it needs, and nothing in it: {}", r.body);
+            }
         }
         let with = needs(asks);
         for p in if matches!(asks, Any(_)) { &with[..] } else { &with[..with.len().min(1)] } {

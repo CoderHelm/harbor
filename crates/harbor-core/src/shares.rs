@@ -113,6 +113,33 @@ pub(crate) struct Again {
     pub payer: String,
     /// As it is shown, with its currency.
     pub price: String,
+    pub time: Time,
+}
+
+/// What decides from when and until when a row is billed.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Time {
+    pub state: String,
+    pub starts: String,
+    pub ends: String,
+    pub billed: String,
+}
+
+impl Time {
+    fn of(r: &Row) -> Time {
+        let [state, starts, ends, billed] = ["state", "starts_on", "ends_on", "billed_through"].map(|c| r.text(c).unwrap_or_default().to_string());
+        Time { state, starts, ends, billed }
+    }
+
+    /// A row for one more person on a membership often has no dates at all.
+    fn says_something(&self) -> bool {
+        !(self.starts.is_empty() && self.ends.is_empty() && self.billed.is_empty())
+    }
+
+    fn in_words(&self) -> String {
+        let all = [("", &self.state), ("from ", &self.starts), ("billed through ", &self.billed), ("last day ", &self.ends)];
+        all.iter().filter(|(_, v)| !v.is_empty()).map(|(what, v)| format!("{what}{}", clip(v))).collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// What could not be seen from accepted rows alone.
@@ -516,36 +543,42 @@ pub(crate) fn settle(
                     prices.push(a.price.clone());
                 }
             }
-            let two = named.len() > 1 || prices.len() > 1;
+            // Rows that differ are one question, also when only one of them is paid.
+            let paid = is_paid(&about, r) || paid_again.contains(id);
+            let mut times = vec![Time::of(r)];
+            for a in again.iter().filter(|a| paid && a.time.says_something()) {
+                if !times.contains(&a.time) {
+                    times.push(a.time.clone());
+                }
+            }
+            let two = named.len() > 1 || prices.len() > 1 || times.len() > 1;
             let price = prices.join(" or ");
             let own_payer = named.iter().map(|n| clip(n)).collect::<Vec<_>>().join(" or ");
-            let reason: Option<(&str, String)> = if two {
-                let (cause, differ) = match (named.len() > 1, prices.len() > 1) {
-                    (true, false) => (
-                        "There are several rows for one membership, and they do not name the same payer.",
-                        format!("they do not name the same payer: {own_payer}"),
-                    ),
-                    (false, _) => {
-                        ("There are several rows for one membership, and they do not have the same price.", format!("they do not have the same price: {price}"))
-                    }
-                    _ => (
-                        "There are several rows for one membership, and they have neither the same payer nor the same price.",
-                        format!("they have neither the same payer nor the same price: {own_payer}, and {price}"),
-                    ),
-                };
+            let reason: Option<(String, String)> = if two {
+                let differ: Vec<(&str, String)> = [
+                    (named.len() > 1, "they do not name the same payer", own_payer.clone()),
+                    (prices.len() > 1, "they do not have the same price", price.clone()),
+                    (times.len() > 1, "they do not have the same state and days", times.iter().map(Time::in_words).collect::<Vec<_>>().join("; or ")),
+                ]
+                .into_iter()
+                .filter(|d| d.0)
+                .map(|(_, what, all)| (what, format!("{what}: {all}")))
+                .collect();
+                let cause = format!("There are several rows for one membership, and {}.", differ.iter().map(|d| d.0).collect::<Vec<_>>().join(", and "));
                 let what = format!(
-                    "The file has several rows for this membership, and {differ}. Harbor does not choose between them. Keep one row, and name everybody who pays in membership_payers.csv."
+                    "The file has several rows for this membership, and {}. Harbor does not choose between them. Keep one row, and name everybody who pays in membership_payers.csv.",
+                    differ.iter().map(|d| d.1.as_str()).collect::<Vec<_>>().join(", and ")
                 );
                 Some((cause, what))
             } else if seen.unreadable {
                 let what = "membership_payers.csv could not be read in full, so nobody knows whether others pay for it too.";
-                Some((what, what.into()))
+                Some((what.into(), what.into()))
             } else if seen.refused.contains(id) {
                 let what = "A row about who pays for it was refused in membership_payers.csv.";
-                Some((what, what.into()))
+                Some((what.into(), what.into()))
             } else {
                 match judge(r, mine, &about.prices(r), harbors) {
-                    Err(e) => Some(("The rows in membership_payers.csv do not settle who pays how much.", format!("{e}, in membership_payers.csv."))),
+                    Err(e) => Some(("The rows in membership_payers.csv do not settle who pays how much.".into(), format!("{e}, in membership_payers.csv."))),
                     Ok(told) => {
                         warned.extend(told.map(|t| problem(Severity::Warning, FILE, mine.first().copied(), None, t)));
                         None
@@ -558,14 +591,14 @@ pub(crate) fn settle(
                     alike.extend(again.iter().map(|t| (t.line, message.clone())));
                 }
                 found.push(problem(Severity::Refused, "memberships", Some(r), Some("payer_person_id"), message));
-                // Rows that differ are one question, also when only one of them is paid.
-                if is_paid(&about, r) || two && paid_again.contains(id) {
+                if is_paid(&about, r) || two && paid {
                     let mut u = unbilled(&about, r);
                     if two {
                         let payers: BTreeSet<Payer> = named.iter().map(|n| Payer::Person(n)).chain(mine.iter().filter_map(|x| payer_of(x))).collect();
                         u.payers = payers.into_iter().map(listed).collect();
+                        u.lines.extend(again.iter().map(|a| a.line));
                     }
-                    left.push(Unbilled { cause: Some(cause.into()), ..u });
+                    left.push(Unbilled { cause: Some(cause), ..u });
                 }
                 unsettled.push(Unsettled {
                     id: id.into(),
@@ -615,7 +648,11 @@ pub(crate) fn settle(
         }
         match at.get(&u.id).filter(|_| !u.id.is_empty()) {
             Some(&at_row) => {
-                left[at_row].lines.extend(u.lines);
+                for line in u.lines {
+                    if !left[at_row].lines.contains(&line) {
+                        left[at_row].lines.push(line);
+                    }
+                }
                 for n in u.prices {
                     if !left[at_row].prices.contains(&n) {
                         left[at_row].prices.push(n);

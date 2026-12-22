@@ -19,11 +19,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, decides, explain, hold, one, reasons, shares};
+use super::{MoveRow, Why, explain, hold, one, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::held_parts;
 
 /// One payer, and what they pay for a whole period.
@@ -625,15 +625,10 @@ pub struct HarborIsRight {
 
 /// Say for these memberships that Harbor is right and the import is not. Each is kept by itself, with your name and the reason. A key cannot say it.
 #[utoipa::path(post, path = "/v1/moves/{id}/who-pays", operation_id = "sayHarborIsRight", tag = "Moving data", params(("id" = Uuid, Path)), request_body = HarborIsRight, responses((status = 200, body = Apart), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn harbor_is_right(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<HarborIsRight>,
-) -> Result<Answer> {
+pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<HarborIsRight>) -> Result<Answer> {
     caller.need("billing.write")?;
-    decides(&caller)?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     let why = Why { reason: body.reason.clone() }.text()?.to_string();
     let keys: HashSet<&str> = body.keys.iter().map(String::as_str).collect();
     if keys.is_empty() || keys.len() > TOGETHER {

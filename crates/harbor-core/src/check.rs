@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
-use crate::shares::{self, Again, Listed, Seen, Told, Unbilled, Unsettled};
+use crate::shares::{self, Again, Listed, Seen, Time, Told, Unbilled, Unsettled};
 
 /// The files of a folder or a zip, by file name.
 pub type Folder = BTreeMap<String, Vec<u8>>;
@@ -330,7 +330,10 @@ impl FileCheck<'_> {
                     text => money::parse(text, &currency)
                         .map_or_else(|_| shares::priced(&clip(text), &currency), |n| shares::priced(&money::format(n, &currency), &currency)),
                 };
-                self.seen.twice.push(Again { id: id.clone(), line, payer: payer.into(), price });
+                let on = |c: &str| raw.get(c).filter(|t| !t.is_empty()).map(|t| date(t).unwrap_or_else(|_| clip(t))).unwrap_or_default();
+                let state = raw.get("state").copied().unwrap_or_default().to_lowercase();
+                let time = Time { state, starts: on("starts_on"), ends: on("ends_on"), billed: on("billed_through") };
+                self.seen.twice.push(Again { id: id.clone(), line, payer: payer.into(), price, time });
             }
             wrong.push(("id", "is used by an earlier row in this file".into()));
         }

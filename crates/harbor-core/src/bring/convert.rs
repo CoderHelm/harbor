@@ -233,6 +233,16 @@ impl Making<'_> {
         Some(chosen.or_else(|| word(name, v)).unwrap_or(v).into())
     }
 
+    /// Whether somebody without a plan still has a price. The check refuses that as a membership, so that it is on the list
+    /// of those nobody would bill.
+    fn pays_for_nothing(&self, r: &Their) -> bool {
+        let price = r.money("price");
+        let state = r.raw("state");
+        let ours = self.recipe.values.get("state").and_then(|m| m.get(&state.to_lowercase())).map(String::as_str).or_else(|| word("state", state));
+        let over = ours.unwrap_or(state).eq_ignore_ascii_case("ended") || r.date("ends_on").parse::<NaiveDate>().is_ok_and(|last| last < self.today);
+        !price.is_empty() && price.parse::<f64>() != Ok(0.0) && !over
+    }
+
     fn skip(&self, r: &Their, what: String, value: &str) -> Skipped {
         let named = if r.get("club").is_empty() { self.recipe.defaults.club.trim() } else { r.get("club") };
         let (club, currency) = match self.clubs.get(&named.to_lowercase()) {
@@ -454,7 +464,7 @@ impl Making<'_> {
             let key = format!("{guardian}-{id}-guardian");
             self.add("relationships", &[("id", &key), ("from_person_id", guardian), ("to_person_id", &id), ("kind", "guardian")], Some(place.clone()), true);
         }
-        if r.has("plan") && !r.get("plan").is_empty() {
+        if !r.get("plan").is_empty() || self.pays_for_nothing(r) {
             self.membership(r, &id);
         }
         if !r.get("balance").is_empty() {

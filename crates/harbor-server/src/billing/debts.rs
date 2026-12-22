@@ -16,7 +16,7 @@ use super::payments::{Began, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -325,7 +325,7 @@ fn rows() -> String {
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
            d.promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person') AS needs_person,
            n.action AS next_action, greatest(d.opened_on + n.after_days, d.promised_on + 1) AS next_on,
-           (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', w.asked_by ->> 'id')
+           (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', coalesce(w.asked_by -> 'made_by' ->> 'id', w.asked_by ->> 'id'))
               FROM billing.write_off w WHERE w.case_id = d.id AND w.state = 'asked') AS write_off,
            d.version
          FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id JOIN platform.club c ON c.id = d.club_id
@@ -533,14 +533,12 @@ pub struct DebtDecision {
     pub approve: bool,
 }
 
-/// Approve or refuse a write off that somebody else asked for.
+/// Approve or refuse a write off that somebody else asked for. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/write-offs/{id}", operation_id = "decideWriteOff", tag = "Billing", params(("id" = Uuid, Path)), request_body = DebtDecision,
     responses((status = 200, body = DebtNow), (status = 403, body = Problem), (status = 409, body = Problem)))]
 pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DebtDecision>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
-    if body.approve {
-        caller.just_proved()?;
-    }
+    caller.proved_person()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/write-offs/{id}"));
     let tx = &mut change.tx;
     let case: Option<Uuid> = sqlx::query_scalar("SELECT case_id FROM billing.write_off WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
@@ -553,7 +551,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .await?;
     let (amount, why, asked_by) = row.ok_or_else(|| Error::conflict("This was decided already."))?;
     let actor = caller.actor();
-    if asked_by["id"] == actor["id"] {
+    if auth::behind(&asked_by) == auth::behind(&actor) {
         return Err(Error::forbidden("You asked for this one. Somebody else has to approve it."));
     }
     sqlx::query("UPDATE billing.write_off SET state = $2, decided_by = $3, decided_at = now() WHERE id = $1")

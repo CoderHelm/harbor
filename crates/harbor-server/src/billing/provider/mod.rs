@@ -20,8 +20,13 @@ use crate::files::Files;
 /// The name of each setting, with the words for it.
 pub type Fields = &'static [(&'static str, &'static str)];
 
+/// The provider that takes no real money.
+pub const PRETEND: &str = "demo";
+
+pub const ONLY_PRETEND: &str = "The demo takes no real money, so only the pretend provider works in it. Your own Harbor can use the others.";
+
 /// The adapters there are, with the settings each one needs besides its keys.
-pub const PROVIDERS: &[(&str, &str, Fields)] = &[("demo", "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
+pub const PROVIDERS: &[(&str, &str, Fields)] = &[(PRETEND, "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
 
 /// A question for a provider. `reference` is always Harbor's own id for the thing, and is
 /// also the key that makes the provider do it once however often it is asked.
