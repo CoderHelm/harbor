@@ -400,14 +400,16 @@ mod tests {
     fn a_list_works_alone_until_it_is_old() {
         let (key, now, club, who) = (key(), Utc::now(), Uuid::now_v7(), Uuid::now_v7());
         let public = key.public_key().as_ref().to_vec();
+        let salt = Uuid::now_v7().to_string();
+        let card = card_print(&salt, "TW0007");
         let list = AllowList {
             club,
             time_zone: "America/New_York".into(),
             issued_at: now,
             good_until: now + chrono::Duration::hours(24),
             code_seconds: 30,
-            salt: "s".into(),
-            people: vec![Listed { id: who, cards: vec![card_print("s", "TW0007")], holds: vec![hold("2020-01-01", None)] }],
+            salt,
+            people: vec![Listed { id: who, cards: vec![card], holds: vec![hold("2020-01-01", None)] }],
         };
         let signed = sign_list(&key, &list).unwrap();
         assert!(!signed.list.contains("TW0007"));

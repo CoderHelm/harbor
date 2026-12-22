@@ -226,9 +226,10 @@ mod tests {
 
     #[test]
     fn both_secrets_sign_while_one_is_being_changed() {
-        let signed = sign(&["new", "old"], 1700000000, "{}");
-        let one = |s| sign(&[s], 1700000000, "{}").split_once(",v1=").unwrap().1.to_string();
-        assert!(signed.starts_with("t=1700000000,v1=") && signed.contains(&one("new")) && signed.contains(&one("old")));
-        assert_ne!(one("new"), one("old"));
+        let (new, old) = (crate::auth::secret(), crate::auth::secret());
+        let signed = sign(&[&new, &old], 1700000000, "{}");
+        let one = |s: &str| sign(&[s], 1700000000, "{}").split_once(",v1=").unwrap().1.to_string();
+        assert!(signed.starts_with("t=1700000000,v1=") && signed.contains(&one(&new)) && signed.contains(&one(&old)));
+        assert_ne!(one(&new), one(&old));
     }
 }

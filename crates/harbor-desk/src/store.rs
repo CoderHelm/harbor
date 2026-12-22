@@ -169,7 +169,7 @@ mod tests {
             name: name.into(),
             club_id: Uuid::nil(),
             club: "Tidewater".into(),
-            key: "k".into(),
+            key: Uuid::now_v7().to_string(),
             public_key: String::new(),
             sequence: 7,
         };
