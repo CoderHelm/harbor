@@ -1476,6 +1476,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         around.open.seen_gone(&mut tx, &checked).await?;
     }
+    keep_payers(&mut tx, batch, &checked).await?;
     let proof = reconcile(&mut tx, &checked, &around.stands).await?;
     // Everything there was makes up for a load of the same system that was given up before.
     sqlx::query("UPDATE platform.import_batch SET half_written = false WHERE half_written AND (id = $1 OR ($2 AND source = $3))")
@@ -1663,26 +1664,66 @@ struct HeldPart {
     ends_on: Option<chrono::NaiveDate>,
 }
 
-/// The next bill of every payer, from the files and from what Harbor holds. A club can agree in total and
-/// still send the bills to the wrong people. Says nothing when nobody shares a bill on either side.
-pub(crate) async fn payers_proof(db: &mut PgConnection, checked: &Checked, memberships: &[(&Row, Uuid)]) -> Result<Vec<MoneyProof>> {
-    let targets: Vec<Uuid> = memberships.iter().map(|m| m.1).collect();
+/// Who pays a part of these memberships in Harbor, in the order a bill is divided.
+pub(crate) async fn held_parts(db: &mut PgConnection, memberships: &[Uuid]) -> Result<HashMap<Uuid, Vec<Part<Uuid>>>> {
     let parts: Vec<HeldPart> = sqlx::query_as(
-        "SELECT * FROM (SELECT s.membership_id, coalesce(a.person_id, a.company_id) AS payer, s.share_ppm, s.amount_minor, s.rest, false AS agreed, s.starts_on, s.ends_on, s.created_at, s.id
+        "SELECT * FROM (SELECT s.membership_id, coalesce(a.person_id, a.company_id, a.id) AS payer, s.share_ppm, s.amount_minor, s.rest, false AS agreed, s.starts_on, s.ends_on, s.created_at, s.id
              FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE s.membership_id = ANY($1)
            UNION ALL SELECT s.membership_id, s.company_id, s.basis_points * 100, NULL, false, true, s.starts_on, s.ends_on, NULL, s.id FROM memberships.membership_share s WHERE s.membership_id = ANY($1)) x
          ORDER BY created_at NULLS FIRST, id",
     )
-    .bind(&targets)
+    .bind(memberships)
     .fetch_all(&mut *db)
     .await?;
-    let sent: HashSet<&str> = rows_of(checked, "membership_payers").iter().filter_map(|r| r.text("membership_id")).collect();
-    if parts.is_empty() && sent.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut held: HashMap<Uuid, Vec<HeldPart>> = HashMap::new();
+    let mut held: HashMap<Uuid, Vec<Part<Uuid>>> = HashMap::new();
     for p in parts {
-        held.entry(p.membership_id).or_default().push(p);
+        let pays = match (p.rest, p.amount_minor, i64::from(p.share_ppm.unwrap_or(0))) {
+            (true, ..) => Pays::Rest,
+            (_, Some(n), _) => Pays::Amount(n),
+            (_, _, ppm) if p.agreed => Pays::Agreement(ppm),
+            (_, _, ppm) => Pays::Share(ppm),
+        };
+        held.entry(p.membership_id).or_default().push(Part { who: p.payer, pays, from: Some(p.starts_on), to: p.ends_on });
+    }
+    Ok(held)
+}
+
+/// Keeps who pays for what by a complete import, so that it can be held against Harbor long after the files are gone.
+async fn keep_payers(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result<()> {
+    if !sqlx::query_scalar::<_, bool>("SELECT whole FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await? {
+        return Ok(());
+    }
+    let told = shares::paying(&checked.files);
+    let keys: Vec<&str> = told.keys().copied().chain(checked.unsettled.iter().map(|u| u.id.as_str())).collect();
+    sqlx::query("DELETE FROM platform.payers_told t WHERE source = $1 AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) k WHERE k = t.membership_key)")
+        .bind(&checked.source)
+        .bind(&keys)
+        .execute(&mut *db)
+        .await?;
+    // Where the file with the parts did not come this time, what an earlier one said still stands.
+    let clear = told.iter().filter(|(id, _)| !checked.as_is.contains(**id)).map(|(id, p)| json!({ "membership_key": id, "told": p }));
+    let rows: Vec<Value> = clear.chain(checked.unsettled.iter().map(|u| json!({ "membership_key": u.id, "told": null }))).collect();
+    for chunk in rows.chunks(5_000) {
+        sqlx::query(
+            "INSERT INTO platform.payers_told AS t (source, membership_key, told) SELECT $1, membership_key, nullif(told, 'null') FROM jsonb_to_recordset($2) r(membership_key text, told jsonb)
+             ON CONFLICT (source, membership_key) DO UPDATE SET told = excluded.told WHERE t.told IS DISTINCT FROM excluded.told",
+        )
+        .bind(&checked.source)
+        .bind(json!(chunk))
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// The next bill of every payer, from the files and from what Harbor holds. A club can agree in total and
+/// still send the bills to the wrong people. Says nothing when nobody shares a bill on either side.
+pub(crate) async fn payers_proof(db: &mut PgConnection, checked: &Checked, memberships: &[(&Row, Uuid)]) -> Result<Vec<MoneyProof>> {
+    let targets: Vec<Uuid> = memberships.iter().map(|m| m.1).collect();
+    let mut held = held_parts(db, &targets).await?;
+    let sent: HashSet<&str> = rows_of(checked, "membership_payers").iter().filter_map(|r| r.text("membership_id")).collect();
+    if held.is_empty() && sent.is_empty() {
+        return Ok(Vec::new());
     }
     let own: Vec<(Uuid, Uuid, Uuid, String, i64)> = sqlx::query_as(
         "SELECT m.id, coalesce(a.person_id, a.company_id), m.club_id, a.currency::text, coalesce((SELECT amount_minor FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.reason = 'imported' LIMIT 1), 0)
@@ -1708,7 +1749,7 @@ pub(crate) async fn payers_proof(db: &mut PgConnection, checked: &Checked, membe
     let mut sums: HashMap<(Uuid, String), HashMap<Uuid, (i64, i64)>> = HashMap::new();
     for (row, id) in memberships {
         let (Some((payer, club, currency, usual)), Some(day)) = (own.get(id), shares::next_day(row)) else { continue };
-        let mine = held.remove(id).unwrap_or_default();
+        let parts = held.remove(id).unwrap_or_default();
         // The file with the parts did not come this time, and they stay as they are.
         if checked.as_is.contains(&row.id) {
             continue;
@@ -1722,18 +1763,6 @@ pub(crate) async fn payers_proof(db: &mut PgConnection, checked: &Checked, membe
             // Someone who is not in Harbor cannot get a bill, and is listed without a name.
             sums.entry(who.copied().unwrap_or_default()).or_default().0 += minor;
         }
-        let parts: Vec<Part<Uuid>> = mine
-            .iter()
-            .map(|p| {
-                let pays = match (p.rest, p.amount_minor, i64::from(p.share_ppm.unwrap_or(0))) {
-                    (true, ..) => Pays::Rest,
-                    (_, Some(n), _) => Pays::Amount(n),
-                    (_, _, ppm) if p.agreed => Pays::Agreement(ppm),
-                    (_, _, ppm) => Pays::Share(ppm),
-                };
-                Part { who: p.payer, pays, from: Some(p.starts_on), to: p.ends_on }
-            })
-            .collect();
         let price = Prices { usual: *usual, changes: changes.remove(id).unwrap_or_default() }.on(day);
         for (who, minor) in shares::share(price, *payer, &parts, day) {
             sums.entry(who).or_default().1 += minor;
@@ -2299,7 +2328,8 @@ pub fn zip_up(folder: &Folder) -> anyhow::Result<Vec<u8>> {
 
 /// Blank files to fill in, as a zip.
 #[utoipa::path(get, path = "/v1/imports/template", operation_id = "importTemplate", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
-pub async fn template(_caller: Caller) -> Result<Response> {
+pub async fn template(caller: Caller) -> Result<Response> {
+    caller.need("imports.run")?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())
 }

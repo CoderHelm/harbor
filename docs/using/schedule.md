@@ -6,7 +6,7 @@ order: 2000
 
 # The schedule
 
-Everything here is under **Schedule**. It is for staff. Members cannot book for themselves yet, Harbor sends no message about a booking, and a fee or the price of a program is noted and not charged.
+Everything here is under **Schedule**. It is for staff. Members cannot book for themselves yet, Harbor sends no message about a booking, and the price of a program is noted and not charged. Fees for late cancels and no shows go on the next bill.
 
 ![One day of classes: time, class, coach, room and places booked. Two classes need cover, in red](images/schedule-light.webp)
 

@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import api, { ask, Failure, type Schemas } from "../../api";
+import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, many, money, today } from "../../format";
 import { addMonths } from "../../ui/dates";
@@ -108,7 +108,7 @@ function Paper({ invoice: i }: { invoice: Invoice }) {
 function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void }) {
   const most = i.total_minor - i.credited_minor;
   const [minor, setMinor] = useState<number | null>(most), [reason, setReason] = useState("");
-  const send = useDo((_: void, key) => ask(api.POST("/v1/invoices/{id}/credit", { params: { path: { id: i.id } }, headers: key, body: { amount_minor: minor, reason } })), () => { toast("Taken off the invoice."); onClose(); });
+  const send = useDo((_: void, key) => sure(() => api.POST("/v1/invoices/{id}/credit", { params: { path: { id: i.id } }, headers: key, body: { amount_minor: minor, reason } })), () => { toast("Taken off the invoice."); onClose(); });
   const back = Math.max(0, (minor ?? 0) - i.open_minor);
   const [refund, setRefund] = useState(false), go = useNavigate();
   const paid = i.settlements.filter((s) => s.kind === "payment" && s.source_id && s.amount_minor > 0);

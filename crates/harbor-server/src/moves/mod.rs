@@ -9,6 +9,7 @@ pub mod handback;
 pub mod joins;
 pub mod look;
 pub mod owner;
+pub mod payers;
 pub mod proof;
 pub mod shares;
 pub mod sheet;
@@ -58,19 +59,17 @@ pub struct MoveRow {
 
 const MOVE: &str = "SELECT id, name, club_id, source, size, switch_on, billing_day, lead, state, frozen_at, last_import_id, sample, switched_at, keep_files, closed_at, version FROM platform.move";
 
-/// A move the caller may work on.
+/// A move the caller may work on. It brings what every club shares, such as people and plans, so the permission has
+/// to be there for all of them.
 pub(crate) async fn one(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<MoveRow> {
     caller.need(permission)?;
     let found: Option<MoveRow> = sqlx::query_as(fixed(format!("{MOVE} WHERE id = $1"))).bind(id).fetch_optional(db).await?;
-    let found = found.ok_or_else(|| Error::not_found("move"))?;
-    if let Some(club) = found.club_id {
-        caller.need_at(permission, club)?;
-    }
-    Ok(found)
+    found.ok_or_else(|| Error::not_found("move"))
 }
 
 /// The same, held until the end of the change.
 pub(crate) async fn hold(db: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid) -> Result<MoveRow> {
+    caller.need(permission)?;
     sqlx::query("SELECT 1 FROM platform.move WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *db).await?;
     one(db, caller, permission, id).await
 }
@@ -226,14 +225,10 @@ pub(crate) async fn whole(db: &mut PgConnection, about: MoveRow) -> Result<Move>
 /// Every club's move and where it stands. Clubs move on their own dates.
 #[utoipa::path(get, path = "/v1/moves", operation_id = "listMoves", tag = "Moving data", responses((status = 200, body = [Move])))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Move>>> {
-    let clubs = caller.clubs("imports.run")?;
+    caller.need("imports.run")?;
     let mut db = app.pool.acquire().await?;
-    let rows: Vec<MoveRow> = sqlx::query_as(fixed(format!(
-        "{MOVE} WHERE state <> 'dropped' AND ($1::uuid[] IS NULL OR club_id IS NULL OR club_id = ANY($1)) ORDER BY state = 'closed', switch_on, name"
-    )))
-    .bind(clubs)
-    .fetch_all(&mut *db)
-    .await?;
+    let rows: Vec<MoveRow> =
+        sqlx::query_as(fixed(format!("{MOVE} WHERE state <> 'dropped' ORDER BY state = 'closed', switch_on, name"))).fetch_all(&mut *db).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         out.push(whole(&mut db, row).await?);
@@ -317,9 +312,6 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/moves");
     let tx = &mut change.tx;
     alone(tx, false).await?;
-    if let Some(club) = body.club_id {
-        caller.need_at("imports.run", club)?;
-    }
     let id = Uuid::now_v7();
     begin_move(tx, &caller.actor(), id, &body).await?;
     let about = one(tx, &caller, "imports.run", id).await?;
@@ -342,9 +334,6 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     before.preparing()?;
     if before.club_id.is_some() && body.club_id.is_some_and(|c| Some(c) != before.club_id) {
         return Err(Error::invalid("club_id", "This move belongs to another club. Drop it and start one for this club."));
-    }
-    if let Some(club) = body.club_id {
-        caller.need_at("imports.run", club)?;
     }
     write(tx, id, &body).await?;
     sqlx::query("UPDATE platform.move_line SET day = day + ($2::date - $3::date), version = version + 1 WHERE move_id = $1 AND NOT rehearsal AND $2 <> $3")
@@ -516,7 +505,8 @@ pub async fn save_ask(
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewReason {
     /// `refused` for rows that stay refused, `billing` for a cause of differences, `payer` for someone who
-    /// needs no payment method, `gone` for a record that is missing from a complete export.
+    /// needs no payment method, `gone` for a record that is missing from a complete export, `who_pays` for a
+    /// membership where Harbor is right about who pays and the last import is not.
     pub about: String,
     pub key: String,
     pub reason: String,
@@ -525,10 +515,11 @@ pub struct NewReason {
 /// Say why something may stay as it is. It counts from then on, with your name under it.
 #[utoipa::path(post, path = "/v1/moves/{id}/reasons", operation_id = "addMoveReason", tag = "Moving data", params(("id" = Uuid, Path)), request_body = NewReason, responses((status = 201, body = NewReason), (status = 422, body = Problem)))]
 pub async fn add_reason(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewReason>) -> Result<Answer> {
+    caller.need_any(&["imports.run", "billing.write"])?;
     let permission = match body.about.as_str() {
         "refused" | "gone" => "imports.run",
-        "billing" | "payer" => "billing.write",
-        _ => return Err(Error::invalid("about", "Say refused, billing, payer or gone.")),
+        "billing" | "payer" | "who_pays" => "billing.write",
+        _ => return Err(Error::invalid("about", "Say refused, billing, payer, gone or who_pays.")),
     };
     caller.need(permission)?;
     if body.reason.trim().len() < 3 {

@@ -10,7 +10,6 @@ How a request gets to the database:
 flowchart TD
   people[Staff, website, partner tools] --> edge[CloudFront and firewall]
   edge --> gateway[API Gateway]
-  directory[Cognito or your own directory] -. sign-in .-> gateway
   subgraph private[Private network with no way out]
     api[API function]
     worker[Worker function]
@@ -21,13 +20,16 @@ flowchart TD
   worker --> db
 ```
 
-How longer work and events travel:
+How longer work, sign-in questions and events travel:
 
 ```mermaid
 flowchart TD
   work[API and worker functions] --> files[(File bucket)]
   files -- jobs --> q1[Queue]
   q1 --> worker[Worker function]
+  files -- questions --> q3[Queue]
+  q3 --> signin[Directory function]
+  signin --> directory[Your directory or Cognito]
   files -- events --> q2[Queue]
   q2 --> relay[Relay function]
   relay --> bus[EventBridge]
@@ -38,6 +40,7 @@ flowchart TD
 ```
 
 - **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus, the payments function can reach the payment provider, and neither can reach the database.
+- **Company directories are asked by a function of their own.** The API leaves a question as a file under `directory/requests/`, and the answer comes back as one. That function holds the client secrets and cannot reach the database. What the API must keep, such as the pass for the hourly check, is sealed so that only that function can open it.
 - **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
 - **Another system's database is read from outside.** `harbor bring` runs on a computer that system already lets in, and hands over files with a key like any other caller. The install itself opens no connection to it.
 - **Nothing is shared.** One install is one account's own stack. There is no service of this project in the path of a request.
@@ -55,6 +58,7 @@ flowchart TD
 | Cache | In the program, for records that never change once published | Nothing to clear and nothing extra to install |
 | Back office | React and TypeScript, built to static files and carried inside the program | The strongest accessible component ecosystem and the largest pool of contributors. The screen and its API always match |
 | API client | TypeScript types generated from the OpenAPI document | A renamed field breaks the build and never a screen |
+| Company directories | Asked by Harbor itself, not through Cognito | Cognito never asks a directory again about someone who came in through it, and keeps groups the directory has since taken away. Then a person who left could stay signed in |
 | Ids | UUID version 7, made by the program | They sort by time and can be made before the insert |
 | Money | Whole numbers in the currency's smallest unit, with the currency | No rounding surprises |
 | License | Apache 2.0 | Free to use, change and sell |

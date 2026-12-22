@@ -34,6 +34,7 @@ export const DOCS = [
   ] },
   { name: "Running it", folder: "docs/running", pages: [
     { slug: "install", file: "docs/install.md", name: "Install on AWS", about: "From a browser or a terminal, as one stack in your own account." },
+    { slug: "signing-in", file: "docs/sign-in.md", name: "Signing in", about: "Microsoft, Okta, Google or a password, with a second step, and who may do what." },
     { slug: "costs", file: "docs/costs.md", name: "What it costs", about: "What AWS charges for, with the sums and where each price comes from." },
     { slug: "updating", file: "docs/updating.md", name: "Updating", about: "One press, and it is taken back if requests start to fail." },
     { slug: "backups", file: "docs/backups.md", name: "Backups and restoring", about: "What is kept, for how long, and how to go back." },

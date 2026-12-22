@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
+import { WhoPays } from "./apart";
 import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
 import { Why } from "./why";
 
@@ -32,6 +33,7 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
       </Now>
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
+      {bills && !t.confirmed_at && <WhoPays move={m} turn={t.id} />}
       {["switched", "back", "closed"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Parts move={m} here={t.state !== "back"} />}
       {["back"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Billed move={m} turn={t} />}
       {t.state === "back" && <Changes move={m} turn={t} />}
@@ -47,7 +49,7 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
   const q = useQuery({ queryKey: ["move", m.id, "shares", t.id], enabled: bills, queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/shares", { params })) });
   const [told, setTold] = useState<string>();
   const list = q.data?.shares ?? [], mark = q.data?.mark;
-  const give = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/back", { params, headers: key, body: { reason, shares: told ?? null } })), onClose);
+  const give = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/back", { params, headers: key, body: { reason, shares: told ?? null } })), onClose);
   return (
     <Why title="Go back" does="Go back" blue wide={list.length > 0} busy={give.isPending} error={give.error} hint={t.rehearsal ? "For a rehearsal, say so." : undefined}
       ready={!bills || (!!q.data && (!list.length || told === mark))} onClose={onClose} onSay={(reason) => give.mutate(reason, { onError: () => { q.refetch(); } })}>
@@ -72,7 +74,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params: { path: { id: m.id, turn: t.id } } })) });
   const [most, setMost] = useState(20);
   const [asking, setAsking] = useState(false);
-  const off = useDo((payers: number, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
+  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
   if (t.confirmed_at) return null;
   return (
     <Section title="Take them off the old billing" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>
@@ -80,7 +82,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <>
           <p>In your current system, stop the billing of each of these {many(q.data.length, "payer")}. Take out planned runs, retries and payment links too. Then say so here.</p>
           <List label="Take them off the old billing" first="Payer" rows={q.data.slice(0, most)} id={(p) => p.id} name={(p) => (p.person_id ? <Link to={`/members/${p.person_id}`}>{p.name}</Link> : p.name)} sub={(p) => p.old_id && `Number ${p.old_id}`} columns={[
-            { name: "Pays for", phone: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
+            { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
           <p><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></p>

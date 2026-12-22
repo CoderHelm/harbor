@@ -8,6 +8,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::app::App;
+use crate::demo_staff;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 
@@ -86,7 +87,9 @@ const NOTES: &[&str] = &[
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
-    imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await
+    let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
+    demo_staff::load(&app.pool).await?;
+    Ok(import)
 }
 
 /// Refuses a database that holds a club or a person who is not Tidewater's, so an install

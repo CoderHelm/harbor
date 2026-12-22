@@ -1,5 +1,6 @@
 import { useState } from "react";
 import api, { type Schemas } from "../../api";
+import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Failed, Field, Loading } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useSetup, wrong } from "./data";
 import { dayOf, minutesOf, plainClock, span, timeOf } from "./plan";
@@ -7,11 +8,12 @@ import { dayOf, minutesOf, plainClock, span, timeOf } from "./plan";
 /** Time a room is closed or kept, as it stands. */
 export function HoldForm({ hold: h, onClose }: { hold: Schemas["Hold"]; onClose: () => void }) {
   const free = useChange((_: void, key) => ask(api.POST("/v1/schedule/holds/{id}/remove", { params: { path: { id: h.id } }, headers: key })), () => { onClose(); return `${h.space} is free again.`; });
+  const writes = useMay("schedule.write");
   return (
     <Dialog title={h.title} onClose={onClose}>
       {free.error && <Failed error={free.error} />}
       <p>{h.space}, {longDay(dayOf(h.starts_local))}, {span(h)}. {h.kind_name}.</p>
-      <div className="dialog-foot"><Button onClick={onClose}>Close</Button><Button kind="main" busy={free.isPending} onClick={() => free.mutate()}>Open the room again</Button></div>
+      <div className="dialog-foot"><Button onClick={onClose}>Close</Button>{writes && <Button kind="main" busy={free.isPending} onClick={() => free.mutate()}>Open the room again</Button>}</div>
     </Dialog>
   );
 }

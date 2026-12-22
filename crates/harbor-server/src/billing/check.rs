@@ -439,8 +439,8 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
 #[utoipa::path(get, path = "/v1/billing/runs/{id}/check", operation_id = "checkBillingRun", tag = "Billing", params(("id" = Uuid, Path)),
     responses((status = 200, body = RunCheck), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<RunCheck>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
-    caller.need_at("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?)?;
+    caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?, "billing run")?;
     Ok(Json(check(&mut *app.pool.acquire().await?, id).await?))
 }

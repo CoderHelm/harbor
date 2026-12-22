@@ -246,6 +246,29 @@ fn the_first_bill_of_everybody_to_the_cent() {
     assert_eq!(share(12_900, "ada", &[part("quayside", Pays::Share(255_500), "", "")], d("2030-04-01")), [("quayside", 3_296), ("ada", 9_604)]);
 }
 
+#[test]
+fn two_sides_are_apart_from_the_first_day_that_somebody_pays_another_amount() {
+    let part = |who, pays, from: &str, to: &str| Part { who, pays, from: (!from.is_empty()).then(|| d(from)), to: (!to.is_empty()).then(|| d(to)) };
+    let price = [(d("2030-01-01"), None, 10_000)];
+    let half = [part("ben", Pays::Share(500_000), "", "")];
+    let first = d("2030-04-01");
+    let differ = |one: (&'static str, &[Part<&'static str>]), other: (&'static str, &[Part<&'static str>]), until| apart(&price, one, other, first, until);
+    assert_eq!(differ(("ada", &half), ("ada", &half), None), None);
+    // The same said in another way.
+    assert_eq!(differ(("ada", &half), ("ben", &[part("ada", Pays::Amount(5_000), "", "")]), None), None);
+    assert_eq!(differ(("ada", &half), ("ada", &[]), None), Some((first, vec![("ada", 5_000, 10_000), ("ben", 5_000, 0)])));
+    assert_eq!(differ(("ada", &[]), ("ben", &[]), None), Some((first, vec![("ada", 10_000, 0), ("ben", 0, 10_000)])));
+    // One that ended before the first day, one that ends after it, and one that begins after the membership has ended.
+    assert_eq!(differ(("ada", &[part("ben", Pays::Rest, "", "2030-03-31")]), ("ada", &[]), None), None);
+    let ends = [part("ben", Pays::Share(500_000), "", "2030-05-31")];
+    assert_eq!(differ(("ada", &half), ("ada", &ends), None).unwrap().0, d("2030-06-01"));
+    assert_eq!(differ(("ada", &half), ("ada", &ends), Some(d("2030-05-31"))), None);
+    // Half of the price and 50.00 are the same until the price changes.
+    let fixed = [part("ben", Pays::Amount(5_000), "", "")];
+    let rises = [(d("2030-01-01"), None, 10_000), (d("2030-07-01"), None, 1_000)];
+    assert_eq!(apart(&rises, ("ada", &half), ("ada", &fixed), first, None), Some((d("2030-07-01"), vec![("ada", 5_500, 6_000), ("ben", 5_500, 5_000)])));
+}
+
 /// An agreement counts from its own day, also inside a month, and a whole month is the same either way.
 #[test]
 fn an_agreement_comes_to_the_same_on_the_bill() {

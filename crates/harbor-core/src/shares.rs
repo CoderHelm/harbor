@@ -15,7 +15,8 @@ use crate::tax::part;
 
 pub const MILLION: i64 = 1_000_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Pays {
     Amount(i64),
     /// Millionths of the whole. Half a cent is rounded up.
@@ -27,7 +28,7 @@ pub enum Pays {
 }
 
 /// What one payer pays, and on which days.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part<T> {
     pub who: T,
     pub pays: Pays,
@@ -56,6 +57,35 @@ pub fn share<T: Copy>(amount: i64, own: T, parts: &[Part<T>], day: NaiveDate) ->
     }
     out.push((own, left));
     out
+}
+
+/// What each payer pays on one side and on the other.
+pub type Sides<T> = Vec<(T, i64, i64)>;
+
+/// The first day from `from` on that two sides do not divide a price alike. A side is the membership's own payer and
+/// the parts. The prices are the lines that make up the price together, with their first and last day.
+pub fn apart<T: Copy + Ord>(
+    prices: &[(NaiveDate, Option<NaiveDate>, i64)],
+    one: (T, &[Part<T>]),
+    other: (T, &[Part<T>]),
+    from: NaiveDate,
+    until: Option<NaiveDate>,
+) -> Option<(NaiveDate, Sides<T>)> {
+    let after = |d: Option<NaiveDate>| d.and_then(|d| d.checked_add_days(Days::new(1)));
+    let turns = one.1.iter().chain(other.1).flat_map(|p| [p.from, after(p.to)]).chain(prices.iter().flat_map(|p| [Some(p.0), after(p.1)])).flatten();
+    let days: BTreeSet<NaiveDate> = turns.filter(|d| *d > from).chain([from]).filter(|d| until.is_none_or(|u| *d <= u)).collect();
+    days.into_iter().find_map(|day| {
+        let price: i64 = prices.iter().filter(|p| p.0 <= day && p.1.is_none_or(|to| day <= to)).map(|p| p.2).sum();
+        let mut sums: BTreeMap<T, (i64, i64)> = BTreeMap::new();
+        for (who, n) in share(price, one.0, one.1, day) {
+            sums.entry(who).or_default().0 += n;
+        }
+        for (who, n) in share(price, other.0, other.1, day) {
+            sums.entry(who).or_default().1 += n;
+        }
+        let differ = sums.values().any(|(a, b)| a != b);
+        differ.then(|| (day, sums.into_iter().filter(|(_, s)| *s != (0, 0)).map(|(who, (a, b))| (who, a, b)).collect()))
+    })
 }
 
 /// The key in `Known` for memberships whose payers were loaded from this source before.
@@ -173,6 +203,43 @@ fn filled(files: &[CheckedFile], name: &str) -> bool {
 
 fn minor(row: &Row) -> i64 {
     row.values.get("amount").and_then(serde_json::Value::as_i64).unwrap_or_default()
+}
+
+/// Somebody who pays, by the file that lists them and their key in it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Listed {
+    pub file: String,
+    pub key: String,
+}
+
+/// Who pays for one membership. The first of `who` is its own payer, and a part names one of them by their place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paying {
+    pub who: Vec<Listed>,
+    pub parts: Vec<Part<usize>>,
+}
+
+/// What the files say about who pays, by the membership's id.
+pub fn paying(files: &[CheckedFile]) -> HashMap<&str, Paying> {
+    let about = About::read(files);
+    let listed = |p: Payer| match p {
+        Payer::Person(key) => Listed { file: "people".into(), key: key.into() },
+        Payer::Company(key) => Listed { file: "companies".into(), key: key.into() },
+    };
+    let one = |m: &Row| {
+        let mut who = vec![listed(Payer::Person(m.text("payer_person_id").unwrap_or_default()))];
+        let mut place = |p: Payer| {
+            let l = listed(p);
+            who.iter().position(|w| *w == l).unwrap_or_else(|| {
+                who.push(l);
+                who.len() - 1
+            })
+        };
+        let parts = about.payers(m).iter().filter_map(|r| part_of(r));
+        let parts = parts.map(|p| Part { who: place(p.who), pays: p.pays, from: p.from, to: p.to }).collect();
+        Paying { who, parts }
+    };
+    rows(files, "memberships").iter().map(|m| (m.id.as_str(), one(m))).collect()
 }
 
 fn first_of<'a>(about: &About<'a>, membership: &'a Row) -> Vec<(Payer<'a>, i64)> {
