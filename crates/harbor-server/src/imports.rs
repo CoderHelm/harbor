@@ -167,7 +167,7 @@ pub(crate) async fn follow(db: &mut PgConnection) -> Result<()> {
 }
 
 /// Old ids that rows can point at, and what they are here.
-struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
+pub(crate) struct Links(HashMap<&'static str, HashMap<String, Uuid>>);
 
 impl Links {
     async fn read(db: &mut PgConnection, source: &str) -> Result<Self> {
@@ -1768,7 +1768,7 @@ fn by_word(skipped: &[Skipped]) -> Vec<SkippedRows> {
 /// A refusal without the value it names, which is another one in every row.
 fn in_common(message: &str) -> String {
     let parts: Vec<&str> = message.split('"').collect();
-    if parts.len() % 2 == 0 {
+    if parts.len().is_multiple_of(2) {
         return message.into();
     }
     parts.iter().enumerate().map(|(n, p)| if n % 2 == 1 { "\"...\"" } else { p }).collect()

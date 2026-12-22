@@ -173,32 +173,37 @@ fn a_person_on_two_rows_is_one_and_two_people_with_one_number_are_refused() {
 
 #[test]
 fn an_agreement_listed_twice_is_one_only_when_both_rows_agree() {
-    let through = |second: &str| {
+    let checked = |first: &str, second: &str| {
         let folder = files(&[
             ("members.csv", "Member ID,First Name,Last Name,DOB\n1,Ada,Moss,1980-02-03\n2,Ben,Moss,1981-02-03\n"),
-            (
-                "agreements.csv",
-                &format!("Agreement No,Member ID,Payer,Plan,Start,End,Paid To,Price\nA1,1,1,Swim,2030-01-01,2030-12-31,2030-07-31,50\nA1,2,{second},50\n"),
-            ),
+            ("agreements.csv", &format!("Agreement No,Member ID,Payer,Plan,Start,End,Paid To,Price\nA1,1,{first},50\nA1,2,{second},50\n")),
         ]);
         let (tables, sketches) = sketches(&folder);
         let mut recipe = settled(guess(&sketches));
         let columns = &mut recipe.tables.iter_mut().find(|t| t.subject == Subject::Memberships).unwrap().columns;
         columns.extend([("Payer".to_string(), "payer_id".to_string()), ("Paid To".into(), "billed_through".into())]);
-        let checked = through(&tables, &recipe).1;
-        let said = |file: &str| checked.problems.iter().filter(|p| p.file == file).map(|p| p.old_id.clone().unwrap()).collect::<Vec<_>>();
-        (rows(&checked, "memberships"), rows(&checked, "membership_people"), said("memberships"))
+        through(&tables, &recipe).1
     };
-    let shared = (1, 2, vec![]);
-    assert_eq!(through("1,Swim,2030-01-01,2030-12-31,2030-07-31"), shared);
-    assert_eq!(through(",Swim,2030-01-01,,"), shared);
-    // Nobody knows which of two payers is right, so neither row is taken.
-    let (memberships, _, said) = through("2,Swim,2030-01-01,2030-12-31,2030-07-31");
-    assert_eq!((memberships, said), (0, vec!["A1".to_string(), "A1".to_string()]));
-    // Another end, another day it is paid to: the first may be billed for longer than anybody agreed.
-    for second in ["1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31"] {
-        let (memberships, _, said) = through(second);
-        assert_eq!((memberships, said), (0, vec!["A1".to_string(), "A1".to_string()]), "{second}");
+    let full = "1,Swim,2030-01-01,2030-12-31,2030-07-31";
+    // What one row leaves empty is filled in from the other, the day it is paid to as well. A row without any day says nothing about them.
+    let short = "1,Swim,2030-01-01,2030-12-31,";
+    for (first, second) in [(full, full), (full, short), (short, full), (full, ",Swim,,,"), ("1,Swim,,,", full)] {
+        let c = checked(first, second);
+        assert_eq!((rows(&c, "memberships"), rows(&c, "membership_people"), c.refused(), c.unbilled.len()), (1, 2, 0, 0), "{first} and {second}");
+        let m = &c.files.iter().find(|f| f.spec.name == "memberships").unwrap().rows[0];
+        assert_eq!((m.text("ends_on"), m.text("billed_through")), (Some("2030-12-31"), Some("2030-07-31")), "{first} and {second}");
+    }
+    // Another payer, another end, another day it is paid to, and one that ends beside one that goes on: nobody knows which is right.
+    let open = "1,Swim,2030-01-01,,2030-07-31";
+    let others = ["2,Swim,2030-01-01,2030-12-31,2030-07-31", "1,Swim,2030-01-01,2030-06-30,2030-07-31", "1,Swim,2030-01-01,2030-12-31,2030-08-31", open];
+    for (first, second) in others.into_iter().map(|o| (full, o)).chain([(open, full)]) {
+        let c = checked(first, second);
+        let said: Vec<_> = c.problems.iter().filter(|p| p.file == "memberships").map(|p| (p.old_id.as_deref(), p.message.as_str())).collect();
+        assert_eq!((rows(&c, "memberships"), said.len(), c.unbilled.len()), (0, 2, 1), "{first} and {second}: {said:?}");
+        assert!(said.iter().all(|s| s.0 == Some("A1")), "{said:?}");
+        if first == open || second == open {
+            assert!(said.iter().all(|s| s.1.contains("no last day") && s.1.contains("last day 2030-12-31")), "{said:?}");
+        }
     }
 }
 
