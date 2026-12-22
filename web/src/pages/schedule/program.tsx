@@ -47,7 +47,7 @@ export function Program() {
             { name: "Do", quiet: true, right: true, phone: true, cell: (e) => <Menu label={`More for ${e.first_name} ${e.last_name}`} words="More" look="button plain small" items={[...(o.level_taught ? [{ name: "Passed a level", do: () => setDoing({ what: "level" as const, who: e }) }] : []), { name: "End enrollment", do: () => setDoing({ what: "leave", who: e }) }]} /> },
           ]} /> : <p className="quiet">Nobody yet.</p>}
         </Section>
-        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={old} columns={[
+        {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => <>{old(e)}<span className="on-phone">Number {o.waitlist.indexOf(e) + 1}{parts(e) && `, ${parts(e)}`}</span></>} columns={[
           ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
           { name: "Number", cell: (e) => `Number ${o.waitlist.indexOf(e) + 1}` },
           { name: "Do", quiet: true, right: true, phone: true, cell: (e) => <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button> },
