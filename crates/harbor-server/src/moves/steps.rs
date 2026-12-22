@@ -262,11 +262,11 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         Some(club) => joins::payers(db, club, about.id).await?,
         None => Vec::new(),
     };
-    let listed = payers.iter().filter(|p| p.state != "matched" && p.reason.is_none()).count() as i64;
+    let listed = payers.iter().filter(|p| !p.ready()).count() as i64;
     let payments = match (payers.len(), listed) {
         (0, _) => found(club.is_some() && trial_done, "Nobody here pays by the month or the year."),
-        (n, 0) => found(true, format!("All {n} payers are matched with the payment provider or excused by name.")),
-        (n, _) => found(false, format!("{listed} of {n} payers are not matched with the payment provider.")),
+        (n, 0) => found(true, format!("All {n} payers are matched with the payment provider, pay by invoice or are excused by name.")),
+        (n, _) => found(false, format!("{listed} of {n} payers cannot be charged yet. They are not matched with the payment provider.")),
     };
     let (staff, ready): (i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER (WHERE s.trained_at IS NOT NULL AND EXISTS (SELECT 1 FROM platform.staff_user u WHERE lower(u.email) = lower(s.email) AND u.disabled_at IS NULL AND u.last_sign_in_at IS NOT NULL))

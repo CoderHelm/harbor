@@ -150,7 +150,8 @@ async fn who(db: &mut PgConnection, about: &MoveRow, written: &[String]) -> Resu
         "SELECT lower(source_key), target_id FROM platform.import_record WHERE source = $2 AND file = 'people' AND lower(source_key) = ANY($1)
          UNION SELECT p.id::text, p.id FROM people.person p WHERE p.id::text = ANY($1)
          UNION SELECT lower(e.value), e.person_id FROM people.person_external_ref e WHERE lower(e.value) = ANY($1)
-         UNION SELECT lower(c.value), c.person_id FROM people.person_contact c WHERE c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = ANY($1)",
+         UNION SELECT lower(c.value), c.person_id FROM people.person_contact c WHERE c.kind = 'email' AND c.ended_at IS NULL AND lower(c.value) = ANY($1)
+         UNION SELECT lower(o.name), o.id FROM people.company o WHERE lower(o.name) = ANY($1)",
     )
     .bind(written)
     .bind(&about.source)
@@ -231,30 +232,32 @@ async fn compare(db: &mut PgConnection, about: &MoveRow, body: &NewProof) -> Res
     }
     let covered: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT p.person_id FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id JOIN billing.account a ON a.id = m.account_id
-         WHERE p.person_id = ANY($1) AND a.person_id <> p.person_id AND m.state <> 'ended'",
+         WHERE p.person_id = ANY($1) AND a.person_id IS DISTINCT FROM p.person_id AND m.state <> 'ended'",
     )
     .bind(there.keys().copied().collect::<Vec<_>>())
     .fetch_all(&mut *db)
     .await?;
-    let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1)")
-        .bind(there.keys().copied().collect::<Vec<_>>())
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .collect();
-    for (person, (minor, lines, w)) in there {
-        let expected = here.remove(&person);
+    let named: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id, first_name || ' ' || last_name, true FROM people.person WHERE id = ANY($1) UNION ALL SELECT id, name, false FROM people.company WHERE id = ANY($1)",
+    )
+    .bind(there.keys().copied().collect::<Vec<_>>())
+    .fetch_all(db)
+    .await?;
+    let names: HashMap<Uuid, (String, bool)> = named.into_iter().map(|(id, name, person)| (id, (name, person))).collect();
+    for (payer, (minor, lines, w)) in there {
+        let expected = here.remove(&payer);
         let ours = expected.as_ref().map_or(0, |e| e.minor);
         if ours == minor {
             sums.same += 1;
             continue;
         }
         let mut facts = expected.map(|e| e.facts).unwrap_or_default();
-        facts.paid_by_other = covered.contains(&person);
+        facts.paid_by_other = covered.contains(&payer);
+        let (name, person) = names.get(&payer).cloned().unwrap_or((w, false));
         differ.push(Differs {
-            key: person.to_string(),
-            person_id: Some(person.to_string()),
-            payer: names.get(&person).cloned().unwrap_or(w),
+            key: payer.to_string(),
+            person_id: person.then(|| payer.to_string()),
+            payer: name,
             here_minor: ours,
             there_minor: minor,
             lines,
@@ -263,8 +266,8 @@ async fn compare(db: &mut PgConnection, about: &MoveRow, body: &NewProof) -> Res
     }
     for e in here.into_values().filter(|e| e.minor != 0) {
         differ.push(Differs {
-            key: e.person.to_string(),
-            person_id: Some(e.person.to_string()),
+            key: e.payer.to_string(),
+            person_id: e.person.map(|p| p.to_string()),
             payer: e.name,
             here_minor: e.minor,
             facts: e.facts,

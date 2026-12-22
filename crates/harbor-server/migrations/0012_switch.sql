@@ -362,14 +362,12 @@ CREATE OR REPLACE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS b
   END
 $$;
 
--- The same for something that happened at a moment, such as a late cancel. Harbor's part begins with the day it
--- began to charge this payer, by the clock of the club. Anything from before belongs to whoever charged then.
+-- The same for a fee, which goes by the moment it happened and not by the day as dues do. The current system may
+-- already have taken a fee from the morning of the day Harbor began, so a person decides about that one.
 CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$
-  SELECT platform.may_charge(club, person) AND coalesce((
-    SELECT (happened_at AT TIME ZONE c.time_zone)::date >= (coalesce(
-        (SELECT h.charge_from FROM platform.person_here h WHERE h.person_id = person AND h.club_id = club AND h.ended_at IS NULL AND h.since IS NOT NULL),
-        (SELECT r.charge_from FROM platform.run_by r WHERE r.club_id = club AND r.area = 'payments')) AT TIME ZONE c.time_zone)::date
-    FROM platform.club c WHERE c.id = club), true)
+  SELECT platform.may_charge(club, person) AND coalesce(happened_at >= coalesce(
+      (SELECT h.charge_from FROM platform.person_here h WHERE h.person_id = person AND h.club_id = club AND h.ended_at IS NULL AND h.since IS NOT NULL),
+      (SELECT r.charge_from FROM platform.run_by r WHERE r.club_id = club AND r.area = 'payments')), true)
 $$;
 
 -- Why Harbor bills nobody for something that happened at a moment, or NULL when it does. A person decides what becomes of it.
@@ -377,8 +375,8 @@ $$;
 -- theirs: the current system ran it then and charges now.
 CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$
   WITH ours AS (
-    SELECT t.switched_at, t.returned_at, (t.confirmed_at AT TIME ZONE c.time_zone)::date <= (happened_at AT TIME ZONE c.time_zone)::date AS charged
-    FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id JOIN platform.club c ON c.id = m.club_id
+    SELECT t.switched_at, t.returned_at, t.confirmed_at <= happened_at AS charged
+    FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id
     WHERE m.club_id = club AND NOT t.rehearsal AND t.switched_at IS NOT NULL AND (t.returned_at IS NULL OR happened_at <= t.returned_at)
       AND (t.what = 'club' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = t.id AND h.person_id = person AND h.club_id = club)))
   SELECT CASE
@@ -387,6 +385,25 @@ CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happ
     WHEN platform.may_charge(club, person) OR EXISTS (SELECT 1 FROM ours WHERE switched_at <= happened_at) THEN 'before_harbor'
     ELSE 'theirs'
   END
+$$;
+
+-- Everyone who pays for a membership of a club: its own payer, whoever else pays a part of the bill, and a
+-- company by its agreement, which has no account before its first bill. Days are empty for the own payer.
+CREATE FUNCTION platform.who_pays(club uuid) RETURNS TABLE (membership_id uuid, payer uuid, account_id uuid, person_id uuid, company_id uuid, name text, sorted_by text,
+  own boolean, collect text, starts_on date, ends_on date) LANGUAGE sql STABLE AS $$
+  SELECT x.membership_id, coalesce(p.id, co.id, x.account_id), x.account_id, p.id, co.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name'),
+    lower(coalesce(p.last_name || ' ' || p.first_name, co.name)), x.own, x.collect, x.starts_on, x.ends_on
+  FROM (
+    SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
+      FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.club_id = $1
+    UNION ALL
+    SELECT m.id, a.id, a.person_id, a.company_id, false, a.collect, s.starts_on, s.ends_on
+      FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account a ON a.id = s.account_id WHERE m.club_id = $1
+    UNION ALL
+    SELECT m.id, a.id, NULL, s.company_id, false, coalesce(a.collect, 'invoice'), s.starts_on, s.ends_on
+      FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = m.account_id
+      LEFT JOIN billing.account a ON a.company_id = s.company_id AND a.club_id = m.club_id AND a.currency = o.currency WHERE m.club_id = $1
+  ) x LEFT JOIN people.person p ON p.id = x.person_id LEFT JOIN people.company co ON co.id = x.company_id
 $$;
 
 -- An import says so in its own transaction. Everything else is a person or a program at work in Harbor.

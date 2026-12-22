@@ -235,10 +235,23 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             if !body.rehearsal {
                 left_open(tx, &about, "people", &ids).await?;
             }
+            let company: Option<String> = sqlx::query_scalar(
+                "SELECT w.name FROM platform.who_pays($1) w JOIN platform.who_pays($1) o ON o.membership_id = w.membership_id JOIN memberships.membership m ON m.id = w.membership_id
+                 WHERE w.company_id IS NOT NULL AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND o.person_id = ANY($2) ORDER BY 1 LIMIT 1",
+            )
+            .bind(club)
+            .bind(&ids)
+            .fetch_optional(&mut **tx)
+            .await?;
+            if let Some(name) = company.filter(|_| !body.rehearsal) {
+                return Err(Error::conflict(format!(
+                    "{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club."
+                )));
+            }
             let short: Vec<String> = joins::payers(tx, club, id)
                 .await?
                 .into_iter()
-                .filter(|p| ids.contains(&p.person_id) && p.state != "matched" && p.reason.is_none())
+                .filter(|p| p.person_id.is_some_and(|id| ids.contains(&id)) && !p.ready())
                 .map(|p| p.name)
                 .collect();
             if !body.rehearsal && !short.is_empty() {
@@ -564,7 +577,10 @@ pub async fn back(
 /// A payer to take out of the billing of the previous system.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct OffPayer {
-    pub person_id: Uuid,
+    /// The person or the company.
+    pub id: Uuid,
+    /// Nothing for a company.
+    pub person_id: Option<Uuid>,
     pub old_id: Option<String>,
     pub name: String,
     /// What they pay for at this club.
@@ -575,14 +591,21 @@ pub struct OffPayer {
 
 async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<Vec<OffPayer>> {
     Ok(sqlx::query_as(
-        "SELECT p.id AS person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
-           p.first_name || ' ' || p.last_name AS name, string_agg(DISTINCT c.name, ', ' ORDER BY c.name) AS plans,
-           (SELECT string_agg(DISTINCT oc.name || ' at ' || ob.name, ', ') FROM billing.account oa JOIN memberships.membership om ON om.account_id = oa.id JOIN catalog.plan oc ON oc.id = om.plan_id
-              JOIN platform.club ob ON ob.id = om.club_id WHERE oa.person_id = p.id AND om.club_id <> $2 AND om.state <> 'ended' AND platform.runner(om.club_id, 'payments', p.id) = 'there') AS stays
-         FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id JOIN catalog.plan c ON c.id = m.plan_id
-         WHERE m.state <> 'ended' AND m.club_id = $2 AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = p.id)
-           ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL) END
-         GROUP BY p.id ORDER BY lower(p.last_name), lower(p.first_name), p.id",
+        "WITH ours AS (
+           SELECT w.payer, w.person_id, w.name, w.sorted_by, string_agg(DISTINCT CASE WHEN w.own THEN c.name ELSE 'a part of ' || c.name END, ', ') AS plans
+           FROM platform.who_pays($2) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date)
+             AND CASE WHEN $4 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $1 AND h.person_id = w.person_id)
+               ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = w.person_id AND h.club_id = $2 AND h.ended_at IS NULL) END
+           GROUP BY 1, 2, 3, 4),
+         elsewhere AS (
+           SELECT w.payer, string_agg(DISTINCT CASE WHEN w.own THEN '' ELSE 'a part of ' END || c.name || ' at ' || b.name, ', ') AS stays
+           FROM platform.club b CROSS JOIN LATERAL platform.who_pays(b.id) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
+           WHERE b.id <> $2 AND m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND w.payer IN (SELECT payer FROM ours)
+             AND platform.runner(b.id, 'payments', w.person_id) = 'there'
+           GROUP BY 1)
+         SELECT o.payer AS id, o.person_id, (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = o.person_id LIMIT 1) AS old_id,
+           o.name, o.plans, e.stays FROM ours o LEFT JOIN elsewhere e ON e.payer = o.payer ORDER BY o.sorted_by, o.payer",
     )
     .bind(turn.id)
     .bind(about.club_id)
@@ -673,6 +696,17 @@ pub async fn confirm(
     change.finish(&app, answer).await
 }
 
+/// What one payer pays of a bill.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BillPart {
+    /// The person or the company.
+    pub id: Uuid,
+    /// Nothing for a company.
+    pub person_id: Option<Uuid>,
+    pub payer: String,
+    pub amount_minor: i64,
+}
+
 /// A bill that has fallen due and that neither system is known to have made.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Unbilled {
@@ -683,7 +717,10 @@ pub struct Unbilled {
     /// The first and last day nobody has billed.
     pub from: NaiveDate,
     pub to: NaiveDate,
+    /// The whole amount, whoever pays it.
     pub amount_minor: i64,
+    /// Everyone who pays a part of it. The parts come to the whole.
+    pub parts: Vec<BillPart>,
     pub currency: String,
     /// It reaches back further than Harbor bills by itself, so somebody has to bill the older days by hand.
     pub gap: bool,
@@ -695,7 +732,8 @@ pub struct Unbilled {
 async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result<Vec<Unbilled>> {
     let club = about.club()?;
     let held: Vec<(Uuid, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT m.id, p.id, p.first_name || ' ' || p.last_name FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id
+        "SELECT m.id, p.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          JOIN catalog.plan c ON c.id = m.plan_id WHERE m.club_id = $1 AND c.billing_cadence <> 'once'
            AND EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $1 AND h.ended_at IS NULL AND ($2 <> 'people' OR h.turn_id = $3)) = ($2 = 'people')",
     )
@@ -715,16 +753,23 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
     .map(|(k, r, by)| (k, (r, by)))
     .collect();
     let mut out: Vec<Unbilled> = Vec::new();
-    for o in joins::owed_now(db, club, &payers.keys().copied().collect::<Vec<_>>()).await? {
+    let owed = joins::owed_now(db, club, &payers.keys().copied().collect::<Vec<_>>()).await?;
+    let mut parts: HashMap<Uuid, Vec<BillPart>> = HashMap::new();
+    for p in joins::parts(db, club, &owed).await?.into_iter().filter(|p| p.minor != 0) {
+        parts.entry(p.membership).or_default().push(BillPart { id: p.payer, person_id: p.person, payer: p.name, amount_minor: p.minor });
+    }
+    for o in owed {
         if let Some(same) = out.iter_mut().find(|u| u.membership_id == o.membership_id) {
             same.to = same.to.max(o.to);
-            same.amount_minor += o.amount();
             continue;
         }
         let Some((person_id, payer)) = payers.get(&o.membership_id).cloned() else { continue };
         let reason = said.get(&due_key(o.membership_id, o.from)).cloned();
+        let mut parts = parts.remove(&o.membership_id).unwrap_or_default();
+        parts.sort_by_key(|p| (p.person_id != person_id, p.payer.to_lowercase(), p.id));
         out.push(Unbilled {
-            amount_minor: o.amount(),
+            amount_minor: parts.iter().map(|p| p.amount_minor).sum(),
+            parts,
             membership_id: o.membership_id,
             person_id,
             payer,

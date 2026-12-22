@@ -34,7 +34,7 @@ Harbor is built so that it cannot do its part of that. It charges nobody until a
 
 ### Who charges for a missed class or a late cancel from around the switch?
 
-Whoever charged that member on the day it happened. Harbor never bills a fee from before its own first day, nor from a time it has given back. It lists such a fee on the page of the payer with the reason. Somebody then looks in the current system and either bills it once in Harbor or lets it go.
+Whoever charged that member at that moment. Harbor never bills a fee by itself from before it began to charge, not even from the morning of the same day, nor from a time it has given back. It lists such a fee on the page of the payer with the reason. Somebody then looks in the current system and either bills it once in Harbor or lets it go.
 
 ### Will somebody be forgotten?
 

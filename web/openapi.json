@@ -12983,9 +12983,52 @@
           }
         }
       },
+      "BillFee": {
+        "type": "object",
+        "required": [
+          "not_charged_elsewhere"
+        ],
+        "properties": {
+          "not_charged_elsewhere": {
+            "type": "boolean",
+            "description": "Yes, the other system has not charged this fee and will not."
+          }
+        }
+      },
+      "BillPart": {
+        "type": "object",
+        "description": "What one payer pays of a bill.",
+        "required": [
+          "id",
+          "payer",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person or the company."
+          },
+          "payer": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
+          }
+        }
+      },
       "BilledHere": {
         "type": "object",
-        "description": "Days Harbor billed one membership for.",
+        "description": "Days of a membership Harbor billed to one payer. With several payers there is a row for each.",
         "required": [
           "payer",
           "plan",
@@ -12998,7 +13041,8 @@
         "properties": {
           "amount_minor": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Their part, with tax."
           },
           "currency": {
             "type": "string"
@@ -13026,18 +13070,6 @@
           "to": {
             "type": "string",
             "format": "date"
-          }
-        }
-      },
-      "BillFee": {
-        "type": "object",
-        "required": [
-          "not_charged_elsewhere"
-        ],
-        "properties": {
-          "not_charged_elsewhere": {
-            "type": "boolean",
-            "description": "Yes, the other system has not charged this fee and will not."
           }
         }
       },
@@ -21198,11 +21230,16 @@
         "type": "object",
         "description": "A payer to take out of the billing of the previous system.",
         "required": [
-          "person_id",
+          "id",
           "name",
           "plans"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person or the company."
+          },
           "name": {
             "type": "string"
           },
@@ -21213,8 +21250,12 @@
             ]
           },
           "person_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
           },
           "plans": {
             "type": "string",
@@ -22117,11 +22158,16 @@
         "type": "object",
         "description": "Whether Harbor can collect from one payer after the switch.",
         "required": [
-          "person_id",
+          "id",
           "name",
           "state"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person or the company. A reason names the payer by it."
+          },
           "label": {
             "type": [
               "string",
@@ -22132,8 +22178,12 @@
             "type": "string"
           },
           "person_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing for a company."
           },
           "reason": {
             "type": [
@@ -22150,7 +22200,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference\nnobody has checked with the provider. `missing`: there is none."
+            "description": "`matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference\nnobody has checked with the provider. `missing`: there is none a run could charge. `invoice`: they get a\nbill and pay it themselves."
           }
         }
       },
@@ -27444,13 +27494,15 @@
           "from",
           "to",
           "amount_minor",
+          "parts",
           "currency",
           "gap"
         ],
         "properties": {
           "amount_minor": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "The whole amount, whoever pays it."
           },
           "currency": {
             "type": "string"
@@ -27467,6 +27519,13 @@
           "membership_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillPart"
+            },
+            "description": "Everyone who pays a part of it. The parts come to the whole."
           },
           "payer": {
             "type": "string"

@@ -14,7 +14,7 @@ Harbor asks five questions, and answers them from its own data:
 | --- | --- |
 | **The data agrees** | The last export is in, and rows and money are the same on both sides |
 | **Billing matches** | Two months in a row have no unexplained difference |
-| **Every payer can be charged** | Each person who pays is matched with the payment provider, or excused by name |
+| **Every payer can be charged** | Everyone who pays, also a part of a bill, is matched with the payment provider, pays by invoice, or is excused by name |
 | **Desk staff are trained and signed in** | Everyone on the list is marked as trained and has signed in |
 | **Going back was rehearsed** | A rehearsal went there and back |
 
@@ -34,7 +34,7 @@ Somebody with the right to manage settings can let a club pass without one of th
 6. Press **Switch**. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.
-9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
+9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. It names everyone who pays, also a second person or a company who pays a part of a bill. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
 
 ![The switch, with its five questions](images/switch.png)
 
