@@ -10,3 +10,6 @@ node_modules
 /data
 /exports
 *.dump
+__pycache__
+/dist
+/infra/dist

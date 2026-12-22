@@ -1,0 +1,15 @@
+# The database for ./dev. Production uses Aurora, made by the CloudFormation template.
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: harbor
+      POSTGRES_PASSWORD: harbor
+    ports: ["127.0.0.1:54330:5432"]
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "harbor"]
+      interval: 1s
+      retries: 30
+volumes:
+  database:

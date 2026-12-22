@@ -1,0 +1,7 @@
+import { execFileSync } from "node:child_process";
+
+export const base = process.env.HARBOR_URL ?? "http://127.0.0.1:4600";
+const harbor = process.env.HARBOR_BIN ?? "../target/debug/harbor";
+
+/** A link that signs a made-up member of staff in once. */
+export const link = () => execFileSync(harbor, ["sign-in-link", "grace@example.com", "--name", "Grace Lin", "--url", base]).toString().match(/https?:\/\/\S+/)![0];

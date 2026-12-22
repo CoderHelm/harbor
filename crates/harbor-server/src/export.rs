@@ -1,0 +1,169 @@
+//! Writing everything back out in the import format.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
+use harbor_core::check::Folder;
+use harbor_core::format::{self, FILES, HARBOR_SOURCE, Kind};
+use harbor_core::money;
+use serde::Serialize;
+use serde_json::json;
+use sqlx::{PgPool, Row};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::app::{App, Job};
+use crate::auth::Caller;
+use crate::change::{self, Answer, Begin, audit};
+use crate::error::{Error, Problem, Result};
+use crate::imports::zip_up;
+
+/// One query for each file. Every column comes back as text under its name in the format.
+fn query(file: &str) -> &'static str {
+    match file {
+        "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
+        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
+        "old_ids" => "SELECT id::text, person_id::text, system, value FROM people.person_external_ref ORDER BY person_external_ref.id",
+        "contacts" => "SELECT id::text, person_id::text, kind, value, label, line1, line2, city, region, postal_code, country::text, is_primary::text FROM people.person_contact WHERE ended_at IS NULL ORDER BY person_contact.id",
+        "households" => "SELECT id::text, name, primary_person_id::text FROM people.household ORDER BY household.id",
+        "household_members" => "SELECT id::text, household_id::text, person_id::text, role, joined_on::text, left_on::text FROM people.household_member ORDER BY household_member.id",
+        "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
+        "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
+        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, m.billed_through::text,
+            coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line WHERE membership_id = m.id AND ends_on IS NULL), 0)::text AS amount, a.currency::text
+            FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id ORDER BY m.id",
+        "membership_people" => "SELECT id::text, membership_id::text, person_id::text, role, starts_on::text, ends_on::text FROM memberships.membership_person ORDER BY membership_person.id",
+        "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze ORDER BY membership_freeze.id",
+        "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text
+            FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id ORDER BY p.id",
+        "balances" => "SELECT o.id::text, a.person_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,
+            a.currency::text, o.as_of::text FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id ORDER BY o.id",
+        "notes" => "SELECT id::text, person_id::text, body, author, to_char(written_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS written_at FROM people.person_note ORDER BY person_note.id",
+        other => unreachable!("{other} is not in the format"),
+    }
+}
+
+/// Everything, as it stood at one moment, and how many rows it is.
+pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+    let mut out = Folder::from([(format::MANIFEST.to_string(), format::manifest(HARBOR_SOURCE).into_bytes())]);
+    let mut total = 0;
+    for file in FILES {
+        let mut csv = csv::Writer::from_writer(Vec::new());
+        csv.write_record(file.columns.iter().map(|c| c.name))?;
+        for row in sqlx::query(query(file.name)).fetch_all(&mut *tx).await? {
+            let mut record = Vec::with_capacity(file.columns.len());
+            for c in file.columns {
+                let mut value: String = row.try_get::<Option<String>, _>(c.name)?.unwrap_or_default();
+                if c.kind == Kind::Money {
+                    value = money::format(value.parse()?, &row.try_get::<String, _>("currency")?);
+                }
+                record.push(value);
+            }
+            csv.write_record(record)?;
+            total += 1;
+        }
+        out.insert(format!("{}.csv", file.name), csv.into_inner()?);
+    }
+    Ok((out, total))
+}
+
+pub async fn run(app: &App, id: Uuid) -> Result<()> {
+    let made = async {
+        let (folder, rows) = folder(&app.pool).await?;
+        let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await??;
+        let key = format!("exports/{id}.zip");
+        let size = bytes.len() as i64;
+        app.files.put(&key, bytes).await?;
+        anyhow::Ok((key, size, rows))
+    }
+    .await;
+    match made {
+        Ok((key, size, rows)) => {
+            sqlx::query("UPDATE platform.export SET state = 'done', object_key = $2, size_bytes = $3, rows_total = $4, finished_at = now() WHERE id = $1")
+                .bind(id)
+                .bind(key)
+                .bind(size)
+                .bind(rows)
+                .execute(&app.pool)
+                .await?;
+        }
+        Err(e) => {
+            tracing::error!(error = %format!("{e:#}"), "an export failed");
+            sqlx::query("UPDATE platform.export SET state = 'failed', finished_at = now() WHERE id = $1").bind(id).execute(&app.pool).await?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Export {
+    pub id: Uuid,
+    /// `writing`, `done` or `failed`.
+    pub state: String,
+    pub rows: Option<i64>,
+    pub size: Option<i64>,
+    /// Where to get the zip, once it is done. Good for a day.
+    pub url: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Write everything out as a zip in the import format.
+#[utoipa::path(post, path = "/v1/exports", operation_id = "startExport", tag = "Moving data", responses((status = 202, body = Export)))]
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) -> Result<Answer> {
+    caller.need("export.read")?;
+    let mut change = match change::begin(&app, &caller, &headers, &json!({}), "POST /v1/exports").await? {
+        Begin::New(change) => change,
+        Begin::Repeat(answer) => return Ok(answer),
+    };
+    let tx = &mut change.tx;
+    let id = Uuid::now_v7();
+    let actor = caller.actor();
+    let (created_at,): (DateTime<Utc>,) = sqlx::query_as("INSERT INTO platform.export (id, state, started_by) VALUES ($1, 'writing', $2) RETURNING created_at")
+        .bind(id)
+        .bind(&actor)
+        .fetch_one(&mut **tx)
+        .await?;
+    audit(tx, &actor, "export.started", ("export", id), None, None, None).await?;
+    let answer = Answer::new(StatusCode::ACCEPTED, 1, &Export { id, state: "writing".into(), rows: None, size: None, url: None, created_at })?;
+    let answer = change.finish(&app, answer).await?;
+    app.start(Job::Export(id)).await?;
+    Ok(answer)
+}
+
+#[utoipa::path(get, path = "/v1/exports/{id}", operation_id = "readExport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
+pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
+    caller.need("export.read")?;
+    let r = sqlx::query("SELECT * FROM platform.export WHERE id = $1").bind(id).fetch_optional(&app.pool).await?.ok_or_else(|| Error::not_found("export"))?;
+    let ready = r.get::<String, _>("state") == "done" && r.get::<Option<DateTime<Utc>>, _>("file_removed_at").is_none();
+    Ok(Json(Export {
+        id,
+        state: r.get("state"),
+        rows: r.get("rows_total"),
+        size: r.get("size_bytes"),
+        url: ready.then(|| format!("/v1/exports/{id}/file")),
+        created_at: r.get("created_at"),
+    }))
+}
+
+/// The zip itself.
+#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 404, body = Problem)))]
+pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+    caller.need("export.read")?;
+    let key: Option<(String,)> = sqlx::query_as("SELECT object_key FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await?;
+    let (key,) = key.ok_or_else(|| Error::not_found("export"))?;
+    let name = format!("harbor-export-{}.zip", Utc::now().format("%Y-%m-%d"));
+    if let Some(url) = app.files.link(&key, &name).await? {
+        return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());
+    }
+    let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("export"))?;
+    let named = format!("attachment; filename=\"{name}\"");
+    Ok(([(header::CONTENT_TYPE, "application/zip".to_string()), (header::CONTENT_DISPOSITION, named)], bytes).into_response())
+}

@@ -1,0 +1,115 @@
+"""Does what CloudFormation cannot do by itself while a Harbor stack is made, updated or deleted."""
+import hashlib
+import json
+import os
+import re
+import time
+import urllib.request
+
+import boto3
+from botocore.config import Config
+
+s3 = boto3.client("s3")
+data = boto3.client("rds-data")
+functions = boto3.client("lambda", config=Config(read_timeout=895, retries={"max_attempts": 0}))
+
+
+def release(props):
+    """Fetches the release's files and refuses any that is not exactly the one this template names."""
+    for file in props["Files"]:
+        name, expected = file["name"], file["sha256"]
+        if not re.fullmatch(r"[a-z0-9.-]+", name) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise ValueError("The template names a file it should not.")
+        key = f"{props['Version']}/{name}"
+        try:
+            # Put there by hand for an account that cannot reach the release. Checked all the same.
+            body = s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()
+        except s3.exceptions.ClientError:
+            body = b""
+        if hashlib.sha256(body).hexdigest() == expected:
+            continue
+        with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=120) as reply:
+            body = reply.read()
+        if hashlib.sha256(body).hexdigest() != expected:
+            raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
+        s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
+
+
+USERS = """
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'harbor_owner') THEN CREATE ROLE harbor_owner LOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'harbor_app') THEN CREATE ROLE harbor_app LOGIN; END IF;
+END $$
+"""
+
+
+def database_users(props):
+    """Makes the two database users. Both sign in with AWS roles and have no password."""
+    for sql in (
+        USERS,
+        "GRANT rds_iam TO harbor_owner, harbor_app",
+        "GRANT ALL ON DATABASE harbor TO harbor_owner",
+        "GRANT CREATE ON SCHEMA public TO harbor_owner",
+    ):
+        for attempt in range(40):
+            try:
+                data.execute_statement(resourceArn=props["Cluster"], secretArn=props["Secret"], database="harbor", sql=sql)
+                break
+            except Exception as error:  # a new or sleeping database takes a while to answer
+                code = getattr(error, "response", {}).get("Error", {}).get("Code", "")
+                if attempt == 39 or code not in ("DatabaseResumingException", "DatabaseUnavailableException", "ServiceUnavailableError", "DatabaseNotFoundException", "HttpEndpointNotEnabledException"):
+                    raise
+                time.sleep(10)
+
+
+def migrate(_props):
+    for attempt in range(6):
+        reply = functions.invoke(FunctionName=f"{os.environ['NAME']}-migrate", Payload=b"{}")
+        answer = json.loads(reply["Payload"].read() or b"{}")
+        if not reply.get("FunctionError"):
+            return
+        why = str(answer.get("errorMessage", "unknown"))
+        # A database that is just waking or a role that is just made is worth another try.
+        if attempt == 5 or not re.search(r"could not connect|timed out|PAM|pool", why):
+            raise RuntimeError(f"The database changes did not apply: {why[:600]}")
+        time.sleep(15)
+
+
+def empty(bucket):
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
+        for item in page.get("Contents", []):
+            s3.delete_object(Bucket=bucket, Key=item["Key"])
+
+
+def act(event):
+    props, kind, deleting = event["ResourceProperties"], event["ResourceProperties"]["Kind"], event["RequestType"] == "Delete"
+    if kind == "release":
+        if deleting:
+            empty(os.environ["RELEASE"])
+        else:
+            release(props)
+    elif kind == "database-users" and not deleting:
+        database_users(props)
+    elif kind == "migrate" and not deleting:
+        migrate(props)
+    elif kind == "files" and deleting and props.get("Keep") == "false":
+        # CloudFormation leaves the bucket alone, so it goes here, once its owner has said so.
+        empty(os.environ["FILES"])
+        s3.delete_bucket(Bucket=os.environ["FILES"])
+
+
+def handler(event, context):
+    status, reason = "SUCCESS", ""
+    try:
+        act(event)
+    except Exception as error:
+        print(json.dumps({"failed": event["ResourceProperties"].get("Kind"), "why": str(error)}))
+        # A stack must always be deletable, so a failure while deleting is only written down.
+        if event["RequestType"] != "Delete":
+            status, reason = "FAILED", str(error)[:900]
+    body = json.dumps({
+        "Status": status, "Reason": reason or f"See the log {context.log_group_name}", "StackId": event["StackId"], "RequestId": event["RequestId"],
+        "LogicalResourceId": event["LogicalResourceId"], "PhysicalResourceId": event.get("PhysicalResourceId") or f"harbor-{event['LogicalResourceId']}",
+    }).encode()
+    request = urllib.request.Request(event["ResponseURL"], data=body, method="PUT", headers={"content-type": ""})
+    urllib.request.urlopen(request, timeout=30).close()

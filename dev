@@ -1,0 +1,28 @@
+#!/bin/sh
+# Harbor on your own machine with an invented club. Run it again any time. Stop it with Ctrl C.
+#   ./dev          start
+#   ./dev reset    throw the local database away and start fresh
+set -eu
+cd "$(dirname "$0")"
+for tool in docker cargo npm; do command -v "$tool" >/dev/null || { echo "Install $tool first." >&2; exit 1; }; done
+
+export DATABASE_URL="${DATABASE_URL:-postgres://harbor:harbor@127.0.0.1:54330/harbor}"
+export HARBOR_FILES="${HARBOR_FILES:-data/files}"
+if [ "${1:-}" = reset ]; then
+  docker compose down --volumes
+  rm -rf data
+fi
+mkdir -p data
+docker compose up --detach --wait
+
+(cd web && npm ci --silent && npm run --silent build)
+cargo build
+./target/debug/harbor migrate
+# Once, so that what you change here is still there next time.
+if [ ! -f data/demo-loaded ]; then
+  ./target/debug/harbor demo
+  touch data/demo-loaded
+fi
+echo
+./target/debug/harbor sign-in-link you@example.com
+exec ./target/debug/harbor serve

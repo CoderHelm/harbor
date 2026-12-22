@@ -19,16 +19,19 @@ Use the invented Tidewater clubs from `harbor demo`.
 
 ## Working on it
 
-You need Rust (stable), Node 24, pnpm and PostgreSQL 16 or later. The [README](README.md) has the commands.
+You need Docker, Rust (stable) and Node.js 24. `./dev` starts everything with an invented club.
 
 Before opening a pull request:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features aws -- -D warnings
 cargo test --workspace
-cd web && pnpm lint && pnpm typecheck && pnpm build && pnpm e2e
+(cd infra && npm test) && (cd installer && npm test)
+(cd web && npm run build && npm test)   # with ./dev running in another terminal
 ```
+
+The database tests need `DATABASE_URL`, such as `postgres://harbor:harbor@127.0.0.1:54330/harbor` from `./dev`. The browser tests need it too. After changing a route, run `cargo run -- openapi > web/openapi.json` and `npm run api` in `web`.
 
 - A bug fix comes with a test that fails without it.
 - A database change is a new file in `crates/harbor-server/migrations`. Files that have been released are never edited.

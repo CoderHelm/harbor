@@ -1,0 +1,709 @@
+//! Reads an import folder and finds every problem in it, without a database.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::format::{self, Column, FILES, File, Kind};
+use crate::money;
+
+/// The files of a folder or a zip, by file name.
+pub type Folder = BTreeMap<String, Vec<u8>>;
+/// Ids already loaded from this source, by file. A row may point at them.
+pub type Known = HashMap<String, HashSet<String>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    /// The row is not loaded.
+    Refused,
+    /// The row is loaded, and this is worth knowing.
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub severity: Severity,
+    pub file: String,
+    /// The line in the file. Empty when the problem is the file itself.
+    pub line: Option<u64>,
+    pub old_id: Option<String>,
+    pub column: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub line: u64,
+    pub id: String,
+    /// Checked and tidied values by column. Money is in the smallest unit.
+    pub values: Map<String, Value>,
+}
+
+impl Row {
+    pub fn text(&self, column: &str) -> Option<&str> {
+        self.values.get(column).and_then(Value::as_str)
+    }
+
+    /// A fingerprint of the content, to tell whether a later import changed it.
+    pub fn fingerprint(&self) -> String {
+        // The map is sorted by key, so column order in the file does not matter.
+        let mut hash = Sha256::new();
+        for (key, value) in &self.values {
+            if !value.is_null() {
+                hash.update(format!("{}={}\n", key, value));
+            }
+        }
+        hex::encode(hash.finalize())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckedFile {
+    pub spec: &'static File,
+    pub rows: Vec<Row>,
+    /// Rows in the file, refused ones included.
+    pub total: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct Checked {
+    pub source: String,
+    pub files: Vec<CheckedFile>,
+    pub problems: Vec<Problem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileSummary {
+    pub file: String,
+    pub rows: usize,
+    pub accepted: usize,
+    pub refused: usize,
+    pub warnings: usize,
+}
+
+impl Checked {
+    pub fn summary(&self) -> Vec<FileSummary> {
+        self.files
+            .iter()
+            .map(|f| FileSummary {
+                file: f.spec.name.into(),
+                rows: f.total,
+                accepted: f.rows.len(),
+                refused: f.total - f.rows.len(),
+                warnings: self.problems.iter().filter(|p| p.severity == Severity::Warning && p.file == f.spec.name).count(),
+            })
+            .collect()
+    }
+
+    pub fn refused(&self) -> usize {
+        self.files.iter().map(|f| f.total - f.rows.len()).sum()
+    }
+}
+
+/// The folder as a whole cannot be read. Nothing in it was checked.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("{0}")]
+pub struct Unreadable(pub String);
+
+#[derive(Deserialize)]
+struct Manifest {
+    format: String,
+    version: u32,
+    source: String,
+}
+
+pub fn source_name(folder: &Folder) -> Result<String, Unreadable> {
+    let bad = |m: String| Err(Unreadable(m));
+    let Some(bytes) = folder.get(format::MANIFEST) else {
+        return bad("There is no harbor.json. It names the format and the system the data is from.".into());
+    };
+    let m: Manifest = serde_json::from_slice(bytes).map_err(|e| Unreadable(format!("harbor.json could not be read: {e}.")))?;
+    if m.format != format::FORMAT {
+        return bad(format!("harbor.json has the format \"{}\". It should be \"{}\".", m.format, format::FORMAT));
+    }
+    if m.version != format::VERSION {
+        return bad(format!("This folder uses version {} of the format. This Harbor reads version {}.", m.version, format::VERSION));
+    }
+    let ok = !m.source.is_empty() && m.source.len() <= 60 && m.source.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !ok {
+        return bad("The source in harbor.json should be a short name in lower case letters, digits and dashes.".into());
+    }
+    Ok(m.source)
+}
+
+pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
+    let source = source_name(folder)?;
+    let mut problems = Vec::new();
+    for name in folder.keys() {
+        let expected = name == format::MANIFEST || name.strip_suffix(".csv").is_some_and(|n| format::file(n).is_some());
+        if !expected {
+            problems.push(Problem {
+                severity: Severity::Warning,
+                file: name.clone(),
+                line: None,
+                old_id: None,
+                column: None,
+                message: "This file is not part of the format and was ignored.".into(),
+            });
+        }
+    }
+
+    let mut accepted: HashMap<&'static str, HashSet<String>> = HashMap::new();
+    let mut files = Vec::new();
+    for spec in FILES {
+        let Some(bytes) = folder.get(&format!("{}.csv", spec.name)) else { continue };
+        let mut reader = FileCheck { spec, own: source == format::HARBOR_SOURCE, accepted: &accepted, known, problems: &mut problems };
+        let checked = reader.read(bytes);
+        accepted.insert(spec.name, checked.rows.iter().map(|r| r.id.clone()).collect());
+        files.push(checked);
+    }
+    if files.is_empty() {
+        return Err(Unreadable("There are no data files in this folder. Start with clubs.csv and people.csv.".into()));
+    }
+    Ok(Checked { source, files, problems })
+}
+
+struct FileCheck<'a> {
+    spec: &'static File,
+    /// The folder is one of Harbor's own exports, whose ids are kept.
+    own: bool,
+    accepted: &'a HashMap<&'static str, HashSet<String>>,
+    known: &'a Known,
+    problems: &'a mut Vec<Problem>,
+}
+
+/// What is wrong with a value: the column and a sentence that follows its name.
+type Wrong = (&'static str, String);
+
+impl FileCheck<'_> {
+    fn report(&mut self, severity: Severity, line: Option<u64>, id: Option<&str>, column: Option<&str>, message: String) {
+        self.problems.push(Problem { severity, file: self.spec.name.into(), line, old_id: id.map(Into::into), column: column.map(Into::into), message });
+    }
+
+    fn read(&mut self, bytes: &[u8]) -> CheckedFile {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let mut out = CheckedFile { spec: self.spec, rows: Vec::new(), total: 0 };
+        let mut csv = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
+        let headers: Vec<String> = match csv.headers() {
+            Ok(h) => h.iter().map(|h| h.trim().to_lowercase()).collect(),
+            Err(_) => {
+                self.report(Severity::Refused, Some(1), None, None, "The heading row could not be read. Save the file as CSV in UTF-8.".into());
+                Vec::new()
+            }
+        };
+        let mut usable = !headers.is_empty();
+        for (n, name) in headers.iter().enumerate() {
+            if headers[..n].contains(name) {
+                self.report(Severity::Refused, Some(1), None, Some(name), format!("The column {name} appears twice."));
+                usable = false;
+            } else if !self.spec.columns.iter().any(|c| c.name == name) {
+                self.report(Severity::Warning, Some(1), None, Some(name), format!("The column \"{name}\" is not part of the format and was ignored."));
+            }
+        }
+        for c in self.spec.columns.iter().filter(|c| c.required) {
+            if !headers.is_empty() && !headers.iter().any(|h| h == c.name) {
+                self.report(Severity::Refused, Some(1), None, Some(c.name), format!("The column {} is missing, so no row in this file can be loaded.", c.name));
+                usable = false;
+            }
+        }
+
+        let places: Vec<(usize, &'static Column)> =
+            headers.iter().enumerate().filter_map(|(n, h)| self.spec.columns.iter().find(|c| c.name == h).map(|c| (n, c))).collect();
+        let mut seen = HashSet::new();
+        let mut once = HashMap::new();
+        let mut record = csv::ByteRecord::new();
+        loop {
+            match csv.read_byte_record(&mut record) {
+                Ok(false) => break,
+                Ok(true) => {}
+                Err(e) => {
+                    self.report(Severity::Refused, e.position().map(|p| p.line()), None, None, "The file could not be read past this line.".into());
+                    break;
+                }
+            }
+            if record.iter().all(|v| v.trim_ascii().is_empty()) {
+                continue;
+            }
+            out.total += 1;
+            if !usable {
+                continue;
+            }
+            let line = record.position().map_or(0, |p| p.line());
+            if let Some(row) = self.row(line, &headers, &places, &record, &mut seen, &mut once) {
+                out.rows.push(row);
+            }
+        }
+        out
+    }
+
+    fn row(
+        &mut self,
+        line: u64,
+        headers: &[String],
+        places: &[(usize, &'static Column)],
+        record: &csv::ByteRecord,
+        seen: &mut HashSet<String>,
+        once: &mut HashMap<String, u64>,
+    ) -> Option<Row> {
+        let mut raw: HashMap<&'static str, &str> = HashMap::new();
+        let mut wrong: Vec<Wrong> = Vec::new();
+        for (n, c) in places {
+            match std::str::from_utf8(record.get(*n).unwrap_or_default()) {
+                Ok(v) => {
+                    raw.insert(c.name, v.trim());
+                }
+                Err(_) => wrong.push((c.name, "is not UTF-8 text. Save the file as CSV in UTF-8".into())),
+            }
+        }
+        let id = raw.get("id").copied().unwrap_or_default().to_string();
+        if record.len() != headers.len() {
+            self.report(
+                Severity::Refused,
+                Some(line),
+                Some(&id).filter(|i| !i.is_empty()).map(|i| i.as_str()),
+                None,
+                format!("This line has {} values and the heading has {}. A value with a comma in it needs quotes.", record.len(), headers.len()),
+            );
+            return None;
+        }
+
+        let mut values = Map::new();
+        for c in self.spec.columns {
+            let text = raw.get(c.name).copied().unwrap_or_default();
+            if text.is_empty() {
+                if c.required && !wrong.iter().any(|w| w.0 == c.name) {
+                    wrong.push((c.name, "is empty".into()));
+                }
+                values.insert(c.name.into(), Value::Null);
+                continue;
+            }
+            match self.value(c, text, &raw) {
+                Ok(v) => {
+                    values.insert(c.name.into(), v);
+                }
+                Err(m) => wrong.push((c.name, m)),
+            }
+        }
+        if self.own && !id.is_empty() && !is_uuid(&id) {
+            wrong.push(("id", "is not an id Harbor made. Use another source name in harbor.json for data from elsewhere".into()));
+        }
+        if !id.is_empty() && !seen.insert(id.clone()) {
+            wrong.push(("id", "is used by an earlier row in this file".into()));
+        }
+        let mut row = Row { line, id, values };
+        if wrong.is_empty() {
+            self.whole_row(&mut row, once, &mut wrong);
+        }
+        if wrong.is_empty() {
+            return Some(row);
+        }
+        for (column, message) in wrong {
+            let id = Some(row.id.as_str()).filter(|i| !i.is_empty());
+            self.report(Severity::Refused, Some(line), id, Some(column), format!("{column} {message}."));
+        }
+        None
+    }
+
+    fn value(&self, column: &Column, text: &str, raw: &HashMap<&'static str, &str>) -> Result<Value, String> {
+        Ok(match column.kind {
+            Kind::Text(max) => {
+                if text.chars().count() > max {
+                    return Err(format!("is longer than {max} characters"));
+                }
+                if text.contains('\0') {
+                    return Err("holds a character that cannot be stored".into());
+                }
+                json!(text)
+            }
+            Kind::Date => json!(date(text)?),
+            Kind::Timestamp => {
+                let t = DateTime::parse_from_rfc3339(text).map_err(|_| "is not a time with its zone, such as 2030-01-15T14:02:11Z".to_string())?;
+                json!(t.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::AutoSi, true))
+            }
+            Kind::Bool => match text.to_lowercase().as_str() {
+                "true" | "yes" | "1" => json!(true),
+                "false" | "no" | "0" => json!(false),
+                _ => return Err("should be true or false".into()),
+            },
+            Kind::Count => match text.parse::<i32>() {
+                Ok(n) if n >= 0 => json!(n),
+                _ => return Err("is not a whole number".into()),
+            },
+            Kind::Money => {
+                let currency = raw.get("currency").copied().unwrap_or_default().to_uppercase();
+                json!(money::parse(text, &currency)?)
+            }
+            Kind::Currency | Kind::Country => {
+                let length = if column.kind == Kind::Currency { 3 } else { 2 };
+                if text.len() != length || !text.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    return Err(format!("should be {} letters", if length == 3 { "three" } else { "two" }));
+                }
+                json!(text.to_uppercase())
+            }
+            Kind::TimeZone => {
+                text.parse::<chrono_tz::Tz>().map_err(|_| "is not a time zone Harbor knows, such as America/New_York".to_string())?;
+                json!(text)
+            }
+            Kind::OneOf(items) => {
+                let text = text.to_lowercase();
+                if !items.contains(&text.as_str()) {
+                    return Err(format!("should be one of {}", items.join(", ")));
+                }
+                json!(text)
+            }
+            Kind::AnyOf(items) => {
+                let mut picked: Vec<&str> = Vec::new();
+                for word in text.split_whitespace() {
+                    match items.iter().find(|i| **i == word) {
+                        Some(i) if !picked.contains(i) => picked.push(i),
+                        Some(_) => {}
+                        None => return Err(format!("can hold only {}", items.join(", "))),
+                    }
+                }
+                picked.sort_unstable();
+                json!(picked)
+            }
+            Kind::Ref(to) => {
+                let here = self.accepted.get(to).is_some_and(|ids| ids.contains(text));
+                let before = self.known.get(to).is_some_and(|ids| ids.contains(text));
+                if !here && !before {
+                    return Err(format!("points at \"{}\", which is not in {to}.csv or was refused there", clip(text)));
+                }
+                json!(text)
+            }
+        })
+    }
+
+    /// Rules that need more than one column, or more than one row.
+    fn whole_row(&mut self, row: &mut Row, once: &mut HashMap<String, u64>, wrong: &mut Vec<Wrong>) {
+        for (from, to) in [("starts_on", "ends_on"), ("joined_on", "left_on"), ("starts_on", "commitment_ends_on")] {
+            if let (Some(a), Some(b)) = (row.text(from), row.text(to))
+                && b < a
+            {
+                wrong.push((
+                    if to == "ends_on" {
+                        "ends_on"
+                    } else if to == "left_on" {
+                        "left_on"
+                    } else {
+                        "commitment_ends_on"
+                    },
+                    format!("is before {from}"),
+                ));
+            }
+        }
+        let line = row.line;
+        let mut first = |key: String| *once.entry(key).or_insert(line);
+        let before = row.values.clone();
+        let get = |c: &str| before.get(c).and_then(Value::as_str).unwrap_or_default().to_string();
+        let mut demote = None;
+        match self.spec.name {
+            "people" => {
+                if row.text("birth_date").is_some_and(|d| d < "1900-01-01") {
+                    wrong.push(("birth_date", "is before 1900".into()));
+                }
+            }
+            "old_ids" => {
+                let earlier = first(format!("{}\n{}", get("system"), get("value")));
+                if earlier != line {
+                    wrong.push(("value", format!("is already used in line {earlier} for the same system")));
+                }
+            }
+            "contacts" => {
+                let kind = get("kind");
+                let value = get("value");
+                match kind.as_str() {
+                    "address" => {
+                        if !value.is_empty() {
+                            wrong.push(("value", "should be empty for an address. Use line1, city and the rest".into()));
+                        }
+                        if row.text("line1").is_none() && row.text("city").is_none() {
+                            wrong.push(("line1", "and city are both empty".into()));
+                        }
+                    }
+                    "email" => match email(&value) {
+                        Some(v) => {
+                            row.values.insert("value".into(), json!(v));
+                        }
+                        None => wrong.push(("value", "is not an email address".into())),
+                    },
+                    _ => match phone(&value) {
+                        Some(v) => {
+                            row.values.insert("value".into(), json!(v));
+                        }
+                        None => wrong.push(("value", "is not a phone number".into())),
+                    },
+                }
+                if row.values["is_primary"] == json!(true) {
+                    let earlier = first(format!("{}\n{kind}", get("person_id")));
+                    if earlier != line {
+                        demote =
+                            Some(("is_primary", format!("Line {earlier} is already the primary {kind} for this person, so this one was loaded as an extra.")));
+                    }
+                }
+            }
+            "household_members" => {
+                if row.text("left_on").is_none() {
+                    let earlier = first(format!("{}\n{}", get("household_id"), get("person_id")));
+                    if earlier != line {
+                        wrong.push(("person_id", format!("is already in this household in line {earlier}")));
+                    }
+                }
+            }
+            "relationships" => {
+                if get("from_person_id") == get("to_person_id") {
+                    wrong.push(("to_person_id", "is the same person as from_person_id".into()));
+                }
+            }
+            "memberships" => {
+                if get("state") == "ended" && row.text("ends_on").is_none() {
+                    wrong.push(("ends_on", "is needed when the state is ended".into()));
+                }
+                if row.values["amount"].as_i64().is_some_and(|a| a < 0) {
+                    wrong.push(("amount", "is below zero".into()));
+                }
+            }
+            "membership_people" => {
+                if row.text("ends_on").is_none() {
+                    let earlier = first(format!("{}\n{}", get("membership_id"), get("person_id")));
+                    if earlier != line {
+                        wrong.push(("person_id", format!("is already covered by this membership in line {earlier}")));
+                    }
+                }
+            }
+            "plans" => {
+                if row.values["people_covered"] == json!(0) {
+                    wrong.push(("people_covered", "should be at least 1".into()));
+                }
+            }
+            "payment_methods" => {
+                for column in ["id", "token_ref", "payer_ref", "label", "provider"] {
+                    if holds_card_number(&get(column)) {
+                        wrong.push((
+                            if column == "id" {
+                                "id"
+                            } else if column == "token_ref" {
+                                "token_ref"
+                            } else if column == "payer_ref" {
+                                "payer_ref"
+                            } else if column == "label" {
+                                "label"
+                            } else {
+                                "provider"
+                            },
+                            "seems to hold a card number. Harbor never takes one. Use your payment provider's reference".into(),
+                        ));
+                    }
+                }
+                let earlier = first(format!("token\n{}\n{}", get("provider"), get("token_ref")));
+                if earlier != line {
+                    wrong.push(("token_ref", format!("is already used in line {earlier}")));
+                }
+                if row.values["is_default"] == json!(true) {
+                    let earlier = first(format!("default\n{}\n{}", get("payer_person_id"), get("club_id")));
+                    if earlier != line {
+                        demote =
+                            Some(("is_default", format!("Line {earlier} is already the default for this payer and club, so this one was loaded as an extra.")));
+                    }
+                }
+            }
+            "balances" => {
+                let earlier = first(format!("{}\n{}\n{}", get("person_id"), get("club_id"), get("currency")));
+                if earlier != line {
+                    wrong.push(("person_id", format!("already has a balance at this club in line {earlier}. Add them into one row")));
+                }
+            }
+            "notes" if holds_card_number(&get("body")) => {
+                wrong.push(("body", "seems to hold a card number. Remove it from the note".into()));
+            }
+            _ => {}
+        }
+        if let (true, Some((column, message))) = (wrong.is_empty(), demote) {
+            row.values.insert(column.into(), json!(false));
+            let id = row.id.clone();
+            self.report(Severity::Warning, Some(line), Some(&id), Some(column), message);
+        }
+    }
+}
+
+/// Keeps a long or odd value from filling a report.
+fn clip(text: &str) -> String {
+    if text.chars().count() <= 60 { text.into() } else { text.chars().take(57).chain("...".chars()).collect() }
+}
+
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(n, b)| match n {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
+}
+
+fn date(text: &str) -> Result<String, String> {
+    let shape = text.len() == 10 && text.is_ascii();
+    match NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+        Ok(d) if shape => Ok(d.to_string()),
+        _ => Err("is not a date like 2030-01-31".into()),
+    }
+}
+
+pub fn email(text: &str) -> Option<String> {
+    let (user, host) = text.rsplit_once('@')?;
+    let ok = !user.is_empty()
+        && host.contains('.')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !text.contains(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        && !user.contains('@');
+    ok.then(|| text.to_lowercase())
+}
+
+pub fn phone(text: &str) -> Option<String> {
+    if text.contains(|c: char| !c.is_ascii_digit() && !" +-().".contains(c)) {
+        return None;
+    }
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    let plus = if text.starts_with('+') { "+" } else { "" };
+    (7..=15).contains(&digits.len()).then(|| format!("{plus}{digits}"))
+}
+
+/// A run of 13 to 19 digits, spaces and dashes allowed, that starts like a card
+/// number and passes the card check digit.
+pub fn holds_card_number(text: &str) -> bool {
+    let mut run: Vec<u32> = Vec::new();
+    for c in text.chars().chain(['x']) {
+        match c.to_digit(10) {
+            Some(d) => run.push(d),
+            None if c == ' ' || c == '-' => {}
+            None => {
+                if (13..=19).contains(&run.len()) && (2..=6).contains(&run[0]) && luhn(&run) {
+                    return true;
+                }
+                run.clear();
+            }
+        }
+    }
+    false
+}
+
+fn luhn(digits: &[u32]) -> bool {
+    let sum: u32 = digits.iter().rev().enumerate().map(|(n, d)| if n % 2 == 1 { if d * 2 > 9 { d * 2 - 9 } else { d * 2 } } else { *d }).sum();
+    sum.is_multiple_of(10)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(files: &[(&str, &str)]) -> Folder {
+        let mut f: Folder = files.iter().map(|(n, t)| (format!("{n}.csv"), t.as_bytes().to_vec())).collect();
+        f.insert(format::MANIFEST.into(), format::manifest("old-system").into_bytes());
+        f
+    }
+
+    const CLUBS: (&str, &str) = ("clubs", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,usd,us\n");
+    const PEOPLE: (&str, &str) = ("people", "id,first_name,last_name,birth_date\nP1,Ada,Moss,1980-02-03\nP2,Ben,Moss,2016-05-06\n");
+
+    fn run(files: &[(&str, &str)]) -> Checked {
+        let mut all = vec![CLUBS, PEOPLE];
+        all.extend_from_slice(files);
+        check(&folder(&all), &Known::new()).unwrap()
+    }
+
+    fn messages(c: &Checked) -> Vec<String> {
+        c.problems.iter().map(|p| format!("{}:{} {}", p.file, p.line.unwrap_or(0), p.message)).collect()
+    }
+
+    #[test]
+    fn a_clean_folder_has_no_problems_and_tidy_values() {
+        let c = run(&[("contacts", "id,person_id,kind,value,is_primary\nK1,P1,email,Ada.Moss@Example.com,yes\nK2,P1,phone,+1 (555) 010-0100,\n")]);
+        assert_eq!(messages(&c), Vec::<String>::new());
+        assert_eq!(c.files[0].rows[0].text("currency"), Some("USD"));
+        assert_eq!(c.files[2].rows[0].text("value"), Some("ada.moss@example.com"));
+        assert_eq!(c.files[2].rows[1].text("value"), Some("+15550100100"));
+    }
+
+    #[test]
+    fn a_row_that_points_at_a_refused_row_is_refused_too() {
+        let c = check(
+            &folder(&[
+                CLUBS,
+                ("people", "id,first_name,last_name,birth_date\nP1,Ada,Moss,03/02/1980\nP2,Ben,Moss,\n"),
+                ("contacts", "id,person_id,kind,value\nK1,P1,email,a@example.com\nK2,P2,email,b@example.com\n"),
+            ]),
+            &Known::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            messages(&c),
+            ["people:2 birth_date is not a date like 2030-01-31.", "contacts:2 person_id points at \"P1\", which is not in people.csv or was refused there."]
+        );
+        assert_eq!(c.refused(), 2);
+        assert_eq!(c.files[2].rows.len(), 1);
+    }
+
+    #[test]
+    fn a_row_may_point_at_one_loaded_before() {
+        let known = Known::from([("people".to_string(), HashSet::from(["P9".to_string()]))]);
+        let f = folder(&[("contacts", "id,person_id,kind,value\nK1,P9,email,a@example.com\n")]);
+        assert_eq!(check(&f, &known).unwrap().refused(), 0);
+        assert_eq!(check(&f, &Known::new()).unwrap().refused(), 1);
+    }
+
+    #[test]
+    fn card_numbers_are_refused_and_never_repeated() {
+        let c = run(&[(
+            "payment_methods",
+            "id,payer_person_id,club_id,provider,token_ref,kind,label\n\
+             M1,P1,C1,demo,4111 1111 1111 1111,card,\n\
+             M2,P1,C1,demo,tok_8421,card,Visa ending 4242\n",
+        )]);
+        assert_eq!(c.refused(), 1);
+        assert!(!format!("{:?}", c.problems).contains("4111"));
+        assert!(!holds_card_number("order 1234567890123 of 2030"));
+        assert!(holds_card_number("card is 5555-5555-5555-4444 thanks"));
+    }
+
+    #[test]
+    fn a_second_primary_is_loaded_as_an_extra() {
+        let c = run(&[("contacts", "id,person_id,kind,value,is_primary\nK1,P1,email,a@example.com,true\nK2,P1,email,b@example.com,true\n")]);
+        assert_eq!(c.refused(), 0);
+        assert_eq!(c.problems[0].severity, Severity::Warning);
+        assert_eq!(c.files[2].rows[1].values["is_primary"], json!(false));
+    }
+
+    #[test]
+    fn a_broken_file_says_what_to_do() {
+        let c = run(&[("plans", "id,name,cadence\nL1,Monthly,monthly\n")]);
+        assert_eq!(
+            messages(&c),
+            [
+                "plans:1 The column \"cadence\" is not part of the format and was ignored.",
+                "plans:1 The column billing_cadence is missing, so no row in this file can be loaded."
+            ]
+        );
+        assert_eq!(c.refused(), 1);
+        let c = run(&[("plans", "id,name,billing_cadence\nL1,Monthly, all access,monthly\n")]);
+        assert!(messages(&c)[0].contains("needs quotes"));
+    }
+
+    #[test]
+    fn the_folder_must_say_what_it_is() {
+        assert!(check(&Folder::new(), &Known::new()).unwrap_err().0.contains("no harbor.json"));
+        let mut f = folder(&[PEOPLE]);
+        f.insert(format::MANIFEST.into(), br#"{"format":"harbor-import","version":2,"source":"x"}"#.to_vec());
+        assert!(check(&f, &Known::new()).unwrap_err().0.contains("version 2"));
+    }
+
+    #[test]
+    fn the_fingerprint_ignores_column_order_and_empty_columns() {
+        let a = check(&folder(&[PEOPLE]), &Known::new()).unwrap();
+        let b = check(&folder(&[("people", "last_name,id,first_name,birth_date,category\nMoss,P1,Ada,1980-02-03,\n")]), &Known::new()).unwrap();
+        assert_eq!(a.files[0].rows[0].fingerprint(), b.files[0].rows[0].fingerprint());
+        assert_ne!(a.files[0].rows[0].fingerprint(), a.files[0].rows[1].fingerprint());
+    }
+}

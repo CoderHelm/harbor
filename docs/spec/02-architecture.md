@@ -2,21 +2,29 @@
 
 ## In one paragraph
 
-Harbor is one Rust program and one PostgreSQL database. The program serves the API, the back office screens and the background work. A small club runs it with a single command. A large group runs several copies behind a load balancer against the same database.
+Harbor is one Rust program and one PostgreSQL database. In production it runs in your own AWS account with no servers to look after: one CloudFormation template makes everything, functions grow and shrink with use, and the database can sleep when nobody is there. The same program runs on a laptop as a single process, which is how it is developed and tested.
 
 ```mermaid
 flowchart LR
-  staff[Staff browser] --> api
-  apps[Website, apps, partner tools] --> api
-  subgraph harbor[Harbor program]
-    api[API and back office files]
-    work[Background work]
+  people[Staff, website, partner tools] --> edge[CloudFront and firewall]
+  edge --> gateway[API Gateway] --> api
+  directory[Cognito or your own directory] -. sign-in .-> gateway
+  subgraph private[Private network with no way out]
+    api[API function]
+    worker[Worker function]
+    db[(Aurora PostgreSQL, serverless)]
   end
-  api --> db[(PostgreSQL)]
-  work --> db
-  work --> out[Webhooks and event readers]
-  work --> adapters[Adapters: payments, messages, files, doors]
+  api --> db
+  worker --> db
+  api --> files[(File bucket)]
+  files -- jobs --> q1[Queue] --> worker
+  worker --> files
+  files -- events --> q2[Queue] --> relay[Relay function] --> bus[EventBridge]
 ```
+
+- **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus and cannot reach the database.
+- **Longer work is a file in the bucket.** Checking and loading an import or writing an export starts as a small file under `jobs/`, which puts a message in a queue. A job that needs more than one turn saves its place and puts itself back in line.
+- **Nothing is shared.** One install is one account's own stack. There is no service of this project in the path of a request.
 
 ## Decisions
 
@@ -24,8 +32,10 @@ flowchart LR
 | --- | --- | --- |
 | Language | Rust, stable toolchain, `unsafe` forbidden | Money and access code should fail at compile time. One small program with no runtime to install |
 | Web framework | axum on tokio | Widely used, small, plain functions |
-| Database | PostgreSQL 16 or later, through sqlx | Constraints, transactions and row locks carry the hard guarantees. SQL stays readable |
-| Queue | A table in PostgreSQL, read with `FOR UPDATE SKIP LOCKED` | An event is saved with its change or not at all, and there is no second service to run |
+| Database | PostgreSQL 16 or later, through sqlx. Aurora Serverless v2 on AWS | Constraints, transactions and row locks carry the hard guarantees. SQL stays readable. Capacity follows use, down to zero |
+| Running | AWS Lambda behind API Gateway and CloudFront | Nothing to patch, nothing to size, and an idle club costs little |
+| Install | One CloudFormation template with no other tool needed | A person can install from a browser, read everything it makes, and delete it whole |
+| Events and jobs | A row saved with the change, then a file in the bucket, a queue and EventBridge | An event is saved with its change or not at all. The functions with the data need no way out |
 | Cache | In the program, for records that never change once published | Nothing to clear and nothing extra to install |
 | Back office | React and TypeScript, built to static files and carried inside the program | The strongest accessible component ecosystem and the largest pool of contributors. The screen and its API always match |
 | API client | TypeScript types generated from the OpenAPI document | A renamed field breaks the build and never a screen |
@@ -45,6 +55,8 @@ Compiling the interface from Rust was considered. The back office depends on foc
 | `crates/harbor-server` | The `harbor` program: API, sign-in, storage, imports, exports, command line |
 | `crates/harbor-server/migrations` | Database changes, as plain SQL |
 | `web` | The back office |
+| `infra` | The CloudFormation template, and the two small Python functions that install and update |
+| `installer`, `install.sh` | The terminal install |
 | `docs` | This spec and the guides |
 
 ## Modules
@@ -57,17 +69,19 @@ Anything that differs between clubs sits behind a Rust trait with a fake version
 
 ## Running it
 
-| Size | How |
+| Where | How |
 | --- | --- |
-| Trying it | `docker compose up` starts the database and Harbor with invented data |
-| One club | The program or the container image on one server, with PostgreSQL beside it or managed |
-| A group | Two or more copies behind a load balancer, managed PostgreSQL with a standby |
+| Trying it, or working on it | `./dev` starts a database and Harbor on your machine with an invented club |
+| A club | [Install in your AWS account](../install.md), from a browser or a terminal |
+| A club that is open | The same, with the database kept awake and a standby copy in another zone |
 
-Settings come from environment variables. Database changes are written so that the previous release still runs against them, which lets copies be replaced one at a time.
+Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so an update never needs a pause and can be taken back.
 
 ## Targets
 
-- 95 in 100 reads answered within 100 milliseconds at 200 requests a second on two processor cores.
+- 95 in 100 reads answered within 200 milliseconds at 200 requests a second, once the database is awake.
 - The last place in a class is sold once, however many requests arrive together.
 - An import of 100,000 people with their memberships finishes within ten minutes, and a repeat with no changes within two.
-- A copy that is stopped halfway through a run or an import loses nothing. The next one carries on.
+- A function that is stopped halfway through a run or an import loses nothing. The next one carries on.
+
+These are targets. None has been measured on AWS yet.

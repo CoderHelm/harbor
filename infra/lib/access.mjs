@@ -1,0 +1,81 @@
+/**
+ * What an install may do in the account.
+ *
+ * Boundary: the most any of its roles can ever do, whatever their own policies say.
+ * DeployRole: what CloudFormation uses to apply an update started from Harbor.
+ * Neither can reach anything whose name does not start with harbor-<stage>.
+ *
+ * Once a stack was updated through a role, CloudFormation also deletes the stack through it, and
+ * a role cannot delete itself. So both are kept when the stack is deleted, `uninstall` removes
+ * them after, and AWS picks their names so that one left behind is never in the way.
+ */
+import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags } from "./names.mjs";
+
+const own = (service, kind) => arn(service, `${kind}${NAME}*`);
+const tagged = { StringEquals: { "aws:ResourceTag/harbor:install": sub(NAME) } };
+
+export function access() {
+  const boundaryArn = ref("Boundary");
+  const deployRole = iam("role/harbor-update/${Stage}/*");
+  const boundary = policy(
+    allow(["logs:CreateLogStream", "logs:PutLogEvents"], arn("logs", `log-group:/aws/lambda/${NAME}-*:*`)),
+    allow(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], "*"),
+    allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:DeleteBucket"], ["release", "files"].flatMap((k) => [s3(k), s3(k, "/*")])),
+    allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], arn("sqs", `${NAME}-*`)),
+    allow("events:PutEvents", arn("events", `event-bus/${NAME}`)),
+    allow("rds-db:connect", [arn("rds-db", "dbuser:*/harbor_app"), arn("rds-db", "dbuser:*/harbor_owner")]),
+    allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
+    // The database's own password, which RDS makes and keeps. Only the helper's role is also given it.
+    allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
+    allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
+    allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
+    allow("cloudformation:GetTemplateSummary", "*"),
+    allow("iam:PassRole", deployRole),
+  );
+
+  const deploy = policy(
+    allow("s3:GetObject", s3("release", "/*")),
+    allow(["s3:CreateBucket", "s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetBucket*", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:ListBucket", "s3:PutBucket*", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"], [s3("release"), s3("files")]),
+    allow("lambda:*", [arn("lambda", `function:${NAME}-*`)]),
+    allow(["lambda:CreateEventSourceMapping", "lambda:GetEventSourceMapping", "lambda:UpdateEventSourceMapping", "lambda:DeleteEventSourceMapping", "lambda:ListTags", "lambda:TagResource"], "*"),
+    allow(["sqs:*"], arn("sqs", `${NAME}-*`)),
+    allow(["sns:*"], arn("sns", `${NAME}-*`)),
+    allow(["events:*"], [arn("events", `event-bus/${NAME}`), arn("events", `rule/${NAME}-*`)]),
+    allow(["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource"], [arn("logs", `log-group:/aws/lambda/${NAME}-*`), arn("logs", `log-group:/aws/apigateway/${NAME}*`)]),
+    allow(["logs:DescribeLogGroups", "logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:ListLogDeliveries", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies"], "*"),
+    allow(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource"], arn("cloudwatch", `alarm:${NAME}-*`)),
+    allow("cloudwatch:DescribeAlarms", "*"),
+    allow(["rds:*"], ["cluster:", "db:", "subgrp:", "cluster-snapshot:"].map((k) => own("rds", k))),
+    allow("rds:Describe*", "*"),
+    allow(["apigateway:*"], ["arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis", "arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*", "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*"]),
+    // These services give resources ids and not names, so the install's tag is what limits them.
+    allow(["cognito-idp:*"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
+    allow(["cognito-idp:DescribeUserPoolDomain"], "*"),
+    allow(["cloudfront:*"], iam("distribution/*").replace(":iam:", ":cloudfront:"), { Condition: tagged }),
+    allow(["ec2:*"], "*", { Condition: tagged }),
+    allow(["ec2:Describe*"], "*"),
+    allow(["wafv2:*"], [arn("wafv2", `global/webacl/${NAME}/*`), arn("wafv2", "global/managedruleset/*/*")]),
+    allow(["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:DeleteRole", "iam:DeleteRolePolicy"], iam(`role/${NAME}-*`)),
+    // A role can be made or changed only while it carries the boundary.
+    allow(["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"], iam(`role/${NAME}-*`), { Condition: { StringEquals: { "iam:PermissionsBoundary": boundaryArn } } }),
+    allow("iam:PassRole", iam(`role/${NAME}-*`), { Condition: { StringEquals: { "iam:PassedToService": "lambda.amazonaws.com" } } }),
+    allow(["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"], boundaryArn),
+    // It can change neither itself nor the boundary. Only an administrator of the account can.
+    { Effect: "Deny", Action: ["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:DeleteRole", "iam:PassRole"], Resource: sub(deployRole) },
+    { Effect: "Deny", Action: ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], Resource: "*" },
+  );
+
+  return {
+    Boundary: {
+      Type: "AWS::IAM::ManagedPolicy", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain",
+      Properties: { Path: sub("/harbor-update/${Stage}/"), Description: "The most any role of this Harbor install can do.", PolicyDocument: boundary },
+    },
+    DeployRole: {
+      Type: "AWS::IAM::Role", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain",
+      Properties: {
+        Path: sub("/harbor-update/${Stage}/"), Description: "CloudFormation uses this to apply an update started from Harbor.",
+        AssumeRolePolicyDocument: assumedBy("cloudformation.amazonaws.com"), Policies: [{ PolicyName: "deploy", PolicyDocument: deploy }], Tags: tags,
+      },
+    },
+  };
+}

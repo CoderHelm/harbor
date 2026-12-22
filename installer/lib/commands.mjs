@@ -1,0 +1,229 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const HELP = `Harbor in your own AWS account.
+
+  npx -y github:CoderHelm/harbor              Install Harbor, one question at a time
+  npx -y github:CoderHelm/harbor status       Where it is, what it runs and whether it is well
+  npx -y github:CoderHelm/harbor update       Update to the newest release
+  npx -y github:CoderHelm/harbor uninstall    Delete it. A last copy of the database is always kept
+
+Options: --name prod  --region us-east-1  --version v1.2.3  --email you@example.com  --yes`;
+
+const STAGE = /^[a-z][a-z0-9]{0,14}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const REGION = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
+const missing = (error) => /does not exist/.test(error.message);
+
+export function options(args) {
+  const out = { command: "install", yes: false };
+  const names = new Set(["name", "region", "version", "email"]);
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--yes") out.yes = true;
+    else if (a === "--help" || a === "-h") out.command = "help";
+    else if (a.startsWith("--")) {
+      const [name, inline] = a.slice(2).split(/=(.*)/s);
+      if (!names.has(name)) throw new Error(`There is no option --${name}.\n\n${HELP}`);
+      out[name] = inline ?? args[++i];
+      if (!out[name]) throw new Error(`--${name} needs a value.`);
+    } else if (i === 0) out.command = a;
+    else throw new Error(`"${a}" was not expected.\n\n${HELP}`);
+  }
+  if (out.name && !STAGE.test(out.name)) throw new Error("--name takes up to 15 lower case letters and digits, starting with a letter.");
+  if (out.region && !REGION.test(out.region)) throw new Error(`"${out.region}" is not an AWS region.`);
+  return out;
+}
+
+async function until(io, question, usual, fine, wrong) {
+  for (;;) {
+    const answer = await io.ask(question, usual);
+    if (fine(answer)) return answer;
+    io.say(`  ${wrong}`);
+  }
+}
+const yes = async (io, o, question, usual = "yes") => o.yes || /^y(es)?$/i.test(await io.ask(`${question} (yes/no)`, usual));
+
+async function signedIn(io) {
+  try {
+    return await io.aws(["sts", "get-caller-identity"]);
+  } catch (error) {
+    if (/not installed/.test(error.message)) throw error;
+    io.say("  You are not signed in to AWS. Opening a sign-in with `aws sso login`.");
+    if (!io.awsInTerminal(["sso", "login"])) throw new Error("Sign in to AWS first, with `aws configure sso` or by setting AWS_PROFILE, then run this again.");
+    return io.aws(["sts", "get-caller-identity"]);
+  }
+}
+
+const stackOf = async (io, name, region) => (await io.aws(["cloudformation", "describe-stacks", "--stack-name", name], { region })).Stacks[0];
+const output = (stack, key) => stack.Outputs?.find((o) => o.OutputKey === key)?.OutputValue;
+
+/** Waits for a stack to settle, saying what it is working on. */
+async function settle(io, name, region) {
+  let said = "";
+  for (;;) {
+    const stack = await stackOf(io, name, region);
+    if (!stack.StackStatus.endsWith("_IN_PROGRESS")) return stack;
+    if (stack.StackStatus !== said) io.say(`  ${(said = stack.StackStatus).toLowerCase().replaceAll("_", " ")}`);
+    await io.wait(15);
+  }
+}
+
+/** The first things that failed are the cause. What follows is the clean-up. */
+async function why(io, name, region) {
+  const { StackEvents: events } = await io.aws(["cloudformation", "describe-stack-events", "--stack-name", name, "--max-items", "200"], { region });
+  const failed = events.filter((e) => e.ResourceStatus.endsWith("_FAILED") && !/cancelled/i.test(e.ResourceStatusReason ?? "")).reverse().slice(0, 3);
+  return failed.map((e) => `  ${e.LogicalResourceId}: ${e.ResourceStatusReason}`).join("\n");
+}
+
+/**
+ * CloudFormation takes a template this size only from a bucket. Harbor makes a private one
+ * for the minutes it is needed and deletes it again.
+ */
+async function withTemplate(io, { account, region, template }, use) {
+  const bucket = `harbor-install-${account}-${region}-${Date.now().toString(36)}`;
+  const folder = mkdtempSync(join(tmpdir(), "harbor-"));
+  const file = join(folder, "harbor.json");
+  writeFileSync(file, template);
+  await io.aws(["s3api", "create-bucket", "--bucket", bucket, ...(region === "us-east-1" ? [] : ["--create-bucket-configuration", `LocationConstraint=${region}`])], { region });
+  try {
+    await io.aws(["s3api", "put-object", "--bucket", bucket, "--key", "harbor.json", "--body", file, "--expected-bucket-owner", account], { region });
+    return await use(`https://${bucket}.s3.${region}.amazonaws.com/harbor.json`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+    await io.aws(["s3api", "delete-object", "--bucket", bucket, "--key", "harbor.json"], { region })
+      .then(() => io.aws(["s3api", "delete-bucket", "--bucket", bucket], { region }))
+      .catch(() => io.say(`  The bucket ${bucket} could not be deleted. It holds only Harbor's public template. Delete it when you like.`));
+  }
+}
+
+async function where(io, o) {
+  const who = await signedIn(io);
+  const usual = o.region ?? io.env.AWS_REGION ?? io.env.AWS_DEFAULT_REGION ?? "us-east-1";
+  const region = o.region ?? (o.yes ? usual : await until(io, "AWS region", usual, (a) => REGION.test(a), "That is not a region, such as us-east-1."));
+  const stage = o.name ?? (o.yes ? "prod" : await until(io, "A short name for this install", "prod", (a) => STAGE.test(a), "Up to 15 lower case letters and digits, starting with a letter."));
+  return { account: who.Account, arn: who.Arn, region, name: `harbor-${stage}`, stage };
+}
+
+async function install(io, o) {
+  io.say("Harbor setup. Nothing is made until you say yes at the end.\n\nStep 1 of 3: where");
+  const at = await where(io, o);
+  io.say(`  Signed in to account ${at.account} as ${at.arn}`);
+  const there = await stackOf(io, at.name, at.region).catch((e) => { if (missing(e)) return undefined; throw e; });
+  if (there?.StackStatus === "ROLLBACK_COMPLETE") throw new Error(`An earlier try left an empty stack ${at.name}. Delete it with \`uninstall\`, then install again.`);
+  if (there) throw new Error(`${at.name} is already installed in ${at.region}. Use \`status\` or \`update\`, or choose another name.`);
+
+  io.say("\nStep 2 of 3: you and your club");
+  const good = (a) => EMAIL.test(a);
+  if (o.email && !good(o.email)) throw new Error(`"${o.email}" is not an email address.`);
+  if (o.yes && !o.email) throw new Error("--yes needs --email too.");
+  const email = o.email ?? await until(io, "Your email. You become the first admin and get alarms there", "", good, "That is not an email address.");
+  const parameters = { AdminEmail: email, Stage: at.stage };
+  if (!o.yes) {
+    parameters.DatabaseMin = await yes(io, o, "Is this for a club that is open? If not, the database sleeps when nobody uses it", "no") ? "0.5" : "0";
+    parameters.AutoUpdate = await yes(io, o, "Update by itself, Sundays at 03:00 in your time zone", "no") ? "on" : "off";
+    if (parameters.AutoUpdate === "on") parameters.UpdateTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  }
+
+  const release = await io.fetchRelease(o.version ?? "latest");
+  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}\n  Database   ${parameters.DatabaseMin === "0.5" ? "always awake" : "sleeps when idle"}`);
+  io.say("  AWS charges your account for what Harbor uses. Prices: https://aws.amazon.com/rds/aurora/pricing/");
+  if (!await yes(io, o, "Install")) { io.say("Nothing was made."); return 1; }
+  return withTemplate(io, { ...at, template: release.template }, async (url) => {
+    await io.aws(["cloudformation", "create-stack", "--stack-name", at.name, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", "--parameters", JSON.stringify(Object.entries(parameters).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue })))], { region: at.region });
+    io.say("Installing. This usually takes 15 to 25 minutes. You can close this window: AWS carries on.");
+    const stack = await settle(io, at.name, at.region);
+    if (stack.StackStatus !== "CREATE_COMPLETE") throw new Error(`The install did not finish, and AWS took it back.\n${await why(io, at.name, at.region)}`);
+    io.say(`\nHarbor is ready: ${output(stack, "Address")}\nYour first password is in an email to ${email}. Next, open Move data to bring your members in.`);
+    return 0;
+  });
+}
+
+async function status(io, o) {
+  const at = await where(io, o);
+  const stack = await stackOf(io, at.name, at.region).catch((e) => { throw missing(e) ? new Error(`${at.name} is not installed in ${at.region}.`) : e; });
+  const address = output(stack, "Address");
+  const { MetricAlarms: alarms } = await io.aws(["cloudwatch", "describe-alarms", "--alarm-name-prefix", `${at.name}-`], { region: at.region });
+  const ringing = alarms.filter((a) => a.StateValue === "ALARM");
+  io.say(`  Address  ${address ?? "not ready"}\n  Version  ${output(stack, "Version") ?? "not ready"}\n  Stack    ${stack.StackStatus}`);
+  for (const a of ringing) io.say(`  ALARM    ${a.AlarmName}: ${a.AlarmDescription ?? a.StateReason}`);
+  if (!ringing.length) io.say(`  Alarms   none of ${alarms.length} ringing`);
+  return ringing.length || !/_COMPLETE$/.test(stack.StackStatus) || /ROLLBACK/.test(stack.StackStatus) ? 1 : 0;
+}
+
+/** Things that hold data. An update that would replace or remove one is never applied. */
+const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool"]);
+
+async function update(io, o) {
+  const at = await where(io, o);
+  const stack = await stackOf(io, at.name, at.region).catch((e) => { throw missing(e) ? new Error(`${at.name} is not installed in ${at.region}.`) : e; });
+  const release = await io.fetchRelease(o.version ?? "latest");
+  const now = output(stack, "Version");
+  if (release.version === now) { io.say(`Harbor ${now} is the newest.`); return 0; }
+  const parts = (v) => (v ?? "v0.0.0").slice(1).split(".").map(Number);
+  const [a, b] = [parts(release.version), parts(now)];
+  if ((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) < 0) throw new Error(`${release.version} is older than ${now}. Harbor only moves forward.`);
+  return withTemplate(io, { ...at, template: release.template }, async (url) => {
+    const { Parameters: known } = await io.aws(["cloudformation", "get-template-summary", "--template-url", url], { region: at.region });
+    const kept = stack.Parameters.filter((p) => known.some((k) => k.ParameterKey === p.ParameterKey)).map((p) => ({ ParameterKey: p.ParameterKey, UsePreviousValue: true }));
+    const change = `to-${release.version.replaceAll(".", "-")}-${Date.now().toString(36)}`;
+    const alarm = output(stack, "FailingAlarm");
+    const on = ["--stack-name", at.name, "--change-set-name", change];
+    await io.aws(["cloudformation", "create-change-set", ...on, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", "--parameters", JSON.stringify(kept),
+      ...(alarm ? ["--rollback-configuration", JSON.stringify({ MonitoringTimeInMinutes: 10, RollbackTriggers: [{ Arn: alarm, Type: "AWS::CloudWatch::Alarm" }] })] : [])], { region: at.region });
+    let set;
+    do { await io.wait(5); set = await io.aws(["cloudformation", "describe-change-set", ...on], { region: at.region }); } while (/PENDING|IN_PROGRESS/.test(set.Status));
+    const drop = () => io.aws(["cloudformation", "delete-change-set", ...on], { region: at.region });
+    if (set.Status !== "CREATE_COMPLETE") { await drop(); throw new Error(`AWS did not accept the update: ${set.StatusReason}`); }
+    const changes = set.Changes.map((c) => c.ResourceChange);
+    const lost = changes.filter((c) => HOLDS_DATA.has(c.ResourceType) && (c.Action === "Remove" || (c.Action === "Modify" && c.Replacement === "True")));
+    if (lost.length) { await drop(); throw new Error(`This update would replace ${lost.map((c) => c.LogicalResourceId).join(", ")}, which holds your data, so it was not applied.`); }
+    io.say(`Harbor ${now} to ${release.version}: ${changes.length} changes. It keeps running, and is taken back if requests start to fail within ten minutes.`);
+    if (!await yes(io, o, "Update")) { await drop(); io.say("Nothing was changed."); return 1; }
+    await io.aws(["cloudformation", "execute-change-set", ...on], { region: at.region });
+    await io.wait(5);
+    const after = await settle(io, at.name, at.region);
+    if (after.StackStatus !== "UPDATE_COMPLETE") throw new Error(`The update was taken back. Harbor ${now} is still running.\n${await why(io, at.name, at.region)}`);
+    io.say(`Harbor is now ${release.version}.`);
+    return 0;
+  });
+}
+
+async function uninstall(io, o) {
+  const at = await where(io, o);
+  const stack = await stackOf(io, at.name, at.region).catch((e) => { throw missing(e) ? new Error(`${at.name} is not installed in ${at.region}.`) : e; });
+  io.say(`This deletes ${at.name} in ${at.region}, account ${at.account}. Nobody can use it any more.\nA last snapshot of the database is kept, and so are the files unless you set KeepFilesOnDelete to false.`);
+  // Deleting is typed out by a person, also with --yes.
+  if (await io.ask(`Type ${at.name} to delete it`) !== at.name) { io.say("Nothing was deleted."); return 1; }
+  const { StackResources: parts } = await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", stack.StackId], { region: at.region });
+  const id = (name) => parts.find((p) => p.LogicalResourceId === name)?.PhysicalResourceId;
+  const [role, boundary] = [id("DeployRole"), id("Boundary")];
+  await io.aws(["cloudformation", "delete-stack", "--stack-name", stack.StackId], { region: at.region });
+  io.say("Deleting. This usually takes 15 to 25 minutes.");
+  // A deleted stack is found only by its full id.
+  const after = await settle(io, stack.StackId, at.region);
+  if (after.StackStatus !== "DELETE_COMPLETE") throw new Error(`Some of it could not be deleted. Run this again, or look at the stack in the AWS console.\n${await why(io, stack.StackId, at.region)}`);
+  // The stack was deleted through this role, so it could not go with it.
+  try {
+    if (role) {
+      await io.aws(["iam", "delete-role-policy", "--role-name", role, "--policy-name", "deploy"]);
+      await io.aws(["iam", "delete-role", "--role-name", role]);
+    }
+    if (boundary) await io.aws(["iam", "delete-policy", "--policy-arn", boundary]);
+  } catch (error) {
+    io.say(`  The update role ${role} and its limit ${boundary} are left over and harmless. Delete them in the IAM console. AWS said: ${error.message}`);
+  }
+  io.say("Deleted. To start again from the kept database, install with RestoreFromSnapshot set to the snapshot's name.");
+  return 0;
+}
+
+const commands = { install, status, update, uninstall };
+
+export async function main(args, io) {
+  const o = options(args);
+  if (o.command === "help") { io.say(HELP); return 0; }
+  const command = Object.hasOwn(commands, o.command) ? commands[o.command] : undefined;
+  if (!command) throw new Error(`There is no command "${o.command}".\n\n${HELP}`);
+  return command(io, o);
+}

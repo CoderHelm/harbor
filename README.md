@@ -1,6 +1,6 @@
 # Harbor
 
-Open source club management: members, households, memberships, billing, bookings and access. One Rust program on PostgreSQL, with a documented way to move your data in and out.
+Open source club management: members, households, memberships, billing, bookings and access. Rust and PostgreSQL, serverless in your own AWS account, with a documented way to move your data in and out.
 
 > **Harbor is being built and is not ready to run a club yet.** The [roadmap](docs/spec/08-roadmap.md) says exactly what works today.
 
@@ -9,7 +9,22 @@ Open source club management: members, households, memberships, billing, bookings
 - **People first.** A person has one record for life. Families, payers and logins are separate, so a parent can pay and book for a child.
 - **Money you can trust.** A ledger that is only added to, and that the database itself refuses to unbalance.
 - **Moving is a feature.** Check, preview, load, reconcile, repeat. Then leave just as easily: export writes the same files import reads.
-- **Yours to run.** One program, one database, Apache 2.0.
+- **Yours to run.** One CloudFormation template in your own account. No servers, nothing shared, Apache 2.0.
+
+## Try it
+
+You need Docker, [Rust](https://rustup.rs) and Node.js 22 or newer.
+
+```sh
+git clone https://github.com/CoderHelm/harbor && cd harbor
+./dev
+```
+
+It starts a database, loads an invented club and prints a link that signs you in.
+
+## Install it
+
+[Install in your AWS account](docs/install.md), from a browser or with one command. There is no release yet, and the install has not been tried in a real account.
 
 ## Read more
 

@@ -1,0 +1,11 @@
+{
+  "name": "harbor-install",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Installs Harbor in your own AWS account: npx github:CoderHelm/harbor",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "harbor-install": "installer/bin/harbor-install.mjs" },
+  "files": ["installer/bin", "installer/lib"],
+  "engines": { "node": ">=20" }
+}

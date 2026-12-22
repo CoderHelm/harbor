@@ -17,12 +17,13 @@ Changing a member system is frightening because it touches money and doors on th
 
 ## The format
 
-A folder, or a zip of it, with a small `harbor.json` and up to thirteen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
+A folder, or a zip of it, with a small `harbor.json` and up to fourteen CSV files. Only `clubs.csv` and `people.csv` are needed to start.
 
 | File | What it brings |
 | --- | --- |
 | `clubs.csv` | Locations, time zones, currencies |
 | `people.csv` | Everyone, including children and people who only pay |
+| `old_ids.csv` | Other keys a person is known by, such as a card number |
 | `contacts.csv` | Emails, phones, addresses. Several per person, and an address can be shared |
 | `households.csv`, `household_members.csv` | Families |
 | `relationships.csv` | Who may book, pay, view, sign or pick up for whom |
@@ -77,6 +78,8 @@ flowchart TD
 - Files load in the order of their links: clubs, people, then everything that points at them.
 - Rows are written in batches. Each batch is one transaction together with the record of what was loaded, so a stopped load carries on from where it was.
 - Two loads from the same source cannot run at once.
+- A move can be up to 150 MB of files, zipped or not. A larger one can be split: later folders may point at rows loaded earlier.
+- Uploaded files are deleted after seven days.
 - A row is recognized by the source name, the file and the old id. A fingerprint of its content says whether it changed.
 - A balance is a ledger transaction against an opening balance account. A changed balance posts the difference, because ledger lines are never edited.
 

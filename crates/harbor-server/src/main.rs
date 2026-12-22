@@ -1,0 +1,302 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, bail};
+use clap::{Args, Parser, Subcommand};
+use harbor::app::{App, Job, Work, openapi, router};
+use harbor::files::Files;
+use harbor::imports::{self, Counts};
+use harbor::{auth, db, demo, export};
+use harbor_core::check::{self, Checked, Folder, Known, Severity};
+use harbor_core::format;
+use serde_json::json;
+
+#[derive(Parser)]
+#[command(name = "harbor", version, about = "Runs clubs: members, plans, billing and doors.")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Args)]
+struct Store {
+    /// The PostgreSQL database, such as postgres://harbor@localhost/harbor
+    #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
+    database_url: String,
+    /// Where uploaded and exported files are kept.
+    #[arg(long, env = "HARBOR_FILES", default_value = "data/files")]
+    files: PathBuf,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run Harbor on this machine. Applies database changes first.
+    Serve {
+        #[command(flatten)]
+        store: Store,
+        #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
+        listen: String,
+    },
+    /// Apply database changes.
+    Migrate {
+        #[command(flatten)]
+        store: Store,
+    },
+    /// Load Tidewater, an invented group of clubs, to look around with.
+    Demo {
+        #[command(flatten)]
+        store: Store,
+        /// Write the files here instead of loading them.
+        #[arg(long)]
+        write: Option<PathBuf>,
+        /// About how many people to invent.
+        #[arg(long, default_value_t = 1200)]
+        people: usize,
+        /// Put mistakes in the files, to see how they are reported.
+        #[arg(long)]
+        mistakes: bool,
+    },
+    /// Print a link that signs a staff member in once.
+    SignInLink {
+        #[command(flatten)]
+        store: Store,
+        email: String,
+        #[arg(long, default_value = "")]
+        name: String,
+        #[arg(long, env = "HARBOR_URL", default_value = "http://127.0.0.1:4600")]
+        url: String,
+    },
+    /// Make a key another program can use. It is shown once.
+    ApiKey {
+        #[command(flatten)]
+        store: Store,
+        name: String,
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read
+        #[arg(required = true)]
+        permissions: Vec<String>,
+    },
+    /// Move data in from another system.
+    #[command(subcommand)]
+    Import(Import),
+    /// Write everything out to a new folder, in the import format.
+    Export {
+        #[command(flatten)]
+        store: Store,
+        folder: PathBuf,
+    },
+    /// Print the API description.
+    Openapi,
+    /// Remove old uploads, answers and sessions.
+    Tidy {
+        #[command(flatten)]
+        store: Store,
+    },
+}
+
+#[derive(Subcommand)]
+enum Import {
+    /// Print the format reference.
+    Format,
+    /// Write blank files with the right headings.
+    Template { folder: PathBuf },
+    /// List every problem. Needs no database.
+    Check { folder: PathBuf },
+    /// Say what a load would do. Writes nothing.
+    Preview {
+        #[command(flatten)]
+        store: Store,
+        folder: PathBuf,
+        /// Count records changed in Harbor since as replaced.
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Load a folder or a zip.
+    Run {
+        #[command(flatten)]
+        store: Store,
+        folder: PathBuf,
+        /// Replace records that were changed in Harbor since they were loaded.
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Prove that Harbor holds what the folder says.
+    Reconcile {
+        #[command(flatten)]
+        store: Store,
+        folder: PathBuf,
+    },
+}
+
+async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
+    let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
+    Ok(App { pool, files: Files::Folder(store.files.clone()), work, secure_cookie: false, sign_in: Arc::default(), may_call: Arc::default() })
+}
+
+fn main() -> anyhow::Result<()> {
+    let logs = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("HARBOR_LOG").unwrap_or_else(|_| "info,sqlx=warn".into()))
+        .with_writer(std::io::stderr);
+    #[cfg(feature = "aws")]
+    if std::env::var_os("AWS_LAMBDA_RUNTIME_API").is_some() {
+        logs.json().without_time().init();
+        return tokio::runtime::Runtime::new()?.block_on(harbor::aws::run());
+    }
+    logs.init();
+    tokio::runtime::Runtime::new()?.block_on(run(Cli::parse().command))
+}
+
+async fn run(command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::Serve { store, listen } => {
+            let app = open(&store, Work::Here).await?;
+            db::migrate(&app.pool).await?;
+            // A load cut off by a stop carries on where it was.
+            let left: Vec<(uuid::Uuid, String)> =
+                sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
+            for (id, state) in left {
+                app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
+            }
+            let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
+            tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
+            axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+        }
+        Command::Migrate { store } => {
+            db::migrate(&open(&store, Work::Caller).await?.pool).await?;
+            println!("The database is up to date.");
+        }
+        Command::Demo { store, write, people, mistakes } => {
+            let folder = demo::tidewater(people, mistakes, chrono::Utc::now().date_naive());
+            if let Some(path) = write {
+                write_folder(&path, &folder)?;
+                println!("Wrote the files to {}.", path.display());
+                return Ok(());
+            }
+            let app = open(&store, Work::Caller).await?;
+            db::migrate(&app.pool).await?;
+            load(&app, &folder, "Tidewater demo", false).await?;
+        }
+        Command::SignInLink { store, email, name, url } => {
+            if !email.contains('@') {
+                bail!("{email} is not an email address");
+            }
+            let app = open(&store, Work::Caller).await?;
+            db::migrate(&app.pool).await?;
+            let name = if name.is_empty() { email.split('@').next().unwrap_or_default().to_string() } else { name };
+            let (token, _) = auth::sign_in_link(&app.pool, &email, &name).await?;
+            // After the #, so the code never reaches a server log.
+            println!("Open this within 15 minutes. It works once.\n{}/sign-in#{token}", url.trim_end_matches('/'));
+        }
+        Command::ApiKey { store, name, permissions } => {
+            let app = open(&store, Work::Caller).await?;
+            println!("Keep this key somewhere safe. It is not shown again.\n{}", auth::create_key(&app.pool, &name, &permissions).await?);
+        }
+        Command::Import(import) => run_import(import).await?,
+        Command::Export { store, folder } => {
+            let app = open(&store, Work::Caller).await?;
+            let (files, rows) = export::folder(&app.pool).await?;
+            write_folder(&folder, &files)?;
+            println!("Wrote {rows} rows to {}.", folder.display());
+        }
+        Command::Openapi => println!("{}", serde_json::to_string_pretty(&openapi())?),
+        Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
+    }
+    Ok(())
+}
+
+async fn run_import(import: Import) -> anyhow::Result<()> {
+    match import {
+        Import::Format => print!("{}", format::reference()),
+        Import::Template { folder } => {
+            write_folder(&folder, &imports::blank())?;
+            println!("Wrote blank files to {}.", folder.display());
+        }
+        Import::Check { folder } => {
+            let checked = check::check(&imports::read_folder(&folder)?, &Known::new())?;
+            show_problems(&checked);
+            println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
+            for f in checked.summary() {
+                println!("{:<20}{:>10}{:>10}{:>10}{:>10}", f.file, f.rows, f.accepted, f.refused, f.warnings);
+            }
+            if checked.refused() > 0 {
+                bail!("{} rows would be refused", checked.refused());
+            }
+        }
+        Import::Preview { store, folder, overwrite } => {
+            let app = open(&store, Work::Caller).await?;
+            let (checked, counts) = imports::preview_folder(&app, &imports::read_folder(&folder)?, overwrite).await?;
+            show_problems(&checked);
+            show_counts(&counts);
+        }
+        Import::Run { store, folder, overwrite } => {
+            let app = open(&store, Work::Caller).await?;
+            db::migrate(&app.pool).await?;
+            let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "folder".into());
+            load(&app, &imports::read_folder(&folder)?, &name, overwrite).await?;
+        }
+        Import::Reconcile { store, folder } => {
+            let app = open(&store, Work::Caller).await?;
+            show_proof(&imports::reconcile_folder(&app, &imports::read_folder(&folder)?).await?)?;
+        }
+    }
+    Ok(())
+}
+
+async fn load(app: &App, folder: &Folder, name: &str, overwrite: bool) -> anyhow::Result<()> {
+    let actor = json!({ "kind": "command", "name": "Command line" });
+    let done = imports::run_folder(app, folder, name, overwrite, &actor).await?;
+    if let Some(why) = done.failure {
+        bail!(why);
+    }
+    show_counts(&done.counts);
+    match done.reconcile {
+        Some(proof) => show_proof(&proof),
+        None => bail!("the load did not finish"),
+    }
+}
+
+fn show_problems(checked: &Checked) {
+    const SHOWN: usize = 200;
+    for p in checked.problems.iter().take(SHOWN) {
+        let place = p.line.map(|l| format!(" line {l}")).unwrap_or_default();
+        let how = if p.severity == Severity::Refused { "refused" } else { "warning" };
+        println!("{}{place}: {how}: {}", p.file, p.message);
+    }
+    if checked.problems.len() > SHOWN {
+        println!("and {} more", checked.problems.len() - SHOWN);
+    }
+}
+
+fn show_counts(counts: &[Counts]) {
+    println!("{:<20}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}", "File", "Rows", "New", "Changed", "Same", "Kept", "Refused", "Missing");
+    for c in counts {
+        println!("{:<20}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}{:>9}", c.file, c.rows, c.created, c.updated, c.same, c.kept, c.refused, c.missing);
+    }
+}
+
+fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
+    for f in proof.files.iter().filter(|f| f.unaccounted > 0) {
+        println!("{}: {} rows are neither loaded nor refused.", f.file, f.unaccounted);
+    }
+    for m in &proof.money {
+        let write = |n| harbor_core::money::format(n, &m.currency);
+        let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
+        println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
+    }
+    if !proof.agrees {
+        bail!("Harbor does not agree with the files");
+    }
+    println!("Every row is accounted for and all money agrees.");
+    Ok(())
+}
+
+/// Writes into a new or empty folder only, so nothing is ever overwritten.
+fn write_folder(path: &std::path::Path, folder: &Folder) -> anyhow::Result<()> {
+    std::fs::create_dir_all(path)?;
+    if std::fs::read_dir(path)?.next().is_some() {
+        bail!("{} is not empty. Choose a new folder.", path.display());
+    }
+    for (name, bytes) in folder {
+        std::fs::write(path.join(name), bytes)?;
+    }
+    Ok(())
+}

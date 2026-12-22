@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+
+jobs:
+  workflows:
+    name: Workflow security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # Actions pinned by commit, no untrusted text in scripts, no more permission than needed.
+      - name: zizmor
+        run: |
+          pip install --quiet zizmor==1.33.1
+          zizmor --offline .github
+      - name: actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl --proto =https -fsSL -o "$RUNNER_TEMP/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services: &database
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets --features aws -- -D warnings
+      - run: cargo test --locked --features aws
+      - name: The written format and the API description are current
+        run: |
+          cargo run --locked --features aws -- import format > docs/import-format-v1.md
+          cargo run --locked --features aws -- openapi > web/openapi.json
+          git diff --exit-code
+
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services: *database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: web
+      - name: Types come from the API description
+        working-directory: web
+        run: npm run api && git diff --exit-code src/schema.d.ts
+      - run: npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: In a browser, with the invented demo club
+        run: |
+          ./target/debug/harbor demo
+          ./target/debug/harbor serve > "$RUNNER_TEMP/harbor.log" 2>&1 &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          npm --prefix web test
+      - name: What Harbor said
+        if: failure()
+        run: cat "$RUNNER_TEMP/harbor.log"
+
+  infra:
+    name: Infrastructure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: npm test
+        working-directory: infra
+      - run: npm test
+        working-directory: installer
+      - run: shellcheck install.sh
+      - name: CloudFormation accepts the template
+        run: |
+          pip install --quiet cfn-lint==1.64.0
+          printf 'not a program' > "$RUNNER_TEMP/harbor.zip"
+          node infra/build.mjs --version v0.0.0 --program "$RUNNER_TEMP/harbor.zip" --out "$RUNNER_TEMP/dist"
+          cfn-lint -r us-east-1 -r eu-west-1 -t "$RUNNER_TEMP/dist/harbor.json"

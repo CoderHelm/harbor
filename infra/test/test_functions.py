@@ -1,0 +1,166 @@
+"""The helper and the updater, with AWS replaced by small fakes."""
+import datetime
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import sys
+import types
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent.parent / "functions"
+
+
+class Missing(Exception):
+    pass
+
+
+class Bucket:
+    exceptions = types.SimpleNamespace(ClientError=Missing)
+
+    def __init__(self):
+        self.files = {}
+
+    def get_object(self, Bucket, Key):
+        if (Bucket, Key) not in self.files:
+            raise Missing(Key)
+        return {"Body": io.BytesIO(self.files[(Bucket, Key)])}
+
+    def put_object(self, Bucket, Key, Body, **_):
+        self.files[(Bucket, Key)] = Body
+
+
+def load(name, **environment):
+    made = {}
+    boto3 = types.ModuleType("boto3")
+    boto3.client = lambda service, **_: made.setdefault(service, Bucket() if service == "s3" else mock.MagicMock())
+    config = types.ModuleType("botocore.config")
+    config.Config = lambda **_: None
+    with mock.patch.dict(sys.modules, {"boto3": boto3, "botocore": types.ModuleType("botocore"), "botocore.config": config}):
+        spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    os.environ.update(environment)
+    return module, made
+
+
+def reply(body):
+    return mock.MagicMock(__enter__=lambda s: types.SimpleNamespace(read=lambda *_: body), __exit__=lambda *_: False)
+
+
+class Helper(unittest.TestCase):
+    def setUp(self):
+        self.it, self.aws = load("helper", NAME="harbor-test", RELEASE="release", FILES="files")
+        self.good = b"the program"
+        self.props = {"Kind": "release", "Version": "v1.0.0", "Source": "https://example.com/v1.0.0", "Files": [{"name": "harbor.zip", "sha256": hashlib.sha256(self.good).hexdigest()}]}
+
+    def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
+        with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
+            with self.assertRaisesRegex(ValueError, "not the file"):
+                self.it.release(self.props)
+        self.assertEqual(self.aws["s3"].files, {})
+        with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(self.good)):
+            self.it.release(self.props)
+        self.assertEqual(self.aws["s3"].files[("release", "v1.0.0/harbor.zip")], self.good)
+
+    def test_a_file_already_there_is_not_fetched(self):
+        self.aws["s3"].files[("release", "v1.0.0/harbor.zip")] = self.good
+        with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=AssertionError("fetched")):
+            self.it.release(self.props)
+
+    def answer(self, event):
+        sent = []
+        with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=lambda r, **_: sent.append(json.loads(r.data)) or mock.MagicMock()):
+            self.it.handler({"StackId": "s", "RequestId": "r", "LogicalResourceId": "Migration", "ResponseURL": "https://example.com", **event}, types.SimpleNamespace(log_group_name="log"))
+        return sent[0]
+
+    def test_a_failed_migration_fails_the_update_and_never_a_delete(self):
+        self.aws["lambda"].invoke.return_value = {"FunctionError": "Unhandled", "Payload": io.BytesIO(b'{"errorMessage": "bad column"}')}
+        told = self.answer({"RequestType": "Update", "ResourceProperties": {"Kind": "migrate"}})
+        self.assertEqual(told["Status"], "FAILED")
+        self.assertIn("bad column", told["Reason"])
+        self.assertEqual(self.answer({"RequestType": "Delete", "ResourceProperties": {"Kind": "migrate"}})["Status"], "SUCCESS")
+
+
+class Updater(unittest.TestCase):
+    template = b'{"new": "template"}'
+
+    def setUp(self):
+        self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1")
+        self.cfn = self.aws["cloudformation"]
+        self.cfn.describe_stacks.return_value = {"Stacks": [{"StackStatus": "UPDATE_COMPLETE", "Parameters": [{"ParameterKey": "AdminEmail"}], "Outputs": [{"OutputKey": "FailingAlarm", "OutputValue": "arn:alarm"}]}]}
+        self.cfn.get_template_summary.return_value = {"Parameters": [{"ParameterKey": "AdminEmail"}, {"ParameterKey": "NewOne"}]}
+        self.cfn.describe_change_set.return_value = {"Status": "CREATE_COMPLETE", "Changes": []}
+        self.latest = {"version": "v1.1.0", "sha256": hashlib.sha256(self.template).hexdigest()}
+        fetch = mock.patch.object(self.it, "fetch", side_effect=lambda url, _: json.dumps(self.latest).encode() if url.endswith("latest.json") else self.template)
+        fetch.start()
+        self.addCleanup(fetch.stop)
+
+    def ask(self, version):
+        self.aws["s3"].files[("files", "updates/requests/1.json")] = json.dumps({"version": version, "by": "Ada"}).encode()
+        note = {"Records": [{"s3": {"object": {"key": "updates/requests/1.json"}}}]}
+        self.it.handler({"Records": [{"body": json.dumps(note)}]}, None)
+        return self.it.read_status()
+
+    def test_an_hourly_look_only_looks(self):
+        self.it.handler({}, None)
+        self.assertEqual((self.it.read_status()["state"], self.it.read_status()["latest"]["version"]), ("available", "v1.1.0"))
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_an_admin_starts_an_update_that_is_watched(self):
+        self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+        made = self.cfn.create_change_set.call_args.kwargs
+        self.assertEqual(made["Parameters"], [{"ParameterKey": "AdminEmail", "UsePreviousValue": True}])
+        self.assertEqual(made["RoleARN"], "arn:role")
+        self.assertEqual(made["RollbackConfiguration"]["MonitoringTimeInMinutes"], 10)
+        self.cfn.execute_change_set.assert_called_once()
+
+    def test_a_changed_template_is_refused(self):
+        self.latest["sha256"] = "0" * 64
+        status = self.ask("v1.1.0")
+        self.assertEqual(status["state"], "problem")
+        self.assertIn("not the one that was announced", status["detail"])
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_an_update_that_would_replace_the_database_is_refused(self):
+        self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Database", "ResourceType": "AWS::RDS::DBCluster", "Action": "Modify", "Replacement": "True"}}]
+        self.assertIn("Database", self.ask("v1.1.0")["detail"])
+        self.cfn.execute_change_set.assert_not_called()
+        self.cfn.delete_change_set.assert_called_once()
+
+    def test_only_the_release_that_was_looked_at_is_applied(self):
+        self.assertEqual(self.ask("v1.0.9")["state"], "available")
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_how_an_update_ended_is_said(self):
+        self.ask("v1.1.0")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_COMPLETE"
+        self.it.handler({}, None)
+        self.assertEqual((self.it.read_status()["state"], self.it.read_status()["failed"]), ("taken_back", "v1.1.0"))
+        self.ask("v1.1.0")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_COMPLETE"
+        with mock.patch.dict(os.environ, VERSION="v1.1.0"):
+            self.it.handler({}, None)
+            self.assertEqual(self.it.read_status()["state"], "current")
+
+    def test_the_window_is_in_the_clubs_own_time(self):
+        sunday = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
+        self.assertTrue(self.it.window_is_open(sunday))
+        self.assertFalse(self.it.window_is_open(sunday + datetime.timedelta(hours=1)))
+        self.assertFalse(self.it.window_is_open(sunday + datetime.timedelta(days=1)))
+
+    def test_automatic_updates_do_not_repeat_a_release_that_was_taken_back(self):
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.it.write_status(state="taken_back", failed="v1.1.0")
+            self.it.handler({}, None)
+            self.cfn.create_change_set.assert_not_called()
+            self.it.write_status(state="current", failed=None)
+            self.it.handler({}, None)
+            self.cfn.create_change_set.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
