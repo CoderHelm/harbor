@@ -107,7 +107,7 @@ Each club has one answer for each kind of data: **there**, the system it comes f
 
 A followed system sends deliveries: everything, or only what changed. They come through the page, the API, `harbor import deliver`, or the club's own bucket under `incoming/<source>/<any name>/`, with `ready.json` written last. A delivery is loaded without a person when nothing is odd about it. It is held, and changes nothing, when it is older than the newest one here, when a file is missing or shrank more than the club allows, when it has a heading or a word nobody has settled, or when it says it is from another system. Silence for twice the expected time is an event and a warning.
 
-Only a complete delivery can show that something is gone. It is marked then, and never erased.
+Only a complete delivery can show that something is gone. It is marked then, and never erased. A free period, a price for a time or a freeze that is gone stops counting, because it would go on changing what a member is billed.
 
 ### Some people first
 

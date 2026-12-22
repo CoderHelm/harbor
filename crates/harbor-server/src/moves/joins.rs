@@ -212,7 +212,8 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
            WHERE m.account_id = a.id AND m.state <> 'ended' ORDER BY x.proof = 'matched' NULLS FIRST, x.id LIMIT 1) t ON true
          LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = p.id::text AND r.ended_at IS NULL
          WHERE a.club_id = $1 AND EXISTS (SELECT 1 FROM memberships.membership m JOIN catalog.plan c ON c.id = m.plan_id WHERE m.account_id = a.id AND m.state <> 'ended'
-           AND c.billing_cadence <> 'once' AND (SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0)
+           AND c.billing_cadence <> 'once' AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
+             OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= current_date))))
          ORDER BY t.id IS NOT NULL, lower(p.last_name), lower(p.first_name), p.id",
     )
     .bind(club)

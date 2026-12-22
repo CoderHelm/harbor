@@ -139,7 +139,7 @@ async fn known(db: &mut PgConnection, club: Uuid, first: NaiveDate, last: NaiveD
     .await?;
     changed.into_iter().for_each(|(id,)| add(id, Reason::MethodChanged));
     let prices: Vec<(Uuid, NaiveDate, Option<NaiveDate>, i64)> = sqlx::query_as(
-        "SELECT c.membership_id, c.starts_on, c.ends_on, c.amount_minor FROM memberships.price_change c JOIN memberships.membership m ON m.id = c.membership_id WHERE m.club_id = $1 AND (c.ends_on IS NULL OR c.ends_on >= $2)",
+        "SELECT c.membership_id, c.starts_on, c.ends_on, c.amount_minor FROM memberships.brought_price c JOIN memberships.membership m ON m.id = c.membership_id WHERE m.club_id = $1 AND (c.ends_on IS NULL OR c.ends_on >= $2)",
     )
     .bind(club)
     .bind(first)

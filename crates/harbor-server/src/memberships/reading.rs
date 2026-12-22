@@ -237,6 +237,14 @@ fn by_itself(r: &Record, planned: &[MembershipEntry]) -> Result<Vec<MembershipEn
             out.push(entry("active_again", back, "Active again", "The freeze is over.".into()));
         }
     }
+    for p in life.prices.iter().chain(&life.extras).filter(|p| p.reason == "set_before" && open(p.from)) {
+        out.push(entry(
+            "price",
+            p.from,
+            "Another price",
+            format!("{}, as was set before it was moved in.", super::words::amount(life.price_on(p.from), &r.row.currency)),
+        ));
+    }
     for p in &life.extras {
         if let Some(back) = p.to.and_then(|t| t.succ_opt()).filter(|d| open(*d) && life.extra_on(*d).is_none()) {
             let price = super::words::amount(life.price_on(back), &r.row.currency);

@@ -246,55 +246,9 @@ CREATE OR REPLACE FUNCTION billing.overdue(account uuid, before date) RETURNS bi
     (SELECT coalesce(sum(open_minor), 0) AS later FROM billing.old_invoice WHERE account_id = account AND open_minor > 0 AND due_on >= before) l
 $$;
 
-CREATE TABLE memberships.price_change (
-  id             uuid PRIMARY KEY,
-  membership_id  uuid NOT NULL REFERENCES memberships.membership (id),
-  starts_on      date NOT NULL,
-  ends_on        date,
-  amount_minor   bigint NOT NULL CHECK (amount_minor >= 0),
-  currency       char(3) NOT NULL,
-  reason         text,
-  version        int NOT NULL DEFAULT 1,
-  updated_at     timestamptz NOT NULL DEFAULT now(),
-  CHECK (ends_on IS NULL OR ends_on >= starts_on),
-  CONSTRAINT one_price_at_a_time EXCLUDE USING gist (membership_id WITH =, daterange(starts_on, ends_on, '[]') WITH &&)
-);
-SELECT platform.place_guards();
-
-ALTER TABLE memberships.membership_price_line ADD COLUMN from_change boolean NOT NULL DEFAULT false;
--- A line whose whole time is taken by a change ends the day before it starts, and has no days.
-ALTER TABLE memberships.membership_price_line DROP CONSTRAINT membership_price_line_check;
-ALTER TABLE memberships.membership_price_line ADD CONSTRAINT membership_price_line_check CHECK (ends_on >= starts_on - 1);
-
--- Lays the price lines of some memberships out again: the usual price, with each change in its time.
-CREATE FUNCTION memberships.lay_prices(ids uuid[]) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-DECLARE m record; c record; cursor_day date;
-BEGIN
-  DELETE FROM memberships.membership_price_line WHERE membership_id = ANY(ids) AND from_change;
-  UPDATE memberships.membership_price_line SET ends_on = NULL WHERE membership_id = ANY(ids) AND reason = 'imported';
-  FOR m IN SELECT l.id, l.membership_id, l.amount_minor, l.currency, l.starts_on FROM memberships.membership_price_line l
-    WHERE l.membership_id = ANY(ids) AND l.reason = 'imported' AND EXISTS (SELECT 1 FROM memberships.price_change WHERE membership_id = l.membership_id) LOOP
-    cursor_day := NULL;
-    FOR c IN SELECT * FROM memberships.price_change WHERE membership_id = m.membership_id AND (ends_on IS NULL OR ends_on >= m.starts_on) ORDER BY starts_on LOOP
-      IF cursor_day IS NULL THEN
-        -- One that covers the first day leaves the imported line with no days of its own.
-        UPDATE memberships.membership_price_line SET ends_on = greatest(c.starts_on - 1, starts_on - 1) WHERE id = m.id;
-      ELSIF cursor_day < c.starts_on THEN
-        INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on, ends_on, from_change)
-          VALUES (gen_random_uuid(), m.membership_id, m.amount_minor, m.currency, 'list_price', cursor_day, c.starts_on - 1, true);
-      END IF;
-      INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, note, starts_on, ends_on, from_change)
-        VALUES (gen_random_uuid(), m.membership_id, c.amount_minor, c.currency, CASE WHEN c.amount_minor = 0 THEN 'complimentary' ELSE 'promotion' END,
-          coalesce(c.reason, CASE WHEN c.amount_minor = 0 THEN 'free period' ELSE 'price for a time' END), greatest(c.starts_on, m.starts_on), c.ends_on, true);
-      cursor_day := c.ends_on + 1;
-      EXIT WHEN c.ends_on IS NULL;
-    END LOOP;
-    IF cursor_day IS NOT NULL THEN
-      INSERT INTO memberships.membership_price_line (id, membership_id, amount_minor, currency, reason, starts_on, from_change)
-        VALUES (gen_random_uuid(), m.membership_id, m.amount_minor, m.currency, 'list_price', cursor_day, true);
-    END IF;
-  END LOOP;
-END $$;
+-- Why a price was set before the move, such as two months free on joining.
+ALTER TABLE memberships.brought_price ADD COLUMN reason text;
+CREATE TRIGGER run_by BEFORE INSERT OR UPDATE OR DELETE ON memberships.brought_price FOR EACH ROW EXECUTE FUNCTION platform.guard_membership();
 
 CREATE TABLE billing.proof_run (
   id           uuid PRIMARY KEY,

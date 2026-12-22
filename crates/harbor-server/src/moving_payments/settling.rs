@@ -1,14 +1,16 @@
 //! What can only be settled once all the files of an import are in: which method a membership
-//! names, its prices over time, and the days the old system billed.
+//! names, and the days the old system billed.
 
 use std::time::Instant;
 
 use chrono::NaiveDate;
 use harbor_core::format::HARBOR_SOURCE;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::billing::owed::{Before, billed_before};
+use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::imports::follow;
 
@@ -33,13 +35,6 @@ pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Resul
     sqlx::query(
         "UPDATE billing.old_payment p SET method_id = m.target_id FROM platform.import_record r, platform.import_record m
          WHERE r.source = $1 AND r.file = 'payments' AND p.id = r.target_id AND m.source = $1 AND m.file = 'payment_methods' AND m.source_key = p.method_was AND p.method_id IS DISTINCT FROM m.target_id",
-    )
-    .bind(source)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "SELECT memberships.lay_prices(ARRAY(SELECT DISTINCT c.membership_id FROM memberships.price_change c JOIN platform.import_record r ON r.target_id = c.id AND r.source = $1 AND r.file = 'price_changes'
-           JOIN memberships.membership m ON m.id = c.membership_id JOIN billing.account a ON a.id = m.account_id WHERE platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here'))",
     )
     .bind(source)
     .execute(&mut *tx)
@@ -105,4 +100,23 @@ pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Resul
             return Ok(false);
         }
     }
+}
+
+/// A free period, price or freeze that a complete file no longer has was taken back there. Left
+/// here, it would go on changing what the member is billed. What was changed in Harbor stays.
+pub async fn taken_back(tx: &mut PgConnection, file: &str, source: &str) -> Result<()> {
+    let table = match file {
+        "price_changes" => "memberships.brought_price",
+        "freezes" => "memberships.membership_freeze",
+        _ => return Ok(()),
+    };
+    let sql = format!(
+        "WITH gone AS (DELETE FROM {table} t USING platform.import_record r, memberships.membership m, billing.account a
+           WHERE r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND t.id = r.target_id AND m.id = t.membership_id AND a.id = m.account_id
+             AND platform.runner(m.club_id, 'memberships', a.person_id) IS DISTINCT FROM 'here'
+             AND NOT EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id) RETURNING t.membership_id)
+         UPDATE memberships.membership SET next_on = least(next_on, current_date) WHERE id IN (SELECT membership_id FROM gone)"
+    );
+    sqlx::query(fixed(sql)).bind(source).bind(file).execute(tx).await?;
+    Ok(())
 }

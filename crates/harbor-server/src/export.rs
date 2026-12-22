@@ -32,17 +32,23 @@ pub(crate) fn query(file: &str) -> &'static str {
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
         "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
         "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, m.billed_through::text,
-            coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT from_change AND (ends_on IS NULL OR reason = 'imported')), 0)::text AS amount, a.currency::text,
+            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
+              ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC, starts_on DESC LIMIT 1), 0)::text AS amount, a.currency::text,
             coalesce(m.payment_method_id::text, m.payment_method_was) AS payment_method_id
             FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id ORDER BY m.id",
         "membership_people" => "SELECT id::text, membership_id::text, person_id::text, role, starts_on::text, ends_on::text FROM memberships.membership_person ORDER BY membership_person.id",
-        "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze ORDER BY membership_freeze.id",
+        "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze WHERE NOT undated ORDER BY membership_freeze.id",
         "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text,
             last_four, agreed_on::text, coalesce(ended_on, ended_at::date)::text AS ended_on, merchant_account
             FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id ORDER BY p.id",
         "balances" => "SELECT o.id::text, a.person_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,
             a.currency::text, o.as_of::text FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id ORDER BY o.id",
-        "price_changes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, amount_minor::text AS amount, currency::text, reason FROM memberships.price_change ORDER BY price_change.id",
+        "price_changes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, amount_minor::text AS amount, currency, reason FROM (
+              SELECT b.id, b.membership_id, b.starts_on, b.ends_on, b.amount_minor, a.currency::text, b.reason
+                FROM memberships.brought_price b JOIN memberships.membership m ON m.id = b.membership_id JOIN billing.account a ON a.id = m.account_id
+              UNION ALL SELECT c.id, c.membership_id, c.effective_on, (c.details ->> 'until')::date, (c.details ->> 'amount_minor')::bigint, a.currency::text, c.reason
+                FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id JOIN billing.account a ON a.id = m.account_id
+                WHERE c.kind IN ('price', 'change_plan', 'transfer_club') AND c.details ->> 'amount_minor' IS NOT NULL AND c.state NOT IN ('undone', 'passed_over')) x ORDER BY id",
         "invoices" => "SELECT i.id::text, a.person_id::text AS payer_person_id, a.club_id::text, membership_id::text, number, description, issued_on::text, due_on::text, period_from::text, period_to::text,
             amount_minor::text AS amount, open_minor::text AS open, a.currency::text FROM billing.old_invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id IS NOT NULL ORDER BY i.id",
         "payments" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, membership_id::text, invoice_id::text, paid_on::text, period_from::text, period_to::text, kind, cause, result,

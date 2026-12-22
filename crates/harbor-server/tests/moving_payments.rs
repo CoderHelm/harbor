@@ -804,20 +804,36 @@ async fn what_was_brought_over_goes_out_and_in_again_the_same(pool: PgPool) {
     ));
     f.push(("invoices", format!("id,payer_person_id,club_id,number,issued_on,amount,open,currency\nI1,P1,C1,2041,{first},20.00,0.00,USD\n")));
     let m = moved(app(pool), f, 3).await;
-    let lines: Vec<(i64, String, Option<String>)> = sqlx::query_as(
-        "SELECT l.amount_minor, l.starts_on::text, l.ends_on::text FROM memberships.membership_price_line l JOIN platform.import_record r ON r.target_id = l.membership_id AND r.source_key = 'M2' ORDER BY l.starts_on",
-    )
-    .fetch_all(&m.pool)
-    .await
-    .unwrap();
-    let (joined, turn) = ((first - Months::new(7)).to_string(), first + Months::new(2));
-    assert_eq!(lines, [(12_900, joined, Some((turn - Days::new(1)).to_string())), (13_900, turn.to_string(), None)]);
+    let turn = first + Months::new(2);
+    let prices = "SELECT amount_minor || ' ' || starts_on || coalesce(' ' || ends_on, '') FROM memberships.brought_price ORDER BY 1";
+    assert_eq!(m.texts(prices).await, [format!("0 {first} {}", month().1), format!("13900 {turn}")]);
     let (out, _) = harbor::export::folder(&m.pool).await.unwrap();
     let again = harbor::imports::reconcile_folder(&m.app, &out).await.unwrap();
     assert!(again.agrees, "{again:?}");
     let text = |name: &str| String::from_utf8(out[name].clone()).unwrap();
     assert!(text("memberships.csv").contains("129.00"));
     assert_eq!(["price_changes.csv", "invoices.csv", "payments.csv"].map(|n| text(n).lines().count()), [3, 2, 4]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_free_period_that_was_taken_back_there_no_longer_counts(pool: PgPool) {
+    let (first, last) = month();
+    let mut f = files(3);
+    let head = "id,membership_id,starts_on,ends_on,amount,currency\n";
+    f.push(("price_changes", format!("{head}F1,M1,{first},{last},0,USD\nF2,M2,{first},{last},0,USD\nF3,M3,{first},{last},0,EUR\n")));
+    let prices = "SELECT r.source_key FROM memberships.brought_price b JOIN platform.import_record r ON r.target_id = b.id ORDER BY 1";
+    let done = bring(&app(pool.clone()), &f).await;
+    let refused = |i: &harbor::imports::Import| i.counts.iter().find(|c| c.file == "price_changes").map(|c| (c.rows, c.refused));
+    assert_eq!(refused(&done), Some((3, 1)), "a price in another currency is named, and never dropped");
+    let kept = async || sqlx::query_scalar::<_, String>(prices).fetch_all(&pool).await.unwrap();
+    assert_eq!(kept().await, ["F1", "F2"]);
+    f[6].1 = format!("{head}F1,M1,{first},{last},0,USD\n");
+    bring(&app(pool.clone()), &f).await;
+    assert_eq!(kept().await, ["F1"]);
+    // It may come back.
+    f[6].1 = format!("{head}F1,M1,{first},{last},0,USD\nF2,M2,{first},{last},0,USD\n");
+    bring(&app(pool.clone()), &f).await;
+    assert_eq!(kept().await, ["F1", "F2"]);
 }
 
 #[tokio::test]
