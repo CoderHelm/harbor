@@ -78,6 +78,34 @@ async fn sessions(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<
     answer(s.bank().session(&head(&headers, "idempotency-key"), &body, Utc::now()))
 }
 
+async fn make_page(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    let who = head(&headers, "x-api-key");
+    if who.is_empty() {
+        return signed_out();
+    }
+    match s.bank().make_page(&who, &head(&headers, "idempotency-key"), &body, Utc::now()) {
+        Some(said) => answer(said),
+        None => (StatusCode::BAD_GATEWAY, "").into_response(),
+    }
+}
+
+async fn read_page(State(s): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if head(&headers, "x-api-key").is_empty() {
+        return signed_out();
+    }
+    answer(s.bank().read_page(&id, Utc::now()))
+}
+
+async fn close_page(State(s): State<Shared>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
+    if head(&headers, "x-api-key").is_empty() {
+        return signed_out();
+    }
+    match s.bank().close_page(&id, &body, Utc::now()) {
+        Some(said) => answer(said),
+        None => (StatusCode::BAD_GATEWAY, "").into_response(),
+    }
+}
+
 async fn stored(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
     if head(&headers, "x-api-key").is_empty() {
         return signed_out();
@@ -145,6 +173,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/checkout/v72/payments/{psp}/refunds", post(refund))
         .route("/checkout/v72/cancels", post(cancel))
         .route("/checkout/v72/sessions", post(sessions))
+        .route("/checkout/v72/paymentLinks", post(make_page))
+        .route("/checkout/v72/paymentLinks/{id}", get(read_page).patch(close_page))
         .route("/checkout/v72/storedPaymentMethods", get(stored))
         .route("/v1/merchants/{merchant}/devices/{device}/sync", post(sync))
         .route("/reports/download/MerchantAccount/{merchant}/{file}", get(report))

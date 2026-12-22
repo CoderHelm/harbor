@@ -21,6 +21,7 @@ use crate::bank::{Back, Book, Event, Next, State, Stored};
 use crate::beside::Before;
 use crate::checks::{Bar, Books, Broken, GivenBack, Paid, PaidOut, Payer, Shown, Unpaid};
 use crate::cloud::{Cloud, Rented};
+use crate::page::PAGE;
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
@@ -130,6 +131,8 @@ pub(crate) struct Told {
     pub(crate) with_harbor: bool,
     /// What that system took from them all the same.
     pub(crate) taken_wrongly: i64,
+    /// What they paid on a page at a moment when Harbor could no longer prevent it.
+    pub(crate) paid_late: i64,
 }
 
 /// The two who sign in at the desk. They do what a key may not, and each signs in again in time.
@@ -167,6 +170,8 @@ pub struct World {
     /// The system from before, when the story has one.
     pub(crate) old: Option<Before>,
     pub(crate) notice_times: u32,
+    /// Somebody was given a page to pay on, so the nights look after those as well.
+    pub(crate) pages: bool,
     /// Some days went by in which nothing happened, so what could be charged was.
     pub(crate) rested: bool,
     _lane: MutexGuard<'static, ()>,
@@ -302,6 +307,7 @@ impl World {
             bars: Vec::new(),
             old,
             notice_times: 1,
+            pages: false,
             rested: false,
             _lane: lane,
         };
@@ -422,6 +428,9 @@ impl World {
 
     /// The work of a night, as a clock starts it.
     async fn nightly(&self) -> Result<()> {
+        if self.pages {
+            self.pages_are_asked_about().await?;
+        }
         match self.cloud() {
             Some(cloud) => {
                 cloud.invoke("worker", &json!({ "source": "aws.events" })).await?;
@@ -1122,7 +1131,8 @@ impl World {
                 p.hand_in += t.hand_in;
                 p.gifts_used += t.gifts_used;
                 p.gifts_spent += t.gifts_spent;
-                p.taken_wrongly += t.taken_wrongly;
+                p.taken_wrongly += t.taken_wrongly + t.paid_late;
+                p.paid_late += t.paid_late;
             }
             if self.rested {
                 b.unpaid.extend(self.unpaid(n, &p).await?);
@@ -1158,8 +1168,16 @@ impl World {
                     psp: p["provider_ref"].as_str().map(Into::into),
                     look: !p["look"].is_null(),
                     credit_before: credit,
-                    by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history"),
+                    by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history" | "link"),
                 });
+                // The provider does not know who paid on a page.
+                for c in b.provider.charges.iter_mut().filter(|c| c.token == PAGE && c.reference == id) {
+                    c.shopper = self.told[n].shopper.clone();
+                }
+                let name = &self.told[self.told[n].gone_into.unwrap_or(n)].name;
+                if let (Some(why), Some(payer)) = (p["look"].as_str(), b.payers.iter_mut().find(|p| p.paid_late > 0 && p.name == *name)) {
+                    payer.double_on.push(why.to_string());
+                }
                 let whole = self.get(&format!("/v1/payments/{id}")).await?;
                 let open: i64 = list(&whole["disputes"]).iter().filter(|d| d["state"] == "open").map(|d| number(d, "/amount_minor")).sum();
                 if open > 0 && !p["look"].is_null() {

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::bank::{Back, Book, Charge, State};
+use crate::page::PAGE;
 
 /// A payer, as the story and the desk know them, with what Harbor says next to it.
 #[derive(Clone, Debug, Default)]
@@ -34,6 +35,8 @@ pub struct Payer {
     pub disputed: i64,
     /// What another system took after it was no longer allowed to. Harbor cannot prevent it, and has to show it.
     pub taken_wrongly: i64,
+    /// The part of it that they paid themselves, on a page that Harbor had closed or on two at once.
+    pub paid_late: i64,
     /// The lists on which a person sees today that this payer paid twice.
     pub double_on: Vec<String>,
     pub harbor_credit: i64,
@@ -233,7 +236,13 @@ impl Books {
         let known: HashMap<&str, &Paid> = self.payments.iter().map(|p| (p.id.as_str(), p)).collect();
         let ours: Vec<&Charge> = self.provider.charges.iter().filter(|c| c.asked_by == self.harbor_key).collect();
         for c in &ours {
-            let Some(p) = known.get(c.reference.as_str()) else {
+            // The page of a payment asks for another card after a no, so only the payment itself is Harbor's business.
+            if c.token == PAGE && c.state == State::Refused {
+                continue;
+            }
+            // Two payments on one page have one reference.
+            let by_psp = self.payments.iter().find(|p| p.psp.as_deref() == Some(&c.psp));
+            let Some(p) = by_psp.or_else(|| known.get(c.reference.as_str()).copied()) else {
                 say(6, format!("the provider has a charge {} of {} that Harbor does not know", c.psp, money(c.amount)));
                 continue;
             };
@@ -248,7 +257,7 @@ impl Books {
             }
         }
         for p in self.payments.iter().filter(|p| p.state == "paid") {
-            if !ours.iter().any(|c| c.reference == p.id) {
+            if !ours.iter().any(|c| c.reference == p.id || Some(&c.psp) == p.psp.as_ref()) {
                 say(6, format!("Harbor says {} was paid, and the provider never heard of it", p.id));
             }
         }

@@ -8,6 +8,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::page::{Habits, OnPage, Pages};
 use crate::reader::{AtReader, READER, Readers};
 
 /// Keys are kept for 7 to 14 days. The shortest is the hardest on whoever relies on them.
@@ -79,6 +80,8 @@ pub struct Book {
     pub refunds: Vec<Refund>,
     pub disputes: Vec<Dispute>,
     pub moves: Vec<Move>,
+    /// The pages to pay on that were made.
+    pub pages: Vec<String>,
     /// Requests nobody who uses a key rightly would send.
     pub misuse: Vec<String>,
 }
@@ -164,6 +167,12 @@ pub enum Event {
     /// Whether notices about a dispute name the payment in `originalReference`, which a
     /// merchant has to switch on for some of them.
     NameOriginals(bool),
+    /// The payer does something on a page to pay on.
+    OnPage {
+        url: String,
+        how: OnPage,
+    },
+    PageHabits(Habits),
     /// The provider gives back whatever it is asked for, also more than was paid.
     RefundsUnchecked,
     /// What happens at a card reader when it is next asked for a payment.
@@ -203,7 +212,8 @@ pub struct Bank {
     pub book: Book,
     stored: Vec<Stored>,
     pages: Vec<Page>,
-    next: HashMap<String, VecDeque<Next>>,
+    pub(crate) pay_pages: Pages,
+    pub(crate) next: HashMap<String, VecDeque<Next>>,
     pub(crate) readers: Readers,
     keys: HashMap<String, Answered>,
     keys_refused: bool,
@@ -223,6 +233,7 @@ impl Default for Bank {
             book: Book::default(),
             stored: Vec::new(),
             pages: Vec::new(),
+            pay_pages: Pages::default(),
             next: HashMap::new(),
             readers: Readers::default(),
             keys: HashMap::new(),
@@ -253,6 +264,8 @@ pub struct Notice {
     pub shopper: String,
     /// The method that was stored with it, and its last digits.
     pub stored: Option<(String, String)>,
+    /// The page it was paid on.
+    pub page: Option<String>,
     pub at: DateTime<Utc>,
 }
 
@@ -267,7 +280,7 @@ pub(crate) struct About<'a> {
 /// An answer. None is one that never arrives.
 pub type Said = Option<(u16, Value)>;
 
-fn no(status: u16, code: &str, message: &str) -> (u16, Value) {
+pub(crate) fn no(status: u16, code: &str, message: &str) -> (u16, Value) {
     (status, json!({ "status": status, "errorCode": code, "message": message, "errorType": "validation" }))
 }
 
@@ -291,7 +304,7 @@ impl Bank {
     }
 
     /// The first answer to a key, for as long as the key is known.
-    fn repeat(&mut self, key: &str, request: &Value, now: DateTime<Utc>) -> Option<(u16, Value)> {
+    pub(crate) fn repeat(&mut self, key: &str, request: &Value, now: DateTime<Utc>) -> Option<(u16, Value)> {
         let known = self.keys.get(key).filter(|k| now - k.at < KEYS_LAST)?;
         // The documentation does not say what becomes of another request under a used key, so nobody may count on it.
         if known.request != *request {
@@ -300,7 +313,7 @@ impl Bank {
         Some((known.status, known.body.clone()))
     }
 
-    fn keep(&mut self, key: &str, request: &Value, now: DateTime<Utc>, (status, body): (u16, Value)) -> (u16, Value) {
+    pub(crate) fn keep(&mut self, key: &str, request: &Value, now: DateTime<Utc>, (status, body): (u16, Value)) -> (u16, Value) {
         self.keys.insert(key.into(), Answered { at: now, request: request.clone(), status, body: body.clone() });
         (status, body)
     }
@@ -360,6 +373,7 @@ impl Bank {
             // The provider does not know who held a card to a reader.
             shopper: if c.token == READER { String::new() } else { c.shopper.clone() },
             stored: None,
+            page: self.page_of(c),
             at: now,
         });
     }
@@ -557,6 +571,7 @@ impl Bank {
             reason: url,
             shopper: String::new(),
             stored: None,
+            page: None,
             at: now,
         });
         Ok(())
@@ -601,6 +616,7 @@ impl Bank {
             reason: String::new(),
             shopper: page.shopper.clone(),
             stored: Some((token.clone(), last_four.clone())),
+            page: None,
             at: now,
         });
         self.stored.push(Stored { merchant: page.merchant, shopper: page.shopper, token, method, last_four });
@@ -614,6 +630,8 @@ impl Bank {
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
             Event::KeysRefused(refused) => self.keys_refused = refused,
             Event::NameOriginals(named) => self.name_originals = named,
+            Event::OnPage { url, how } => self.on_page(&url, how, now)?,
+            Event::PageHabits(habits) => self.pay_pages.habits = habits,
             Event::RefundsUnchecked => self.refunds_unchecked = true,
             Event::Payout => self.pay_out(now)?,
             Event::AtReader { device, what } => self.at_reader(device, what),
@@ -694,6 +712,10 @@ pub fn letter(n: &Notice, key: &[u8]) -> Value {
         more["tokenization.shopperReference"] = n.shopper.as_str().into();
         more["tokenization.store.operationType"] = "created".into();
     }
+    if let Some(page) = &n.page {
+        more["shopperInteraction"] = "Ecommerce".into();
+        more["paymentLinkId"] = page.as_str().into();
+    }
     json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": {
         "additionalData": more,
         "pspReference": n.psp, "originalReference": n.original, "merchantAccountCode": n.merchant, "merchantReference": n.reference,
@@ -734,6 +756,7 @@ mod tests {
             reason: String::new(),
             shopper: String::new(),
             stored: None,
+            page: None,
             at: Utc::now(),
         };
         let key = hex::decode("44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056").unwrap();

@@ -3,7 +3,7 @@
 #   crates/harbor-proof/run.sh [name of a story]
 # CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor, and
 # PROOF_FEATURES=stories leaves out the stories with the old system. With `people` in it there are
-# also those of somebody who signs in.
+# also those of somebody who signs in, and with `links` those of a page to pay on.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -99,5 +99,6 @@ case ",$features," in
     prove people --test people -- "$story"
     ;;
 esac
+case ",$features," in *,links,*) prove links --test links -- "$story" ;; esac
 echo "==$said"
 case "$said" in *FAILED*) exit 1 ;; esac

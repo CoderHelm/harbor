@@ -167,14 +167,22 @@ async fn a_key_does_with_money_only_what_it_was_given() -> Result<()> {
     let reads = w.key(&["billing.read"]).await?;
     w.refused_to_a_key(&reads, &Press::cash(w.account(0), PRICE)).await?;
     w.refused_to_a_key(&reads, &Press::part_of_a_refund(&payment, 4_000)).await?;
-    ensure!(w.book().await?.refunds.is_empty(), "a key that only reads gave money back");
     let takes = w.key(&["billing.read", "billing.write"]).await?;
-    ensure!(!w.press_with_key(&takes, &Press::refund(&payment)).await?.went()?, "a key gave back more than the limit");
+    w.refused_to_a_key(&takes, &Press::part_of_a_refund(&payment, 4_000)).await?;
+    ensure!(w.book().await?.refunds.is_empty(), "a key that takes payments gave money back");
+    let gives = w.key(&ALL).await?;
+    ensure!(!w.press_with_key(&gives, &Press::refund(&payment)).await?.went()?, "a key gave back more than the limit");
     // The second one would be within the limit by itself, and is not together with the first.
-    w.press_with_key(&takes, &Press::part_of_a_refund(&payment, 4_000)).await?.done()?;
-    ensure!(!w.press_with_key(&takes, &Press::part_of_a_refund(&payment, 4_000)).await?.went()?, "a key went past the limit in two steps");
+    w.press_with_key(&gives, &Press::part_of_a_refund(&payment, 4_000)).await?.done()?;
+    ensure!(!w.press_with_key(&gives, &Press::part_of_a_refund(&payment, 4_000)).await?.went()?, "a key went past the limit in two steps");
     w.days(1).await?;
     let back: i64 = w.book().await?.refunds.iter().map(|r| r.amount).sum();
     ensure!(back == 4_000, "{back} went back");
+    // The limit is for keys. Somebody who just signed in gives back the rest.
+    let who = w.sign_in().await?;
+    w.press_twice(&who, &Press::refund(&payment)).await?;
+    w.days(1).await?;
+    let back: i64 = w.book().await?.refunds.iter().map(|r| r.amount).sum();
+    ensure!(back == PRICE, "{back} went back in all");
     w.proven().await
 }

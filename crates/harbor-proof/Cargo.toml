@@ -35,6 +35,8 @@ stories = []
 beside = []
 # Somebody who signs in, where the other stories use a key. It needs a Harbor that asks them to do so again.
 people = []
+# A page on which a payer pays by themselves.
+links = []
 
 [[test]]
 name = "stories"
@@ -75,3 +77,7 @@ required-features = ["beside"]
 [[test]]
 name = "people"
 required-features = ["people"]
+
+[[test]]
+name = "links"
+required-features = ["links"]

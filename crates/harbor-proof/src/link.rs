@@ -1,0 +1,125 @@
+//! A payer who gets a link and pays by themselves on the provider's page.
+
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+
+use crate::bank::{Event, Next, State};
+use crate::page::{Habits, OnPage};
+use crate::world::{World, string};
+
+impl World {
+    /// Staff make a link for a member who owes something. Gives what follows the # in it.
+    pub async fn link_to_pay(&mut self, n: usize, kind: &str, habits: Habits) -> Result<String> {
+        self.bank(Event::PageHabits(habits)).await?;
+        self.pages = true;
+        let made = self.post(&format!("/v1/billing/accounts/{}/pay-link", self.account(n)), json!({ "kind": kind })).await?.done()?;
+        Ok(string(&made, "/url").split_once('#').context("the link has no secret")?.1.to_string())
+    }
+
+    /// The payer's browser asks. It has no session and no key.
+    async fn payer_asks(&self, what: &str, secret: &str) -> Result<Value> {
+        let said = self.http.post(format!("{}/v1/method-links/{what}", self.doors[0])).json(&json!({ "secret": secret })).send().await?;
+        let status = said.status().as_u16();
+        let body: Value = serde_json::from_slice(&said.bytes().await?).unwrap_or(Value::Null);
+        ensure!(status == 200, "{what} was answered {status}: {body}");
+        Ok(body)
+    }
+
+    /// Presses the button behind a link once, and gives how the link stands when Harbor knows.
+    pub async fn open_link(&self, secret: &str) -> Result<Value> {
+        let mut now = self.payer_asks("open", secret).await?;
+        self.quiet().await?;
+        for _ in 0..100 {
+            if now["state"] != "asked" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            now = self.payer_asks("read", secret).await?;
+        }
+        Ok(now)
+    }
+
+    /// The address of the page behind a link.
+    pub async fn page_behind(&self, secret: &str) -> Result<String> {
+        let now = self.open_link(secret).await?;
+        ensure!(now["state"] == "ready", "there is no page to go to: {now}");
+        Ok(string(&now, "/url"))
+    }
+
+    pub async fn comes_back(&self, secret: &str) -> Result<Value> {
+        let now = self.payer_asks("back", secret).await?;
+        self.quiet().await?;
+        Ok(now)
+    }
+
+    /// What the payer does on the page, and whether the page let them.
+    pub async fn on_page(&self, url: &str, how: OnPage) -> Result<bool> {
+        let event = Event::OnPage { url: url.into(), how };
+        let said = self.http.post(format!("{}/bank/happen", self.provider.url)).json(&event).send().await?;
+        match said.status().as_u16() {
+            204 => Ok(true),
+            409 => Ok(false),
+            other => bail!("the page answered {other}: {}", said.text().await?),
+        }
+    }
+
+    /// What happens to the next requests for a page, or to those that close one.
+    pub async fn next_at(&self, name: &str, what: Vec<Next>) -> Result<()> {
+        self.bank(Event::Next { token: name.into(), what }).await
+    }
+
+    /// Whether Harbor still waits for what a member pays on a page.
+    pub async fn waits_for_a_page(&self, n: usize) -> Result<bool> {
+        Ok(self.open_pages(n).await?.next().is_some())
+    }
+
+    async fn open_pages(&self, n: usize) -> Result<impl Iterator<Item = String>> {
+        let open = |p: &Value| p["cause"] == "link" && matches!(string(p, "/state").as_str(), "sent" | "unknown" | "pending");
+        Ok(self.payments(n).await?.into_iter().filter(open).map(|p| string(&p, "/id")))
+    }
+
+    /// Harbor asks after every open page. On AWS a clock starts that. A server does it once a
+    /// minute by itself, and here somebody presses the button for it, so that no story waits so long.
+    pub async fn pages_are_asked_about(&self) -> Result<()> {
+        if let Some(cloud) = self.cloud() {
+            cloud.invoke("worker", &json!({ "job": "follow" })).await?;
+            return cloud.quiet().await;
+        }
+        for n in 0..self.told.len() {
+            for payment in self.open_pages(n).await? {
+                self.ask_again(&payment).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The same without anybody pressing.
+    pub async fn regular_work(&self) -> Result<()> {
+        if self.cloud().is_some() {
+            return self.pages_are_asked_about().await;
+        }
+        tokio::time::sleep(Duration::from_secs(65)).await;
+        Ok(())
+    }
+
+    /// Time goes by, and Harbor asks after the pages every half hour.
+    pub async fn half_hours(&self, times: u32) -> Result<()> {
+        for _ in 0..times {
+            self.minutes(31)?;
+            self.pages_are_asked_about().await?;
+        }
+        Ok(())
+    }
+
+    /// The payer paid at a moment when Harbor could no longer prevent it. It has to be shown.
+    pub fn paid_late(&mut self, n: usize, amount: i64) {
+        self.told[n].paid_late += amount;
+    }
+
+    /// How often the provider took money in this story.
+    pub async fn times_taken(&self) -> Result<usize> {
+        Ok(self.book().await?.charges.iter().filter(|c| c.state == State::Taken).count())
+    }
+}
