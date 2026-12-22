@@ -193,5 +193,5 @@ pub async fn open(State(app): State<App>, headers: HeaderMap, Json(LinkSecret { 
         send(&app, ask).await?;
     }
     let shown = page(behind(&mut *app.pool.acquire().await?, &secret).await?);
-    Ok(Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(shown)? })
+    Answer::unversioned(StatusCode::OK, &shown)
 }

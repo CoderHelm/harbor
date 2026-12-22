@@ -280,7 +280,7 @@ pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     }
     let payment_id = adopt(tx, id).await?;
     audit(tx, &caller.actor(), "old_payment.taken_on", ("account", account), person, None, Some(json!({ "payment_id": payment_id }))).await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(TakenOn { payment_id })? };
+    let answer = Answer::unversioned(StatusCode::OK, &TakenOn { payment_id })?;
     change.finish(&app, answer).await
 }
 
