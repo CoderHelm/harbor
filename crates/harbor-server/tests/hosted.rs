@@ -483,7 +483,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     // Past that refusal, the database of a copy says no as well.
     let sure: Vec<String> = vec!["people.read".into()];
     assert!(harbor::auth::create_key(&of_a.pool, "mine", &sure).await.is_err());
-    assert!(harbor::auth::ensure_staff(&mut *of_a.pool.acquire().await.unwrap(), "mine@example.com", "Mine").await.is_err());
+    assert!(harbor::auth::ensure_staff(&mut of_a.pool.acquire().await.unwrap(), "mine@example.com", "Mine").await.is_err());
     assert!(harbor::auth::sign_in_link(&of_a.pool, "grace.lin@tidewater.example.com", "Grace Lin").await.is_err());
     for sql in [
         "UPDATE platform.role SET permissions = '{}'",
