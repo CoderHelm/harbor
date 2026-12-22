@@ -216,16 +216,16 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
     Ok(())
 }
 
-/// Not when the bank said the card is no good, and it is still the same card.
+/// Whether another try can do anything for the account `a` and its usual way to pay `m`. Not when there is
+/// none, or when the bank said the card is no good and it is still the same card.
+const WORTH_TRYING: &str = "m.id IS NOT NULL AND NOT coalesce((SELECT NOT p.try_again AND p.method_id = m.id FROM billing.payment p
+     WHERE p.account_id = a.id AND p.state IN ('declined', 'missed') ORDER BY p.id DESC LIMIT 1), false)";
+
 async fn worth_trying(db: &mut PgConnection, account: Uuid) -> Result<bool> {
-    let last: Option<(Option<bool>, bool)> = sqlx::query_as(
-        "SELECT p.try_again, p.method_id IS NOT DISTINCT FROM (SELECT id FROM billing.payment_method WHERE account_id = $1 AND is_default AND ended_at IS NULL)
-         FROM billing.payment p WHERE p.account_id = $1 AND p.state IN ('declined', 'missed') ORDER BY p.id DESC LIMIT 1",
-    )
-    .bind(account)
-    .fetch_optional(db)
-    .await?;
-    Ok(!matches!(last, Some((Some(false), true))))
+    let sql = format!(
+        "SELECT {WORTH_TRYING} FROM billing.account a LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL WHERE a.id = $1"
+    );
+    Ok(sqlx::query_scalar(fixed(sql)).bind(account).fetch_one(db).await?)
 }
 
 /// Charges the parts of installment plans that are due. A debt that is open already has its own steps.
@@ -297,6 +297,9 @@ pub struct Debt {
     pub tries: i64,
     /// Whether the steps have come to one that needs a person.
     pub needs_person: bool,
+    /// Whether a new way to pay has to be asked for: there is none, or the bank said the card is no good. Not for who pays by invoice, or while a promise or a payment is open.
+    pub ask_for_card: bool,
+    /// The next step that will be taken. Trying again is left out when it could not take any money.
     pub next_action: Option<String>,
     pub next_on: Option<NaiveDate>,
     #[schema(value_type = Option<Object>)]
@@ -319,6 +322,7 @@ fn rows() -> String {
            l.state AS last_state, l.decline_text AS last_text, l.created_at AS last_at, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
            d.promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person') AS needs_person,
+           a.collect = 'charge' AND d.promised_on IS NULL AND coalesce(l.state NOT IN ('sent', 'unknown', 'pending'), true) AND NOT ({WORTH_TRYING}) AS ask_for_card,
            n.action AS next_action, greatest(d.opened_on + n.after_days, d.promised_on + 1) AS next_on,
            (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', coalesce(w.asked_by -> 'made_by' ->> 'id', w.asked_by ->> 'id'))
               FROM billing.write_off w WHERE w.case_id = d.id AND w.state = 'asked') AS write_off,
@@ -328,7 +332,8 @@ fn rows() -> String {
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
          LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') ORDER BY id DESC LIMIT 1) l ON true
          LEFT JOIN LATERAL (SELECT action, after_days FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = d.id AND step_id = s.id) ORDER BY after_days, id LIMIT 1) n ON true
+           AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = d.id AND step_id = s.id)
+           AND (s.action <> 'retry' OR ({WORTH_TRYING})) ORDER BY after_days, id LIMIT 1) n ON true
          WHERE d.state = 'open'"
     )
 }

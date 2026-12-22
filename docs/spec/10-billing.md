@@ -181,7 +181,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 14 | Block |
 | 21 | Hand it to a person |
 
-- Each step is taken once. A card that was reported stolen is not tried again.
+- Each step is taken once. A card that was reported stolen is not tried again, and nothing is tried without a way to pay. The page then says to ask for a card.
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.

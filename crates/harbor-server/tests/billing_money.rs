@@ -399,6 +399,45 @@ async fn the_steps_of_a_debt_are_taken_once_each_and_end_with_the_debt(pool: PgP
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_next_step_shown_is_one_that_can_do_something(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["declined", "stolen", "declined"]).await;
+    w.billed().await;
+    debts::daily(&app, w.club).await.unwrap();
+    let gone = "UPDATE billing.payment_method SET is_default = false, ended_at = now() WHERE account_id = $1";
+    sqlx::query(gone).bind(w.accounts[2]).execute(&w.pool).await.unwrap();
+    let next = || async {
+        let page = w.get("/v1/billing/debts").await;
+        [0, 1, 2].map(|n| {
+            let debt = page["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == json!(w.accounts[n])).unwrap();
+            (debt["ask_for_card"] == true, debt["next_action"].as_str().map(String::from), debt["next_on"].as_str().map(String::from))
+        })
+    };
+    let on = |days: u64| Some((harbor::billing::settings::today("America/New_York") + chrono::Days::new(days)).to_string());
+    let (retry, message) = ((false, Some("retry".to_string()), on(3)), (true, Some("message".to_string()), on(8)));
+    assert_eq!(next().await, [retry.clone(), message.clone(), message.clone()]);
+
+    // Another card than the stolen one is worth a try.
+    sqlx::query("UPDATE billing.payment SET method_id = $2 WHERE account_id = $1")
+        .bind(w.accounts[1])
+        .bind(
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM billing.payment_method WHERE account_id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap(),
+        )
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(next().await, [retry.clone(), retry.clone(), message]);
+
+    // Where only tries are left, nothing is planned.
+    sqlx::query("UPDATE billing.debt_step SET ended_at = now() WHERE club_id = $1 AND action <> 'retry'").bind(w.club).execute(&w.pool).await.unwrap();
+    assert_eq!(next().await, [retry.clone(), retry, (true, None, None)]);
+
+    // A card is no use to who pays by invoice.
+    sqlx::query("UPDATE billing.account SET collect = 'invoice' WHERE id = $1").bind(w.accounts[2]).execute(&w.pool).await.unwrap();
+    assert!(!next().await[2].0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_promise_holds_the_steps_back_until_it_is_broken(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["declined"]).await;

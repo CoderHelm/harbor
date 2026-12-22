@@ -35,7 +35,7 @@ export function Owed() {
         <List label="Owed" first="Payer" rows={debts} id={(d) => d.id} name={(d) => d.payer ?? "Unknown"} sub={(d) => (club ? `Since ${date(d.opened_on)}` : d.club)} open={(d) => setOpen(d.id)} current={open} old={q.isPlaceholderData}
           more={q.data.count > debts.length && limit < 200 ? { busy: q.isFetching, load: () => setLimit(200) } : undefined} columns={[
             { name: "What happened", cell: (d) => <>{happened(d)}{d.promised_on ? <small>Promised for {date(d.promised_on)}</small> : d.promises_broken > 0 && <small>{many(d.promises_broken, "promise")} not kept</small>}</> },
-            { name: "Next", cell: (d) => <>{d.needs_person ? "Call" : d.next_action ? next[d.next_action] : "Nothing planned"}{!d.needs_person && d.next_on && <small>{date(d.next_on)}</small>}</> },
+            { name: "Next", cell: (d) => <>{asksFor(d) ?? (d.next_action ? next[d.next_action] : "Nothing planned")}{!asksFor(d) && d.next_on && <small>{date(d.next_on)}</small>}</> },
             { name: "Late", right: true, cell: (d) => late(d.days) },
             { name: "Owes", right: true, phone: true, cell: (d) => money(d.due_minor, d.currency) },
           ]} />
@@ -45,6 +45,8 @@ export function Owed() {
   );
 }
 
+/** What somebody at the club has to do next, when it is not Harbor. */
+const asksFor = (d: Debt) => (d.needs_person ? "Call" : d.ask_for_card ? "Ask for a card" : undefined);
 const late = (days: number) => (days ? many(days, "day") : "Since today");
 const happened = (d: Debt) => (d.in_flight ? "A payment is on its way" : d.last_state === "declined" ? (d.last_text ?? "The bank said no") : !d.method ? "No way to pay is chosen" : d.method_expired ? "The card has expired" : "Not paid yet");
 
@@ -72,7 +74,7 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
       <Facts rows={[
         ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Tried", many(d.tries, "time")], ["Since", `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`], ["Pays with", d.method ?? <Problem>Nothing stored</Problem>],
         ["Promised", d.promised_on && <>{date(d.promised_on)}{d.promised_minor ? `, ${money(d.promised_minor, d.currency)}` : ""}{d.promise_note && <small>{d.promise_note}</small>}</>], ["Not kept", d.promises_broken > 0 && many(d.promises_broken, "promise")],
-        ["Next", d.needs_person ? "Call" : d.next_action && <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
+        ["Next", asksFor(d) ?? (!d.next_action ? "Nothing planned" : <>{next[d.next_action]}{d.next_on && <small>{date(d.next_on)}</small>}</>)], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`], ["Club", d.club],
       ]} />
       {asking === "pay" && account.data && <TakePayment account={account.data} amount={d.due_minor} onClose={() => setAsking(undefined)} />}
       {asking === "promise" && <PayBy debt={d} onClose={() => setAsking(undefined)} />}

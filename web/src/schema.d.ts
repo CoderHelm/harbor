@@ -4191,6 +4191,9 @@ export interface components {
             method_expired: boolean;
             /** @description Whether the steps have come to one that needs a person. */
             needs_person: boolean;
+            /** @description Whether a new way to pay has to be asked for: there is none, or the bank said the card is no good. Not for who pays by invoice, or while a promise or a payment is open. */
+            ask_for_card: boolean;
+            /** @description The next step that will be taken. Trying again is left out when it could not take any money. */
             next_action?: string | null;
             /** Format: date */
             next_on?: string | null;
