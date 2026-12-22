@@ -1,6 +1,6 @@
 # Install Harbor in your AWS account
 
-> Read [where Harbor stands](status.md) first. It says whether there is a release to install and what has been proven.
+> Read [what works today](status.md) first. It says whether there is a release to install and what has been proven.
 
 Everything Harbor makes is in one CloudFormation stack in your own account, named `harbor-<name>`. It takes 10 to 25 minutes, most of it waiting for the database and CloudFront. You need to be an administrator of the account.
 

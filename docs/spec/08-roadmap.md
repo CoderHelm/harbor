@@ -15,7 +15,7 @@ Work is ordered so that data can arrive first. Everything after that can then be
 | **7. Documents and messages** | Templates, signatures, forms, message adapters | A guardian signs a waiver on a phone with no staff help |
 | **8. First stable release** | Upgrade path, signed releases, load tests, an outside security review | A club has run a full billing month on it |
 
-Milestone 1 is built and is being proven. It can be tried on your own machine. [Where Harbor stands](../status.md) says what has been proven on AWS. Milestones ship when their "done when" is true, so there are no dates here.
+Milestone 1 is built and is being proven. It can be tried on your own machine. [What works today](../status.md) says what has been proven on AWS. Milestones ship when their "done when" is true, so there are no dates here.
 
 ## How to help
 

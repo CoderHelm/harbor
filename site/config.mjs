@@ -16,8 +16,8 @@ export const DOCS = [
     { slug: "status", file: "docs/status.md", name: "What works today", about: "What works, what is being built, and what has been proven." },
   ] },
   { name: "Moving to Harbor", folder: "docs/moving", first: true, pages: [
-    { slug: "moving-in", file: "docs/moving-in.md", name: "Bringing your files in", about: "Send any export, match, check, load, prove." },
-    { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "Planning the move", about: "Every step from the first test to the day you switch, and back if you must." },
+    { slug: "moving-in", file: "docs/moving-in.md", name: "Moving your data in", about: "Send any export, match, check, load, prove." },
+    { slug: "how-a-move-goes", file: "docs/spec/05-moving-your-data.md", name: "How a move goes", about: "Every step from the first test to the day you switch, and back if you must." },
     { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
     { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Taking your data out", about: "The same plain files, whenever you ask." },
   ] },
@@ -25,7 +25,7 @@ export const DOCS = [
   { name: "Payments", folder: "docs/payments", first: true, pages: [] },
   { name: "Developers", folder: "docs/developers", first: true, pages: [
     { slug: "api", file: "docs/api.md", name: "API reference", about: "Every route, generated from the code." },
-    { slug: "api-rules", file: "docs/spec/04-api-and-events.md", name: "API rules", about: "What every route and every event has in common." },
+    { slug: "api-rules", file: "docs/spec/04-api-and-events.md", name: "API and events", about: "What every route and every event has in common." },
     { slug: "events", file: "docs/events.md", name: "Events and webhooks", about: "What Harbor tells your other software." },
     { slug: "commands", file: "docs/commands.md", name: "Commands", about: "The harbor program and the installer." },
   ] },

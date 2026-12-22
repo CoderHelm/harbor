@@ -58,7 +58,7 @@ code, pre, kbd { font-family: var(--code); font-size: .875em; }
 .code { position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
 .code pre { overflow-x: auto; padding: 18px 92px 18px 20px; line-height: 1.7; border-radius: 10px; }
 .code .named { padding: 10px 20px; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 20px; color: var(--quiet); }
-.code .c { color: var(--quiet); } .code .k { color: var(--blue); } .code .s { color: light-dark(#8a3b00, #f0b27a); }
+.code .c { color: var(--quiet); } .code .k { color: var(--ink); font-weight: 600; } .code .s { color: var(--blue); }
 .copy { position: absolute; top: 12px; right: 12px; min-height: 34px; padding: 4px 14px; font-size: 14px; line-height: 20px; font-weight: 600; background: var(--page); border: 1px solid var(--edge); border-radius: 99px; color: var(--ink); }
 .named ~ .copy { top: 54px; }
 

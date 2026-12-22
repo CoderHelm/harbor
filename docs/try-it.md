@@ -16,8 +16,6 @@ The first start takes a few minutes, because it builds the program and the scree
 3. loads Tidewater, with about 1,200 invented people
 4. prints a link that signs you in, and starts Harbor at `http://127.0.0.1:4600`
 
-![The overview of Tidewater: how many people are active, frozen and owing, and what needs a look](../site/static/shots/overview-wide-light.webp)
-
 Open the link within fifteen minutes. It works once. For another one, leave Harbor running and use a second terminal:
 
 ```sh

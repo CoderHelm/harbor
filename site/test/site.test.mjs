@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { build } from "../build.mjs";
 import { SITE } from "../config.mjs";
 import { TEMPLATE } from "../infra/headers.mjs";
+import { store } from "../lib/files.mjs";
 import { page as render } from "../lib/markdown.mjs";
 import { PAGES } from "../lib/pages.mjs";
 
@@ -70,7 +71,6 @@ test("every picture and photograph is used, and every photograph says where it c
     assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `${f} is on no page`);
     assert.ok(from.includes(`\`${f.replace(/-\d+\.webp$/, "")}\``), `${f} is not in photos/README.md`);
   }
-  for (const f of readdirSync(join(import.meta.dirname, "../static/shots"))) assert.ok(all.includes(`/assets/${f.replace(".webp", ".")}`), `${f} is on no page`);
 });
 
 test("every page of the docs has a Markdown twin, and llms.txt lists them all", () => {
@@ -94,6 +94,19 @@ test("notes, steps, boxes to tick, tabs and named columns are understood", () =>
   assert.match(out, /<span class="k">await<\/span> fetch\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
   assert.match(out, /<td data-name="What">b/);
   assert.throws(() => render("[a](nowhere.md)", "docs/x.md", {}), /no such file/);
+});
+
+test("a picture has a dark twin, a size and words, or it stops the build", () => {
+  const at = mkdtempSync(join(tmpdir(), "harbor-pictures-")), png = Buffer.alloc(33);
+  png.writeUInt32BE(800, 16);
+  png.writeUInt32BE(400, 20);
+  for (const n of ["a-light.png", "a-dark.png"]) writeFileSync(join(at, n), Buffer.concat([png, Buffer.from(n)]));
+  const { picture } = store(at), out = picture(join(at, "a-light.png"), "What it shows");
+  assert.equal(out.match(/width="400" height="200"/g).length, 2);
+  assert.match(out, /class="shot on-dark"/);
+  assert.throws(() => picture(join(at, "a-light.png"), " "), /needs words/);
+  assert.throws(() => picture(join(at, "b.png"), "b"), /no picture/);
+  rmSync(at, { recursive: true });
 });
 
 test("security.txt has not run out", () => {

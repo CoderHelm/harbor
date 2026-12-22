@@ -24,7 +24,7 @@ It starts a database, loads an invented club and prints a link that signs you in
 
 ## Install it
 
-[Install in your AWS account](docs/install.md), from a browser or with one command. Read [where Harbor stands](docs/status.md) first.
+[Install in your AWS account](docs/install.md), from a browser or with one command. Read [what works today](docs/status.md) first.
 
 ## Read more
 

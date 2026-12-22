@@ -17,7 +17,7 @@ const read = (path) => readFileSync(join(HERE, path), "utf8");
 export function build(dist = join(HERE, "dist")) {
   rmSync(dist, { recursive: true, force: true });
   const write = (path, text) => { const to = join(dist, path); mkdirSync(dirname(to), { recursive: true }); writeFileSync(to, text); };
-  cpSync(join(HERE, "static"), dist, { recursive: true, filter: (from) => !from.endsWith("/shots") });
+  cpSync(join(HERE, "static"), dist, { recursive: true });
 
   const files = store(dist), { picture } = files, names = {};
   const asset = (name) => names[name];
@@ -35,7 +35,7 @@ export function build(dist = join(HERE, "dist")) {
   const inline = (text) => render(text, "docs/status.md", { picture }).html;
   const section = (name) => inline(statusText.split(`## ${name}\n`)[1].split("\n## ")[0].match(/(^- .*(\n|$))+/m)[0]);
   const short = inline(part(statusText, "short"));
-  const status = { short, first: short.match(/<strong>.*?<\/strong>/)[0].replace(/<\/?strong>/g, ""), install: inline(part(statusText, "install")), works: section("What works today"), missing: section("What does not exist yet") };
+  const status = { short, first: short.match(/<strong>.*?<\/strong>/)[0].replace(/<\/?strong>/g, ""), install: inline(part(statusText, "install")), works: section("Works"), missing: section("Being built, or still to come") };
 
   const pages = [], index = [], whole = [];
   const add = (path, options) => { pages.push({ path, ...options }); };

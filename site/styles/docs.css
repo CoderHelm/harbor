@@ -31,6 +31,7 @@
 
 .prose table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 23px; }
 .prose th { text-align: left; font-size: 14px; font-weight: 500; color: var(--quiet); border-bottom: 1px solid var(--ink); } .prose thead td { border-bottom: 1px solid var(--ink); } .prose :is(th, td) { padding: 13px 20px 13px 0; vertical-align: top; } .prose thead :is(th, td) { padding-block: 0 10px; } .prose tbody td { border-bottom: 1px solid var(--line); } .prose :is(th, td):last-child { padding-right: 0; }
+.prose p, .prose li { text-wrap: pretty; }
 .prose td:first-child { color: var(--ink); }
 .diagram { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; padding: 24px; }
 .diagram svg { margin-inline: auto; --bg: var(--page); --fg: var(--ink); --_text: var(--ink); --_text-sec: var(--quiet); --_text-muted: var(--quiet); --_text-faint: var(--quiet); --_line: var(--edge); --_arrow: var(--ink); --_node-fill: var(--page); --_node-stroke: var(--edge); --_group-fill: var(--soft); --_group-hdr: var(--soft); --_inner-stroke: var(--line); --_key-badge: var(--soft); font-family: Figtree; }
@@ -80,6 +81,7 @@ dialog.search::backdrop { background: rgb(0 0 0 / .6); }
   .prose table, .prose tbody { display: block; border-top: 1px solid var(--ink); } .prose tbody { border-top: 0; } .prose thead { position: absolute; clip-path: inset(50%); }
   .prose tbody tr { display: block; padding-block: 14px; border-bottom: 1px solid var(--line); } .prose tbody td { display: block; padding: 0; border: 0; font-size: 16px; line-height: 25px; } .prose tbody td:empty { display: none; }
   .prose tbody td:first-child { font-weight: 600; } .prose tbody td:not(:first-child)[data-name]::before { content: attr(data-name); display: block; margin-top: 8px; font-size: 14px; line-height: 20px; color: var(--quiet); }
+  .prose td:nth-child(2):last-child[data-name]::before { display: none; } .prose td:nth-child(2):last-child { margin-top: 2px; }
   .lost h1 { font-size: 44px; line-height: 48px; }
 }
 

@@ -1,4 +1,4 @@
-# Where Harbor stands
+# What works today
 
 This is the one page that says how far along Harbor is. Everything else links here.
 
@@ -14,7 +14,7 @@ This is the one page that says how far along Harbor is. Everything else links he
 
 When you do install it, use an account that holds nothing you need, and [tell us what happened](https://github.com/CoderHelm/harbor/issues).
 
-## What works today
+## Works
 
 - **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
 - **Moving out.** One button or one command writes everything back as plain files.
@@ -24,7 +24,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 - **The API** behind it, with keys and permissions, an audit log, and events on AWS.
 - **Installing, updating and removing** as one CloudFormation stack.
 
-## What does not exist yet
+## Being built, or still to come
 
 - Your own directory for staff sign-in, such as Microsoft, Okta, Google or any OpenID Connect provider, and roles by club. Today every member of staff who can sign in can do everything.
 - Webhooks, and API keys made on screen.

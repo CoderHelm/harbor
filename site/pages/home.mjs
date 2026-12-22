@@ -22,7 +22,7 @@ export function home({ photo, code, status }) {
 <section class="day"><div class="wrap">
   <h2>One day at a club</h2>
   <p class="lead">Tidewater is an invented group of three clubs. This is a Tuesday there with Harbor.</p>
-  ${at("06:10", "The owner checks who owes", "Everyone at every club is on one list. Pick “Owing” and call the first name on it.")}
+  ${at("06:10", "The owner checks who owes", "Everyone at every club is on one list. One press leaves only the people who owe.")}
   ${members}
 </div></section>
 
@@ -41,13 +41,13 @@ export function home({ photo, code, status }) {
 </div></section>
 
 <section class="wide-photo with-text">${photo("lockers", "Numbered steel lockers and an empty bench")}
-  <div class="wrap"><p class="time">22:40</p><h2>The club closes. So does the bill.</h2>
-  <p>With nobody using it, the database goes to sleep, and AWS stops charging for its capacity. <a href="/docs/costs/">What Harbor costs to run</a></p></div>
+  <div class="wrap"><p class="time">22:40</p><h2>The database goes to sleep</h2>
+  <p>The last person has left. Half an hour later AWS stops charging for the database’s capacity, until somebody opens Harbor again. <a href="/docs/costs/">What Harbor costs to run</a></p></div>
 </section>
 
 <section class="moving" id="moving"><div class="wrap">
   <h2>Moving to Harbor</h2>
-  <p class="lead">Your old system stays open until you are sure. Nothing about the last day is done for the first time.</p>
+  <p class="lead">Keep your old system open until you are sure. You can rehearse the whole move first.</p>
   <ol>
     <li><div><h3>Bring your files</h3><p>Send the spreadsheets your old system exports, as they are. Harbor works out the columns and asks about the rest.</p></div>${match}</li>
     <li><div><h3>Prove it</h3><p>Every row is loaded or refused with a reason. The money is added up twice, from your files and from Harbor, club by club.</p></div>${proof}</li>

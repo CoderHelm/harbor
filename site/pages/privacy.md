@@ -8,6 +8,6 @@ The site is served by Amazon CloudFront. To send you a page it has to see your a
 
 The search in the docs runs in your browser. What you type stays there.
 
-Harbor itself, the software, also sends nothing to us. [Security and privacy](/docs/security/) says how it treats the people in it.
+Harbor itself, the software, sends nothing to us either. An install on AWS asks GitHub once an hour whether there is a new release, and that is all. [Security and privacy](/docs/security/) says how it treats the people in it.
 
 This page describes this site only. The demo and GitHub are separate places.

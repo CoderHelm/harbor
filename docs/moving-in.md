@@ -25,13 +25,9 @@ Look for an export or report of each of these. One file can hold several of them
 
 Open **Move data** and drop the files. They are read, and nothing is saved.
 
-![The place to drop files, which says that files are checked first and nothing is saved until you say so](../site/static/shots/drop-wide-light.webp)
-
 ## 2. Match
 
 Harbor guesses what each file holds and what each column is, from its heading. Beside every column are the first values found in it, so a wrong guess is easy to see.
-
-![Columns of a member list, each with sample values and what Harbor takes it to be](../site/static/shots/match-members-wide-light.webp)
 
 - Put right what is wrong. Choose **Not brought over** for a column you do not need.
 - A file you do not want at all is set to **Do not bring over**.
@@ -39,19 +35,13 @@ Harbor guesses what each file holds and what each column is, from its heading. B
 
 Next to the files are the questions they cannot answer: what you call the old system, your currency, and whether a balance of 50.00 is owed or in credit. If your system uses a word Harbor does not know, such as a status called "Winter pause", it asks what the word means and how many rows use it. A word that is not settled is refused, and never guessed.
 
-![Questions about the old system, time zone, currency, the meaning of a balance and an unknown status](../site/static/shots/match-questions-wide-light.webp)
-
 A few real people from your files are shown as they will look in Harbor. Check two or three you know.
-
-![A person from the files, as they will look in Harbor](../site/static/shots/match-example-wide-light.webp)
 
 Use the same name for the old system every time. It is how Harbor recognizes what it has seen before.
 
 ## 3. Check
 
 Press **Check every row**. Every row is read, and every link between the files. Then Harbor says how many rows are new, how many changed, and how many are refused, with a reason, the file and the line for each.
-
-![Refused rows, each with a reason, the file it came from and the line](../site/static/shots/refused-wide-light.webp)
 
 A bad row never holds up a good one. Fix refused rows in your old system and export again, or load the rest now. The list can be downloaded as a spreadsheet to hand to someone.
 
@@ -62,8 +52,6 @@ Press **Load**. You can close the page while it works. If the load is cut off, i
 ## 5. Prove
 
 When it is done, Harbor compares what it holds with your files, row by row, and adds up the money by club and currency on both sides.
-
-![Membership prices and balances for each club, in the files and in Harbor, all agreeing](../site/static/shots/proof-wide-light.webp)
 
 If anything is missing, this page says exactly what.
 

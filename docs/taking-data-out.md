@@ -4,9 +4,7 @@ Harbor writes your clubs, people, families, plans, memberships, balances and not
 
 ## From the back office
 
-Open **Move data** and choose **Make a copy**. When it is written, download the zip. Harbor keeps it for a day and then deletes it.
-
-![The panel for taking data out, with the number of rows, the size and a download button](../site/static/shots/copy-wide-light.webp)
+Open **Move data** and choose **Make a copy**. When it is written, download the zip. Beside the button Harbor says how many rows it holds and how large it is. Harbor keeps it for a day and then deletes it.
 
 ## From a terminal
 
