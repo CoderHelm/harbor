@@ -1,0 +1,186 @@
+//! Stories of a club that has two systems for a while. For every payer and month one of them has
+//! charged, or somebody is shown who and how much.
+
+use anyhow::{Context, Result, ensure};
+use harbor_proof::bank::Next;
+use harbor_proof::beside::Stop;
+use harbor_proof::relay::Cut;
+use harbor_proof::world::{Member, World};
+use serde_json::json;
+
+fn members(n: usize) -> Vec<Member> {
+    vec![Member::card(); n]
+}
+
+#[tokio::test]
+async fn the_old_system_charges_and_harbor_only_follows() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.harbor_tries_to_charge(0).await?;
+    w.until("2031-04-02", true).await?;
+    w.old_run().await?;
+    w.deliver().await?;
+    w.follow().await?;
+    w.harbor_tries_to_charge(1).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_few_payers_change_hands_and_then_the_club() -> Result<()> {
+    let mut w = World::open_beside(members(3)).await?;
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    w.old_run().await?;
+    w.harbor_run().await?;
+    w.follow().await?;
+    w.harbor_tries_to_charge(1).await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.until("2031-05-02", true).await?;
+    w.old_run().await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn some_are_given_back_after_harbor_billed_them() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    w.harbor_run().await?;
+    w.old_run().await?;
+    w.deliver().await?;
+    w.give_back().await?;
+    w.old_run().await?;
+    w.follow().await?;
+    w.until("2031-05-02", true).await?;
+    w.old_run().await?;
+    w.follow().await?;
+    w.harbor_tries_to_charge(0).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn notices_come_a_month_late_and_twice() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.notices_come(2);
+    w.hand_over(Some(&[0]), Stop::Really).await?;
+    w.until("2031-04-02", false).await?;
+    w.old_run().await?;
+    w.harbor_run().await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.until("2031-05-02", false).await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+/// The files Harbor has are from before the old system's run, so only its report says who paid.
+#[tokio::test]
+async fn the_old_system_ran_after_its_last_files() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.until("2031-04-02", true).await?;
+    w.old_run().await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn nobody_billed_the_month_before_the_club_changed_hands() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.until("2031-04-02", true).await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_debt_changes_hands_with_its_payer() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.until("2031-04-02", true).await?;
+    w.next(1, vec![Next::Refuse("12".into())]).await?;
+    w.old_run().await?;
+    w.follow().await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.until("2031-05-02", true).await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn somebody_there_presses_the_button_before_harbor_bills() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    w.old_staff_press(0).await?;
+    w.deliver().await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn somebody_there_presses_the_button_after_harbor_billed() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    w.harbor_run().await?;
+    w.old_staff_press(0).await?;
+    w.deliver().await?;
+    w.days(1).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn both_charge_at_the_same_moment() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.until("2031-04-02", true).await?;
+    let run = w.approved_preview().await?;
+    let month = w.next_there(0)?;
+    let (there, here) = tokio::join!(w.old_asks(0, month), w.act(&run, json!({ "action": "start", "first": 1 })));
+    here?;
+    w.old_books(0, there?)?;
+    w.go_on(&run).await?;
+    w.days(1).await?;
+    w.proven().await
+}
+
+#[tokio::test]
+async fn somebody_said_it_was_off_and_it_was_not() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    w.hand_over(None, Stop::Forgotten).await?;
+    w.until("2031-04-02", true).await?;
+    w.old_run().await?;
+    w.deliver().await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+/// How many places of a handover the power is cut at. The nightly job asks for all of them.
+fn places() -> u64 {
+    std::env::var("PROOF_PLACES").ok().and_then(|p| p.parse().ok()).unwrap_or(12)
+}
+
+#[tokio::test]
+async fn a_handover_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    let all = w.statements_to_hand_over(Some(&[0])).await?;
+    w.proven().await?;
+    let step = (all / places()).max(1);
+    let (mut cut_off, mut tried) = (0, 0);
+    for at in (1..=all).step_by(usize::try_from(step)?) {
+        // Before and after take turns, since most of these statements only read.
+        let cut = if tried % 2 == 0 { Cut::After(at) } else { Cut::Before(at) };
+        tried += 1;
+        let story = async {
+            let mut w = World::open_beside(members(2)).await?;
+            let off = w.hand_over_through_a_power_cut(Some(&[0]), cut).await?;
+            w.until("2031-04-02", true).await?;
+            w.old_run().await?;
+            w.harbor_run().await?;
+            w.proven().await?;
+            anyhow::Ok(off)
+        };
+        cut_off += u64::from(story.await.with_context(|| format!("the power was cut {cut:?} of {all}"))?);
+    }
+    ensure!(cut_off * 10 >= tried * 8, "the power went only {cut_off} times of {tried}");
+    Ok(())
+}

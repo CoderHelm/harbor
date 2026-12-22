@@ -86,8 +86,11 @@ async fn deliver(State(s): State<Shared>, Json(to): Json<Deliver>) -> Response {
     let http = reqwest::Client::new();
     let (mut out, mut left) = (Vec::new(), Vec::new());
     for notice in waiting {
-        let said = http.post(&to.url).json(&letter(&notice, &key)).send().await;
-        let status = said.map(|r| r.status().as_u16()).unwrap_or(0);
+        let mut status = 0;
+        for _ in 0..to.times {
+            let said = http.post(&to.url).json(&letter(&notice, &key)).send().await;
+            status = said.map(|r| r.status().as_u16()).unwrap_or(0);
+        }
         out.push(Delivered { event: notice.event.clone(), status });
         if !(200..300).contains(&status) {
             left.push(notice);

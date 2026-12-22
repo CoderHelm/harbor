@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -17,12 +18,13 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, MutexGuard};
 
 use crate::bank::{Back, Book, Event, Next, State, Stored};
+use crate::beside::Before;
 use crate::checks::{Bar, Books, Broken, GivenBack, Paid, Payer, Shown};
 use crate::relay::{Cut, Relay};
 use crate::{Deliver, Delivered, plain};
 
-const MERCHANT: &str = "TidewaterCards";
-const KEY: &str = "harbor-key";
+pub(crate) const MERCHANT: &str = "TidewaterCards";
+pub(crate) const KEY: &str = "harbor-key";
 const NOTICE_KEY: &str = "44782def547aaa06c910c43932b1eb0c71fc68d9d0c057550c48ec2acf6ba056";
 pub const PRICE: i64 = 12_900;
 /// Every story begins on this day, in the middle of the day at the club.
@@ -37,7 +39,7 @@ fn setting(name: &str) -> Result<String> {
     std::env::var(name).with_context(|| format!("{name} is not set. Start these tests with crates/harbor-proof/run.sh"))
 }
 
-struct Clock {
+pub(crate) struct Clock {
     file: std::fs::File,
     path: PathBuf,
 }
@@ -60,7 +62,7 @@ impl Clock {
         Ok(self.file.write_all_at(&seconds.to_le_bytes(), 0)?)
     }
 
-    fn now(&self) -> Result<DateTime<Utc>> {
+    pub(crate) fn now(&self) -> Result<DateTime<Utc>> {
         Ok(Utc::now() + TimeDelta::seconds(self.shift()?))
     }
 }
@@ -88,49 +90,56 @@ impl Member {
     }
 }
 
-struct Program {
+pub(crate) struct Program {
     child: Child,
-    url: String,
+    pub(crate) url: String,
 }
 
 /// What the story knows about a member besides the member.
 #[derive(Default)]
-struct Told {
-    account: String,
-    person: String,
-    monthly: i64,
+pub(crate) struct Told {
+    pub(crate) account: String,
+    pub(crate) person: String,
+    pub(crate) monthly: i64,
     /// Their record went into the one of this other member.
-    gone_into: Option<usize>,
-    owed_besides: i64,
-    gifts_bought: i64,
-    forgiven: i64,
-    hand_in: i64,
-    gifts_used: i64,
-    gifts_spent: i64,
+    pub(crate) gone_into: Option<usize>,
+    pub(crate) owed_besides: i64,
+    pub(crate) gifts_bought: i64,
+    pub(crate) forgiven: i64,
+    pub(crate) hand_in: i64,
+    pub(crate) gifts_used: i64,
+    pub(crate) gifts_spent: i64,
+    /// Harbor charges them, and the system from before may not.
+    pub(crate) with_harbor: bool,
+    /// What that system took from them all the same.
+    pub(crate) taken_wrongly: i64,
 }
 
 pub struct World {
-    clock: Clock,
+    pub(crate) clock: Clock,
     pub pool: PgPool,
-    database: String,
+    pub(crate) database: String,
     /// The way the running Harbors reach the database. Commands and the story go there directly.
-    relay: Relay,
-    relayed: String,
-    files: tempfile::TempDir,
-    provider: Program,
-    harbor: Vec<Program>,
-    turn: AtomicUsize,
-    http: reqwest::Client,
-    keys: [String; 2],
+    pub(crate) relay: Arc<Relay>,
+    pub(crate) relayed: String,
+    pub(crate) files: tempfile::TempDir,
+    pub(crate) provider: Program,
+    pub(crate) harbor: Vec<Program>,
+    pub(crate) turn: AtomicUsize,
+    pub(crate) http: reqwest::Client,
+    pub(crate) keys: [String; 2],
     pub club: String,
-    provider_account: String,
-    members: Vec<Member>,
-    told: Vec<Told>,
+    pub(crate) provider_account: String,
+    pub(crate) members: Vec<Member>,
+    pub(crate) told: Vec<Told>,
     /// The last day of the last month that was billed.
-    billed: Option<NaiveDate>,
+    pub(crate) billed: Option<NaiveDate>,
     /// What each preview showed, by run and payer.
-    previews: HashMap<(String, String), Value>,
-    bars: Vec<Bar>,
+    pub(crate) previews: HashMap<(String, String), Value>,
+    pub(crate) bars: Vec<Bar>,
+    /// The system from before, when the story has one.
+    pub(crate) old: Option<Before>,
+    pub(crate) notice_times: u32,
     _lane: MutexGuard<'static, ()>,
 }
 
@@ -156,15 +165,15 @@ impl Reply {
     }
 }
 
-fn string(v: &Value, path: &str) -> String {
+pub(crate) fn string(v: &Value, path: &str) -> String {
     v.pointer(path).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-fn number(v: &Value, path: &str) -> i64 {
+pub(crate) fn number(v: &Value, path: &str) -> i64 {
     v.pointer(path).and_then(Value::as_i64).unwrap_or(0)
 }
 
-fn list(v: &Value) -> &[Value] {
+pub(crate) fn list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
@@ -196,6 +205,10 @@ fn program(path: &Path, clock: &Path) -> Result<Command> {
 
 impl World {
     pub async fn open(members: Vec<Member>) -> Result<Self> {
+        Self::begin(members, None).await
+    }
+
+    pub(crate) async fn begin(members: Vec<Member>, old: Option<Before>) -> Result<Self> {
         let lane = LANE.lock().await;
         let clock = Clock::open()?;
         let begins: DateTime<Utc> = BEGINS.parse()?;
@@ -208,7 +221,7 @@ impl World {
         admin.close().await;
         let database = format!("{server}/{name}");
         let (who, place) = server.rsplit_once('@').context("PROOF_DATABASE has no user")?;
-        let relay = Relay::open(place.to_string()).await?;
+        let relay = Arc::new(Relay::open(place.to_string()).await?);
         let relayed = format!("{who}@{}/{name}?sslmode=disable", relay.address);
 
         let mut c = program(Path::new(&setting("PROOF_PROVIDER")?), &clock.path)?;
@@ -235,6 +248,8 @@ impl World {
             billed: None,
             previews: HashMap::new(),
             bars: Vec::new(),
+            old,
+            notice_times: 1,
             _lane: lane,
         };
         w.move_in().await?;
@@ -244,10 +259,8 @@ impl World {
         Ok(w)
     }
 
-    /// Brings the club in with the command line tool, as somebody would at the start.
-    async fn move_in(&mut self) -> Result<()> {
-        let folder = self.files.path().join("bring");
-        std::fs::create_dir(&folder)?;
+    /// The files of a club that Harbor runs from the start.
+    fn own_files(&self) -> Vec<(&'static str, String)> {
         let mut people = String::from("id,first_name,last_name,birth_date\n");
         let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
         let mut covered = String::from("id,membership_id,person_id\n");
@@ -264,7 +277,7 @@ impl World {
                 methods += &format!("S{n},P{n},C1,adyen,{},{},card,Ending 200{n},200{n},false,{MERCHANT}\n", spare(n), shopper(n));
             }
         }
-        for (file, text) in [
+        vec![
             ("harbor.json", "{ \"format\": \"harbor-import\", \"version\": 1, \"source\": \"old\" }".to_string()),
             ("clubs.csv", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,USD,US\n".into()),
             ("plans.csv", "id,name,billing_cadence\nL1,One Club,monthly\n".into()),
@@ -272,16 +285,41 @@ impl World {
             ("memberships.csv", memberships),
             ("membership_people.csv", covered),
             ("payment_methods.csv", methods),
-        ] {
+        ]
+    }
+
+    /// Loads a folder with the command line tool.
+    pub(crate) async fn bring(&self, files: Vec<(&'static str, String)>) -> Result<()> {
+        let folder = self.files.path().join(format!("bring-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir(&folder)?;
+        for (file, text) in files {
             std::fs::write(folder.join(file), text)?;
         }
+        self.command(&["import", "run", &folder.to_string_lossy()]).await.map(drop)
+    }
+
+    /// Brings the club in, as somebody would at the start.
+    async fn move_in(&mut self) -> Result<()> {
         self.command(&["migrate"]).await?;
-        self.command(&["import", "run", &folder.to_string_lossy()]).await?;
-        // These stories are about a club that is Harbor's from the start. The move has its own.
-        sqlx::query("DELETE FROM platform.run_by").execute(&self.pool).await?;
+        match &self.old {
+            Some(old) => self.bring(old.files(self.today()?)).await?,
+            None => {
+                self.bring(self.own_files()).await?;
+                sqlx::query("DELETE FROM platform.run_by").execute(&self.pool).await?;
+            }
+        }
         for n in 0..2 {
-            let given =
-                ["people.read", "people.write", "memberships.read", "memberships.write", "billing.read", "billing.write", "billing.refund", "settings.manage"];
+            let given = [
+                "people.read",
+                "people.write",
+                "memberships.read",
+                "memberships.write",
+                "billing.read",
+                "billing.write",
+                "billing.refund",
+                "settings.manage",
+                "imports.run",
+            ];
             let name = format!("Desk {n}");
             let said = self.command(&[&["api-key", name.as_str()][..], &given[..]].concat()).await?;
             self.keys[n] = said.lines().last().context("no key was made")?.trim().to_string();
@@ -365,7 +403,7 @@ impl World {
         self.relay.cut(Some(cut));
         let press = async {
             // The answer may be lost with everything else, and somebody would then look and press again.
-            let _ = self.post_version("POST", &path, version, json!({ "action": "start" })).await;
+            let _ = self.post_version(0, "POST", &path, version, json!({ "action": "start" })).await;
             self.run_in(&run, &["done"]).await.map(drop)
         };
         let off = tokio::select! {
@@ -447,7 +485,7 @@ impl World {
     // ------------------------------------------------------------- the desk
 
     /// Sends a request to one Harbor and then the other.
-    async fn send(&self, who: usize, method: &str, path: &str, headers: &[(&str, String)], body: Option<Value>) -> Result<Reply> {
+    pub(crate) async fn send(&self, who: usize, method: &str, path: &str, headers: &[(&str, String)], body: Option<Value>) -> Result<Reply> {
         let at = self.turn.fetch_add(1, Ordering::Relaxed) % self.harbor.len();
         let mut r = self.http.request(method.parse()?, format!("{}{path}", self.harbor[at].url)).header("x-api-key", &self.keys[who]);
         for (name, value) in headers {
@@ -478,8 +516,8 @@ impl World {
         self.send(0, "POST", path, &[], Some(body)).await
     }
 
-    async fn post_version(&self, method: &str, path: &str, version: i64, body: Value) -> Result<Reply> {
-        self.send(0, method, path, &[Self::fresh_key(), ("if-match", format!("\"{version}\""))], Some(body)).await
+    pub(crate) async fn post_version(&self, who: usize, method: &str, path: &str, version: i64, body: Value) -> Result<Reply> {
+        self.send(who, method, path, &[Self::fresh_key(), ("if-match", format!("\"{version}\""))], Some(body)).await
     }
 
     pub fn account(&self, n: usize) -> &str {
@@ -552,7 +590,7 @@ impl World {
     pub async fn pays_by_invoice(&mut self, n: usize) -> Result<()> {
         let path = format!("/v1/billing/accounts/{}", self.account(n));
         let version = number(&self.get(&path).await?, "/version");
-        self.post_version("PATCH", &path, version, json!({ "collect": "invoice", "terms_days": 14, "po_number": null })).await?.done()?;
+        self.post_version(0, "PATCH", &path, version, json!({ "collect": "invoice", "terms_days": 14, "po_number": null })).await?.done()?;
         self.bar(n, "they pay by invoice from now on")
     }
 
@@ -597,7 +635,7 @@ impl World {
             versions.push(i64::from(version));
         }
         let body = json!({ "other_id": self.told[gone].person, "other_version": versions[1], "take": [], "reason": "The same person" });
-        self.post_version("POST", &format!("/v1/people/{}/merge", self.told[keep].person), versions[0], body).await?.went().inspect(|went| {
+        self.post_version(0, "POST", &format!("/v1/people/{}/merge", self.told[keep].person), versions[0], body).await?.went().inspect(|went| {
             if *went {
                 self.told[gone].gone_into = Some(keep);
             }
@@ -652,10 +690,20 @@ impl World {
         Ok(self.http.get(format!("{}/bank/book", self.provider.url)).send().await?.json().await?)
     }
 
+    /// From now on the provider sends each notice this often.
+    pub fn notices_come(&mut self, times: u32) {
+        self.notice_times = times;
+    }
+
     /// The provider sends the notices that wait.
     pub async fn deliver(&self) -> Result<Vec<Delivered>> {
         let url = format!("{}/v1/payments/notices/{}", self.harbor[0].url, self.provider_account);
-        let said = self.http.post(format!("{}/bank/deliver", self.provider.url)).json(&Deliver { url, key: NOTICE_KEY.into() }).send().await?;
+        let said = self
+            .http
+            .post(format!("{}/bank/deliver", self.provider.url))
+            .json(&Deliver { times: self.notice_times, url, key: NOTICE_KEY.into() })
+            .send()
+            .await?;
         ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
         Ok(said.json().await?)
     }
@@ -674,7 +722,7 @@ impl World {
 
     /// From now on nobody may ask for this member's method.
     pub fn bar(&mut self, n: usize, why: &str) -> Result<()> {
-        self.bars.push(Bar { shopper: shopper(n), token: Some(token(n)), from: self.clock.now()?, why: why.into() });
+        self.bars.push(Bar { shopper: shopper(n), token: Some(token(n)), from: self.clock.now()?, until: None, asked_by: None, why: why.into() });
         Ok(())
     }
 
@@ -705,7 +753,7 @@ impl World {
 
     // ------------------------------------------------------------- the billing run
 
-    async fn run_in(&self, run: &str, states: &[&str]) -> Result<Value> {
+    pub(crate) async fn run_in(&self, run: &str, states: &[&str]) -> Result<Value> {
         for _ in 0..600 {
             let now = self.get(&format!("/v1/billing/runs/{run}")).await?;
             if states.contains(&string(&now, "/state").as_str()) {
@@ -718,9 +766,14 @@ impl World {
     }
 
     pub async fn act(&self, run: &str, body: Value) -> Result<()> {
+        self.act_as(0, run, body).await
+    }
+
+    /// The same by either of the two at the desk.
+    pub async fn act_as(&self, who: usize, run: &str, body: Value) -> Result<()> {
         let path = format!("/v1/billing/runs/{run}");
         let version = number(&self.get(&path).await?, "/version");
-        self.post_version("POST", &path, version, body).await?.done().map(drop)
+        self.post_version(who, "POST", &path, version, body).await?.done().map(drop)
     }
 
     /// Works this month out and writes down what the preview shows.
@@ -838,6 +891,9 @@ impl World {
                 listed: self.listed(n, owes).await?,
                 ..Payer::default()
             };
+            if self.old.is_some() {
+                self.open_elsewhere(n, &mut p).await?;
+            }
             for (m, t) in self.told.iter().enumerate().filter(|(m, t)| *m == n || t.gone_into == Some(n)) {
                 p.shoppers.push(shopper(m));
                 p.owed += self.billed.map_or(0, |through| plain::months(t.monthly, first, through)) + t.owed_besides;
@@ -846,6 +902,7 @@ impl World {
                 p.hand_in += t.hand_in;
                 p.gifts_used += t.gifts_used;
                 p.gifts_spent += t.gifts_spent;
+                p.taken_wrongly += t.taken_wrongly;
             }
             b.payers.push(p);
         }

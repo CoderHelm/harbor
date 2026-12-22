@@ -1,11 +1,13 @@
 #!/bin/sh
 # Builds the programs, starts a database with a clock that can be moved, and runs the stories.
 #   crates/harbor-proof/run.sh [name of a story]
-# CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor.
+# CARGO, PROOF_TARGET and PROOF_HARBOR can point to another cargo, folder or built Harbor, and
+# PROOF_FEATURES=stories leaves out the stories with the old system.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
+features=${PROOF_FEATURES:-stories,beside}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -14,7 +16,7 @@ stop() { docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"; }
 trap stop EXIT
 trap 'exit 130' INT TERM
 
-"$cargo" test --locked -p harbor-proof --features stories --no-run
+"$cargo" test --locked -p harbor-proof --features "$features" --no-run
 "$cargo" build --locked -p harbor-proof --bin proof-provider
 if [ -z "${PROOF_HARBOR:-}" ]; then
   "$cargo" build --locked -p harbor-server --bin harbor
@@ -43,4 +45,4 @@ done
 
 export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift"
 export PROOF_DATABASE="postgres://harbor:harbor@127.0.0.1:$port"
-"$cargo" test --locked -p harbor-proof --features stories --no-fail-fast -- "$@"
+"$cargo" test --locked -p harbor-proof --features "$features" --no-fail-fast -- "$@"

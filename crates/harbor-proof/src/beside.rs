@@ -1,0 +1,404 @@
+//! A club that still has its system from before. That one charges, Harbor follows, and payers and
+//! then the club change hands by Harbor's own steps, as docs/moving describes them.
+
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+use chrono::NaiveDate;
+use serde_json::{Value, json};
+
+use crate::checks::{Bar, Payer};
+use crate::old::{Account, Charged, KEY as OLD_KEY, export, next_month};
+use crate::relay::Cut;
+use crate::world::{KEY, MERCHANT, Member, PRICE, World, list, shopper, string, token};
+
+pub struct Before {
+    pub accounts: Vec<Account>,
+    the_move: String,
+    /// Every time some of them changed hands, with who they were.
+    turns: Vec<(String, Vec<usize>)>,
+}
+
+impl Before {
+    pub(crate) fn files(&self, today: NaiveDate) -> Vec<(&'static str, String)> {
+        export(&self.accounts, MERCHANT, today)
+    }
+}
+
+/// How a handover went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The old system was told to stop before somebody said that it had.
+    Really,
+    /// Somebody said so, and its next run is still on.
+    Forgotten,
+}
+
+impl World {
+    /// The club as it is while the system from before runs it. That one has billed March.
+    pub async fn open_beside(members: Vec<Member>) -> Result<Self> {
+        let accounts = members
+            .iter()
+            .enumerate()
+            .map(|(n, m)| Account {
+                token: token(n),
+                shopper: shopper(n),
+                bank: m.method != "visa",
+                last_four: format!("100{n}"),
+                price: PRICE,
+                through: NaiveDate::from_ymd_opt(2031, 2, 28).unwrap_or_default(),
+                on: true,
+                open: 0,
+                charged: Vec::new(),
+            })
+            .collect();
+        let mut w = Self::begin(members, Some(Before { accounts, the_move: String::new(), turns: Vec::new() })).await?;
+        for n in 0..w.told.len() {
+            w.only_the_old_system_charges(n)?;
+        }
+        w.old_run().await?;
+        w.deliver().await?;
+        w.follow().await?;
+        let start = json!({ "name": "Tidewater North", "club_id": w.club, "source": "old", "size": "small", "switch_on": w.today()?, "billing_day": 1, "lead": "Rowan" });
+        let started = w.post("/v1/moves", start).await?.done()?;
+        w.old_mut()?.the_move = string(&started, "/id");
+        Ok(w)
+    }
+
+    fn before(&self) -> Result<&Before> {
+        self.old.as_ref().context("this story has no system from before")
+    }
+
+    fn old_mut(&mut self) -> Result<&mut Before> {
+        self.old.as_mut().context("this story has no system from before")
+    }
+
+    fn only_the_old_system_charges(&mut self, n: usize) -> Result<()> {
+        self.told[n].with_harbor = false;
+        let bar = Bar {
+            shopper: shopper(n),
+            token: None,
+            from: self.clock.now()?,
+            until: None,
+            asked_by: Some(KEY.into()),
+            why: "the old system charges them".into(),
+        };
+        self.bars.push(bar);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- the old system
+
+    /// It asks the provider for a month. The same month has the same key, so it never takes one twice.
+    pub async fn old_asks(&self, n: usize, (first, last): (NaiveDate, NaiveDate)) -> Result<Charged> {
+        let (a, on) = (&self.before()?.accounts[n], self.today()?);
+        let reference = format!("OLD-{n}-{}", first.format("%Y%m"));
+        let body = json!({
+            "merchantAccount": MERCHANT, "amount": { "value": a.price, "currency": "USD" }, "reference": reference, "shopperReference": a.shopper,
+            "paymentMethod": { "storedPaymentMethodId": a.token }, "shopperInteraction": "ContAuth", "recurringProcessingModel": "Subscription",
+        });
+        let said = self
+            .http
+            .post(format!("{}/checkout/v72/payments", self.provider.url))
+            .header("x-api-key", OLD_KEY)
+            .header("idempotency-key", &reference)
+            .json(&body)
+            .send()
+            .await?;
+        ensure!(said.status().is_success(), "the old system was told {}", said.status());
+        let said: Value = said.json().await?;
+        let paid = matches!(string(&said, "/resultCode").as_str(), "Authorised" | "Received");
+        Ok(Charged { first, last, on, amount: a.price, paid, psp: string(&said, "/pspReference") })
+    }
+
+    pub fn old_books(&mut self, n: usize, c: Charged) -> Result<()> {
+        if self.told[n].with_harbor && c.paid {
+            self.told[n].taken_wrongly += c.amount;
+        }
+        self.old_mut()?.accounts[n].bill(c);
+        Ok(())
+    }
+
+    /// Its run for this month, for everybody it still charges.
+    pub async fn old_run(&mut self) -> Result<()> {
+        let today = self.today()?;
+        for n in 0..self.told.len() {
+            if let Some(month) = self.before()?.accounts[n].due(today) {
+                let c = self.old_asks(n, month).await?;
+                self.old_books(n, c)?;
+            }
+        }
+        self.billed = Some(next_month(today).0 - chrono::Days::new(1));
+        Ok(())
+    }
+
+    /// Somebody there presses the button for the payer's next month, whoever charges them now.
+    pub async fn old_staff_press(&mut self, n: usize) -> Result<()> {
+        let c = self.old_asks(n, self.next_there(n)?).await?;
+        self.old_books(n, c)
+    }
+
+    pub fn next_there(&self, n: usize) -> Result<(NaiveDate, NaiveDate)> {
+        Ok(next_month(self.before()?.accounts[n].through))
+    }
+
+    /// Harbor reads what the old system holds today.
+    pub async fn follow(&self) -> Result<()> {
+        self.bring(self.before()?.files(self.today()?)).await
+    }
+
+    // ------------------------------------------------------------- changing hands
+
+    /// Lets days pass until this one. Without notices, the provider keeps them.
+    pub async fn until(&mut self, day: &str, notices: bool) -> Result<()> {
+        let day: NaiveDate = day.parse()?;
+        while self.today()? < day {
+            if notices {
+                self.days(1).await?;
+            } else {
+                self.nights_without_word(1).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn cards_are_looked_up(&self) -> Result<()> {
+        let path = format!("/v1/clubs/{}/proving", self.club);
+        // One that is running already is as good.
+        self.post(&path, json!({ "action": "start" })).await?.went()?;
+        for _ in 0..600 {
+            let now = self.get(&path).await?;
+            match string(&now, "/last/state").as_str() {
+                "done" => return Ok(()),
+                "stopped" => bail!("looking the cards up stopped: {now}"),
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+        bail!("looking the cards up did not end in a minute")
+    }
+
+    /// The handover that is under way, or a new one, once Harbor runs these people.
+    async fn turned(&self, who: Option<&[usize]>) -> Result<String> {
+        let path = format!("/v1/moves/{}", self.before()?.the_move);
+        let what = if who.is_some() { "people" } else { "club" };
+        let open = |m: &Value| {
+            list(&m["turns"])
+                .iter()
+                .find(|t| t["what"] == what && t["confirmed_at"].is_null() && matches!(string(t, "/state").as_str(), "switching" | "switched"))
+                .cloned()
+        };
+        if open(&self.get(&path).await?).is_none() {
+            let people: Vec<&String> = who.unwrap_or_default().iter().map(|n| &self.told[*n].person).collect();
+            let body = if who.is_some() { json!({ "what": what, "who": { "people": people } }) } else { json!({ "what": what }) };
+            self.post(&format!("{path}/turns"), body).await?.done()?;
+        }
+        for _ in 0..600 {
+            let now = self.get(&path).await?;
+            let turn = open(&now).with_context(|| format!("the switch did not happen: {}", now["turns"]))?;
+            if turn["state"] == "switched" {
+                return Ok(string(&turn, "/id"));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("the switch did not happen in a minute")
+    }
+
+    /// Hands some payers over, or the whole club, and can be begun again after it was cut off.
+    pub async fn hand_over(&mut self, who: Option<&[usize]>, stop: Stop) -> Result<()> {
+        self.cards_are_looked_up().await?;
+        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
+        if who.is_none() {
+            for gate in ["data", "billing", "payments", "staff", "back"] {
+                let why = json!({ "reason": "This story is about the payments only" });
+                self.send(0, "PUT", &format!("{the_move}/gates/{gate}/pass"), &[], Some(why)).await?.went()?;
+            }
+        }
+        let turn = self.turned(who).await?;
+        let theirs: Vec<usize> = who.map_or_else(|| (0..self.told.len()).filter(|n| !self.told[*n].with_harbor).collect(), <[usize]>::to_vec);
+        if stop == Stop::Really {
+            for n in &theirs {
+                self.old_mut()?.accounts[*n].on = false;
+            }
+        }
+        self.say_who_billed(&format!("{the_move}/turns/{turn}/unbilled")).await?;
+        self.take_on_what_is_open(who.map(|_| turn.as_str())).await?;
+        let off = self.get(&format!("{the_move}/turns/{turn}/payers")).await?;
+        let confirm = json!({ "payers": list(&off).len() });
+        self.post(&format!("{the_move}/turns/{turn}/confirm"), confirm).await?.done()?;
+        let now = self.clock.now()?;
+        for n in &theirs {
+            self.told[*n].with_harbor = true;
+            for b in self.bars.iter_mut().filter(|b| b.shopper == shopper(*n) && b.asked_by.is_some() && b.until.is_none()) {
+                b.until = Some(now);
+            }
+        }
+        self.old_mut()?.turns.push((turn, theirs));
+        Ok(())
+    }
+
+    /// Answers from the old system's own book, as somebody with its report would.
+    async fn say_who_billed(&self, path: &str) -> Result<()> {
+        for u in list(&self.get(path).await?).iter().filter(|u| u["reason"].is_null()) {
+            let n = self.told.iter().position(|t| u["person_id"] == t.person).context("somebody unknown has days nobody billed")?;
+            let through = self.before()?.accounts[n].through;
+            let to: NaiveDate = string(u, "/to").parse()?;
+            let body = json!({ "memberships": [u["membership_id"]], "reason": "The report of its last run", "through": (through >= to).then_some(through) });
+            self.send(0, "PUT", path, &[], Some(body)).await?.done()?;
+        }
+        Ok(())
+    }
+
+    async fn take_on_what_is_open(&self, turn: Option<&str>) -> Result<()> {
+        let club = format!("/v1/clubs/{}/moving", self.club);
+        let open = self.get(&format!("{club}/open?limit=200{}", turn.map(|t| format!("&turn={t}")).unwrap_or_default())).await?;
+        // The answer is a list, or a page of one.
+        let open = open.as_array().or_else(|| open["open"].as_array()).or_else(|| open["people"].as_array()).cloned().unwrap_or_default();
+        let left: Vec<&Value> = open.iter().filter(|o| o["accepted_by"].is_null()).collect();
+        if left.is_empty() {
+            return Ok(());
+        }
+        eprintln!("taken on by name before the handover: {left:?}");
+        let accept: Vec<Value> =
+            left.iter().map(|o| json!({ "account_id": o["account_id"], "membership_id": o["membership_id"], "problem": o["problem"] })).collect();
+        self.post(&format!("{club}/exceptions"), json!({ "accept": accept, "note": "Looked at with the member", "turn": turn })).await?.done().map(drop)
+    }
+
+    /// Hands over while the power goes at one of the statements, and then again. Gives whether it went.
+    pub async fn hand_over_through_a_power_cut(&mut self, who: Option<&[usize]>, cut: Cut) -> Result<bool> {
+        let relay = self.relay.clone();
+        relay.cut(Some(cut));
+        let done = tokio::select! {
+            _ = relay.went_off(Duration::from_secs(120)) => None,
+            done = self.hand_over(who, Stop::Really) => Some(done),
+        };
+        let off = relay.went_off(Duration::ZERO).await;
+        self.power_cut().await?;
+        self.start().await?;
+        match done {
+            Some(Ok(())) => {}
+            Some(Err(e)) if !off => return Err(e),
+            _ => {
+                // The answer to the last step may be all that was lost.
+                if !self.confirmed(who).await? {
+                    self.hand_over(who, Stop::Really).await?;
+                }
+            }
+        }
+        Ok(off)
+    }
+
+    /// Whether Harbor already has the word that the old system stopped, and notes it for the story.
+    async fn confirmed(&mut self, who: Option<&[usize]>) -> Result<bool> {
+        let the_move = self.get(&format!("/v1/moves/{}", self.before()?.the_move)).await?;
+        let what = if who.is_some() { "people" } else { "club" };
+        let turn =
+            list(&the_move["turns"]).iter().find(|t| t["what"] == what && t["state"] == "switched" && !t["confirmed_at"].is_null()).map(|t| string(t, "/id"));
+        let Some(turn) = turn.filter(|t| self.old.as_ref().is_some_and(|o| o.turns.iter().all(|(id, _)| id != t))) else { return Ok(false) };
+        let theirs: Vec<usize> = who.map_or_else(|| (0..self.told.len()).filter(|n| !self.told[*n].with_harbor).collect(), <[usize]>::to_vec);
+        // The moment it was confirmed is known only to the second, so the next one counts.
+        let now = self.clock.now()?;
+        for n in &theirs {
+            self.told[*n].with_harbor = true;
+            for b in self.bars.iter_mut().filter(|b| b.shopper == shopper(*n) && b.asked_by.is_some() && b.until.is_none()) {
+                b.until = Some(now);
+            }
+        }
+        self.old_mut()?.turns.push((turn, theirs));
+        Ok(true)
+    }
+
+    /// How many statements a handover takes.
+    pub async fn statements_to_hand_over(&mut self, who: Option<&[usize]>) -> Result<u64> {
+        let before = self.relay.statements();
+        self.hand_over(who, Stop::Really).await?;
+        Ok(self.relay.statements() - before)
+    }
+
+    /// Gives the ones of the latest handover back. The old system learns what Harbor billed before
+    /// it is switched on again.
+    pub async fn give_back(&mut self) -> Result<()> {
+        let (turn, theirs) = self.old_mut()?.turns.pop().context("nobody was handed over")?;
+        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
+        self.post(&format!("{the_move}/turns/{turn}/back"), json!({ "reason": "The desk could not work" })).await?.done()?;
+        for n in &theirs {
+            self.only_the_old_system_charges(*n)?;
+        }
+        let mut waited = 0;
+        while !list(&self.get(&the_move).await?["turns"]).iter().any(|t| t["id"] == turn && t["state"] == "back") {
+            waited += 1;
+            ensure!(waited < 600, "going back did not end in a minute");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        for b in list(&self.get(&format!("{the_move}/turns/{turn}/billed")).await?) {
+            let n: usize = string(b, "/old_id").trim_start_matches(|c: char| !c.is_ascii_digit()).parse().with_context(|| format!("whose is this: {b}"))?;
+            let to: NaiveDate = string(b, "/to").parse()?;
+            let a = &mut self.old_mut()?.accounts[n];
+            a.through = a.through.max(to);
+        }
+        for n in theirs {
+            self.old_mut()?.accounts[n].on = true;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------- Harbor's part
+
+    /// Bills this month for everybody Harbor charges: a few first, then the rest.
+    pub async fn harbor_run(&mut self) -> Result<String> {
+        let run = self.approved_preview().await?;
+        self.act(&run, json!({ "action": "start", "first": 1 })).await?;
+        self.go_on(&run).await?;
+        Ok(run)
+    }
+
+    pub async fn approved_preview(&mut self) -> Result<String> {
+        let run = self.preview().await?;
+        let now = self.get(&format!("/v1/billing/runs/{run}")).await?;
+        if now["needs_approval"] == true && now["approved_by"].is_null() {
+            self.act_as(1, &run, json!({ "action": "approve" })).await?;
+        }
+        Ok(run)
+    }
+
+    /// Looks at the first few and lets the rest follow.
+    pub async fn go_on(&mut self, run: &str) -> Result<()> {
+        if self.run_in(run, &["paused", "done"]).await?["state"] == "paused" {
+            self.act(run, json!({ "action": "resume" })).await?;
+        }
+        self.finished(run).await
+    }
+
+    /// Whatever staff try in Harbor for somebody the old system charges. None of it may take money.
+    pub async fn harbor_tries_to_charge(&self, n: usize) -> Result<()> {
+        ensure!(!self.charge(n, PRICE, None).await?.went()?, "Harbor charged Ada{n}, whom the old system charges");
+        let run = self.post("/v1/billing/runs", json!({ "club_id": self.club, "month": self.today()? })).await?;
+        if run.went()? {
+            let run = string(&run.body, "/id");
+            self.run_in(&run, &["ready"]).await?;
+            let version = crate::world::number(&self.get(&format!("/v1/billing/runs/{run}")).await?, "/version");
+            for (who, action) in [(1, "approve"), (0, "start")] {
+                self.post_version(who, "POST", &format!("/v1/billing/runs/{run}"), version, json!({ "action": action })).await?.went()?;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        Ok(())
+    }
+
+    /// What a payer owes outside Harbor's own bills, and where somebody sees it.
+    pub(crate) async fn open_elsewhere(&self, n: usize, p: &mut Payer) -> Result<()> {
+        let old = self.before()?;
+        if !self.told[n].with_harbor && old.accounts[n].open > 0 {
+            p.open_elsewhere += old.accounts[n].open;
+            p.listed.push("the debts in the old system".into());
+        }
+        for (turn, _) in &old.turns {
+            for u in list(&self.get(&format!("/v1/moves/{}/turns/{turn}/unbilled", old.the_move)).await?) {
+                if u["person_id"] == self.told[n].person && u["reason"].is_null() {
+                    p.open_elsewhere += crate::world::number(u, "/amount_minor");
+                    p.listed.push("days nobody is known to have billed".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}

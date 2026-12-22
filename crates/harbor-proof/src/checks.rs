@@ -28,6 +28,10 @@ pub struct Payer {
     /// What anybody spent from the gift cards they bought.
     pub gifts_spent: i64,
     pub harbor_owes: i64,
+    /// What is listed as open elsewhere: days nobody is known to have billed, or a debt in another system that still collects it.
+    pub open_elsewhere: i64,
+    /// What another system took after it was no longer allowed to. Harbor cannot prevent it, and has to show it.
+    pub taken_wrongly: i64,
     pub harbor_credit: i64,
     /// Why Harbor shows them to somebody, in every list a person works through.
     pub listed: Vec<String>,
@@ -70,6 +74,10 @@ pub struct Bar {
     pub shopper: String,
     pub token: Option<String>,
     pub from: DateTime<Utc>,
+    /// Empty while it lasts.
+    pub until: Option<DateTime<Utc>>,
+    /// The key it is about, when only one system may not.
+    pub asked_by: Option<String>,
     pub why: String,
 }
 
@@ -114,11 +122,12 @@ impl Books {
         for p in &self.payers {
             let (taken, returned) = (self.taken(p), self.returned(p));
             let paid = taken - returned + p.hand_in - p.hand_out + p.gifts_used;
-            if paid > p.owed {
+            let noticed = p.taken_wrongly > 0 && paid - p.owed <= p.taken_wrongly && !p.listed.is_empty();
+            if paid > p.owed && !noticed {
                 say(1, format!("{} paid {} and owed {}", p.name, money(paid), money(p.owed)));
             }
             let short = p.owed - p.forgiven - p.goodwill - paid;
-            if short > 0 && (p.listed.is_empty() || p.harbor_owes < short) {
+            if short > 0 && (p.listed.is_empty() || p.harbor_owes.max(p.open_elsewhere) < short) {
                 say(2, format!("{} has not paid {}. Harbor says they owe {}, and lists them for {:?}", p.name, money(short), money(p.harbor_owes), p.listed));
             }
             let back = returned + p.hand_out + p.harbor_credit + p.gifts_spent;
@@ -152,7 +161,9 @@ impl Books {
             }
         }
         for b in &self.bars {
-            for c in self.provider.charges.iter().filter(|c| c.shopper == b.shopper && c.at > b.from && b.token.as_ref().is_none_or(|t| *t == c.token)) {
+            let within = |c: &&Charge| c.at > b.from && b.until.is_none_or(|u| c.at < u);
+            let about = |c: &&Charge| b.token.as_ref().is_none_or(|t| *t == c.token) && b.asked_by.as_ref().is_none_or(|k| *k == c.asked_by);
+            for c in self.provider.charges.iter().filter(|c| c.shopper == b.shopper).filter(within).filter(about) {
                 say(5, format!("{} was asked for {} on {} after this: {}", c.shopper, money(c.amount), c.token, b.why));
             }
         }
@@ -271,6 +282,18 @@ mod tests {
     }
 
     #[test]
+    fn what_another_system_took_wrongly_has_to_be_on_a_list() {
+        let mut b = good();
+        b.provider.charges.push(Charge { asked_by: "old".into(), ..charge(2, 12_900) });
+        b.payers[0].taken_wrongly = 12_900;
+        assert_eq!(rules(&b), [1], "nobody is shown it");
+        b.payers[0].listed = vec!["the check of a run".into()];
+        assert_eq!(b.broken(), []);
+        b.payers[0].hand_in = 100;
+        assert_eq!(rules(&b), [1], "more is too much than that system took");
+    }
+
+    #[test]
     fn a_month_nobody_paid_has_to_be_on_a_list_for_all_of_it() {
         let mut b = good();
         b.payers[0].owed = 25_800;
@@ -322,12 +345,26 @@ mod tests {
     fn a_charge_that_was_not_allowed_is_found_and_an_earlier_one_is_not() {
         let mut b = good();
         let at = b.provider.charges[0].at;
-        b.bars.push(Bar { shopper: "S1".into(), token: Some("T1".into()), from: at - chrono::TimeDelta::hours(1), why: "a dispute".into() });
+        b.bars.push(Bar {
+            shopper: "S1".into(),
+            token: Some("T1".into()),
+            from: at - chrono::TimeDelta::hours(1),
+            until: None,
+            asked_by: None,
+            why: "a dispute".into(),
+        });
         assert_eq!(rules(&b), [5]);
         b.bars[0].from = at;
         assert_eq!(b.broken(), []);
         b.bars[0] = Bar { token: Some("T2".into()), from: at - chrono::TimeDelta::hours(1), ..b.bars[0].clone() };
         assert_eq!(b.broken(), [], "another of their cards");
+        let whole = Bar { token: None, asked_by: Some("harbor".into()), ..b.bars[0].clone() };
+        b.bars[0] = whole.clone();
+        assert_eq!(rules(&b), [5], "while another system owns them");
+        b.bars[0] = Bar { until: Some(at), ..whole.clone() };
+        assert_eq!(b.broken(), [], "after they were handed over");
+        b.bars[0] = Bar { asked_by: Some("old".into()), ..whole };
+        assert_eq!(b.broken(), [], "it is the other system that may not");
     }
 
     #[test]

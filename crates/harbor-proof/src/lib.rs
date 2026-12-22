@@ -3,7 +3,9 @@
 //! against each other: the provider's, Harbor's, and what the payers agreed to.
 
 pub mod bank;
+pub mod beside;
 pub mod checks;
+pub mod old;
 pub mod plain;
 pub mod relay;
 pub mod world;
@@ -13,6 +15,8 @@ use serde::{Deserialize, Serialize};
 /// Where the provider sends its notices, and the key it signs them with.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Deliver {
+    /// How often each notice is sent.
+    pub times: u32,
     pub url: String,
     pub key: String,
 }
