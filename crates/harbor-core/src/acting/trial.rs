@@ -53,24 +53,37 @@ struct Try<'a> {
     settings: Settings,
     world: Faulty<Box<dyn Other>>,
     now: DateTime<Utc>,
+    /// What goes wrong hits the calls an act only looks with. Otherwise it hits the first one that changes something.
+    looks_fail: bool,
+    /// It sent something that changes something.
+    changing: bool,
 }
 
 impl<'a> Try<'a> {
     fn new(connector: &'a dyn Connector, stand: &dyn Stand, faults: &[Fault]) -> Self {
-        Self { connector, settings: stand.settings(), world: Faulty::new(stand.fresh(), faults.iter().copied()), now: stand.now() }
+        Self {
+            connector,
+            settings: stand.settings(),
+            world: Faulty::new(stand.fresh(), faults.iter().copied()),
+            now: stand.now(),
+            looks_fail: false,
+            changing: false,
+        }
     }
 
     fn run<T>(&mut self, name: &str, may_change: bool, next: impl Fn(&dyn Connector, Place<'_>, &[Reply]) -> Step<T>) -> Ended<T> {
         let place = Place { settings: &self.settings, mark: "harbor-1" };
-        let (connector, world, now) = (self.connector, &mut self.world, self.now);
+        let (connector, world, now, spared) = (self.connector, &mut self.world, self.now, may_change && !self.looks_fail);
+        let changing = &mut self.changing;
         at_once(talk(
             |heard| next(connector, place, heard),
             |call| {
                 assert!(call.path.starts_with('/') && !call.path.contains("://"), "{name}: a call names a place to go to, and no other system");
                 assert!(may_change || !call.changes, "{name}: looking and asking change nothing");
+                *changing |= call.changes;
                 let named = |h: &str| call.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(h));
                 assert!(!named("authorization") && !named("cookie"), "{name}: the key is added by whoever makes the call");
-                std::future::ready(world.send(&call, now))
+                std::future::ready(if spared && !call.changes { Ok(world.other.answer(&call, now)) } else { world.send(&call, now) })
             },
         ))
     }
@@ -128,6 +141,8 @@ fn one(connector: &dyn Connector, stand: &dyn Stand, case: &Case, find: Find) {
     let once = before + u64::from(made.is_some());
     assert_eq!(t.world.other.changes(), once, "{name}: a refusal changes nothing, and anything else changes it once");
 
+    let sends = t.changing;
+
     // The same again, as when somebody presses twice and Harbor did not hold the second one back.
     if let (Act::Book { .. }, Some(first)) = (&case.act, &made) {
         match t.act(case) {
@@ -136,6 +151,22 @@ fn one(connector: &dyn Connector, stand: &dyn Stand, case: &Case, find: Find) {
             said => panic!("{name}: a second one came to {said:?}"),
         }
         assert_eq!(t.world.other.changes(), once, "{name}: a second one makes nothing new");
+    }
+
+    // An act that looks first, and does not get to see anything, changes nothing and refuses nothing.
+    let looks_first = matches!(connector.act(Place { settings: &stand.settings(), mark: "harbor-1" }, &case.act, &[]), Step::Send(call) if !call.changes);
+    for fault in [Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
+        if looks_first {
+            let mut t = begin(&[fault]);
+            t.looks_fail = true;
+            let said = t.act(case);
+            let nothing = matches!(said, Ended::NotReached(_) | Ended::Said(Came::NotTaken(_)));
+            assert!(nothing && t.world.other.changes() == before, "{name}, {fault:?}: it saw nothing, and says {said:?}");
+        }
+    }
+
+    if !sends {
+        return;
     }
 
     let mut t = begin(&[Fault::Down]);
@@ -148,7 +179,9 @@ fn one(connector: &dyn Connector, stand: &dyn Stand, case: &Case, find: Find) {
         let said = t.act(case);
         let open = matches!(said, Ended::NotKnown(_) | Ended::Said(Came::Unclear(_)));
         assert!(open, "{name}, {fault:?}: nobody can know what came of it, and the connector says {said:?}");
-        let Find::After(_) = find else { continue };
+        if let Find::ByHand(_) = find {
+            continue;
+        }
         let seen = t.find(case);
         let is_there = t.world.other.changes() > before;
         match (&seen, is_there) {

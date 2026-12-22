@@ -353,14 +353,14 @@ impl Connector for Pretend {
                 Act::CancelBooking { booking, .. } => ("/bookings/cancel", json!({ "id": booking })),
                 Act::ShowUp { booking, came, .. } => ("/bookings/came", json!({ "id": booking, "came": came })),
                 Act::WriteVisit { person, place, at } => ("/visits/new", json!({ "person": person, "place": place, "at": at })),
-                Act::AddPerson { details } => ("/people/new", json!({ "details": details, "note": place.mark })),
+                Act::AddPerson { details, .. } => ("/people/new", json!({ "details": details, "note": place.mark })),
                 Act::ChangePerson { person, details } => ("/people/change", json!({ "person": person, "details": details })),
                 Act::Join { person, plan, starts_on, price_minor, .. } => {
                     ("/memberships/new", json!({ "person": person, "plan": plan, "starts_on": starts_on, "price": price_minor, "note": place.mark }))
                 }
-                Act::Freeze { membership, from, until } => ("/memberships/change", json!({ "id": membership, "freeze": { "from": from, "until": until } })),
-                Act::EndFreeze { membership, on } => ("/memberships/change", json!({ "id": membership, "thaw": on })),
-                Act::CancelMembership { membership, last_day } => ("/memberships/change", json!({ "id": membership, "last_day": last_day })),
+                Act::Freeze { membership, from, until, .. } => ("/memberships/change", json!({ "id": membership, "freeze": { "from": from, "until": until } })),
+                Act::EndFreeze { membership, on, .. } => ("/memberships/change", json!({ "id": membership, "thaw": on })),
+                Act::CancelMembership { membership, last_day, .. } => ("/memberships/change", json!({ "id": membership, "last_day": last_day })),
             };
             return Step::Send(Call::json(path, &body, true));
         };
@@ -487,18 +487,18 @@ mod tests {
                 Case::done("a place given back", Act::CancelBooking { booking: "b-ada".into(), person: "ada".into(), session: "swim".into() }),
                 Case::done("somebody came", Act::ShowUp { booking: "b-ada".into(), person: "ada".into(), session: "swim".into(), came: true }),
                 Case::done("a visit", Act::WriteVisit { person: "ada".into(), place: "door".into(), at: now() }),
-                Case::done("a new person", Act::AddPerson { details: details.clone() }),
+                Case::done("a new person", Act::AddPerson { club: "c1".into(), details: details.clone() }),
                 Case::done("a new address", Act::ChangePerson { person: "ada".into(), details }),
                 Case::done("a new member", join(12_000)),
                 Case::refused("another price", join(9_000), Reason::ChangedMeanwhile),
-                Case::done("a freeze", Act::Freeze { membership: "m-ada".into(), from: day("2026-04-01"), until: day("2026-04-30") }),
+                Case::done("a freeze", Act::Freeze { membership: "m-ada".into(), person: "ada".into(), from: day("2026-04-01"), until: day("2026-04-30") }),
                 Case::refused(
                     "a second freeze",
-                    Act::Freeze { membership: "m-ben".into(), from: day("2026-04-01"), until: day("2026-04-30") },
+                    Act::Freeze { membership: "m-ben".into(), person: "ben".into(), from: day("2026-04-01"), until: day("2026-04-30") },
                     Reason::RefusedThere,
                 ),
-                Case::done("the end of a freeze", Act::EndFreeze { membership: "m-ben".into(), on: day("2026-03-10") }),
-                Case::done("the end", Act::CancelMembership { membership: "m-ada".into(), last_day: day("2026-06-30") }),
+                Case::done("the end of a freeze", Act::EndFreeze { membership: "m-ben".into(), person: "ben".into(), on: day("2026-03-10") }),
+                Case::done("the end", Act::CancelMembership { membership: "m-ada".into(), person: "ada".into(), last_day: day("2026-06-30") }),
             ]
         }
 

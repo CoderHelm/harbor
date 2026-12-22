@@ -348,7 +348,7 @@ async fn freeze(f: &Front, membership: &str, payer: Uuid, days: u64) -> harbor::
     let mut tx = f.pool.begin().await.unwrap();
     let about = About { club: f.club, area: "memberships", person: Some(payer), activity: None };
     let Way::There(link) = way(&mut tx, about).await? else { panic!("Harbor decides") };
-    let act = Act::Freeze { membership: membership.into(), from: common::day(), until: common::day() + chrono::Days::new(days) };
+    let act = Act::Freeze { membership: membership.into(), person: "P1".into(), from: common::day(), until: common::day() + chrono::Days::new(days) };
     let actor = common::actor();
     let key = format!("membership {membership}");
     let new = New { about, key, subject: Uuid::now_v7(), act, asked: json!({}), actor: &actor, payer: Some(payer), member: None };

@@ -40,6 +40,8 @@ pub async fn add(tx: &mut PgConnection, link: &Link, n: &NewPerson, actor: &Valu
     if n.preferred_name.as_deref().is_some_and(|v| !v.trim().is_empty()) {
         return Err(not_there("Harbor cannot send a preferred name to your current system. Leave it out, or add them there."));
     }
+    let club = their_id(tx, &link.source, "clubs", link.club).await?;
+    let club = club.ok_or_else(|| not_there("Your current system does not know this club. Add them there."))?;
     let subject = Uuid::now_v7();
     let details = Details {
         first_name: Some(n.first_name.clone()),
@@ -53,7 +55,7 @@ pub async fn add(tx: &mut PgConnection, link: &Link, n: &NewPerson, actor: &Valu
         // Two people may have one name, so each is a request of its own. Pressing twice is caught by the key of the request.
         key: format!("person {subject}"),
         subject,
-        act: Act::AddPerson { details },
+        act: Act::AddPerson { club, details },
         asked: serde_json::to_value(n)?,
         actor,
         payer: None,
@@ -107,7 +109,7 @@ pub async fn done(tx: &mut PgConnection, command: &Command, made: &Made) -> Resu
     let later = || Error::conflict("It is done in the other system, and shows here after the next update.");
     let source = link(tx, command.club_id).await?.ok_or_else(later)?.source;
     match &command.act.0 {
-        Act::AddPerson { details } => {
+        Act::AddPerson { details, .. } => {
             let theirs = made.id.clone().ok_or_else(later)?;
             let here: bool =
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.import_record WHERE source = $1 AND file = 'people' AND source_key = $2)")

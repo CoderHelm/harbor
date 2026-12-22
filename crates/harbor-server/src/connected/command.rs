@@ -243,7 +243,7 @@ async fn send(app: &App, id: Uuid) -> Result<()> {
 
 async fn not_known(app: &App, link: &Link, command: &Command) -> Result<()> {
     let (wait, by_hand) = match link.connector.about().can(command.act.kind()) {
-        Some(Find::After(_)) => (LOOKS[0], None),
+        Some(Find::After(_) | Find::WhenThere(_)) => (LOOKS[0], None),
         Some(Find::ByHand(what)) => (LOOKS[5], Some(what)),
         None => (LOOKS[5], Some(LOOK_THERE)),
     };
@@ -444,7 +444,8 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
     let Some(sent_at) = command.sent_at else { return Ok(()) };
     let Some(link) = link(&mut *app.pool.acquire().await?, command.club_id).await? else { return Ok(()) };
     let late = match link.connector.about().can(command.act.kind()) {
-        Some(Find::After(late)) => i64::from(late),
+        Some(Find::After(late)) => Ok(i64::from(late)),
+        Some(Find::WhenThere(what)) => Err(what),
         Some(Find::ByHand(what)) => return later(app, id, LOOKS[5], Some(what)).await,
         None => return later(app, id, LOOKS[5], Some(LOOK_THERE)).await,
     };
@@ -455,6 +456,10 @@ async fn look(app: &App, id: Uuid) -> Result<()> {
         Ended::Said(Sight::There(made)) => decide(app, id, End::Done(made)).await,
         Ended::Said(Sight::NotThere) => {
             // It may still be on its way. What counts is when this look began, not when it ended.
+            let late = match late {
+                Ok(late) => late,
+                Err(what) => return later(app, id, LOOKS[turn], Some(what)).await,
+            };
             let left = late - (begun - sent_at).num_seconds();
             if left > 0 {
                 return later(app, id, left + 1, None).await;

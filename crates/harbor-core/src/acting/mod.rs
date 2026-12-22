@@ -46,6 +46,8 @@ pub enum Act {
         at: DateTime<Utc>,
     },
     AddPerson {
+        /// Where they belong.
+        club: String,
         details: Details,
     },
     ChangePerson {
@@ -62,15 +64,19 @@ pub enum Act {
     },
     Freeze {
         membership: String,
+        /// Who holds it. Some systems find a membership only through its person.
+        person: String,
         from: NaiveDate,
         until: NaiveDate,
     },
     EndFreeze {
         membership: String,
+        person: String,
         on: NaiveDate,
     },
     CancelMembership {
         membership: String,
+        person: String,
         last_day: NaiveDate,
     },
 }
@@ -176,6 +182,9 @@ pub enum KeyIn {
 pub enum Find {
     /// "Not there" counts only this many seconds after it was sent. Before that it may still be on its way.
     After(u32),
+    /// Looking can show that it is there. Not finding it says nothing, because nobody knows how late something may still
+    /// arrive. Then a person looks. Says what to look at.
+    WhenThere(&'static str),
     /// It cannot be looked up, and a person has to. Says what to look at.
     ByHand(&'static str),
 }

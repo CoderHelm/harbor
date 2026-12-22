@@ -40,6 +40,17 @@ pub async fn change(tx: &mut PgConnection, link: &Link, m: &Row, payer: Option<U
     }
     let membership = their_id(tx, &link.source, "memberships", m.id).await?;
     let membership = membership.ok_or_else(|| not_there("Your current system does not have this membership yet. Change it there once it does."))?;
+    let holder: Option<Uuid> = sqlx::query_scalar(
+        "SELECT person_id FROM memberships.membership_person WHERE membership_id = $1 AND role = 'holder' ORDER BY starts_on DESC, id LIMIT 1",
+    )
+    .bind(m.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let person = match holder {
+        Some(holder) => their_id(tx, &link.source, "people", holder).await?,
+        None => None,
+    };
+    let person = person.ok_or_else(|| not_there("Your current system does not know who holds this membership. Change it there."))?;
     let today = store::club_today(tx, m.club_id).await?;
     let on = c.on.unwrap_or(today);
     if on < today {
@@ -49,11 +60,11 @@ pub async fn change(tx: &mut PgConnection, link: &Link, m: &Row, payer: Option<U
         Wanted::Freeze { until: None, .. } => return Err(Error::invalid("until", "Your current system needs the last day of the freeze.")),
         Wanted::Freeze { fee_minor: Some(_), .. } => return Err(not_there("Your current system decides what a freeze costs. Leave the fee out.")),
         Wanted::Freeze { until: Some(until), .. } if *until < on => return Err(Error::invalid("until", "This is before the freeze begins.")),
-        Wanted::Freeze { until: Some(until), .. } => Act::Freeze { membership, from: on, until: *until },
-        Wanted::Unfreeze => Act::EndFreeze { membership, on },
+        Wanted::Freeze { until: Some(until), .. } => Act::Freeze { membership, person, from: on, until: *until },
+        Wanted::Unfreeze => Act::EndFreeze { membership, person, on },
         Wanted::Cancel { last_day: None } => return Err(Error::invalid("last_day", "Your current system needs the last day.")),
         Wanted::Cancel { last_day: Some(day) } if *day < today => return Err(Error::invalid("last_day", "Choose today or a later day.")),
-        Wanted::Cancel { last_day: Some(day) } => Act::CancelMembership { membership, last_day: *day },
+        Wanted::Cancel { last_day: Some(day) } => Act::CancelMembership { membership, person, last_day: *day },
         _ => return Err(not_there("Harbor cannot do this in your current system. Do it there, and it shows here after the next update.")),
     };
     let new = New {
@@ -111,7 +122,7 @@ pub async fn join(
 pub async fn done(tx: &mut PgConnection, command: &Command) -> Result<()> {
     let later = || Error::conflict("It is done in the other system, and shows here after the next update.");
     let source = link(tx, command.club_id).await?.ok_or_else(later)?.source;
-    let Act::CancelMembership { membership, last_day } = &command.act.0 else { return Err(later()) };
+    let Act::CancelMembership { membership, last_day, .. } = &command.act.0 else { return Err(later()) };
     sqlx::query(
         "UPDATE memberships.membership SET ends_on = $2, next_on = least(next_on, current_date), version = version + 1, updated_at = now() WHERE id = $1",
     )
