@@ -2,7 +2,9 @@
 //!
 //! A price is for one whole period: a calendar month, or a year from when it began. The part
 //! for some days of it is the running share at the last day less the running share before the
-//! first, so however a period is cut up, the parts always add up to the whole.
+//! first. Each running share is rounded down to a whole cent (`div_euclid`), and the one at the
+//! end of the period is the whole price. So however a period is cut up, the parts always add up
+//! to the whole.
 
 use chrono::{Datelike, Months};
 use serde::Serialize;

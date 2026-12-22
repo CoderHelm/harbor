@@ -16,7 +16,7 @@ const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwri
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
-const accessible = async (page: Page) => expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+const accessible = async (page: Page) => expect.soft((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
 
 /** Somebody new without a past, so a test never meets what another one did. */
 async function someone(page: Page, last: string) {
@@ -163,6 +163,30 @@ const places: Record<string, string | ((page: Page) => Promise<string>)> = {
   "coming changes": "/coming", companies: "/companies", "price increases": "/price-increases", "selling a membership": "/members/join",
   "a household": async (page) => `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}/household`,
   "a company": async (page) => `/companies/${(await read<Row[]>(page, "/v1/companies"))[0]!.id}`,
+  "a price increase": async (page) => `/price-increases/${(await read<Row[]>(page, "/v1/price-increases"))[0]!.id}`,
+  "making two records one": async (page) => { const [a, b] = (await read<{ people: Row[] }>(page, "/v1/people?standing=none&limit=2")).people; return `/members/${a!.id}/merge?with=${b!.id}`; },
+  "freezing": active, "changing the plan": active, "ending a membership": active,
+};
+
+async function active(page: Page) {
+  return `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}`;
+}
+
+/** What opens on top of a page. */
+const opened: Record<string, (page: Page) => Promise<void>> = {
+  "freezing": async (page) => {
+    await page.getByRole("button", { name: "Freeze", exact: true }).first().click();
+    await expect(page.getByRole("dialog").getByRole("heading", { name: "What changes" })).toBeVisible();
+  },
+  "changing the plan": async (page) => {
+    await page.getByRole("button", { name: "Change plan" }).first().click();
+    await page.getByRole("dialog").getByLabel(/^From .* to$/).selectOption({ index: 1 });
+    await expect(page.getByRole("dialog").locator('.outcome[aria-busy="false"]')).toBeVisible();
+  },
+  "ending a membership": async (page) => {
+    await page.getByRole("button", { name: "End", exact: true }).first().click();
+    await expect(page.getByRole("dialog").locator('.outcome[aria-busy="false"]')).toBeVisible();
+  },
 };
 for (const colorScheme of ["light", "dark"] as const) {
   for (const [name, place] of Object.entries(places)) {
@@ -171,9 +195,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.goto(typeof place === "string" ? place : await place(page));
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
+      await opened[name]?.(page);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
+        expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
         if (width !== 1024) await accessible(page);
       }
     });

@@ -169,6 +169,10 @@ fn a_planned_end_can_be_moved_or_dropped_before_it_comes() {
     assert_eq!((built.life.ends_on, built.idle[0].0), (Some(d("2030-05-31")), end.id));
     assert_eq!(with(extend(2, "2030-01-10", None)).unwrap().life.ends_on, None);
     assert!(with(extend(2, "2030-01-10", Some("2030-02-28"))).unwrap_err().why.contains("already runs until"));
+    // Moved twice, the second time starts from the first, and not from the day that was planned.
+    let twice = |to: Option<&str>| build(&start, &[end.clone(), extend(2, "2030-01-10", Some("2030-05-31")), extend(3, "2030-01-20", to)]);
+    assert!(twice(Some("2030-04-30")).unwrap_err().why.contains("already runs until"));
+    assert_eq!(twice(Some("2030-06-30")).unwrap().life.ends_on, Some(d("2030-06-30")));
     // An end asked for after that counts again.
     let again = [end.clone(), extend(2, "2030-01-10", None), change(3, "2030-04-01", cancel())];
     assert_eq!(build(&start, &again).unwrap().life.ends_on, Some(d("2030-03-31")));
@@ -178,6 +182,31 @@ fn a_planned_end_can_be_moved_or_dropped_before_it_comes() {
     fixed.prices[0].to = fixed.ends_on;
     let l = build(&fixed, &[end.clone(), extend(2, "2030-01-10", Some("2030-08-31"))]).unwrap().life;
     assert_eq!((l.ends_on, l.price_on(d("2030-08-31"))), (Some(d("2030-08-31")), 10_000));
+}
+
+#[test]
+fn an_end_that_was_dropped_before_its_day_does_not_end_it() {
+    let add = |person: u128| What::AddPerson { person_id: id(person), role: "covered".into() };
+    let start = life("2030-01-15", 10_000);
+    let changes = [
+        change(0, "2030-09-10", add(101)),
+        change(1, "2030-11-03", add(103)),
+        change(3, "2030-05-01", freeze(None, 500)),
+        change(4, "2030-07-03", cancel()),
+        change(5, "2030-08-02", price(2, 8_000, Some("2030-10-23"))),
+        change(8, "2030-01-22", cancel()),
+        change(9, "2030-07-28", add(102)),
+        change(10, "2030-10-26", What::RemovePerson { person_id: id(101) }),
+        change(11, "2030-03-01", price(3, 9_000, Some("2030-04-15"))),
+        change(12, "2030-01-19", What::Extend { ends_on: None }),
+        change(13, "2030-07-06", What::Unfreeze),
+    ];
+    let built = build(&start, &changes).unwrap();
+    let l = &built.life;
+    assert_eq!(built.idle.iter().map(|i| i.0).collect::<Vec<_>>(), [id(1_008), id(1_011), id(1_004), id(1_005)]);
+    let states = ["2030-01-21", "2030-01-22", "2030-05-01", "2030-07-05", "2030-07-06"].map(|day| l.state_on(d(day)));
+    assert_eq!((l.ends_on, states), (None, [State::Active, State::Active, State::Frozen, State::Frozen, State::Active]));
+    assert_eq!([total(l, "2030-02-01", "2030-02-28"), total(l, "2030-05-01", "2030-05-31"), total(l, "2030-08-01", "2030-08-31")], [10_000, 500, 10_000]);
 }
 
 #[test]
@@ -271,6 +300,25 @@ impl Dice {
 }
 
 #[test]
+fn the_parts_of_any_split_of_a_month_add_up_to_the_price() {
+    for (first, last, days) in
+        [("2029-02-01", "2029-02-28", 28), ("2028-02-01", "2028-02-29", 29), ("2028-04-01", "2028-04-30", 30), ("2028-05-01", "2028-05-31", 31)]
+    {
+        for amount in [1, 9_999, 10_000, 12_900] {
+            let l = life("2028-01-01", amount);
+            let on = |day: i64| d(first) + Duration::days(day - 1);
+            let part = |from: i64, to: i64| due(&l, on(from), on(to), 1).iter().map(|x| x.amount_minor).sum::<i64>();
+            assert_eq!((on(days), part(1, days)), (d(last), amount));
+            for cut in 1..days {
+                assert_eq!(part(1, cut), amount * cut / days, "rounded down to a whole cent");
+                assert_eq!(part(1, cut) + part(cut + 1, days), amount, "{amount} from {first}, cut after {cut} days");
+            }
+            assert_eq!((1..=days).map(|day| part(day, day)).sum::<i64>(), amount, "{amount} from {first}, day by day");
+        }
+    }
+}
+
+#[test]
 fn however_a_period_is_cut_the_parts_add_up_to_the_whole() {
     for seed in 0..2_000 {
         let mut dice = Dice(seed);
@@ -304,6 +352,7 @@ fn however_a_period_is_cut_the_parts_add_up_to_the_whole() {
 /// A second, much plainer way to work out the same thing: walk every day and do what each change says.
 struct Walked {
     ended: bool,
+    last_day: Option<Day>,
     frozen_until: Option<Option<Day>>,
     plan: Uuid,
     base: i64,
@@ -312,8 +361,15 @@ struct Walked {
 }
 
 fn walk(start: &Life, changes: &[Change], days: i64) -> Vec<(Day, State, Uuid, i64, Vec<Uuid>)> {
-    let mut w =
-        Walked { ended: false, frozen_until: None, plan: start.terms[0].plan_id, base: start.prices[0].amount_minor, extra: None, people: vec![id(ADA)] };
+    let mut w = Walked {
+        ended: false,
+        last_day: None,
+        frozen_until: None,
+        plan: start.terms[0].plan_id,
+        base: start.prices[0].amount_minor,
+        extra: None,
+        people: vec![id(ADA)],
+    };
     let mut order: Vec<&Change> = changes.iter().collect();
     order.sort_by_key(|c| (c.on, !matches!(c.what, What::Cancel { .. }), c.number));
     let mut out = Vec::new();
@@ -325,6 +381,7 @@ fn walk(start: &Life, changes: &[Change], days: i64) -> Vec<(Day, State, Uuid, i
         if w.extra.is_some_and(|(_, until)| day > until) {
             w.extra = None;
         }
+        w.ended |= w.last_day.is_some_and(|last| day > last);
         for c in order.iter().filter(|c| c.on == day) {
             if w.ended {
                 continue;
@@ -332,7 +389,9 @@ fn walk(start: &Life, changes: &[Change], days: i64) -> Vec<(Day, State, Uuid, i
             match &c.what {
                 What::Freeze { until, .. } => w.frozen_until = Some(*until),
                 What::Unfreeze => w.frozen_until = None,
-                What::Cancel { .. } => w.ended = true,
+                // Not when somebody had moved the last day by then, and after this was asked for.
+                What::Cancel { .. } => w.ended = !order.iter().any(|e| matches!(e.what, What::Extend { .. }) && e.number > c.number && e.on < c.on),
+                What::Extend { ends_on } => w.last_day = *ends_on,
                 What::Price { plan_id, amount_minor, until, .. } if *plan_id == w.plan => match until {
                     None => {
                         w.base = *amount_minor;
@@ -408,7 +467,8 @@ fn never_two(name: &str, seed: u64, mut ranges: Vec<(Day, Option<Day>)>) {
 #[test]
 fn any_sequence_of_changes_keeps_its_promises() {
     let (mut kept, mut refused, mut idle) = (0, 0, 0);
-    for seed in 0..1_000u64 {
+    let seeds = std::env::var("SEEDS").map_or(1_000, |s| s.parse::<u64>().unwrap());
+    for seed in 0..seeds {
         let mut dice = Dice(seed * 7_919);
         let start = life("2030-01-15", 10_000);
         let mut made: Vec<Change> = Vec::new();
@@ -428,9 +488,9 @@ fn any_sequence_of_changes_keeps_its_promises() {
                 made.pop();
             }
         }
-        kept += made.len();
+        kept += made.len() as u64;
         let built = build(&start, &made).unwrap();
-        idle += built.idle.len();
+        idle += built.idle.len() as u64;
         let l = &built.life;
 
         never_two("freezes", seed, l.freezes.iter().map(|f| (f.from, f.to)).collect());
@@ -454,6 +514,14 @@ fn any_sequence_of_changes_keeps_its_promises() {
         let short = l.trimmed();
         for (day, state, plan, price, people) in walk(&start, &made, 420) {
             assert_eq!(l.state_on(day), state, "seed {seed} on {day}");
+            // A day is billed exactly when the membership runs, as what it is on that day.
+            let billed: Vec<(Item, i64)> = due(l, day, day, 1).into_iter().map(|x| (x.item, x.whole_minor)).collect();
+            let expected = match state {
+                State::Active => vec![(Item::Membership, price)],
+                State::Frozen => vec![(Item::Frozen, l.freeze_on(day).unwrap().fee_minor)],
+                State::Pending | State::Ended => vec![],
+            };
+            assert_eq!(billed, expected, "seed {seed} on {day}");
             if state == State::Ended {
                 assert_eq!(short.people_on(day).count(), 0);
                 continue;
@@ -491,5 +559,5 @@ fn any_sequence_of_changes_keeps_its_promises() {
         }
     }
     // The dice really did try every road.
-    assert!(kept > 2_500 && refused > 1_200 && idle > 120, "{kept} kept, {refused} refused, {idle} idle");
+    assert!(kept > seeds * 5 / 2 && refused > seeds * 6 / 5 && idle > seeds * 3 / 25, "{kept} kept, {refused} refused, {idle} idle");
 }

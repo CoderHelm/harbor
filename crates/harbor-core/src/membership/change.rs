@@ -166,7 +166,9 @@ pub fn build(start: &Life, changes: &[Change]) -> Result<Built, Refused> {
             built.idle.push((c.id, "The last day was changed after this.".into()));
             continue;
         }
-        let planned = changes.iter().filter(|e| replaces(c, e)).map(|e| before(e.on)).min();
+        // Only the first one to move it starts from the planned day. The next starts from where that left it.
+        let first = |end: &&Change| !changes.iter().any(|e| replaces(e, end) && (e.on, e.number) < (c.on, c.number));
+        let planned = changes.iter().filter(|end| replaces(c, end)).filter(first).map(|end| before(end.on)).min();
         match built.life.apply(c, planned) {
             Ok(Outcome::Done) => {}
             Ok(Outcome::Idle(why)) => built.idle.push((c.id, why)),
