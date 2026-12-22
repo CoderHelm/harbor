@@ -34,6 +34,8 @@ The step is done when all rows are accounted for and the money of this club is t
 | **The money is off by a round factor** | A price a year was read as a price a month. Look at how often it is billed under [Match](02-match.md) |
 | **The balances have the wrong sign** | Money owed and credit were swapped. Change the answer under Match and load again |
 | **The load stopped halfway** | Press **Carry on**. It goes on where it was, and saves nothing twice |
+| **Memberships were refused because of the last billed day** | Harbor bills nobody whose last billed day it does not know. Ask for [that column](matching.md#the-last-day-already-billed) and send the files again |
+| **A list called Never billed** | These began long ago, and your files say that nobody was ever billed for them. Look each one up in your current system. If it is right, sign that it is so. If not, send the last billed day |
 | **I loaded the wrong files** | Send the right ones. They correct what is there |
 
 Next: [Look](05-look.md)

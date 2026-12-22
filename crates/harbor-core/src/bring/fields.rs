@@ -287,7 +287,7 @@ const MEMBERSHIP: &[Field] = &[
         "billed_through",
         "Billed through",
         Date,
-        &["billed through", "billed until", "paid through", "paid thru", "paid until", "billed to date", "paid through date"],
+        &["billed through", "billed until", "paid through", "paid thru", "paid until", "paid to", "billed to date", "paid through date"],
     ),
     f(
         "price",

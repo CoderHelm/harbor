@@ -318,3 +318,59 @@ fn an_agreement_comes_to_the_same_on_the_bill() {
     assert_eq!(april("2030-04-01"), [(9_605, 3_295)]);
     assert_eq!(april("2030-04-16"), [(6_450, 0), (4_802, 1_648)]);
 }
+
+/// The check of one membership on 15 March 2030, with its amount, state, first day, last day and last billed day.
+fn billed(amount: &str, state: &str, starts: &str, ends: &str, through: &str, more: &[(&str, &str)]) -> Checked {
+    let row = format!(
+        "id,payer_person_id,club_id,plan_id,state,amount,currency,starts_on,ends_on,billed_through\nM1,ada,C1,L1,{state},{amount},USD,{starts},{ends},{through}\n"
+    );
+    let mut known = Known::new();
+    billed::made_on(&mut known, d("2030-03-15"));
+    with(&[&[("memberships", row.as_str())][..], more].concat(), &known)
+}
+
+#[test]
+fn an_empty_last_billed_day_is_never_taken_for_nothing_billed() {
+    let c = billed("129.00", "active", "2030-01-01", "", "", &[("membership_people", "id,membership_id,person_id\nX1,M1,ada\n")]);
+    let p = c.problems.iter().find(|p| p.file == "memberships").unwrap();
+    assert_eq!((p.severity, p.line, p.column.as_deref(), p.old_id.as_deref()), (Severity::Refused, Some(2), Some("billed_through"), Some("M1")));
+    assert!(p.message.contains("Send the last day your current system billed") && p.message.contains("or never"), "{}", p.message);
+    assert_eq!((c.unsettled.len(), c.unsettled[0].amount_minor, c.never_billed.len()), (1, 12_900, 0));
+    assert_eq!((rows(&c.files, "memberships").len(), rows(&c.files, "membership_people").len()), (0, 0));
+
+    let free = billed("0.00", "active", "2020-01-01", "", "", &[]);
+    assert_eq!((free.problems.len(), rows(&free.files, "memberships").len()), (0, 1), "{:?}", free.problems);
+}
+
+#[test]
+fn one_that_has_ended_is_billed_to_its_last_day() {
+    let c = billed("129.00", "ended", "2029-01-01", "2030-03-10", "", &[]);
+    assert_eq!(rows(&c.files, "memberships")[0].text("billed_through"), Some("2030-03-10"));
+    assert_eq!((c.problems.len(), c.problems[0].severity), (1, Severity::Warning));
+    assert!(c.problems[0].message.contains("M1") && c.problems[0].message.contains("balances.csv"));
+}
+
+#[test]
+fn never_billed_is_believed_of_a_new_membership_and_asked_about_an_old_one() {
+    for new in ["2030-02-12", "2030-03-15", "2030-05-01"] {
+        let c = billed("129.00", "active", new, "", "Never", &[]);
+        let m = &rows(&c.files, "memberships")[0];
+        assert_eq!((c.problems.len(), m.text("billed_through"), next_day(m)), (0, None, Some(d(new))), "{new}: {:?}", c.problems);
+    }
+    let old = billed("129.00", "active", "2030-02-11", "", "never", &[]);
+    assert_eq!((old.unsettled.len(), old.never_billed.len()), (1, 1));
+    assert_eq!((old.never_billed[0].payer.as_str(), old.never_billed[0].starts_on), ("Ada Moss", d("2030-02-11")));
+    assert!(old.problems[0].message.contains("Ada Moss") && old.problems[0].message.contains("2030-02-11"), "{}", old.problems[0].message);
+    // Nobody bills back that far.
+    assert_eq!(billed("129.00", "ended", "2029-01-01", "2029-12-31", "never", &[]).never_billed, []);
+    // Without a day to go by, everybody is asked about.
+    let row = MEMBERSHIPS.replace("2030-03-31", "never");
+    assert_eq!(with(&[("memberships", &row)], &Known::new()).never_billed.len(), 1);
+
+    // An answer is for this first day and no other.
+    for (starts_on, open) in [("2030-01-01", 0), ("2029-01-01", 1)] {
+        let mut known = Known::from([(billed::ANSWERED.to_string(), HashSet::from([billed::answer("M1", d(starts_on))]))]);
+        billed::made_on(&mut known, d("2030-03-15"));
+        assert_eq!(with(&[("memberships", &row)], &known).never_billed.len(), open, "{starts_on}");
+    }
+}

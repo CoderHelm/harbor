@@ -887,6 +887,14 @@ pub fn review(sketches: &[Sketch], recipe: &Recipe, today: NaiveDate) -> Review 
             ask("plan", "Which column is the plan?");
             ask("starts_on", "Which column is the day a membership started?");
             ask("price", "Which column is the price?");
+            if !has(t, "billed_through") {
+                need(
+                    &t.name,
+                    "billed_through",
+                    false,
+                    "Which column is the last day already billed? Without it Harbor cannot know what was paid, and refuses every membership that costs something.",
+                );
+            }
         }
         if t.subject == Subject::People && !has(t, "person_id") {
             need(

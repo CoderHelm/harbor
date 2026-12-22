@@ -6,6 +6,7 @@ use chrono_tz::Tz;
 use super::recipe::{Clock, Pull};
 use crate::format::Kind;
 use crate::money;
+use crate::shares::billed::NEVER;
 
 struct Place {
     /// Where the column is in a row.
@@ -101,7 +102,8 @@ impl<'a> Shape<'a> {
                 }
             };
             let made = match kind {
-                Kind::Date => clock(days).and_then(|day| clock(clocks).and_then(|clock| date(text, day, clock))).map(|d| d.to_string()),
+                Kind::DateOrNever if text.eq_ignore_ascii_case(NEVER) => Ok(NEVER.into()),
+                Kind::Date | Kind::DateOrNever => clock(days).and_then(|day| clock(clocks).and_then(|clock| date(text, day, clock))).map(|d| d.to_string()),
                 Kind::Timestamp => clock(clocks).and_then(|clock| moment(text, clock)).map(|t| t.to_rfc3339_opts(SecondsFormat::AutoSi, true)),
                 Kind::Bool => Ok(match text {
                     "t" | "T" => "true".into(),

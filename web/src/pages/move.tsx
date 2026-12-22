@@ -7,6 +7,7 @@ import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
+import { NeverBilled } from "./never-billed";
 import { SharedBills } from "./shared-bills";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
@@ -150,7 +151,7 @@ export function Import() {
         </Now>
       )}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
-      {["ready", "done"].includes(i.state) && !matching && <SharedBills import={i} />}
+      {["ready", "done"].includes(i.state) && !matching && <><NeverBilled import={i} /><SharedBills import={i} /></>}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>

@@ -4936,6 +4936,66 @@
         }
       }
     },
+    "/v1/imports/{id}/never-billed": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that nobody was ever billed for these memberships, although they began long ago.",
+        "description": "Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.",
+        "operationId": "sayNeverBilled",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SayNeverBilled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Import"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/imports/{id}/nobody-shares": {
       "post": {
         "tags": [
@@ -18932,6 +18992,8 @@
           "rows_done",
           "warnings",
           "mapped",
+          "never_billed",
+          "never_billed_count",
           "whole",
           "held_why",
           "created_at"
@@ -18994,6 +19056,18 @@
           },
           "name": {
             "type": "string"
+          },
+          "never_billed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeverBilled"
+            },
+            "description": "Memberships that began long ago and were never billed, by the files. They are left out until a person says for\neach that it is so. At most 200 of them."
+          },
+          "never_billed_count": {
+            "type": "integer",
+            "description": "How many there are.",
+            "minimum": 0
           },
           "overwrite": {
             "type": "boolean"
@@ -21462,6 +21536,38 @@
           "table": {
             "type": "string",
             "description": "The table it is about. Empty for the whole move."
+          }
+        }
+      },
+      "NeverBilled": {
+        "type": "object",
+        "description": "A membership that nobody was ever billed for, by the files.",
+        "required": [
+          "id",
+          "payer",
+          "starts_on",
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Its number in the other system."
+          },
+          "payer": {
+            "type": "string",
+            "description": "Who pays, by name."
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -27784,6 +27890,26 @@
               "type": "string"
             },
             "description": "Why this member was picked."
+          }
+        }
+      },
+      "SayNeverBilled": {
+        "type": "object",
+        "required": [
+          "name",
+          "memberships"
+        ],
+        "properties": {
+          "memberships": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The memberships it is about, by their numbers in the other system."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of whoever says it, as a signature."
           }
         }
       },

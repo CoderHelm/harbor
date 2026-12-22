@@ -22,7 +22,7 @@ select = "SELECT kind AS id, CONCAT(upper(left(kind, 1)), substring(kind, 2)) AS
 [files.memberships]
 select = """
 SELECT ref AS id, kind AS plan_id, venue AS club_id, player AS payer_person_id, if(stopped = 1, 'ended', 'active') AS state,
-  date(opened) AS starts_on, date(closed) AS ends_on, fee AS amount, 'EUR' AS currency, edited AS _changed
+  date(opened) AS starts_on, date(closed) AS ends_on, '2030-01-31' AS billed_through, fee AS amount, 'EUR' AS currency, edited AS _changed
 FROM deal
 """
 

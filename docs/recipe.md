@@ -38,7 +38,7 @@ days = { birth_date = "America/New_York" }
 select = """
 SELECT no AS id, sku AS plan_id, site_no AS club_id, holder AS payer_person_id,
   CASE status WHEN 1 THEN 'active' WHEN 9 THEN 'ended' END AS state,
-  begins AS starts_on, finishes AS ends_on, cents AS amount, 'USD' AS currency, touched AS _changed
+  begins AS starts_on, finishes AS ends_on, paid_to AS billed_through, cents AS amount, 'USD' AS currency, touched AS _changed
 FROM desk.agreements
 """
 clocks = { starts_on = "UTC", ends_on = "UTC" }

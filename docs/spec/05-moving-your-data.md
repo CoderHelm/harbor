@@ -12,6 +12,7 @@ Changing a member system is frightening because it touches money and doors on th
 - **Preview before loading.** The preview compares the folder with Harbor and says how many rows are new, changed, the same, edited here since, or refused.
 - **Run it as often as you like.** The same folder twice changes nothing. A newer folder applies only what changed. That is how the two systems are kept together for weeks.
 - **A bad row never blocks a good one.** It is refused with a reason, along with rows that depend on it, and listed for fixing. Good rows load.
+- **What was billed is never guessed.** A membership that costs money and does not say up to which day it was billed is refused. One that says `never`, and began more than 31 days before the files were made, waits until a person signs for it by name.
 - **Work done in Harbor is not lost.** If staff changed a record after it was loaded, a later import leaves it alone and reports it. Overwriting is a deliberate choice.
 - **A removed card stays removed.** A way to pay that was removed in Harbor is not in an export, and no import brings it back, not even one that overwrites. The member can store it again.
 - **Nothing is deleted.** A row that disappears from a newer folder is reported.

@@ -48,7 +48,12 @@ This is the most important column of all. It is called paid through, billed thro
 
 A **next billing date** is one day later than a billed through date. Look at one member: if your report says 1 April and March is paid, it is the next billing date. Take a day off, or ask for the other report.
 
-Without this column Harbor cannot know which days are paid. After the switch every membership then stands under **Days nobody has billed**, and somebody has to answer for each of them.
+Without this day Harbor cannot know what is paid, and a guess would charge somebody twice. So a membership that costs money and has no last billed day is **refused**, by name, and stays out until your export has it.
+
+- **Nobody was ever billed for it**, such as one that starts next month: write `never` in the column.
+- **It began long ago and says `never`**: the page of the import lists it by name under **Never billed**. Look the member up in your current system. If it is right, somebody with a fresh sign-in says so and signs with their name.
+- **It is free**: the price is 0. The day can stay empty.
+- **It has ended**: the day can stay empty. Harbor takes it as billed to its last day. What is still owed comes in with the balances.
 
 ## Classes
 

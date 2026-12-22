@@ -723,7 +723,12 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     let files = |price: &str| {
         folder(&[
             ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-            ("memberships", &format!("id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,{price},USD\n")),
+            (
+                "memberships",
+                &format!(
+                    "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,{price},USD\n"
+                ),
+            ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
         ])
     };
@@ -735,7 +740,10 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     assert_eq!(c.read(&id.to_string()).await["price_minor"], json!(9900));
     let more = folder(&[
         ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-        ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,129.00,USD\n"),
+        (
+            "memberships",
+            "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,129.00,USD\n",
+        ),
         ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\nX2,M1,P2,covered\n"),
     ]);
     let done = run_folder(&a, &more, "new person", true, &actor()).await.unwrap();

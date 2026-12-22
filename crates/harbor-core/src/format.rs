@@ -14,6 +14,8 @@ pub enum Kind {
     /// Text up to this many characters.
     Text(usize),
     Date,
+    /// A date, or `never`.
+    DateOrNever,
     Timestamp,
     Bool,
     /// A whole number, zero or more.
@@ -214,7 +216,7 @@ pub const FILES: &[File] = &[
     },
     File {
         name: "memberships",
-        about: "Each membership and who pays for it. When others pay a part, they are in `membership_payers.csv`. Who it covers is in `membership_people.csv`.",
+        about: "Each membership and who pays for it. When others pay a part, they are in `membership_payers.csv`. Who it covers is in `membership_people.csv`. Harbor bills from the day after `billed_through`. When it is empty the row is refused, unless the membership costs nothing, so its `amount` is 0. One that has ended counts as billed to its last day. With `never`, a membership that began more than 31 days before the files were made waits until a person has said that nobody was billed for it.",
         columns: &[
             ID,
             must("plan_id", Kind::Ref("plans"), "The plan"),
@@ -224,7 +226,7 @@ pub const FILES: &[File] = &[
             must("starts_on", Kind::Date, "First day"),
             may("ends_on", Kind::Date, "Last day. Needed when it has ended"),
             may("commitment_ends_on", Kind::Date, "Last day of the commitment"),
-            may("billed_through", Kind::Date, "Last day already billed"),
+            may("billed_through", Kind::DateOrNever, "Last day already billed, or `never` when nobody was billed for it yet. Needed when it costs anything"),
             must("amount", Kind::Money, "Price each billing period before tax, such as `129.00`"),
             must("currency", Kind::Currency, "Currency of the amount"),
         ],
@@ -401,6 +403,7 @@ fn describe(kind: Kind) -> String {
     match kind {
         Kind::Text(max) => format!("Text, up to {max} characters"),
         Kind::Date => "Date, `YYYY-MM-DD`".into(),
+        Kind::DateOrNever => "Date, `YYYY-MM-DD`, or `never`".into(),
         Kind::Timestamp => "Time with its zone".into(),
         Kind::Bool => "`true` or `false`".into(),
         Kind::Count => "Whole number".into(),

@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
+use crate::shares::billed::{NEVER, Never};
 use crate::shares::{self, Seen, Told, Unsettled};
 
 /// The files of a folder or a zip, by file name.
@@ -75,8 +76,10 @@ pub struct Checked {
     pub source: String,
     pub files: Vec<CheckedFile>,
     pub problems: Vec<Problem>,
-    /// Memberships that nobody would bill, because who pays for them does not add up.
+    /// Memberships that nobody would bill, because who pays for them does not add up or what was billed is not known.
     pub unsettled: Vec<Unsettled>,
+    /// Memberships that began long ago and were never billed, for a person to look at.
+    pub never_billed: Vec<Never>,
     /// Memberships that others pay a part of, about which the files say nothing this time. Their parts stay.
     pub as_is: HashSet<String>,
     /// What the files say about shared bills.
@@ -178,10 +181,12 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     if let Some(f) = files.iter().find(|f| f.spec.name == "companies") {
         shares::alike(&f.rows, &mut problems);
     }
-    let (unsettled, as_is) = shares::settle(&mut files, &seen, known, own, &mut problems);
+    let (mut unsettled, never_billed) = shares::billed::settle(&mut files, known, own, &mut problems);
+    let (unclear, as_is) = shares::settle(&mut files, &seen, known, own, &mut problems);
+    unsettled.extend(unclear);
     shares::hints(&files, &seen, known, own, &mut problems);
     let shares = shares::told(&files, known, own, &mut problems);
-    Ok(Checked { source, files, problems, unsettled, as_is, shares })
+    Ok(Checked { source, files, problems, unsettled, never_billed, as_is, shares })
 }
 
 struct FileCheck<'a> {
@@ -362,7 +367,8 @@ impl FileCheck<'_> {
                 }
                 json!(text)
             }
-            Kind::Date => json!(date(text)?),
+            Kind::DateOrNever if text.eq_ignore_ascii_case(NEVER) => json!(NEVER),
+            Kind::Date | Kind::DateOrNever => json!(date(text)?),
             Kind::Timestamp => {
                 let t = DateTime::parse_from_rfc3339(text).map_err(|_| "is not a time with its zone, such as 2030-01-15T14:02:11Z".to_string())?;
                 json!(t.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::AutoSi, true))

@@ -153,7 +153,7 @@ What people hold.
 
 ## memberships.csv
 
-Each membership and who pays for it. When others pay a part, they are in `membership_payers.csv`. Who it covers is in `membership_people.csv`.
+Each membership and who pays for it. When others pay a part, they are in `membership_payers.csv`. Who it covers is in `membership_people.csv`. Harbor bills from the day after `billed_through`. When it is empty the row is refused, unless the membership costs nothing, so its `amount` is 0. One that has ended counts as billed to its last day. With `never`, a membership that began more than 31 days before the files were made waits until a person has said that nobody was billed for it.
 
 | Column | Needed | What goes in it | Format |
 | --- | --- | --- | --- |
@@ -165,7 +165,7 @@ Each membership and who pays for it. When others pay a part, they are in `member
 | `starts_on` | Yes | First day | Date, `YYYY-MM-DD` |
 | `ends_on` |  | Last day. Needed when it has ended | Date, `YYYY-MM-DD` |
 | `commitment_ends_on` |  | Last day of the commitment | Date, `YYYY-MM-DD` |
-| `billed_through` |  | Last day already billed | Date, `YYYY-MM-DD` |
+| `billed_through` |  | Last day already billed, or `never` when nobody was billed for it yet. Needed when it costs anything | Date, `YYYY-MM-DD`, or `never` |
 | `amount` | Yes | Price each billing period before tax, such as `129.00` | Amount |
 | `currency` | Yes | Currency of the amount | Three letters, such as `USD` |
 

@@ -10,11 +10,11 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::bring::{self, Converted};
 use harbor_core::check::{self, Checked, Folder, Known, Row, Severity};
 use harbor_core::format::{self, FILES, File, HARBOR_SOURCE, Kind};
-use harbor_core::shares::{self, Part, Payer, Pays, Prices};
+use harbor_core::shares::{self, Part, Payer, Pays, Prices, billed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, Row as _};
@@ -25,7 +25,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
 use crate::moves::choose::Chosen;
@@ -210,6 +210,9 @@ impl Links {
         .fetch_all(&mut *db)
         .await?;
         out.insert(shares::SHARED, shared.into_iter().collect());
+        let never: Vec<(String, NaiveDate, Uuid)> =
+            sqlx::query_as("SELECT source_key, starts_on, id FROM platform.never_billed WHERE source = $1").bind(source).fetch_all(&mut *db).await?;
+        out.insert(billed::ANSWERED, never.into_iter().map(|(key, starts_on, id)| (billed::answer(&key, starts_on), id)).collect());
         Ok(Self(out))
     }
 
@@ -1272,7 +1275,13 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let mut db = app.pool.acquire().await?;
     let links = Links::read(&mut db, &source).await?;
     let mut known = links.known();
-    if !sqlx::query_scalar::<_, bool>("SELECT whole FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await? {
+    let (whole, made): (bool, NaiveDate) =
+        sqlx::query_as("SELECT whole, (coalesce(taken_at, created_at) AT TIME ZONE 'UTC')::date FROM platform.import_batch WHERE id = $1")
+            .bind(batch)
+            .fetch_one(&mut *db)
+            .await?;
+    billed::made_on(&mut known, made);
+    if !whole {
         known.insert(shares::CHANGES.into(), HashSet::new());
     }
     // Reading a large folder is all processor work, so it is kept off the request threads.
@@ -1309,13 +1318,14 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
     sqlx::query(
         "UPDATE platform.import_batch SET state = 'ready', source = $2, preview = $3, rows_total = $4, rows_done = 0, counts = '[]', reconcile = NULL,
-           failure = NULL, shares = $5, updated_at = now() WHERE id = $1 AND state = 'checking'",
+           failure = NULL, shares = $5, never_billed = $6, updated_at = now() WHERE id = $1 AND state = 'checking'",
     )
     .bind(batch)
     .bind(&checked.source)
     .bind(json!(preview))
     .bind(total as i32)
     .bind(json!(checked.shares))
+    .bind(json!(checked.never_billed))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1841,7 +1851,9 @@ pub(crate) async fn check_folder(app: &App, folder: &Folder) -> Result<(Checked,
     let source = check::source_name(folder).map_err(told)?;
     let mut db = app.pool.acquire().await?;
     let links = Links::read(&mut db, &source).await?;
-    Ok((check::check(folder, &links.known()).map_err(told)?, links))
+    let mut known = links.known();
+    billed::made_on(&mut known, Utc::now().date_naive());
+    Ok((check::check(folder, &known).map_err(told)?, links))
 }
 
 pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Result<(Checked, Vec<Counts>)> {
@@ -1950,6 +1962,21 @@ pub struct NobodyShares {
     pub said_at: DateTime<Utc>,
 }
 
+/// A membership that nobody was ever billed for, by the files.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct NeverBilled {
+    /// Its number in the other system.
+    pub id: String,
+    /// Who pays, by name.
+    pub payer: String,
+    pub starts_on: NaiveDate,
+    pub amount_minor: i64,
+    pub currency: String,
+}
+
+/// So many are read and answered at once.
+const NEVER_BILLED_SHOWN: usize = 200;
+
 #[derive(Serialize, ToSchema)]
 pub struct Import {
     pub id: Uuid,
@@ -1971,6 +1998,11 @@ pub struct Import {
     pub mapped: bool,
     /// Set once the files were checked.
     pub shared_bills: Option<WhoShares>,
+    /// Memberships that began long ago and were never billed, by the files. They are left out until a person says for
+    /// each that it is so. At most 200 of them.
+    pub never_billed: Vec<NeverBilled>,
+    /// How many there are.
+    pub never_billed_count: usize,
     /// Everything there was, or only what changed since the delivery before.
     pub whole: bool,
     /// When the export was made in the other system.
@@ -1996,6 +2028,9 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         let said = json!(told.said).as_str().unwrap_or_default().into();
         Ok::<_, Error>(WhoShares { said, against: told.against, nobody_shares })
     });
+    let mut never_billed: Vec<NeverBilled> = r.get::<Option<Value>, _>("never_billed").map(serde_json::from_value).transpose()?.unwrap_or_default();
+    let never_billed_count = never_billed.len();
+    never_billed.truncate(NEVER_BILLED_SHOWN);
     Ok(Import {
         id: r.get("id"),
         name: r.get("name"),
@@ -2012,6 +2047,8 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
         warnings: r.get("warnings"),
         mapped: r.get::<Option<Value>, _>("sketch").is_some(),
         shared_bills: shared_bills.transpose()?,
+        never_billed,
+        never_billed_count,
         whole: r.get("whole"),
         taken_at: r.get("taken_at"),
         held_why: r.get("held_why"),
@@ -2279,6 +2316,71 @@ pub async fn nobody_shares(
     audit(tx, &caller.actor(), "import.nobody_shares", ("import", id), None, None, Some(json!({ "source": source, "name": name }))).await?;
     let answer = Answer::unversioned(StatusCode::OK, &one(tx, id).await?)?;
     change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SayNeverBilled {
+    /// The name of whoever says it, as a signature.
+    pub name: String,
+    /// The memberships it is about, by their numbers in the other system.
+    pub memberships: Vec<String>,
+}
+
+/// Say that nobody was ever billed for these memberships, although they began long ago.
+/// Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.
+#[utoipa::path(post, path = "/v1/imports/{id}/never-billed", operation_id = "sayNeverBilled", tag = "Moving data", params(("id" = Uuid, Path)), request_body = SayNeverBilled,
+    responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn never_billed(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SayNeverBilled>) -> Result<Answer> {
+    caller.need("imports.run")?;
+    crate::moves::decides(&caller)?;
+    let Json(body) = body?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/never-billed"));
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(Error::invalid("name", "Write your name."));
+    }
+    let tx = &mut change.tx;
+    let found: Option<(Option<String>, Option<Value>, String)> =
+        sqlx::query_as("SELECT source, never_billed, state FROM platform.import_batch WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
+    let (source, asked, state) = found.ok_or_else(|| Error::not_found("import"))?;
+    let (Some(source), Some(asked), "ready" | "done") = (source, asked, state.as_str()) else {
+        return Err(Error::conflict("Wait until these files are checked or loaded."));
+    };
+    let asked: HashMap<String, NeverBilled> = serde_json::from_value::<Vec<NeverBilled>>(asked)?.into_iter().map(|n| (n.id.clone(), n)).collect();
+    let about: Vec<&NeverBilled> = body.memberships.iter().filter_map(|m| asked.get(m)).collect();
+    if about.is_empty() || about.len() != body.memberships.len() {
+        return Err(Error::invalid("memberships", "Choose memberships from the list of these files."));
+    }
+    sqlx::query(
+        "INSERT INTO platform.never_billed (id, source, source_key, starts_on, batch_id, name, actor)
+         SELECT gen_random_uuid(), $1, k.key, k.day, $2, $3, $4 FROM unnest($5::text[], $6::date[]) k(key, day) ON CONFLICT DO NOTHING",
+    )
+    .bind(&source)
+    .bind(id)
+    .bind(name)
+    .bind(caller.actor())
+    .bind(about.iter().map(|n| n.id.as_str()).collect::<Vec<_>>())
+    .bind(about.iter().map(|n| n.starts_on).collect::<Vec<_>>())
+    .execute(&mut **tx)
+    .await?;
+    let said = json!({ "source": source, "name": name, "memberships": about });
+    audit(tx, &caller.actor(), "import.never_billed", ("import", id), None, None, Some(said)).await?;
+    let again = state == "ready";
+    sqlx::query(
+        "UPDATE platform.import_batch b SET state = CASE WHEN $3 THEN 'checking' ELSE b.state END, updated_at = now(),
+           never_billed = (SELECT coalesce(jsonb_agg(n), '[]') FROM jsonb_array_elements(b.never_billed) n WHERE n ->> 'id' <> ALL($2)) WHERE b.id = $1",
+    )
+    .bind(id)
+    .bind(&body.memberships)
+    .bind(again)
+    .execute(&mut **tx)
+    .await?;
+    let answer = Answer::unversioned(StatusCode::OK, &one(tx, id).await?)?;
+    let answer = change.finish(&app, answer).await?;
+    if again {
+        app.start(Job::Check(id)).await?;
+    }
+    Ok(answer)
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

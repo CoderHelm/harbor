@@ -13,6 +13,7 @@ use harbor::signin::Install;
 use harbor::{auth, db, demo, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
+use harbor_core::shares::billed;
 use serde_json::json;
 
 #[derive(Parser)]
@@ -345,7 +346,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Check { folder } => {
             let (files, told) = imports::read_own(&folder)?;
-            let checked = check::check(&files, &Known::new())?;
+            let mut known = Known::new();
+            billed::made_on(&mut known, chrono::Local::now().date_naive());
+            let checked = check::check(&files, &known)?;
             show_problems(&checked, &told);
             println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
             for f in checked.summary() {

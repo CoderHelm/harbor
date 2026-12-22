@@ -335,6 +335,24 @@ ALTER TABLE platform.import_batch
   ADD COLUMN chosen jsonb,
   -- the last import before this move switches. It may write what the freeze holds back
   ADD COLUMN last_for uuid REFERENCES platform.move (id);
+
+-- Somebody said that nobody was ever billed for a membership that began long ago. With another first day it is
+-- another question.
+CREATE TABLE platform.never_billed (
+  id          uuid PRIMARY KEY,
+  source      text NOT NULL,
+  -- its number in the other system
+  source_key  text NOT NULL,
+  starts_on   date NOT NULL,
+  batch_id    uuid NOT NULL REFERENCES platform.import_batch (id),
+  -- as they signed it
+  name        text NOT NULL CHECK (trim(name) <> ''),
+  actor       jsonb NOT NULL,
+  said_at     timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (source, source_key, starts_on)
+);
+-- What the last check found to ask about.
+ALTER TABLE platform.import_batch ADD COLUMN never_billed jsonb;
 CREATE INDEX import_batch_source ON platform.import_batch (source, created_at DESC) WHERE source IS NOT NULL;
 
 -- When a complete export no longer had it. The record itself stays.

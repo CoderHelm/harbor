@@ -35,11 +35,11 @@ fn rows(c: &Checked, file: &str) -> usize {
 }
 
 const WIDE: &str = "Tidewater member list\nPrinted 06/15/2030\n\n\
-Member ID,First Name,Last Name,DOB,Email Address,Cell Phone,Address 1,City,State,Zip,Barcode,Household ID,Relationship,Emergency Contact Phone,Membership Type,Membership Status,Start Date,Expiration Date,Monthly Dues,Account Balance\n\
-1001,Ada,Moss,02/03/1980,Ada@Example.com,(555) 010-1234,1 Quay St,Tidewater,NY,10001,B-77,H1,Self,555 010 9999,Family,Active,01/15/2029,,\"$1,129.00\",$45.10\n\
-1002,Ben,Moss,05/26/2016,,,1 Quay St,Tidewater,NY,10001,,H1,Son,555 010 9999,Junior,On Hold,03/01/2030,12/31/9999,$40.00,(5.00)\n\
-1003,Cy,Reed,7/4/75,cy@example.com,5550103333,,,,,,,,,Single,Cancelled,01/01/2028,01/01/2029,$80,0\n\
-1004,Di,Ito,12/1/1990,n/a,,,,,,,,,,,,,,,\n";
+Member ID,First Name,Last Name,DOB,Email Address,Cell Phone,Address 1,City,State,Zip,Barcode,Household ID,Relationship,Emergency Contact Phone,Membership Type,Membership Status,Start Date,Expiration Date,Monthly Dues,Paid Through,Account Balance\n\
+1001,Ada,Moss,02/03/1980,Ada@Example.com,(555) 010-1234,1 Quay St,Tidewater,NY,10001,B-77,H1,Self,555 010 9999,Family,Active,01/15/2029,,\"$1,129.00\",06/30/2030,$45.10\n\
+1002,Ben,Moss,05/26/2016,,,1 Quay St,Tidewater,NY,10001,,H1,Son,555 010 9999,Junior,On Hold,03/01/2030,12/31/9999,$40.00,05/31/2030,(5.00)\n\
+1003,Cy,Reed,7/4/75,cy@example.com,5550103333,,,,,,,,,Single,Cancelled,01/01/2028,01/01/2029,$80,01/01/2029,0\n\
+1004,Di,Ito,12/1/1990,n/a,,,,,,,,,,,,,,,,\n";
 
 #[test]
 fn one_wide_list_becomes_people_families_plans_memberships_and_balances() {
@@ -54,6 +54,7 @@ fn one_wide_list_becomes_people_families_plans_memberships_and_balances() {
         ("Barcode", "card_number"),
         ("Expiration Date", "ends_on"),
         ("Monthly Dues", "price"),
+        ("Paid Through", "billed_through"),
         ("DOB", "birth_date"),
     ] {
         assert_eq!(t.columns.get(heading).map(String::as_str), Some(field), "{heading}");
@@ -127,7 +128,7 @@ fn several_files_are_joined_by_number_or_by_email() {
         ),
         (
             "subscriptions.csv",
-            "Agreement Number;Customer Email;Product;Location;Begin Date;Billing Frequency;Price;Agreement Status\nA1;ADA@example.com;Swim;North;13/02/2030;Annual;1.200,50 €;Live\nA2;nobody@example.com;Swim;North;13/02/2030;Annual;10,00 €;Live\n",
+            "Agreement Number;Customer Email;Product;Location;Begin Date;Billing Frequency;Price;Paid Until;Agreement Status\nA1;ADA@example.com;Swim;North;13/02/2030;Annual;1.200,50 €;12/02/2031;Live\nA2;nobody@example.com;Swim;North;13/02/2030;Annual;10,00 €;12/02/2031;Live\n",
         ),
         ("comments.csv", "Customer ID;Comment;Entered On;Staff\nC1;Likes lane 4;14/02/2030 3:45 PM;Lee\n"),
         ("locations.csv", "Location Name;Time Zone;Country\nNorth;Europe/Lisbon;Portugal\n"),
@@ -165,7 +166,7 @@ fn their_own_words_are_asked_about_and_can_leave_a_row_out() {
 
 #[test]
 fn a_person_on_two_rows_is_one_and_two_people_with_one_number_are_refused() {
-    let text = "Member ID,First Name,Last Name,Email,Plan,Start,Price\n1,Ada,Moss,,Swim,2030-01-01,10\n1,Ada,Moss,ada@example.com,Gym,2030-02-01,20\n2,Ben,Moss,,,,\n2,Cy,Reed,,,,\n";
+    let text = "Member ID,First Name,Last Name,Email,Plan,Start,Price,Paid To\n1,Ada,Moss,,Swim,2030-01-01,10,2030-05-31\n1,Ada,Moss,ada@example.com,Gym,2030-02-01,20,2030-05-31\n2,Ben,Moss,,,,,\n2,Cy,Reed,,,,,\n";
     let (tables, sketches) = sketches(&files(&[("members.csv", text)]));
     let (_, checked) = through(&tables, &settled(guess(&sketches)));
     assert_eq!((rows(&checked, "people"), rows(&checked, "memberships"), rows(&checked, "contacts"), checked.refused()), (2, 2, 1, 1));
@@ -315,7 +316,7 @@ const SHARED: &str = "Agreement ID,Payer ID,Sponsor,Percentage,Share Amount\nA1,
 fn shared(rows: &str) -> (Recipe, Vec<Table>, Vec<Sketch>) {
     let folder = files(&[
         ("Members.csv", "Member ID,First Name,Last Name\n1,Ada,Moss\n2,Ben,Moss\n"),
-        ("Agreements.csv", "Agreement ID,Member ID,Agreement Type,Start Date,Monthly Dues\nA1,1,Single,01/15/2029,$129.00\n"),
+        ("Agreements.csv", "Agreement ID,Member ID,Agreement Type,Start Date,Monthly Dues,Paid Through\nA1,1,Single,01/15/2029,$129.00,05/31/2030\n"),
         ("Companies.csv", "Company ID,Company Name\nK7,Quayside Books\n"),
         ("Split payers.csv", rows),
     ]);

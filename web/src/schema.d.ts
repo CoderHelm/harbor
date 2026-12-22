@@ -1556,6 +1556,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/imports/{id}/never-billed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that nobody was ever billed for these memberships, although they began long ago.
+         * @description Files that wait to be loaded are checked again. Files that were loaded have to be sent again for these to come in.
+         */
+        post: operations["sayNeverBilled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/{id}/nobody-shares": {
         parameters: {
             query?: never;
@@ -6077,6 +6097,13 @@ export interface components {
             /** @description The files were in another system's shape, so there is a mapping to look at. */
             mapped: boolean;
             name: string;
+            /**
+             * @description Memberships that began long ago and were never billed, by the files. They are left out until a person says for
+             *     each that it is so. At most 200 of them.
+             */
+            never_billed: components["schemas"]["NeverBilled"][];
+            /** @description How many there are. */
+            never_billed_count: number;
             overwrite: boolean;
             preview?: components["schemas"]["Counts"][] | null;
             reconcile?: components["schemas"]["Reconcile"] | null;
@@ -6849,6 +6876,18 @@ export interface components {
             must: boolean;
             /** @description The table it is about. Empty for the whole move. */
             table: string;
+        };
+        /** @description A membership that nobody was ever billed for, by the files. */
+        NeverBilled: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
+            /** @description Its number in the other system. */
+            id: string;
+            /** @description Who pays, by name. */
+            payer: string;
+            /** Format: date */
+            starts_on: string;
         };
         NewAccount: {
             /** Format: uuid */
@@ -8940,6 +8979,12 @@ export interface components {
             version: number;
             /** @description Why this member was picked. */
             why: string[];
+        };
+        SayNeverBilled: {
+            /** @description The memberships it is about, by their numbers in the other system. */
+            memberships: string[];
+            /** @description The name of whoever says it, as a signature. */
+            name: string;
         };
         SayNobodyShares: {
             /** @description The name of whoever says it, as a signature. */
@@ -13419,6 +13464,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Review"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayNeverBilled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SayNeverBilled"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
                 };
             };
             422: {

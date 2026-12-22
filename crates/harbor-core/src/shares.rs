@@ -13,6 +13,8 @@ use crate::membership::company_side;
 use crate::money;
 use crate::tax::part;
 
+pub mod billed;
+
 pub const MILLION: i64 = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,7 +348,7 @@ fn problem(severity: Severity, file: &str, row: Option<&Row>, column: Option<&st
     Problem { severity, file: file.into(), line: row.map(|r| r.line), old_id: row.map(|r| r.id.clone()), column: column.map(Into::into), message }
 }
 
-/// A membership that is not loaded because nobody can say who pays how much of it. Nobody bills it.
+/// A membership that is not loaded because nobody can say who pays how much of it, or what was billed. Nobody bills it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unsettled {
     pub id: String,

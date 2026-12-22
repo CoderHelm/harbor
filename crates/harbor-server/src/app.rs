@@ -293,6 +293,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(imports::start_check))
         .routes(routes!(imports::start_load))
         .routes(routes!(imports::nobody_shares))
+        .routes(routes!(imports::never_billed))
         .routes(routes!(mapping::read, mapping::save))
         .routes(routes!(mapping::attempt))
         .routes(routes!(mapping::file))

@@ -45,7 +45,7 @@ fn clubs(change: &[(&str, &str, &str)]) -> Folder {
         ("plans", "id,name,billing_cadence\nsolo,Solo,monthly\n"),
         (
             "memberships",
-            "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\nm1,solo,N,ada,active,2020-01-01,80.00,USD\nm2,solo,N,ada,active,2020-01-01,50.00,USD\nm3,solo,S,di,active,2020-01-01,80.00,USD\nm4,solo,N,fay,active,2020-01-01,80.00,USD\n",
+            "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency,billed_through\nm1,solo,N,ada,active,2020-01-01,80.00,USD,2020-01-31\nm2,solo,N,ada,active,2020-01-01,50.00,USD,2020-01-31\nm3,solo,S,di,active,2020-01-01,80.00,USD,2020-01-31\nm4,solo,N,fay,active,2020-01-01,80.00,USD,2020-01-31\n",
         ),
         ("membership_people", "id,membership_id,person_id\nmp1,m1,ada\nmp2,m2,ben\nmp3,m3,di\nmp4,m4,fay\n"),
         (
@@ -837,7 +837,7 @@ async fn a_membership_changed_in_harbor_follows_its_exports_again_after_going_ba
 
 /// The sample with a commitment on every membership.
 fn committed(change: &[(&str, &str, &str)]) -> Folder {
-    let until = [("memberships", "currency\n", "currency,commitment_ends_on\n"), ("memberships", "USD\n", "USD,2090-01-01\n")];
+    let until = [("memberships", "through\n", "through,commitment_ends_on\n"), ("memberships", "2020-01-31\n", "2020-01-31,2090-01-01\n")];
     clubs(&until.into_iter().chain(change.iter().copied()).collect::<Vec<_>>())
 }
 
@@ -1010,7 +1010,7 @@ async fn what_was_sold_in_harbor_and_typed_in_with_other_days_is_asked_about(poo
     back(&app, &boss, &north, &switched).await;
     let path = format!("/v1/moves/{north}/turns/{}/changes", switched["id"].as_str().unwrap());
 
-    let mut typed = clubs(&[("memberships", "m4,solo", &format!("m9,solo,N,fay,active,{},80.00,USD\nm4,solo", ahead(18)))]);
+    let mut typed = clubs(&[("memberships", "m4,solo", &format!("m9,solo,N,fay,active,{},80.00,USD,never\nm4,solo", ahead(18)))]);
     typed.insert("freezes.csv".into(), format!("id,membership_id,starts_on,ends_on\nf9,m4,{},{}\n", ahead(40), ahead(50)).into_bytes());
     let held = async || {
         let sql = "SELECT (SELECT count(*) FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1), (SELECT count(*) FROM memberships.membership_freeze WHERE membership_id = $2)";
@@ -1461,7 +1461,7 @@ async fn a_payer_at_two_clubs_moves_only_with_the_club_that_is_moving(pool: PgPo
     let boss = someone(&app, ALL).await;
     let north = start(&boss, "Tidewater North").await;
     start(&boss, "Tidewater South").await;
-    let both = |price: &str| clubs(&[("memberships", "m4,", "m9,solo,S,ada,active,2020-01-01,PRICE,USD\nm4,"), ("memberships", "PRICE", price)]);
+    let both = |price: &str| clubs(&[("memberships", "m4,", "m9,solo,S,ada,active,2020-01-01,PRICE,USD,2020-01-31\nm4,"), ("memberships", "PRICE", price)]);
     load(&app, &both("70.00")).await;
     let (n, s, ada) = (id(&pool, "clubs", "N").await, id(&pool, "clubs", "S").await, id(&pool, "people", "ada").await);
     let reason = json!({ "about": "payer", "key": ada, "reason": "Pays at the desk by check." });
@@ -1499,7 +1499,10 @@ async fn a_payer_at_clubs_of_two_systems_is_never_billed_for_the_one_still_follo
         ("clubs", "id,name,time_zone,currency,country\nW,Tidewater West,America/New_York,USD,US\n"),
         ("people", "id,first_name,last_name,birth_date,home_club_id\n77,Ada,Moss,1980-02-03,W\n"),
         ("plans", "id,name,billing_cadence\nsolo,Solo West,monthly\n"),
-        ("memberships", "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\nm1,solo,W,77,active,2020-01-01,40.00,USD\n"),
+        (
+            "memberships",
+            "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency,billed_through\nm1,solo,W,77,active,2020-01-01,40.00,USD,2020-01-31\n",
+        ),
         ("membership_people", "id,membership_id,person_id\nmp1,m1,77\n"),
     ] {
         f.insert(format!("{name}.csv"), text.as_bytes().to_vec());
@@ -1710,6 +1713,8 @@ async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: 
     let (ahead, before) = (first + chrono::Months::new(3), first - chrono::Days::new(1));
     let (all, fays, fays_own) = (format!("active,2020-01-01,{ahead},"), format!("fay,active,2020-01-01,{ahead},"), format!("fay,active,2020-01-01,{before},"));
     let files = clubs(&[
+        ("memberships", "currency,billed_through", "currency"),
+        ("memberships", "USD,2020-01-31", "USD"),
         ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
         ("memberships", "active,2020-01-01,", &all),
         ("memberships", &fays, &fays_own),
@@ -2005,6 +2010,8 @@ fn export(payer: &str, next: chrono::NaiveDate, amount: &str) -> Folder {
     let was = format!("fay,{paid_up}80.00");
     let now = format!("{payer},active,2020-01-01,{through},{amount}");
     clubs(&[
+        ("memberships", "currency,billed_through", "currency"),
+        ("memberships", "USD,2020-01-31", "USD"),
         ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
         ("memberships", "active,2020-01-01,", &paid_up),
         ("memberships", &was, &now),
@@ -2170,6 +2177,8 @@ async fn shared_month(app: &harbor::app::App, boss: &Client, pool: &PgPool) -> (
     let (ahead, before) = (first + chrono::Months::new(3), first - chrono::Days::new(1));
     let (all, fays, fays_own) = (format!("active,2020-01-01,{ahead},"), format!("fay,active,2020-01-01,{ahead},"), format!("fay,active,2020-01-01,{before},"));
     let files = clubs(&[
+        ("memberships", "currency,billed_through", "currency"),
+        ("memberships", "USD,2020-01-31", "USD"),
         ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
         ("memberships", "active,2020-01-01,", &all),
         ("memberships", &fays, &fays_own),
@@ -2311,9 +2320,11 @@ async fn bills_that_fall_due_around_the_switch_are_named_one_by_one(pool: PgPool
     // Fay is billed ahead. Ada is not, and neither is Ben, whom she pays for.
     let ahead = (day() + chrono::Months::new(2)).to_string();
     let files = clubs(&[
+        ("memberships", "currency,billed_through", "currency"),
+        ("memberships", "USD,2020-01-31", "USD"),
         ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
-        ("memberships", "2020-01-01,", "2020-01-01,,"),
-        ("memberships", "fay,active,2020-01-01,,", &format!("fay,active,2020-01-01,{ahead},")),
+        ("memberships", "2020-01-01,", "2020-01-01,2020-01-31,"),
+        ("memberships", "fay,active,2020-01-01,2020-01-31,", &format!("fay,active,2020-01-01,{ahead},")),
     ]);
     load(&app, &files).await;
     pass(&boss, &north).await;
@@ -2866,6 +2877,7 @@ async fn a_key_delivers_and_reads_and_decides_nothing(pool: PgPool) {
         ("PUT", format!("{of}/turns/{none}/unbilled"), json!({ "memberships": [none], "through": null, "reason": "Report 12" })),
         ("PUT", format!("{of}/gates/billing/pass"), why.clone()),
         ("POST", format!("/v1/imports/{none}/nobody-shares"), json!({ "name": "Rosa Hale" })),
+        ("POST", format!("/v1/imports/{none}/never-billed"), json!({ "name": "Rosa Hale", "memberships": ["m1"] })),
         ("POST", "/v1/feeds/old/key".into(), json!({})),
         ("POST", format!("{of}/who-pays"), json!({ "keys": ["x"], "reason": "They changed it here" })),
         ("POST", format!("{of}/reasons"), json!({ "about": "payer", "key": none, "reason": "Pays by check" })),

@@ -8,6 +8,7 @@ use super::fields::{common, plain};
 use super::read::{Sketch, SketchColumn};
 use super::{DateOrder, Defaults, Field, FieldKind, Recipe, SUBJECTS, Subject, SubjectSpec, TableRecipe, fields};
 use crate::check;
+use crate::shares::billed::NEVER;
 
 type Columns = BTreeMap<String, String>;
 
@@ -149,7 +150,7 @@ fn fits(table: &Sketch, column: usize, field: &Field) -> bool {
         return true;
     }
     let good = |v: &&&str| match field.kind {
-        FieldKind::Date => read_date(v, DateOrder::MonthFirst).is_some() || read_date(v, DateOrder::DayFirst).is_some(),
+        FieldKind::Date => read_date(v, DateOrder::MonthFirst).is_some() || read_date(v, DateOrder::DayFirst).is_some() || v.eq_ignore_ascii_case(NEVER),
         FieldKind::Money => money(v).is_some(),
         FieldKind::Email => check::email(v).is_some(),
         FieldKind::Phone => check::phone(v).is_some(),
