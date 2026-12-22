@@ -31,7 +31,7 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
 
 export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** For a menu that chooses one of several. */ on?: boolean };
 
-/** A button with a menu. Arrows move, typing jumps, Escape goes back to the button. `look` is the class of the button. */
+/** A button with a menu. Arrows move, typing jumps, Escape goes back to the button. `look` is the class of the button, and `label` its name when `words` are not enough. */
 export function Menu({ label, words, look = "button plain", items, end = true }: { label?: string; words: ReactNode; look?: string; items: Action[]; end?: boolean }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
@@ -57,10 +57,10 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
   return (
     <span className="menu-of" ref={wrap}>
       <button
-        type="button" className={look} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
+        type="button" className={look} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)} onKeyDown={(e) => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
       >
-        {words}
+        {label ? <><span aria-hidden="true">{words}</span><span className="hidden">{label}</span></> : words}
       </button>
       {open && (
         <Pop at={wrap} end={end} id={id} role="menu" aria-label={label ?? (typeof words === "string" ? words : undefined)} className="menu" onClose={() => setOpen(false)} onKeyDown={press}>
