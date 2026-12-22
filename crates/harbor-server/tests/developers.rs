@@ -813,6 +813,8 @@ async fn nobody_gets_in_with_what_ends_at_the_same_moment(pool: PgPool) {
     for sql in [
         "UPDATE people.person_contact SET ended_at = now(), is_primary = false WHERE lower(value) = 'ada@example.com'",
         "UPDATE people.person SET status = 'closed' WHERE first_name = 'Ada'",
+        "UPDATE people.person SET birth_date = '2016-02-03' WHERE first_name = 'Ada'",
+        "UPDATE people.person SET birth_date = NULL, adult_said = false WHERE first_name = 'Ada'",
         "UPDATE members.app SET ended_at = now()",
     ] {
         let (cookie, attempt, _) = w.ask_code("ada@example.com", &[]).await;
@@ -828,7 +830,7 @@ async fn nobody_gets_in_with_what_ends_at_the_same_moment(pool: PgPool) {
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM members.session").fetch_one(&w.app.pool).await.unwrap(), 0, "{sql}");
         for undo in [
             "UPDATE people.person_contact SET ended_at = NULL, is_primary = true WHERE lower(value) = 'ada@example.com'",
-            "UPDATE people.person SET status = 'active'",
+            "UPDATE people.person SET status = 'active', birth_date = '1980-02-03', adult_said = NULL WHERE first_name = 'Ada'",
             "UPDATE members.app SET ended_at = NULL",
             "DELETE FROM members.rate",
         ] {

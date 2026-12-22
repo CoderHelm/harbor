@@ -429,13 +429,16 @@ async fn finish(tx: &mut PgConnection, a: &Attempt, email: &str, (person, name):
     .bind(email)
     .fetch_optional(&mut *tx)
     .await?;
+    // A statement of its own, after the lock: in the one before, the rule would still read the record as it was.
+    let adult: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person p WHERE p.id = $1 AND people.is_adult(p))").bind(person).fetch_one(&mut *tx).await?;
     let app: Option<(String, Vec<String>)> =
         sqlx::query_as("SELECT name, scopes FROM members.app WHERE id = $1 AND ended_at IS NULL AND $2 = ANY(redirects) FOR SHARE")
             .bind(a.app_id)
             .bind(&a.redirect)
             .fetch_optional(&mut *tx)
             .await?;
-    let (Some(_), Some((app, may_ask))) = (stands, app) else { return Ok(over()) };
+    let (Some(_), true, Some((app, may_ask))) = (stands, adult, app) else { return Ok(over()) };
     // What the app may ask for can have become less since the page was opened.
     let scopes: Vec<String> = a.scopes.iter().filter(|s| may_ask.contains(s)).cloned().collect();
     let (id, code) = (Uuid::now_v7(), secret());
