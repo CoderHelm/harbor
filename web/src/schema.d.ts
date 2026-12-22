@@ -7408,6 +7408,11 @@ export interface components {
         ScheduleSetup: {
             activities: components["schemas"]["Activity"][];
             activity_kinds: components["schemas"]["ActivityKind"][];
+            /**
+             * Format: uuid
+             * @description The club with the most classes today. A schedule opens there for someone who has not chosen a club.
+             */
+            busiest_club_id?: string | null;
             entitlements: components["schemas"]["ScheduleKind"][];
             groups: components["schemas"]["Group"][];
             hold_kinds: components["schemas"]["ScheduleKind"][];
