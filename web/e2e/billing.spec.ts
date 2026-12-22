@@ -120,8 +120,8 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
     [`/invoices/${invoices[0]!.id}`, "Take payments and send bills", ["Take payment", "More"]],
     ["/matching", "Take payments and send bills", ["Record a deposit"]],
     [`/billing/share/${(await shared(page)).id}`, "Take payments and send bills", ["Add a payer", "Change", "End", "Remove"]],
-    ["/billing-setup", "Change sign-in, API keys and updates", ["Change"]],
-    ["/billing-setup/provider", "Change sign-in, API keys and updates", ["Change", "Add a provider"]],
+    ["/billing-setup", "Change sign-in, API keys, websites and updates", ["Change"]],
+    ["/billing-setup/provider", "Change sign-in, API keys, websites and updates", ["Change", "Add a provider"]],
     ["/billing-setup/companies", "Take payments and send bills", []],
   ];
   for (const [n, [at, says, gone]] of tries.entries()) {

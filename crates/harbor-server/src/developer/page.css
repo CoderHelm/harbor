@@ -37,7 +37,8 @@ a:hover, .link:hover { text-decoration: underline; }
 .ref .cols { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 72px; }
 .ref nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto; }
 .ref nav a { display: block; padding: 6px 0; color: var(--quiet); font-weight: 500; }
-.ref nav a:hover { color: var(--ink); }
+.ref nav a:hover, .ref nav a[aria-current] { color: var(--ink); }
+.ref nav b { display: block; padding: 22px 0 6px; font-weight: 700; color: var(--ink); }
 .ref section { margin-bottom: 72px; }
 .ref section > h2 { padding-bottom: 12px; border-bottom: 1px solid var(--ink); }
 .ref section > p { margin-top: 12px; max-width: 70ch; }
