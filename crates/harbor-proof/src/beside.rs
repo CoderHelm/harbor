@@ -80,7 +80,7 @@ impl World {
     fn only_the_old_system_charges(&mut self, n: usize) -> Result<()> {
         self.told[n].with_harbor = false;
         let bar = Bar {
-            shopper: shopper(n),
+            shopper: self.shopper(n),
             token: None,
             from: self.clock.now()?,
             until: None,
@@ -126,7 +126,7 @@ impl World {
     /// Its run for this month, for everybody it still charges.
     pub async fn old_run(&mut self) -> Result<()> {
         let today = self.today()?;
-        for n in 0..self.told.len() {
+        for n in 0..self.members.len() {
             if let Some(month) = self.before()?.accounts[n].due(today) {
                 let c = self.old_asks(n, month).await?;
                 self.old_books(n, c)?;
@@ -181,6 +181,13 @@ impl World {
         bail!("looking the cards up did not end in a minute")
     }
 
+    /// Whom a handover is about, or everybody who is not with Harbor yet. A company goes with the
+    /// member it pays for.
+    fn with_companies(&self, who: Option<&[usize]>) -> Vec<usize> {
+        let theirs = |n: usize| who.map_or(!self.told[n].with_harbor, |w| w.contains(&n) || self.told[n].pays_for.is_some_and(|m| w.contains(&m)));
+        (0..self.told.len()).filter(|n| theirs(*n)).collect()
+    }
+
     /// The handover that is under way, or a new one, once Harbor runs these people.
     async fn turned(&self, who: Option<&[usize]>) -> Result<String> {
         let path = format!("/v1/moves/{}", self.before()?.the_move);
@@ -218,10 +225,12 @@ impl World {
             }
         }
         let turn = self.turned(who).await.context("switching")?;
-        let theirs: Vec<usize> = who.map_or_else(|| (0..self.told.len()).filter(|n| !self.told[*n].with_harbor).collect(), <[usize]>::to_vec);
+        let theirs: Vec<usize> = self.with_companies(who);
         if stop == Stop::Really {
             for n in &theirs {
-                self.old_mut()?.accounts[*n].on = false;
+                if let Some(a) = self.old_mut()?.accounts.get_mut(*n) {
+                    a.on = false;
+                }
             }
         }
         self.say_who_billed(&format!("{the_move}/turns/{turn}/unbilled")).await.context("saying who billed the last days")?;
@@ -232,7 +241,7 @@ impl World {
         let now = self.clock.now()?;
         for n in &theirs {
             self.told[*n].with_harbor = true;
-            for b in self.bars.iter_mut().filter(|b| b.shopper == shopper(*n) && b.asked_by.is_some() && b.until.is_none()) {
+            for b in self.bars.iter_mut().filter(|b| b.shopper == self.told[*n].shopper && b.asked_by.is_some() && b.until.is_none()) {
                 b.until = Some(now);
             }
         }
@@ -300,12 +309,12 @@ impl World {
         let turn =
             list(&the_move["turns"]).iter().find(|t| t["what"] == what && t["state"] == "switched" && !t["confirmed_at"].is_null()).map(|t| string(t, "/id"));
         let Some(turn) = turn.filter(|t| self.old.as_ref().is_some_and(|o| o.turns.iter().all(|(id, _)| id != t))) else { return Ok(false) };
-        let theirs: Vec<usize> = who.map_or_else(|| (0..self.told.len()).filter(|n| !self.told[*n].with_harbor).collect(), <[usize]>::to_vec);
+        let theirs: Vec<usize> = self.with_companies(who);
         // The moment it was confirmed is known only to the second, so the next one counts.
         let now = self.clock.now()?;
         for n in &theirs {
             self.told[*n].with_harbor = true;
-            for b in self.bars.iter_mut().filter(|b| b.shopper == shopper(*n) && b.asked_by.is_some() && b.until.is_none()) {
+            for b in self.bars.iter_mut().filter(|b| b.shopper == self.told[*n].shopper && b.asked_by.is_some() && b.until.is_none()) {
                 b.until = Some(now);
             }
         }
@@ -320,14 +329,21 @@ impl World {
         Ok(self.relay.statements() - before)
     }
 
+    /// Presses Go back for the latest handover, and gives whether Harbor did it.
+    pub async fn ask_to_give_back(&self) -> Result<bool> {
+        let old = self.before()?;
+        let (turn, _) = old.turns.last().context("nobody was handed over")?;
+        self.post(&format!("/v1/moves/{}/turns/{turn}/back", old.the_move), json!({ "reason": "The desk could not work" })).await?.went()
+    }
+
     /// Gives the ones of the latest handover back. The old system learns what Harbor billed before
     /// it is switched on again.
     pub async fn give_back(&mut self) -> Result<()> {
         let (turn, theirs) = self.old_mut()?.turns.pop().context("nobody was handed over")?;
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
         self.post(&format!("{the_move}/turns/{turn}/back"), json!({ "reason": "The desk could not work" })).await?.done()?;
-        for n in &theirs {
-            self.only_the_old_system_charges(*n)?;
+        for n in self.with_companies(Some(&theirs)) {
+            self.only_the_old_system_charges(n)?;
         }
         let mut waited = 0;
         while !list(&self.get(&the_move).await?["turns"]).iter().any(|t| t["id"] == turn && t["state"] == "back") {
@@ -342,7 +358,9 @@ impl World {
             a.through = a.through.max(to);
         }
         for n in theirs {
-            self.old_mut()?.accounts[n].on = true;
+            if let Some(a) = self.old_mut()?.accounts.get_mut(n) {
+                a.on = true;
+            }
         }
         Ok(())
     }
@@ -393,8 +411,9 @@ impl World {
     /// What a payer owes outside Harbor's own bills, and where somebody sees it.
     pub(crate) async fn open_elsewhere(&self, n: usize, p: &mut Payer) -> Result<()> {
         let old = self.before()?;
-        if !self.told[n].with_harbor && old.accounts[n].open > 0 {
-            p.open_elsewhere += old.accounts[n].open;
+        let open_there = old.accounts.get(n).map_or(0, |a| a.open);
+        if !self.told[n].with_harbor && open_there > 0 {
+            p.open_elsewhere += open_there;
             p.listed.push("the debts in the old system".into());
         }
         if self.told[n].taken_wrongly > 0 {

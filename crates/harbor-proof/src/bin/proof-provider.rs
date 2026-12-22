@@ -71,6 +71,13 @@ async fn cancel(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Va
     answer(s.bank().cancel(&head(&headers, "idempotency-key"), &body, Utc::now()))
 }
 
+async fn sessions(State(s): State<Shared>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if head(&headers, "x-api-key").is_empty() {
+        return signed_out();
+    }
+    answer(s.bank().session(&head(&headers, "idempotency-key"), &body, Utc::now()))
+}
+
 async fn stored(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
     if head(&headers, "x-api-key").is_empty() {
         return signed_out();
@@ -137,6 +144,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/checkout/v72/payments", post(pay))
         .route("/checkout/v72/payments/{psp}/refunds", post(refund))
         .route("/checkout/v72/cancels", post(cancel))
+        .route("/checkout/v72/sessions", post(sessions))
         .route("/checkout/v72/storedPaymentMethods", get(stored))
         .route("/v1/merchants/{merchant}/devices/{device}/sync", post(sync))
         .route("/reports/download/MerchantAccount/{merchant}/{file}", get(report))

@@ -51,9 +51,21 @@ name = "months"
 required-features = ["stories"]
 
 [[test]]
+name = "companies"
+required-features = ["stories"]
+
+[[test]]
+name = "waiting"
+required-features = ["stories"]
+
+[[test]]
 name = "worlds"
 required-features = ["stories"]
 
 [[test]]
 name = "beside"
+required-features = ["beside"]
+
+[[test]]
+name = "companies_beside"
 required-features = ["beside"]

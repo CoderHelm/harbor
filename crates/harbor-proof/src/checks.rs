@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::bank::{Back, Book, Charge, State};
 
@@ -51,6 +51,21 @@ pub struct Paid {
     pub look: bool,
     /// The credit the payer had when it was asked for.
     pub credit_before: i64,
+    /// Harbor asked for it without anybody pressing a button.
+    pub by_itself: bool,
+}
+
+/// A bill that was due when nothing had happened for some days, and is not paid.
+#[derive(Clone, Debug)]
+pub struct Unpaid {
+    pub payer: String,
+    pub bill: String,
+    pub open: i64,
+    pub due_on: NaiveDate,
+    /// The provider was asked for it at least once.
+    pub tried: bool,
+    /// Why somebody is shown its payer.
+    pub reasons: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +119,7 @@ pub struct Books {
     pub refunds: Vec<GivenBack>,
     pub shown: Vec<Shown>,
     pub bars: Vec<Bar>,
+    pub unpaid: Vec<Unpaid>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -191,6 +207,16 @@ impl Books {
             for c in self.provider.charges.iter().filter(|c| c.shopper == b.shopper).filter(within).filter(about) {
                 say(5, format!("{} was asked for {} on {} after this: {}", c.shopper, money(c.amount), c.token, b.why));
             }
+        }
+        for u in self.unpaid.iter().filter(|u| !u.tried && u.reasons.is_empty()) {
+            say(2, format!("{} of the bill {} of {} was due on {}, was never asked for, and no list says why", money(u.open), u.bill, u.payer, u.due_on));
+        }
+        let mut tries: HashMap<(&str, &str, NaiveDate), usize> = HashMap::new();
+        for c in self.provider.charges.iter().filter(|c| self.payments.iter().any(|p| p.by_itself && p.id == c.reference)) {
+            *tries.entry((&c.shopper, &c.token, c.at.date_naive())).or_default() += 1;
+        }
+        for ((shopper, token, day), times) in tries.into_iter().filter(|(_, times)| *times > 1) {
+            say(5, format!("{shopper} was charged {times} times on {token} on {day} without anybody asking for it"));
         }
         self.same_books(&mut say);
         for m in &self.provider.misuse {
@@ -319,6 +345,30 @@ mod tests {
         let mut b = good();
         b.provider.charges.push(Charge { asked_by: "old".into(), ..charge(2, 12_900) });
         assert_eq!(rules(&b), [1]);
+    }
+
+    #[test]
+    fn a_bill_nobody_ever_asked_for_needs_a_reason() {
+        let mut b = good();
+        let bill = |tried, reasons| Unpaid { payer: "Ada".into(), bill: "B1".into(), open: 100, due_on: Utc::now().date_naive(), tried, reasons };
+        b.unpaid = vec![bill(true, vec![]), bill(false, vec!["debts".into()])];
+        assert_eq!(b.broken(), []);
+        b.unpaid.push(bill(false, vec![]));
+        assert_eq!(rules(&b), [2]);
+    }
+
+    #[test]
+    fn a_card_is_tried_once_a_day_unless_somebody_presses() {
+        let mut b = good();
+        b.payers[0].owed = 25_800;
+        b.provider.charges.push(charge(2, 12_900));
+        b.payments.push(paid(2, 12_900));
+        b.payments[0].by_itself = true;
+        assert_eq!(b.broken(), []);
+        b.payments[1].by_itself = true;
+        assert_eq!(rules(&b), [5]);
+        b.provider.charges[1].at += chrono::TimeDelta::days(1);
+        assert_eq!(b.broken(), []);
     }
 
     #[test]

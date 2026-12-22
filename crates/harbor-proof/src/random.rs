@@ -10,11 +10,12 @@ use serde_json::{Value, json};
 use crate::bank::{Back, Book, Charge, Event, Next, State};
 use crate::reader::{AtReader, READER};
 use crate::relay::Cut;
-use crate::world::{Member, PRICE, World, list, number, shopper, string, token};
+use crate::world::{Member, PRICE, World, list, number, string, token};
 
 const DESK: &str = "V400m-100000001";
-/// Whom the steps are about: a card, a card and a spare one, a bank account, a card.
-const MEMBERS: usize = 4;
+/// Whom the steps are about: a card, a card and a spare one, a bank account, a card, and a company
+/// that pays a part for the last of them.
+const PAYERS: usize = 5;
 /// The one with the bank account. What the bank takes back there cannot be won.
 const DEBITS: usize = 2;
 
@@ -76,7 +77,7 @@ pub fn steps(seed: u64) -> Vec<Step> {
     let many = 8 + dice.below(10);
     (0..many)
         .map(|_| {
-            let n = dice.below(MEMBERS as u64) as usize;
+            let n = dice.below(PAYERS as u64) as usize;
             match dice.below(36) {
                 0..=4 => Step::Days(1 + dice.below(9) as u32),
                 5 => Step::Days(28),
@@ -133,6 +134,7 @@ impl World {
     /// Lives through some steps and holds the books against each other at the end.
     pub async fn live(steps: &[Step]) -> Result<()> {
         let mut w = Self::open(vec![Member::card(), Member::with_a_spare_card(), Member::debit(), Member::card()]).await?;
+        w.company_pays(3, PRICE - 2_900, "visa").await?;
         let mut m =
             Memory { reader: w.add_reader(DESK).await?, forgiven: HashSet::new(), by_invoice: HashSet::new(), removed: HashSet::new(), done: HashSet::new() };
         for (at, step) in steps.iter().enumerate() {
@@ -141,7 +143,10 @@ impl World {
         if w.month_is_open()? {
             w.bill().await?;
         }
-        w.deliver().await?;
+        // Whoever still holds a reader puts the card away, and nobody presses anything any more.
+        w.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
+        w.live_on(3, true).await?;
+        w.rested = true;
         w.proven().await
     }
 
@@ -155,29 +160,30 @@ impl World {
     }
 
     fn barred(&self, n: usize) -> bool {
-        self.bars.iter().any(|b| b.shopper == shopper(n) && b.until.is_none())
+        self.bars.iter().any(|b| b.shopper == self.shopper(n) && b.until.is_none())
     }
 
     /// The latest charge of a member that arrived and of which no money went back.
     async fn plain_charge(&self, n: usize) -> Result<Option<Charge>> {
         let book = self.book().await?;
-        Ok(book.charges.iter().rev().find(|c| c.shopper == shopper(n) && c.state == State::Taken && untouched(&book, c)).cloned())
+        Ok(book.charges.iter().rev().find(|c| c.shopper == self.shopper(n) && c.state == State::Taken && untouched(&book, c)).cloned())
     }
 
     /// A charge of a member whose dispute has come to nothing yet.
     async fn disputed(&self, m: &Memory, n: usize, withdrawn: bool) -> Result<Option<String>> {
         let book = self.book().await?;
-        let theirs = |psp: &str| book.charges.iter().any(|c| c.psp == psp && c.shopper == shopper(n));
+        let theirs = |psp: &str| book.charges.iter().any(|c| c.psp == psp && c.shopper == self.shopper(n));
         Ok(book.disputes.iter().find(|d| d.withdrawn == withdrawn && theirs(&d.payment) && !m.done.contains(&d.payment)).map(|d| d.payment.clone()))
     }
 
     /// A payment that covers one whole month, and the bill of it.
     async fn paid_month(&self, n: usize) -> Result<Option<(String, String)>> {
-        for p in self.payments(n).await?.iter().rev().filter(|p| p["state"] == "paid" && p["amount_minor"] == PRICE && p["cause"] != "history") {
+        let month = self.told[n].monthly;
+        for p in self.payments(n).await?.iter().rev().filter(|p| p["state"] == "paid" && p["amount_minor"] == month && p["cause"] != "history") {
             let id = string(p, "/id");
             let paid: Value = self.get(&format!("/v1/payments/{id}")).await?["paid"].clone();
             if let [one] = list(&paid)
-                && one["amount_minor"] == PRICE
+                && one["amount_minor"] == month
             {
                 return Ok(Some((id, string(one, "/invoice_id"))));
             }
@@ -187,7 +193,7 @@ impl World {
 
     fn not_owed(&mut self, m: &mut Memory, n: usize, bill: String) {
         if m.forgiven.insert(bill) {
-            self.told[n].forgiven += PRICE;
+            self.told[n].forgiven += self.told[n].monthly;
         }
     }
 
@@ -233,7 +239,7 @@ impl World {
             }
             Step::DebitArrives(n) => {
                 let book = self.book().await?;
-                if let Some(c) = book.charges.iter().find(|c| c.shopper == shopper(n) && c.state == State::Pending) {
+                if let Some(c) = book.charges.iter().find(|c| c.shopper == self.shopper(n) && c.state == State::Pending) {
                     self.bank(Event::Settle { payment: c.psp.clone() }).await?;
                 }
             }
@@ -256,7 +262,7 @@ impl World {
             Step::Reader(n) | Step::ReaderUnheard(n) => {
                 let owes = self.owes(n).await?;
                 if owes > 0 {
-                    let shopper = shopper(n);
+                    let shopper = self.shopper(n);
                     let what = if matches!(step, Step::Reader(_)) { AtReader::Pays { shopper } } else { AtReader::PaysUnheard { shopper } };
                     self.at_reader(DESK, vec![what]).await?;
                     if !self.pay_at_reader(&m.reader, n, owes).await?.went()? {
@@ -289,7 +295,7 @@ impl World {
                 }
             }
             Step::RemovesCard(n) => {
-                if m.removed.insert(n) && self.change_method(n, &format!("Ending 100{n}"), "remove").await? {
+                if m.removed.insert(n) && self.change_method(n, &format!("100{n}"), "remove").await? {
                     self.bar(n, "the card was removed")?;
                 }
             }
@@ -309,8 +315,8 @@ impl World {
                     && let Some(payment) = self.disputed(m, n, true).await?
                 {
                     self.bank(Event::DisputeWon { payment }).await?;
-                    let now = self.clock.now()?;
-                    for b in self.bars.iter_mut().filter(|b| b.shopper == shopper(n) && b.why == DISPUTED && b.until.is_none()) {
+                    let (now, shopper) = (self.clock.now()?, self.shopper(n));
+                    for b in self.bars.iter_mut().filter(|b| b.shopper == shopper && b.why == DISPUTED && b.until.is_none()) {
                         b.until = Some(now);
                     }
                 }

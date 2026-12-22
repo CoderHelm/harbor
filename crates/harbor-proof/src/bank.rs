@@ -125,6 +125,12 @@ pub struct Stored {
 #[serde(rename_all = "snake_case")]
 pub enum Event {
     Store(Stored),
+    /// Somebody types a card or bank account into the page that was asked for last.
+    StoredOnPage {
+        token: String,
+        method: String,
+        last_four: String,
+    },
     Next {
         token: String,
         what: Vec<Next>,
@@ -183,9 +189,18 @@ struct Answered {
     body: Value,
 }
 
+/// A page on which a card or bank account is typed in.
+struct Page {
+    merchant: String,
+    shopper: String,
+    reference: String,
+    currency: String,
+}
+
 pub struct Bank {
     pub book: Book,
     stored: Vec<Stored>,
+    pages: Vec<Page>,
     next: HashMap<String, VecDeque<Next>>,
     pub(crate) readers: Readers,
     keys: HashMap<String, Answered>,
@@ -204,6 +219,7 @@ impl Default for Bank {
         Self {
             book: Book::default(),
             stored: Vec::new(),
+            pages: Vec::new(),
             next: HashMap::new(),
             readers: Readers::default(),
             keys: HashMap::new(),
@@ -231,6 +247,8 @@ pub struct Notice {
     pub method: String,
     pub reason: String,
     pub shopper: String,
+    /// The method that was stored with it, and its last digits.
+    pub stored: Option<(String, String)>,
     pub at: DateTime<Utc>,
 }
 
@@ -337,6 +355,7 @@ impl Bank {
             reason: about.reason.into(),
             // The provider does not know who held a card to a reader.
             shopper: if c.token == READER { String::new() } else { c.shopper.clone() },
+            stored: None,
             at: now,
         });
     }
@@ -533,14 +552,61 @@ impl Bank {
             method: String::new(),
             reason: url,
             shopper: String::new(),
+            stored: None,
             at: now,
         });
+        Ok(())
+    }
+
+    /// `POST /sessions` for a page at the provider that stores a method and takes nothing.
+    pub fn session(&mut self, key: &str, request: &Value, now: DateTime<Utc>) -> (u16, Value) {
+        if let Some(refused) = self.refuses_keys() {
+            return refused;
+        }
+        if let Some(said) = self.repeat(key, request, now) {
+            return said;
+        }
+        let shopper = text(request, "/shopperReference");
+        if text(request, "/returnUrl").is_empty() || shopper.len() < 3 {
+            return no(422, "100", "Required field is missing");
+        }
+        self.pages.push(Page {
+            merchant: text(request, "/merchantAccount"),
+            shopper,
+            reference: text(request, "/reference"),
+            currency: text(request, "/amount/currency"),
+        });
+        let id = format!("CS{}", self.number());
+        let url = format!("https://pages.invalid/{id}");
+        self.keep(key, request, now, (201, json!({ "id": id, "url": url, "mode": "hosted", "expiresAt": now + TimeDelta::hours(1) })))
+    }
+
+    fn stored_on_page(&mut self, token: String, method: String, last_four: String, now: DateTime<Utc>) -> Result<(), String> {
+        let page = self.pages.pop().ok_or("no page is open")?;
+        let psp = self.number();
+        self.outbox.push(Notice {
+            merchant: page.merchant.clone(),
+            event: "AUTHORISATION".into(),
+            psp,
+            original: String::new(),
+            reference: page.reference,
+            amount: 0,
+            currency: page.currency,
+            success: true,
+            method: method.clone(),
+            reason: String::new(),
+            shopper: page.shopper.clone(),
+            stored: Some((token.clone(), last_four.clone())),
+            at: now,
+        });
+        self.stored.push(Stored { merchant: page.merchant, shopper: page.shopper, token, method, last_four });
         Ok(())
     }
 
     pub fn happen(&mut self, event: Event, now: DateTime<Utc>) -> Result<(), String> {
         match event {
             Event::Store(s) => self.stored.push(s),
+            Event::StoredOnPage { token, method, last_four } => self.stored_on_page(token, method, last_four, now)?,
             Event::Next { token, what } => self.next.entry(token).or_default().extend(what),
             Event::KeysRefused(refused) => self.keys_refused = refused,
             Event::NameOriginals(named) => self.name_originals = named,
@@ -615,8 +681,16 @@ pub fn sign(n: &Notice, key: &[u8]) -> String {
 
 /// The body of one delivery.
 pub fn letter(n: &Notice, key: &[u8]) -> Value {
+    let mut more = json!({ "hmacSignature": sign(n, key), "shopperReference": n.shopper, "shopperInteraction": "ContAuth" });
+    if let Some((token, last_four)) = &n.stored {
+        more["shopperInteraction"] = "Ecommerce".into();
+        more["cardSummary"] = last_four.as_str().into();
+        more["tokenization.storedPaymentMethodId"] = token.as_str().into();
+        more["tokenization.shopperReference"] = n.shopper.as_str().into();
+        more["tokenization.store.operationType"] = "created".into();
+    }
     json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": {
-        "additionalData": { "hmacSignature": sign(n, key), "shopperReference": n.shopper, "shopperInteraction": "ContAuth" },
+        "additionalData": more,
         "pspReference": n.psp, "originalReference": n.original, "merchantAccountCode": n.merchant, "merchantReference": n.reference,
         "amount": { "value": n.amount, "currency": n.currency }, "eventCode": n.event, "success": n.success.to_string(),
         "eventDate": n.at.to_rfc3339(), "paymentMethod": n.method, "reason": n.reason,
@@ -654,10 +728,24 @@ mod tests {
             method: String::new(),
             reason: String::new(),
             shopper: String::new(),
+            stored: None,
             at: Utc::now(),
         };
         let key = hex::decode("44782DEF547AAA06C910C43932B1EB0C71FC68D9D0C057550C48EC2ACF6BA056").unwrap();
         assert_eq!(sign(&n, &key), "coqCmt/IZ4E3CzPvMY8zTjQVL5hYJUiBRg8UU+iCWo0=");
+    }
+
+    #[test]
+    fn a_method_stored_on_a_page_can_be_charged() {
+        let (mut b, now) = (bank(), Utc::now());
+        let page = json!({ "merchantAccount": "Shop", "amount": { "value": 0, "currency": "USD" }, "reference": "SETUP", "shopperReference": "S1", "returnUrl": "https://club.invalid" });
+        assert_eq!(b.session("page", &page, now).0, 201);
+        b.happen(Event::StoredOnPage { token: "NEW".into(), method: "visa".into(), last_four: "4242".into() }, now).unwrap();
+        let said = letter(&b.outbox[0], b"key");
+        assert_eq!(text(&said, "/notificationItems/0/NotificationRequestItem/additionalData/tokenization.storedPaymentMethodId"), "NEW");
+        assert_eq!(b.book.charges.len(), 0);
+        b.pay("k", "one", &ask("NEW", "R1"), now);
+        assert_eq!(b.book.charges[0].state, State::Taken);
     }
 
     #[test]

@@ -1,0 +1,66 @@
+//! Payers that are a company, with no person behind them.
+
+use anyhow::{Context, Result, ensure};
+use chrono::{Days, NaiveDate};
+use serde_json::json;
+
+use crate::bank::Event;
+use crate::plain;
+use crate::world::{Told, World, string, token};
+
+impl World {
+    /// A new company pays an amount of every bill of a member from the first month on that is not
+    /// billed yet. It types its card or bank account into the provider's page. Gives its number
+    /// among the payers.
+    pub async fn company_pays(&mut self, member: usize, amount: i64, method: &str) -> Result<usize> {
+        let n = self.told.len();
+        let name = format!("Company{n}");
+        let company = string(&self.post("/v1/billing/companies", json!({ "name": name })).await?.done()?, "/id");
+        let (membership,): (String,) = sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid")
+            .bind(self.account(member))
+            .fetch_one(&self.pool)
+            .await
+            .context("looking up what the company pays for")?;
+        let first = match self.billed {
+            Some(through) => through + Days::new(1),
+            None => self.today()?.format("%Y-%m-01").to_string().parse()?,
+        };
+        let part = json!({ "membership_id": membership, "company_id": company, "amount_minor": amount, "starts_on": first });
+        self.post("/v1/billing/splits", part).await?.done().context("the company's part")?;
+        let account = self.post("/v1/billing/accounts", json!({ "club_id": self.club, "company_id": company })).await?.done()?;
+        let account = string(&account, "/id");
+
+        let kind = if method == "visa" { "card" } else { "bank" };
+        let page = self.post(&format!("/v1/billing/accounts/{account}/methods"), json!({ "kind": kind })).await?.done()?;
+        ensure!(page["state"] == "ready", "the company got no page for its {kind}: {page}");
+        self.bank(Event::StoredOnPage { token: token(n), method: method.into(), last_four: format!("100{n}") }).await?;
+        self.deliver().await?;
+        let now = self.get(&format!("/v1/billing/accounts/{account}")).await?;
+        ensure!(now["way_to_pay"] == "chosen", "the company's {kind} is not what pays: {now}");
+
+        // Months that are billed already had another price for the member.
+        let begins: NaiveDate = "2031-03-01".parse()?;
+        let before = self.billed.map_or(0, |through| plain::months(amount, begins, through));
+        self.told[member].monthly -= amount;
+        self.told[member].owed_besides += before;
+        self.told.push(Told {
+            name,
+            // Harbor calls a payer by its own number at the provider.
+            shopper: account.clone(),
+            pays_for: Some(member),
+            account,
+            monthly: amount,
+            owed_besides: -before,
+            with_harbor: true,
+            ..Told::default()
+        });
+        Ok(n)
+    }
+
+    /// The names of the lists on which a payer is today, for a story that wants one of them.
+    pub async fn lists_with(&self, n: usize) -> Result<Vec<String>> {
+        let books = self.books().await?;
+        let payer = books.payers.into_iter().find(|p| p.name == self.told[n].name).context("this payer is in no book")?;
+        Ok(payer.listed)
+    }
+}

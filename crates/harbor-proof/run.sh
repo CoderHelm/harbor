@@ -81,9 +81,16 @@ case ",$features," in
     fi
     prove readers --test readers -- "$story"
     prove months --test months -- "$story"
+    prove companies --test companies -- "$story" ${PROOF_PATH:+--skip power_was_cut}
+    prove waiting --test waiting -- "$story"
     prove worlds --test worlds -- "$story"
     ;;
 esac
-case ",$features," in *,beside,*) prove beside --test beside -- "$story" ${PROOF_PATH:+--skip power_was_cut} ;; esac
+case ",$features," in
+  *,beside,*)
+    prove beside --test beside -- "$story" ${PROOF_PATH:+--skip power_was_cut}
+    prove "companies beside" --test companies_beside -- "$story"
+    ;;
+esac
 echo "==$said"
 case "$said" in *FAILED*) exit 1 ;; esac

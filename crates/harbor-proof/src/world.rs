@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::bank::{Back, Book, Event, Next, State, Stored};
 use crate::beside::Before;
-use crate::checks::{Bar, Books, Broken, GivenBack, Paid, PaidOut, Payer, Shown};
+use crate::checks::{Bar, Books, Broken, GivenBack, Paid, PaidOut, Payer, Shown, Unpaid};
 use crate::cloud::{Cloud, Rented};
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
@@ -33,6 +33,7 @@ pub const PRICE: i64 = 12_900;
 const BEGINS: &str = "2031-03-03T15:00:00Z";
 /// The club's days of grace, and one for the night they are looked at in.
 const GRACE: i64 = 4;
+const NOT_LATE: &str = "a bill that is not late";
 
 /// As the install makes them. What Harbor changes tables with is not what it runs with.
 const DATABASE_USERS: &str = "
@@ -109,6 +110,11 @@ pub(crate) struct Program {
 /// What the story knows about a member besides the member.
 #[derive(Default)]
 pub(crate) struct Told {
+    pub(crate) name: String,
+    /// How the provider knows them.
+    pub(crate) shopper: String,
+    /// A company that pays a part for this member. It has no person of its own.
+    pub(crate) pays_for: Option<usize>,
     pub(crate) account: String,
     pub(crate) person: String,
     pub(crate) monthly: i64,
@@ -155,6 +161,8 @@ pub struct World {
     /// The system from before, when the story has one.
     pub(crate) old: Option<Before>,
     pub(crate) notice_times: u32,
+    /// Some days went by in which nothing happened, so what could be charged was.
+    pub(crate) rested: bool,
     _lane: MutexGuard<'static, ()>,
 }
 
@@ -280,13 +288,14 @@ impl World {
             keys: Default::default(),
             club: String::new(),
             provider_account: String::new(),
-            told: members.iter().map(|_| Told { monthly: PRICE, ..Told::default() }).collect(),
+            told: (0..members.len()).map(|n| Told { name: format!("Ada{n}"), shopper: shopper(n), monthly: PRICE, ..Told::default() }).collect(),
             members,
             billed: None,
             previews: HashMap::new(),
             bars: Vec::new(),
             old,
             notice_times: 1,
+            rested: false,
             _lane: lane,
         };
         w.move_in().await.context("bringing the club in")?;
@@ -618,6 +627,10 @@ impl World {
         &self.told[n].account
     }
 
+    pub fn shopper(&self, n: usize) -> String {
+        self.told[n].shopper.clone()
+    }
+
     /// Staff take cash. When Harbor says no, the money goes back over the counter.
     pub async fn cash(&mut self, n: usize, amount: i64) -> Result<bool> {
         let went = self.post("/v1/payments", json!({ "account_id": self.account(n), "amount_minor": amount, "how": "cash" })).await?.went()?;
@@ -636,20 +649,21 @@ impl World {
         Ok(went)
     }
 
-    pub(crate) async fn change_method(&self, n: usize, label: &str, action: &str) -> Result<bool> {
+    pub(crate) async fn change_method(&self, n: usize, four: &str, action: &str) -> Result<bool> {
         let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
-        let id = list(&account["methods"]).iter().find(|m| m["label"] == label).map(|m| string(m, "/id")).with_context(|| format!("Ada{n} has no {label}"))?;
+        let id = list(&account["methods"]).iter().find(|m| string(m, "/label").ends_with(four)).map(|m| string(m, "/id"));
+        let id = id.with_context(|| format!("{} has nothing ending {four}", self.told[n].name))?;
         self.post(&format!("/v1/billing/methods/{id}"), json!({ "action": action })).await?.went()
     }
 
     /// Takes the usual card away and chooses no other.
     pub async fn remove_card(&mut self, n: usize) -> Result<()> {
-        ensure!(self.change_method(n, &format!("Ending 100{n}"), "remove").await?, "the card could not be removed");
+        ensure!(self.change_method(n, &format!("100{n}"), "remove").await?, "the card could not be removed");
         self.bar(n, "the card was removed")
     }
 
     pub async fn use_spare_card(&self, n: usize) -> Result<bool> {
-        self.change_method(n, &format!("Ending 200{n}"), "use").await
+        self.change_method(n, &format!("200{n}"), "use").await
     }
 
     /// Another member pays a part of a membership from the start of this month.
@@ -669,7 +683,7 @@ impl World {
         let body = json!({ "reason": "Asked at the desk", "owes_less": !still_owed });
         let went = self.post(&format!("/v1/payments/{payment}/refunds"), body).await?.went()?;
         if went && !still_owed {
-            self.told[n].forgiven = PRICE.max(self.told[n].forgiven);
+            self.told[n].forgiven = self.told[n].monthly.max(self.told[n].forgiven);
         }
         Ok(went)
     }
@@ -677,7 +691,7 @@ impl World {
     /// Takes a whole bill off again.
     pub async fn credit_note(&mut self, n: usize, invoice: &str) -> Result<()> {
         self.post(&format!("/v1/invoices/{invoice}/credit"), json!({ "reason": "Agreed with the manager" })).await?.done()?;
-        self.told[n].forgiven += PRICE;
+        self.told[n].forgiven += self.told[n].monthly;
         Ok(())
     }
 
@@ -842,8 +856,8 @@ impl World {
     /// The money the provider last took from a member.
     pub async fn last_taken(&self, n: usize) -> Result<String> {
         let book = self.book().await?;
-        let c = book.charges.iter().rev().find(|c| c.shopper == shopper(n) && matches!(c.state, State::Taken | State::Pending));
-        Ok(c.with_context(|| format!("nothing was taken from Ada{n}"))?.psp.clone())
+        let c = book.charges.iter().rev().find(|c| c.shopper == self.shopper(n) && matches!(c.state, State::Taken | State::Pending));
+        Ok(c.with_context(|| format!("nothing was taken from {}", self.told[n].name))?.psp.clone())
     }
 
     /// The refund the provider gave last.
@@ -857,7 +871,7 @@ impl World {
     }
 
     pub(crate) fn bar_token(&mut self, n: usize, token: String, why: &str) -> Result<()> {
-        self.bars.push(Bar { shopper: shopper(n), token: Some(token), from: self.clock.now()?, until: None, asked_by: None, why: why.into() });
+        self.bars.push(Bar { shopper: self.shopper(n), token: Some(token), from: self.clock.now()?, until: None, asked_by: None, why: why.into() });
         Ok(())
     }
 
@@ -888,7 +902,7 @@ impl World {
 
     // ------------------------------------------------------------- the billing run
 
-    pub(crate) async fn run_in(&self, run: &str, states: &[&str]) -> Result<Value> {
+    pub async fn run_in(&self, run: &str, states: &[&str]) -> Result<Value> {
         for _ in 0..600 {
             let now = self.get(&format!("/v1/billing/runs/{run}")).await?;
             if states.contains(&string(&now, "/state").as_str()) {
@@ -1012,7 +1026,7 @@ impl World {
             .fetch_one(&self.pool)
             .await?;
         if owes > 0 && due.is_some_and(|d| (self.today().unwrap_or(d) - d).num_days() <= GRACE) {
-            why.push("a bill that is not late".into());
+            why.push(NOT_LATE.into());
         }
         Ok(why)
     }
@@ -1024,7 +1038,7 @@ impl World {
             let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
             let owes = number(&account, "/owes_minor");
             let mut p = Payer {
-                name: format!("Ada{n}"),
+                name: self.told[n].name.clone(),
                 harbor_owes: owes,
                 harbor_credit: number(&account, "/credit_minor"),
                 listed: self.listed(n, owes).await?,
@@ -1033,8 +1047,8 @@ impl World {
             if self.old.is_some() {
                 self.open_elsewhere(n, &mut p).await?;
             }
-            for (m, t) in self.told.iter().enumerate().filter(|(m, t)| *m == n || t.gone_into == Some(n)) {
-                p.shoppers.push(shopper(m));
+            for (_, t) in self.told.iter().enumerate().filter(|(m, t)| *m == n || t.gone_into == Some(n)) {
+                p.shoppers.push(t.shopper.clone());
                 p.owed += self.billed.map_or(0, |through| plain::months(t.monthly, first, through)) + t.owed_besides;
                 p.gifts_bought += t.gifts_bought;
                 p.forgiven += t.forgiven;
@@ -1042,6 +1056,9 @@ impl World {
                 p.gifts_used += t.gifts_used;
                 p.gifts_spent += t.gifts_spent;
                 p.taken_wrongly += t.taken_wrongly;
+            }
+            if self.rested {
+                b.unpaid.extend(self.unpaid(n, &p).await?);
             }
             b.payers.push(p);
         }
@@ -1074,6 +1091,7 @@ impl World {
                     psp: p["provider_ref"].as_str().map(Into::into),
                     look: !p["look"].is_null(),
                     credit_before: credit,
+                    by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history"),
                 });
                 for r in list(&self.get(&format!("/v1/payments/{id}")).await?["refunds"]) {
                     b.refunds.push(GivenBack { id: string(r, "/id"), state: string(r, "/state"), amount: number(r, "/amount_minor") });
@@ -1092,6 +1110,34 @@ impl World {
             }
         }
         Ok(b)
+    }
+
+    /// The bills of a payer that are due and open. Days of grace are only for those who have
+    /// nothing that Harbor could charge by itself.
+    async fn unpaid(&self, n: usize, p: &Payer) -> Result<Vec<Unpaid>> {
+        let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
+        let can_wait = account["way_to_pay"] != "chosen" || self.bars.iter().any(|b| p.shoppers.contains(&b.shopper) && b.until.is_none());
+        let latest = self.today()? - Days::new(if can_wait { GRACE as u64 } else { 1 });
+        let bills: Vec<(String, i64, NaiveDate, bool)> = sqlx::query_as(
+            "SELECT i.id::text, i.open_minor, i.due_on, EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = i.account_id AND p.how IN ('card', 'bank')
+                AND p.cause <> 'history' AND p.state <> 'missed' AND (p.invoice_id = i.id OR p.invoice_id IS NULL AND p.created_at >= i.created_at))
+             FROM billing.invoice_standing i WHERE i.account_id = $1::uuid AND i.open_minor > 0 AND i.due_on <= $2",
+        )
+        .bind(self.account(n))
+        .bind(latest)
+        .fetch_all(&self.pool)
+        .await?;
+        let reasons: Vec<String> = p.listed.iter().filter(|l| *l != NOT_LATE).cloned().collect();
+        let unpaid = |(bill, open, due_on, tried)| Unpaid { payer: p.name.clone(), bill, open, due_on, tried, reasons: reasons.clone() };
+        Ok(bills.into_iter().map(unpaid).collect())
+    }
+
+    /// Lets some days go by in which nobody does anything, and from then on wants every bill that
+    /// is due to have been asked for.
+    pub async fn rest(&mut self) -> Result<()> {
+        self.days(3).await?;
+        self.rested = true;
+        Ok(())
     }
 
     /// The end of every story: the books are held against each other, then the power goes, Harbor
