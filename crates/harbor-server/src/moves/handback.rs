@@ -190,12 +190,12 @@ pub fn diff(before: &Snapshot, now: &Snapshot) -> Vec<Change> {
     out
 }
 
-/// The memberships among these that carry changes made in Harbor.
-async fn changed_here(db: &mut PgConnection, now: &Snapshot) -> Result<Vec<Uuid>> {
+/// The memberships among these that the current system runs again.
+async fn given_back(db: &mut PgConnection, now: &Snapshot) -> Result<Vec<Uuid>> {
     let ids: Vec<Uuid> = now.get("memberships").into_iter().flat_map(|r| r.keys()).filter_map(|id| id.parse().ok()).collect();
     // One that was moved to a club Harbor still runs stays as it is.
     Ok(sqlx::query_scalar(
-        "SELECT s.membership_id FROM memberships.membership_start s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account a ON a.id = m.account_id
+        "SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
          WHERE m.id = ANY($1) AND platform.runner(m.club_id, 'memberships', a.person_id) = 'there'",
     )
     .bind(ids)
@@ -205,14 +205,17 @@ async fn changed_here(db: &mut PgConnection, now: &Snapshot) -> Result<Vec<Uuid>
 
 /// Changes to memberships that no row of an export shows, such as one planned for next month.
 pub async fn beyond_the_rows(db: &mut PgConnection, now: &Snapshot) -> Result<Vec<Change>> {
-    let ids = changed_here(db, now).await?;
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)")
+        .bind(given_back(db, now).await?)
+        .fetch_all(&mut *db)
+        .await?;
     let made = memberships::reading::beyond_the_rows(db, &ids).await?;
-    let row = |person: Option<Uuid>, e: &memberships::reading::MembershipEntry| json!({ "person_id": person, "what": e.title, "says": e.text, "on": e.on, "reason": e.reason });
     Ok(made
         .into_iter()
-        .filter_map(|(person, e)| match row(person, &e) {
-            Value::Object(after) => Some(Change { file: MEMBERSHIP_CHANGES.into(), id: e.id.to_string(), kind: "added", before: Map::new(), after }),
-            _ => None,
+        .filter_map(|b| {
+            let e = b.entry;
+            let after = json!({ "person_id": b.holder, "what": e.title, "says": e.text, "on": e.on, "reason": e.reason, "again": b.again });
+            Some(Change { file: MEMBERSHIP_CHANGES.into(), id: e.id.to_string(), kind: "added", before: Map::new(), after: after.as_object()?.clone() })
         })
         .collect())
 }
@@ -261,7 +264,7 @@ pub async fn hand_over(db: &mut PgConnection, turn: Uuid, source: &str, scope: &
         Scope::Classes(club, activities) => classes::give_back(db, *club, Some(activities)).await?,
         Scope::People(..) => {}
     }
-    let ids = changed_here(db, now).await?;
+    let ids = given_back(db, now).await?;
     sqlx::query("SELECT memberships.give_back($1, $2)").bind(turn).bind(ids).execute(&mut *db).await?;
     let balances: Vec<Value> = now.get("balances").into_iter().flat_map(|b| b.values()).cloned().map(Value::Object).collect();
     // The ledger already holds every line. This only moves the point the next import counts from.
@@ -300,6 +303,13 @@ struct Live {
     before: Value,
     after: Value,
     state: String,
+}
+
+impl Live {
+    /// Added in Harbor, and not known in the current system so far.
+    fn waits(&self) -> bool {
+        self.kind == "added" && self.source_key.is_none() && self.state != "theirs"
+    }
 }
 
 /// Changes made in Harbor that a later export has to show before that export counts for them.
@@ -405,6 +415,16 @@ impl Open {
         self.by.is_empty()
     }
 
+    /// Whether a new row may be something that was added in Harbor, typed in there with other days.
+    pub fn may_be(&self, file: &str, values: &Value) -> bool {
+        let by: &[&str] = match file {
+            "memberships" => &["payer_person_id", "club_id", "plan_id"],
+            "freezes" => &["membership_id"],
+            _ => return false,
+        };
+        self.by.values().any(|l| l.file == file && l.waits() && l.state == "open" && by.iter().all(|c| l.after.get(*c) == values.get(*c)))
+    }
+
     /// Harbor's value of a column, with ids as the current system writes them.
     fn ours(&self, l: &Live, name: &str, kind: Kind) -> Option<String> {
         let text = plain(l.after.get(name), kind)?;
@@ -447,7 +467,7 @@ impl Open {
         let mut out = Vec::new();
         for f in &checked.files {
             let (file, by) = (f.spec.name, natural(f.spec.name));
-            let waiting: Vec<Live> = self.by.values().filter(|l| l.file == file && l.kind == "added" && l.source_key.is_none()).cloned().collect();
+            let waiting: Vec<Live> = self.by.values().filter(|l| l.file == file && l.waits()).cloned().collect();
             if waiting.is_empty() || by.is_empty() {
                 continue;
             }
@@ -507,6 +527,87 @@ pub async fn entered(db: &mut PgConnection, changes: &[Uuid]) -> Result<()> {
             .bind(changes)
             .execute(db)
             .await?;
+    }
+    Ok(())
+}
+
+/// Takes out something that was added in Harbor, because the current system counts and does not have it.
+pub async fn take_out(db: &mut PgConnection, turn: Uuid, club: Uuid, file: &str, id: Uuid, actor: &Value) -> Result<()> {
+    imports::follow(db).await?;
+    let sql = match file {
+        "freezes" => return take_out_freeze(db, turn, id).await,
+        "memberships" => {
+            sqlx::query(
+                "UPDATE platform.move_change SET state = 'theirs', actor = $3, settled_at = now(), version = version + 1
+                 WHERE turn_id = $1 AND file IN ('membership_people', 'freezes') AND kind = 'added' AND after ->> 'membership_id' = $2::text AND state IN ('open', 'harbor')",
+            )
+            .bind(turn)
+            .bind(id)
+            .bind(actor)
+            .execute(&mut *db)
+            .await?;
+            "UPDATE memberships.membership SET state = 'ended', ends_on = starts_on, void_from = starts_on, next_on = NULL, version = version + 1, updated_at = now() WHERE id = $1"
+        }
+        "membership_people" => "DELETE FROM memberships.membership_person WHERE id = $1",
+        "contacts" => "UPDATE people.person_contact SET ended_at = now(), version = version + 1, updated_at = now() WHERE id = $1 AND ended_at IS NULL",
+        "household_members" => {
+            "UPDATE people.household_member SET left_on = greatest(joined_on, current_date), version = version + 1, updated_at = now() WHERE id = $1 AND left_on IS NULL"
+        }
+        "relationships" => {
+            "UPDATE people.relationship SET ends_on = greatest(starts_on, current_date), version = version + 1, updated_at = now() WHERE id = $1 AND ends_on IS NULL"
+        }
+        "payment_methods" => {
+            "UPDATE billing.payment_method SET ended_at = now(), is_default = false, version = version + 1, updated_at = now() WHERE id = $1 AND ended_at IS NULL"
+        }
+        "balances" => {
+            let row: Value = sqlx::query_scalar(
+                "SELECT jsonb_build_array(jsonb_build_object('id', o.id, 'person_id', a.person_id, 'club_id', a.club_id, 'currency', a.currency, 'amount', 0, 'as_of', current_date, 'actor', $2::jsonb))
+                 FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id WHERE o.id = $1",
+            )
+            .bind(id)
+            .bind(actor)
+            .fetch_one(&mut *db)
+            .await?;
+            for sql in imports::statements(file) {
+                sqlx::query(*sql).bind(&row).execute(&mut *db).await?;
+            }
+            return Ok(());
+        }
+        _ => {
+            let Some(kind) = classes::kind(file).filter(|_| !classes::once(file)) else {
+                return Err(Error::invalid("state", "Harbor cannot take this out again. Type it in there, or say that it is only in Harbor."));
+            };
+            crate::schedule::lock_schedule(db, club).await?;
+            return outside::gone(db, &classes::quiet(actor), kind, id).await;
+        }
+    };
+    sqlx::query(sql).bind(id).execute(db).await?;
+    Ok(())
+}
+
+/// Without the freeze the membership is active, unless another one holds it.
+async fn take_out_freeze(db: &mut PgConnection, turn: Uuid, id: Uuid) -> Result<()> {
+    let of: Option<Uuid> =
+        sqlx::query_scalar("DELETE FROM memberships.membership_freeze WHERE id = $1 RETURNING membership_id").bind(id).fetch_optional(&mut *db).await?;
+    let state: Option<String> = sqlx::query_scalar(
+        "UPDATE memberships.membership m SET next_on = NULL, updated_at = now(), state = CASE WHEN m.state = 'frozen' AND NOT EXISTS (
+           SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= c.today AND (f.ends_on IS NULL OR f.ends_on >= c.today)) THEN 'active' ELSE m.state END
+         FROM (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club) c WHERE c.id = m.club_id AND m.id = $1 RETURNING m.state",
+    )
+    .bind(of)
+    .fetch_optional(&mut *db)
+    .await?;
+    if state.as_deref() == Some("active") {
+        // That it stood frozen was this freeze, so it is no change of its own any more.
+        sqlx::query(
+            "UPDATE platform.move_change SET before = before - 'state', after = after - 'state', version = version + 1,
+               state = CASE WHEN before - 'state' = '{}' THEN 'theirs' ELSE state END, settled_at = CASE WHEN before - 'state' = '{}' THEN now() ELSE settled_at END
+             WHERE turn_id = $1 AND file = 'memberships' AND harbor_id = $2 AND kind = 'changed' AND after ->> 'state' = 'frozen' AND state IN ('open', 'harbor')",
+        )
+        .bind(turn)
+        .bind(of)
+        .execute(db)
+        .await?;
     }
     Ok(())
 }
