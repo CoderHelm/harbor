@@ -87,7 +87,7 @@ impl Client {
         };
         let mut r = r.unwrap();
         if r.headers().contains_key("x-forwarded-for") {
-            let from = Address::behind_the_edge(r.headers());
+            let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
             r.extensions_mut().insert(from);
         }
         let reply = router(self.app.clone()).oneshot(r).await.unwrap();

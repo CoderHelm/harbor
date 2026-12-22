@@ -420,7 +420,7 @@ async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
     let mut states = Vec::new();
     // The last two are what the edge and the gateway add.
     for sent in
-        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.8", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
+        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.7", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
     {
         let mut r = Request::post("/v1/demo")
             .header("x-harbor-request", "1")
@@ -428,7 +428,7 @@ async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
             .header("x-harbor-address", "10.0.0.9")
             .body(Body::empty())
             .unwrap();
-        let from = Address::behind_the_edge(r.headers());
+        let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
         r.extensions_mut().insert(from);
         states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
     }
