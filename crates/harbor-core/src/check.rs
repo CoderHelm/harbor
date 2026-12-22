@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
+use crate::shares::{self, Question, Seen, Unsettled};
 
 /// The files of a folder or a zip, by file name.
 pub type Folder = BTreeMap<String, Vec<u8>>;
@@ -74,6 +75,10 @@ pub struct Checked {
     pub source: String,
     pub files: Vec<CheckedFile>,
     pub problems: Vec<Problem>,
+    /// Memberships that nobody would bill, because who pays for them does not add up.
+    pub unsettled: Vec<Unsettled>,
+    /// Set when a person has to say whether bills are shared.
+    pub question: Option<Question>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -157,17 +162,24 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
 
     let mut accepted: HashMap<&'static str, HashSet<String>> = HashMap::new();
     let mut files = Vec::new();
+    let own = source == format::HARBOR_SOURCE;
+    let mut seen = Seen::default();
     for spec in FILES {
         let Some(bytes) = folder.get(&format!("{}.csv", spec.name)) else { continue };
-        let mut reader = FileCheck { spec, own: source == format::HARBOR_SOURCE, accepted: &accepted, known, problems: &mut problems };
-        let checked = reader.read(bytes);
+        let checked = FileCheck { spec, own, accepted: &accepted, known, problems: &mut problems, seen: &mut seen }.read(bytes);
         accepted.insert(spec.name, checked.rows.iter().map(|r| r.id.clone()).collect());
         files.push(checked);
     }
     if files.is_empty() {
         return Err(Unreadable("There are no data files in this folder. Start with clubs.csv and people.csv.".into()));
     }
-    Ok(Checked { source, files, problems })
+    if let Some(f) = files.iter().find(|f| f.spec.name == "companies") {
+        shares::alike(&f.rows, &mut problems);
+    }
+    let unsettled = shares::settle(&mut files, &seen, known, own, &mut problems);
+    shares::hints(&files, &seen, known, own, &mut problems);
+    let question = shares::question(&files, known, own, &mut problems);
+    Ok(Checked { source, files, problems, unsettled, question })
 }
 
 struct FileCheck<'a> {
@@ -177,6 +189,7 @@ struct FileCheck<'a> {
     accepted: &'a HashMap<&'static str, HashSet<String>>,
     known: &'a Known,
     problems: &'a mut Vec<Problem>,
+    seen: &'a mut Seen,
 }
 
 /// What is wrong with a value: the column and a sentence that follows its name.
@@ -224,6 +237,7 @@ impl FileCheck<'_> {
                 Ok(false) => break,
                 Ok(true) => {}
                 Err(e) => {
+                    self.seen.unreadable |= self.spec.name == "membership_payers";
                     self.report(Severity::Refused, e.position().map(|p| p.line()), None, None, "The file could not be read past this line.".into());
                     break;
                 }
@@ -233,6 +247,7 @@ impl FileCheck<'_> {
             }
             out.total += 1;
             if !usable {
+                self.seen.unreadable |= self.spec.name == "membership_payers";
                 continue;
             }
             let line = record.position().map_or(0, |p| p.line());
@@ -264,6 +279,8 @@ impl FileCheck<'_> {
         }
         let id = raw.get("id").copied().unwrap_or_default().to_string();
         if record.len() != headers.len() {
+            // Nobody can say which membership such a row is about.
+            self.seen.unreadable |= self.spec.name == "membership_payers";
             self.report(
                 Severity::Refused,
                 Some(line),
@@ -295,6 +312,10 @@ impl FileCheck<'_> {
             wrong.push(("id", "is not an id Harbor made. Use another source name in harbor.json for data from elsewhere".into()));
         }
         if !id.is_empty() && !seen.insert(id.clone()) {
+            if self.spec.name == "memberships" {
+                let payer = raw.get("payer_person_id").copied().unwrap_or_default();
+                self.seen.twice.push((id.clone(), line, payer.into()));
+            }
             wrong.push(("id", "is used by an earlier row in this file".into()));
         }
         let mut row = Row { line, id, values };
@@ -304,11 +325,28 @@ impl FileCheck<'_> {
         if wrong.is_empty() {
             return Some(row);
         }
+        if self.spec.name == "membership_payers" {
+            match raw.get("membership_id").copied().filter(|m| !m.is_empty()) {
+                Some(m) => drop(self.seen.refused.insert(m.into())),
+                None => self.seen.unreadable = true,
+            }
+        }
+        for column in ["payer_person_id", "person_id"] {
+            let payer = raw.get(column).copied().unwrap_or_default();
+            let pays = ["memberships", "payment_methods", "balances"].contains(&self.spec.name);
+            if pays && !payer.is_empty() && !self.is_there("people", payer) {
+                self.seen.strangers.push((self.spec.name, row.id.clone(), payer.into()));
+            }
+        }
         for (column, message) in wrong {
             let id = Some(row.id.as_str()).filter(|i| !i.is_empty());
             self.report(Severity::Refused, Some(line), id, Some(column), format!("{column} {message}."));
         }
         None
+    }
+
+    fn is_there(&self, file: &str, id: &str) -> bool {
+        self.accepted.get(file).is_some_and(|ids| ids.contains(id)) || self.known.get(file).is_some_and(|ids| ids.contains(id))
     }
 
     fn value(&self, column: &Column, text: &str, raw: &HashMap<&'static str, &str>) -> Result<Value, String> {
@@ -340,6 +378,7 @@ impl FileCheck<'_> {
                 let currency = raw.get("currency").copied().unwrap_or_default().to_uppercase();
                 json!(money::parse(text, &currency)?)
             }
+            Kind::Percent => json!(percent(text)?),
             Kind::Currency | Kind::Country => {
                 let length = if column.kind == Kind::Currency { 3 } else { 2 };
                 if text.len() != length || !text.bytes().all(|b| b.is_ascii_alphabetic()) {
@@ -371,9 +410,7 @@ impl FileCheck<'_> {
                 json!(picked)
             }
             Kind::Ref(to) => {
-                let here = self.accepted.get(to).is_some_and(|ids| ids.contains(text));
-                let before = self.known.get(to).is_some_and(|ids| ids.contains(text));
-                if !here && !before {
+                if !self.is_there(to, text) {
                     return Err(format!("points at \"{}\", which is not in {to}.csv or was refused there", clip(text)));
                 }
                 json!(text)
@@ -408,6 +445,35 @@ impl FileCheck<'_> {
             "people" => {
                 if row.text("birth_date").is_some_and(|d| d < "1900-01-01") {
                     wrong.push(("birth_date", "is before 1900".into()));
+                }
+            }
+            "companies" => {
+                let earlier = first(get("name").to_lowercase());
+                if earlier != line {
+                    wrong.push(("name", format!("is the same as in line {earlier}. If it is one company, use one id for it everywhere")));
+                }
+                if row.values["terms_days"].as_i64().is_some_and(|d| d > 365) {
+                    wrong.push(("terms_days", "is more than 365".into()));
+                }
+            }
+            "membership_payers" => {
+                one_payer(row, "person_id", "company_id", wrong);
+                let pays = get("pays");
+                for (column, goes_with) in [("amount", "amount"), ("currency", "amount"), ("percent", "percent")] {
+                    let filled = !row.values[column].is_null();
+                    if pays == goes_with && !filled {
+                        wrong.push((column, format!("is needed when pays is {goes_with}")));
+                    } else if pays != goes_with && filled {
+                        wrong.push((column, format!("should be empty when pays is {pays}")));
+                    }
+                }
+                if row.values["amount"].as_i64().is_some_and(|a| a <= 0) {
+                    wrong.push(("amount", "should be above zero".into()));
+                }
+                for column in ["starts_on", "ends_on"] {
+                    if pays == "rest" && row.text(column).is_some() {
+                        wrong.push((column, "should be empty when pays is rest. That is for the whole time".into()));
+                    }
                 }
             }
             "old_ids" => {
@@ -484,6 +550,7 @@ impl FileCheck<'_> {
                 }
             }
             "payment_methods" => {
+                one_payer(row, "payer_person_id", "payer_company_id", wrong);
                 for column in ["id", "token_ref", "payer_ref", "label", "provider"] {
                     if holds_card_number(&get(column)) {
                         wrong.push((
@@ -508,7 +575,7 @@ impl FileCheck<'_> {
                 }
                 let removed = self.known.get(REMOVED).is_some_and(|ids| ids.contains(&row.id));
                 if wrong.is_empty() && !removed && row.values["is_default"] == json!(true) {
-                    let earlier = first(format!("default\n{}\n{}", get("payer_person_id"), get("club_id")));
+                    let earlier = first(format!("default\n{}\n{}\n{}", get("payer_person_id"), get("payer_company_id"), get("club_id")));
                     if earlier != line {
                         demote =
                             Some(("is_default", format!("Line {earlier} is already the default for this payer and club, so this one was loaded as an extra.")));
@@ -516,9 +583,13 @@ impl FileCheck<'_> {
                 }
             }
             "balances" => {
-                let earlier = first(format!("{}\n{}\n{}", get("person_id"), get("club_id"), get("currency")));
+                one_payer(row, "person_id", "company_id", wrong);
+                let earlier = first(format!("{}\n{}\n{}\n{}", get("person_id"), get("company_id"), get("club_id"), get("currency")));
                 if earlier != line {
-                    wrong.push(("person_id", format!("already has a balance at this club in line {earlier}. Add them into one row")));
+                    wrong.push((
+                        if row.text("company_id").is_some() { "company_id" } else { "person_id" },
+                        format!("already has a balance at this club in line {earlier}. Add them into one row"),
+                    ));
                 }
             }
             "class_series" if NaiveTime::parse_from_str(&get("at_time"), "%H:%M").is_err() => {
@@ -552,8 +623,32 @@ impl FileCheck<'_> {
     }
 }
 
+/// Money is owed by a person or by a company.
+fn one_payer(row: &Row, person: &'static str, company: &'static str, wrong: &mut Vec<Wrong>) {
+    match (row.text(person), row.text(company)) {
+        (None, None) => wrong.push((person, "is empty".into())),
+        (Some(_), Some(_)) => wrong.push((company, format!("and {person} are both filled. One of them pays"))),
+        _ => {}
+    }
+}
+
+/// "33.3333" as 333333 millionths. Exact or refused.
+fn percent(text: &str) -> Result<i64, String> {
+    let (whole, cents) = text.split_once('.').unwrap_or((text, "0"));
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !number(whole) || !number(cents) {
+        return Err("is not a percent. Write it like 33.3333, with no sign".into());
+    }
+    let cents = cents.trim_end_matches('0');
+    if cents.len() > 4 {
+        return Err("has more than 4 decimals".into());
+    }
+    let ppm: i64 = format!("{whole}{cents:0<4}").parse().unwrap_or(i64::MAX);
+    if (1..=shares::MILLION).contains(&ppm) { Ok(ppm) } else { Err("should be above 0 and up to 100".into()) }
+}
+
 /// Keeps a long or odd value from filling a report.
-fn clip(text: &str) -> String {
+pub(crate) fn clip(text: &str) -> String {
     if text.chars().count() <= 60 { text.into() } else { text.chars().take(57).chain("...".chars()).collect() }
 }
 

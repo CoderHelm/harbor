@@ -15,7 +15,7 @@ use chrono::{DateTime, Months, NaiveDate, Utc};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use harbor_core::membership::{Cadence, Item, Line as DueLine};
-use harbor_core::tax::part;
+use harbor_core::shares::{self, Pays};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -153,6 +153,7 @@ struct Split {
     account_id: Uuid,
     share_ppm: Option<i32>,
     amount_minor: Option<i64>,
+    rest: bool,
     starts_on: NaiveDate,
     ends_on: Option<NaiveDate>,
 }
@@ -166,7 +167,7 @@ pub(super) struct Payers {
 pub(super) async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) -> Result<Payers> {
     let ids: Vec<Uuid> = owed.iter().map(|o| o.membership_id).collect();
     let rows: Vec<Split> = sqlx::query_as(
-        "SELECT membership_id, account_id, share_ppm, amount_minor, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
+        "SELECT membership_id, account_id, share_ppm, amount_minor, rest, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(ids)
     .fetch_all(&mut *db)
@@ -186,17 +187,19 @@ pub(super) async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) ->
 }
 
 /// Who pays how much of an amount. The parts always come to the amount.
-fn share(amount: i64, own: Uuid, splits: &[&Split]) -> Vec<(Uuid, i64)> {
-    let mut left = amount;
-    let mut out = Vec::new();
-    for s in splits {
-        let wanted = s.amount_minor.unwrap_or_else(|| part(amount, i64::from(s.share_ppm.unwrap_or(0)), 1_000_000));
-        let paid = wanted.clamp(0, left.max(0));
-        left -= paid;
-        out.push((s.account_id, paid));
-    }
-    out.push((own, left));
-    out
+fn share(amount: i64, own: Uuid, splits: &[&Split], day: NaiveDate) -> Vec<(Uuid, i64)> {
+    let parts: Vec<shares::Part<Uuid>> = splits
+        .iter()
+        .map(|s| {
+            let pays = match (s.rest, s.amount_minor) {
+                (true, _) => Pays::Rest,
+                (_, Some(n)) => Pays::Amount(n),
+                _ => Pays::Share(i64::from(s.share_ppm.unwrap_or(0))),
+            };
+            shares::Part { who: s.account_id, pays, from: Some(s.starts_on), to: s.ends_on }
+        })
+        .collect();
+    shares::share(amount, own, &parts, day)
 }
 
 /// One side of an amount that two pay together.
@@ -315,7 +318,7 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, club: &Club) -
             match costs.first().filter(|_| !splits.is_empty() && amount > 0) {
                 Some(first) => {
                     let more = if costs.len() == 1 { detail(o, first) } else { None };
-                    for (payer, minor) in share(amount, account, &splits) {
+                    for (payer, minor) in share(amount, account, &splits, o.from) {
                         give(payer, first.plan_id, minor, describe(o, first), joined(Some(side(minor, amount, &first.currency)), more.clone()));
                     }
                 }
@@ -1463,11 +1466,12 @@ mod tests {
                 account_id: Uuid::now_v7(),
                 share_ppm: (!fixed).then_some(*n as i32),
                 amount_minor: fixed.then_some(*n),
+                rest: false,
                 starts_on: NaiveDate::MIN,
                 ends_on: None,
             };
             let splits: Vec<Split> = parts.iter().map(split).collect();
-            let shared = share(amount, Uuid::nil(), &splits.iter().collect::<Vec<_>>());
+            let shared = share(amount, Uuid::nil(), &splits.iter().collect::<Vec<_>>(), NaiveDate::MIN);
             prop_assert_eq!(shared.iter().map(|s| s.1).sum::<i64>(), amount);
             prop_assert!(shared.iter().all(|s| s.1 >= 0));
         }

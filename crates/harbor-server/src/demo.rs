@@ -315,6 +315,7 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
                 "T",
                 &[
                     &payer.id,
+                    "",
                     club,
                     "demo",
                     &format!("tok_demo_{homes}"),
@@ -328,7 +329,7 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
         }
         if live && d.chance(7) {
             let owed = if d.chance(70) { "129.00" } else { "-45.50" };
-            f.add("balances", "B", &[&payer.id, club, owed, "USD", &today.to_string()]);
+            f.add("balances", "B", &[&payer.id, "", club, owed, "USD", &today.to_string()]);
         }
         if d.chance(18) {
             let day = today - Days::new(d.roll(300) as u64);
@@ -344,7 +345,7 @@ pub fn tidewater(people: usize, mistakes: bool, today: NaiveDate) -> Folder {
         f.add("contacts", "K", &[a, "email", "second.primary@example.com", "", "", "", "", "", "", "", "true"]);
         f.add("memberships", "M", &["L-00099", club, a, "active", "2024-01-01", "", "", "", "129.00", "USD"]);
         f.add("memberships", "M", &["L-00001", club, a, "active", "2024-01-01", "", "", "", "$129", "USD"]);
-        f.add("payment_methods", "T", &[a, club, "demo", "4111 1111 1111 1111", "", "card", "", "", ""]);
+        f.add("payment_methods", "T", &[a, "", club, "demo", "4111 1111 1111 1111", "", "card", "", "", ""]);
     }
     f.folder()
 }

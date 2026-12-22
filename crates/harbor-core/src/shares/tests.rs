@@ -1,0 +1,280 @@
+use super::*;
+use crate::check::{Checked, Folder, check};
+use crate::format;
+use crate::membership::{Cadence, Life, Price, Share, Term, due};
+
+fn d(text: &str) -> NaiveDate {
+    text.parse().unwrap()
+}
+
+fn folder(files: &[(&str, &str)]) -> Folder {
+    let mut f: Folder = files.iter().map(|(n, t)| (format!("{n}.csv"), t.as_bytes().to_vec())).collect();
+    f.insert(format::MANIFEST.into(), format::manifest("old-system").into_bytes());
+    f
+}
+
+const BASE: [(&str, &str); 4] = [
+    ("clubs", "id,name,time_zone,currency,country\nC1,Tidewater North,America/New_York,USD,US\n"),
+    ("people", "id,first_name,last_name\nada,Ada,Moss\nben,Ben,Moss\ncleo,Cleo,Hart\n"),
+    ("companies", "id,name\nquayside,Quayside Books\n"),
+    ("plans", "id,name,billing_cadence\nL1,Monthly,monthly\n"),
+];
+const MEMBERSHIPS: &str =
+    "id,payer_person_id,club_id,plan_id,state,amount,currency,starts_on,billed_through\nM1,ada,C1,L1,active,129.00,USD,2030-01-01,2030-03-31\n";
+const HEAD: &str = "id,membership_id,person_id,company_id,pays,amount,currency,percent,starts_on,ends_on\n";
+const THREE: &str = "S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,ben,,percent,,,25,,\nS3,M1,,quayside,rest,,,,,\n";
+
+fn with(files: &[(&str, &str)], known: &Known) -> Checked {
+    let mut all = BASE.to_vec();
+    if !files.iter().any(|f| f.0 == "memberships") {
+        all.push(("memberships", MEMBERSHIPS));
+    }
+    all.extend_from_slice(files);
+    check(&folder(&all), known).unwrap()
+}
+
+fn paid(rows: &str) -> Checked {
+    with(&[("membership_payers", &format!("{HEAD}{rows}"))], &Known::new())
+}
+
+fn refusal(c: &Checked) -> String {
+    assert_eq!(rows(&c.files, "memberships").len(), 0, "{:?}", c.problems);
+    assert_eq!(rows(&c.files, FILE).len(), 0);
+    assert_eq!(c.unsettled.len(), 1);
+    assert_eq!((c.problems[0].file.as_str(), c.problems[0].severity), ("memberships", Severity::Refused));
+    c.problems[0].message.clone()
+}
+
+#[test]
+fn an_amount_a_percent_and_the_rest_come_to_the_price() {
+    let c = paid(THREE);
+    assert_eq!(c.refused(), 0, "{:?}", c.problems);
+    let bills = first_bills(&c.files);
+    assert_eq!(bills["M1"], [(Payer::Person("ada"), 4_000), (Payer::Person("ben"), 3_225), (Payer::Company("quayside"), 5_675)]);
+    let kept: Vec<_> = rows(&c.files, FILE).iter().map(|r| (r.values["own"].clone(), r.values["agreed"].clone())).collect();
+    // The company has the rest, so even the membership's own payer needs a part.
+    assert_eq!(kept, vec![(json!(false), json!(false)); 3]);
+}
+
+#[test]
+fn without_the_file_one_payer_pays_all_and_a_question_is_left() {
+    let c = with(&[], &Known::new());
+    assert_eq!(c.problems, []);
+    assert_eq!(first_bills(&c.files)["M1"], [(Payer::Person("ada"), 12_900)]);
+    assert_eq!(c.question, Some(Question { against: vec![] }));
+    assert_eq!(paid(THREE).question, None);
+    // A blank file is no answer.
+    assert_eq!(paid("").question, Some(Question { against: vec![] }));
+}
+
+#[test]
+fn a_missing_cent_refuses_the_membership_with_its_money_on_top() {
+    let c = paid("S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,,quayside,amount,88.99,USD,,,\n");
+    let told = refusal(&c);
+    assert!(told.contains("the parts come to 128.99 USD and the price is 129.00 USD. Say who pays the other 0.01 USD"), "{told}");
+    assert!(told.contains("Nobody is billed for it until this is settled. The price is 129.00 USD. Who pays: ada 40.00, quayside 88.99."), "{told}");
+    assert_eq!(c.unsettled[0], Unsettled { id: "M1".into(), club: "C1".into(), currency: "USD".into(), amount_minor: 12_900 });
+    let c = paid("S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,,quayside,amount,89.00,USD,,,\n");
+    assert_eq!(c.refused(), 0, "{:?}", c.problems);
+    let c = paid("S1,M1,ada,,amount,40.00,USD,,,\nS2,M1,,quayside,amount,89.01,USD,,,\n");
+    assert!(refusal(&c).contains("the parts come to 129.01 USD"));
+}
+
+/// Three thirds of 100.00 are 99.99, and somebody has to pay the last cent.
+#[test]
+fn thirds_need_somebody_for_the_last_cent() {
+    let m = MEMBERSHIPS.replace("129.00", "100.00");
+    let thirds = |last: &str| format!("{HEAD}S1,M1,ada,,percent,,,33.3333,,\nS2,M1,ben,,percent,,,33.3333,,\nS3,M1,cleo,,{last},,\n");
+    let run = |last: &str| with(&[("memberships", &m), ("membership_payers", &thirds(last))], &Known::new());
+    assert!(refusal(&run("percent,,,33.3334")).contains("the other 0.01 USD"));
+    let c = run("rest,,,");
+    let sums: Vec<i64> = first_bills(&c.files)["M1"].iter().map(|b| b.1).collect();
+    assert_eq!(sums, [3_333, 3_333, 3_334]);
+}
+
+#[test]
+fn only_one_can_pay_the_rest_and_nobody_twice() {
+    let c = paid("S1,M1,ben,,rest,,,,,\nS2,M1,cleo,,rest,,,,,\n");
+    assert!(refusal(&c).contains("Two rows pay the rest, in lines 2 and 3"));
+    let c = paid("S1,M1,ben,,amount,10.00,USD,,2030-01-01,2030-06-30\nS2,M1,ben,,amount,12.00,USD,,2030-06-30,\nS3,M1,ada,,rest,,,,,\n");
+    assert!(refusal(&c).contains("The same payer is in lines 2 and 3"));
+    let c = paid("S1,M1,ben,,amount,10.00,USD,,2030-01-01,2030-06-30\nS2,M1,ben,,amount,12.00,USD,,2030-07-01,\nS3,M1,ada,,rest,,,,,\n");
+    assert_eq!(c.refused(), 0, "{:?}", c.problems);
+}
+
+#[test]
+fn a_payer_nobody_knows_refuses_the_membership_and_what_points_at_it() {
+    let freezes = "id,membership_id,starts_on\nF1,M1,2030-05-01\n";
+    let payers = format!("{HEAD}S1,M1,dora,,amount,40.00,USD,,,\nS2,M1,ada,,rest,,,,,\n");
+    let c = with(&[("membership_payers", &payers), ("freezes", freezes)], &Known::new());
+    assert!(refusal(&c).contains("A row about who pays for it was refused"));
+    assert_eq!(rows(&c.files, "freezes").len(), 0);
+    assert!(c.problems.iter().any(|p| p.message.contains("\"dora\", which is not in people.csv")));
+    assert_eq!(rows(&c.files, "people").len(), 3);
+}
+
+#[test]
+fn a_row_is_one_payer_and_one_way_to_pay() {
+    for (row, why) in [
+        ("S1,M1,ada,quayside,rest,,,,,", "One of them pays"),
+        ("S1,M1,,,rest,,,,,", "person_id is empty"),
+        ("S1,M1,ben,,amount,,,,,", "amount is needed when pays is amount"),
+        ("S1,M1,ben,,percent,4.00,USD,10,,", "amount should be empty when pays is percent"),
+        ("S1,M1,ben,,amount,0.00,USD,,,", "amount should be above zero"),
+        ("S1,M1,ben,,percent,,,0,,", "above 0 and up to 100"),
+        ("S1,M1,ben,,percent,,,100.0001,,", "above 0 and up to 100"),
+        ("S1,M1,ben,,percent,,,33.33333,,", "more than 4 decimals"),
+        ("S1,M1,ben,,rest,,,,2030-05-01,", "starts_on should be empty when pays is rest"),
+        ("S1,M1,ben,,amount,5.00,EUR,,,", "is in EUR and the membership is in USD"),
+    ] {
+        let c = paid(&format!("{row}\n"));
+        refusal(&c);
+        assert!(c.problems.iter().any(|p| p.message.contains(why)), "{why}: {:?}", c.problems);
+    }
+}
+
+/// The parts are right today and wrong from June, when the second payer's part ends.
+#[test]
+fn every_stretch_of_days_is_checked() {
+    let c = paid("S1,M1,ben,,amount,40.00,USD,,,2030-05-31\nS2,M1,,quayside,amount,89.00,USD,,,\n");
+    assert!(refusal(&c).contains("On 2030-06-01 the parts come to 89.00 USD"));
+    // What was billed already is not looked at again.
+    let c = paid("S1,M1,ben,,amount,200.00,USD,,,2030-03-31\n");
+    assert_eq!(c.refused(), 0, "{:?}", c.problems);
+}
+
+#[test]
+fn a_company_alone_is_an_agreement_and_a_mix_is_not() {
+    let flags = |c: &Checked| {
+        rows(&c.files, FILE).iter().map(|r| (r.id.clone(), r.values["own"] == json!(true), r.values["agreed"] == json!(true))).collect::<Vec<_>>()
+    };
+    let c = paid("S1,M1,,quayside,percent,,,25.5,,\nS2,M1,ada,,rest,,,,,\n");
+    assert_eq!(flags(&c), [("S1".into(), false, true), ("S2".into(), true, false)]);
+    let c = paid("S1,M1,,quayside,percent,,,25.555,,\nS2,M1,ada,,rest,,,,,\n");
+    assert_eq!(flags(&c), [("S1".into(), false, false), ("S2".into(), true, false)]);
+    let c = paid("S1,M1,,quayside,percent,,,25,,\nS2,M1,ben,,amount,5.00,USD,,,\nS3,M1,ada,,rest,,,,,\n");
+    assert_eq!(flags(&c), [("S1".into(), false, false), ("S2".into(), false, false), ("S3".into(), true, false)]);
+}
+
+#[test]
+fn a_part_with_no_way_to_pay_is_listed() {
+    let methods = "id,payer_person_id,payer_company_id,club_id,provider,token_ref,kind\nW1,ada,,C1,demo,tok_1,card\n";
+    let c = with(&[("membership_payers", &format!("{HEAD}{THREE}")), ("payment_methods", methods)], &Known::new());
+    assert_eq!(c.refused(), 0);
+    let told: Vec<&str> = c.problems.iter().map(|p| p.message.as_str()).collect();
+    // The company gets a bill to pay later, so it needs no card.
+    assert_eq!(told, ["ben pays part of membership M1 and has no way to pay at its club in payment_methods.csv."]);
+}
+
+#[test]
+fn one_agreement_with_two_payers_is_never_one_of_them() {
+    let twice = format!("{MEMBERSHIPS}M1,ben,C1,L1,active,129.00,USD,2030-01-01,2030-03-31\n");
+    let c = with(&[("memberships", &twice)], &Known::new());
+    assert!(refusal(&c).contains("payer_person_id is \"ada\" here and \"ben\" in line 3"));
+}
+
+#[test]
+fn a_file_that_does_not_come_again_changes_no_part() {
+    let known = Known::from([(SHARED.to_string(), HashSet::from(["M1".to_string()]))]);
+    let c = with(&[], &known);
+    assert_eq!((c.refused(), c.question.clone()), (0, None));
+    assert_eq!(c.problems.len(), 1);
+    assert!(c.problems[0].message.contains("says nothing about them now: M1. Harbor keeps the parts as they are"));
+}
+
+#[test]
+fn companies_under_near_names_are_asked_about_and_never_made_one() {
+    let near = |a: &str, b: &str| {
+        let rows = format!("id,name,tax_number\nK1,{a},\nK2,{b},\n");
+        let mut all = BASE.to_vec();
+        all[2] = ("companies", &rows);
+        let c = check(&folder(&all), &Known::new()).unwrap();
+        (c.refused(), c.problems.len())
+    };
+    assert_eq!(near("Quayside Books", "Quayside Books Inc."), (0, 1));
+    assert_eq!(near("Lantern & Sons", "Lantern and Sons LLC"), (0, 1));
+    assert_eq!(near("Quayside Books", "Quaysid Books"), (0, 1));
+    assert_eq!(near("Quayside Books", "Harborview Dental"), (0, 0));
+    assert_eq!(near("Quayside Books", "quayside books"), (1, 1));
+}
+
+#[test]
+fn nobody_pays_more_than_there_is() {
+    let always = |who, pays| Part { who, pays, from: None, to: None };
+    let fee = share(1_500, "own", &[always("a", Pays::Amount(4_000)), always("b", Pays::Share(250_000)), always("c", Pays::Rest)], d("2030-04-01"));
+    // A percent is of the whole, and what is left of it is nothing.
+    assert_eq!(fee, [("a", 1_500), ("b", 0), ("c", 0), ("own", 0)]);
+    let rest = share(12_900, "own", &[always("a", Pays::Rest), always("b", Pays::Amount(4_000))], d("2030-04-01"));
+    assert_eq!(rest, [("b", 4_000), ("a", 8_900), ("own", 0)]);
+}
+
+proptest::proptest! {
+    #[test]
+    fn the_parts_always_come_to_the_amount(amount in 0_i64..5_000_000, parts in proptest::collection::vec((0_i64..3_000_000, 0_i64..4), 0..6)) {
+        let pays = |v: i64, kind: i64| match kind {
+            0 => Pays::Amount(v),
+            1 => Pays::Share(v % 1_000_001),
+            2 => Pays::Agreement(v % 1_000_001),
+            _ => Pays::Rest,
+        };
+        let parts: Vec<Part<usize>> = parts.iter().enumerate().map(|(n, (v, kind))| Part { who: n, pays: pays(*v, *kind), from: None, to: None }).collect();
+        let paid = share(amount, 99, &parts, d("2030-04-01"));
+        proptest::prop_assert_eq!(paid.iter().map(|p| p.1).sum::<i64>(), amount);
+        proptest::prop_assert!(paid.iter().all(|p| p.1 >= 0));
+    }
+}
+
+/// The first bills of a run, of an import and of the list for a switch all have to come to these.
+#[test]
+fn the_first_bill_of_everybody_to_the_cent() {
+    let part = |who, pays, from: &str, to: &str| Part { who, pays, from: (!from.is_empty()).then(|| d(from)), to: (!to.is_empty()).then(|| d(to)) };
+    let all = [
+        part("ben", Pays::Share(333_333), "", ""),
+        part("cleo", Pays::Amount(4_000), "2030-04-15", ""),
+        part("dora", Pays::Amount(500), "", "2030-04-15"),
+        part("quayside", Pays::Rest, "", ""),
+    ];
+    // A part counts from the first bill that begins on or after its first day.
+    assert_eq!(share(12_900, "ada", &all, d("2030-04-01")), [("ben", 4_300), ("dora", 500), ("quayside", 8_100), ("ada", 0)]);
+    assert_eq!(share(12_900, "ada", &all, d("2030-05-01")), [("ben", 4_300), ("cleo", 4_000), ("quayside", 4_600), ("ada", 0)]);
+    assert_eq!(share(0, "ada", &all, d("2030-05-01")), [("ben", 0), ("cleo", 0), ("quayside", 0), ("ada", 0)]);
+    assert_eq!(share(12_900, "ada", &all[..2], d("2030-05-01")), [("ben", 4_300), ("cleo", 4_000), ("ada", 4_600)]);
+    // 32.9595: an agreement is rounded down, any other percent to the nearest cent.
+    assert_eq!(share(12_900, "ada", &[part("quayside", Pays::Agreement(255_500), "", "")], d("2030-04-01")), [("quayside", 3_295), ("ada", 9_605)]);
+    assert_eq!(share(12_900, "ada", &[part("quayside", Pays::Share(255_500), "", "")], d("2030-04-01")), [("quayside", 3_296), ("ada", 9_604)]);
+}
+
+/// An agreement counts from its own day, also inside a month, and a whole month is the same either way.
+#[test]
+fn an_agreement_comes_to_the_same_on_the_bill() {
+    let id = uuid::Uuid::from_u128;
+    let life = |from: &str| Life {
+        starts_on: d("2030-01-01"),
+        ends_on: None,
+        void_from: None,
+        commitment_ends_on: None,
+        terms: vec![Term {
+            from: d("2030-01-01"),
+            plan_id: id(1),
+            plan: "Monthly".into(),
+            cadence: Cadence::Monthly,
+            covers: 1,
+            notice_days: 0,
+            club_id: id(2),
+            account_id: id(3),
+            currency: "USD".into(),
+        }],
+        prices: vec![Price { from: d("2030-01-01"), to: None, amount_minor: 12_900, reason: "imported".into(), note: None, approved_by: None }],
+        extras: vec![],
+        freezes: vec![],
+        people: vec![],
+        addons: vec![],
+        shares: vec![Share { from: d(from), to: None, agreement_id: id(4), company_id: id(5), company: "Quayside Books".into(), basis_points: 2_555 }],
+        charges: vec![],
+        free: vec![],
+    };
+    let april =
+        |from: &str| -> Vec<(i64, i64)> { due(&life(from), d("2030-04-01"), d("2030-04-30"), 1).iter().map(|l| (l.amount_minor, l.company_minor)).collect() };
+    assert_eq!(april("2030-04-01"), [(9_605, 3_295)]);
+    assert_eq!(april("2030-04-16"), [(6_450, 0), (4_802, 1_648)]);
+}
