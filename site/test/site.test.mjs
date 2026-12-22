@@ -94,6 +94,7 @@ test("notes, steps, boxes to tick, tabs and named columns are understood", () =>
   assert.equal(out.match(/data-tab="/g).length, 2);
   assert.match(out, /<span class="k">await<\/span> fetch\(<span class="s">&quot;x&quot;<\/span>\) <span class="c">/);
   assert.match(out, /<td data-name="What" class="short">b/);
+  assert.match(render("# A\n\nThe sum:\n\n    one = two + three\n", "docs/x.md", {}).html, /<div class="code"[^>]*><pre tabindex="0"><code>one = two/);
   assert.throws(() => render("[a](nowhere.md)", "docs/x.md", {}), /no such file/);
 });
 
