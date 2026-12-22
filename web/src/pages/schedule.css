@@ -2,7 +2,7 @@
 /* The title keeps its line, also beside an open class */
 body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days):has(.drawer) .top > div:not(.actions) { flex: 1 0 100%; }
 @media (max-width: 1180px) { .top:has(.actions :is(select, .day-choice)) { flex-wrap: wrap; gap: 16px; } .top:has(.actions :is(select, .day-choice)) > div:not(.actions) { flex: 1 0 100%; } }
-.line { display: block; } .on-phone { display: none; }
+.line { display: block; } .on-phone { display: none; } .if-wide { font-style: normal; }
 .row-actions { display: inline-flex; justify-content: flex-end; gap: 8px; }
 .season-line { padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--mute); } .season-line .button { margin-left: 10px; }
 .section > header + .season-line { margin-top: 0; } .season-line + p { margin-top: 12px; } .season-line + .list > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -80,6 +80,8 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
 .portrait { display: block; width: 100%; max-width: 280px; aspect-ratio: 1; margin-bottom: 28px; border-radius: 10px; object-fit: cover; }
 
 @media (max-width: 1380px) { .days:has(> .icon-button) { padding-inline: 48px; } .days > .icon-button:first-child { right: auto; left: 0; margin: 0; } .days > .icon-button:last-child { left: auto; right: 0; margin: 0; } }
+/* In a narrow column the dashed outline alone shows a plan. The word stays for who listens. */
+@media (max-width: 1300px) { .if-wide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 /* The date of a class that needs cover stays on two lines */
 @media (min-width: 821px) { .covers tbody th { min-width: 178px; } }
 /* The second bar holds more words here than anywhere else */

@@ -132,7 +132,7 @@ const Blocks = memo(function Blocks({ sessions, holds, from, grip, may, lifted, 
             <button type="button" aria-keyshortcuts={may(s) ? "M" : undefined} onPointerDown={(e) => grip.down(e, s)} onKeyDown={(e) => grip.key(e, s)} onClick={() => { if (!grip.wasDrag()) onOpen(s); }}>
               <b>{s.name}</b>
               {/* Only whole lines: as many as the length of the class has room for. */}
-              {wrong && s.minutes < 45 ? last : <span>{at}, {s.state === "planned" ? "planned" : `${s.taken}/${s.capacity}`}</span>}
+              {wrong && s.minutes < 45 ? last : <span>{at}{s.state === "planned" ? <i className="if-wide">, planned</i> : `, ${s.taken}/${s.capacity}`}</span>}
               {s.minutes >= 45 && last}
               {s.minutes >= 60 && s.waiting > 0 && <span>{s.waiting} waiting</span>}
             </button>
