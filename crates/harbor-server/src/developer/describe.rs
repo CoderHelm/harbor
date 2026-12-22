@@ -73,7 +73,9 @@ fn describe(path: &str, o: &mut Operation) {
         p if p.starts_with("/v1/oauth/") => (vec![], true),
         p if p.starts_with("/v1/public/") => (vec![SecurityRequirement::new("publishable_key", none)], true),
         p if p == "/v1/me" || p.starts_with("/v1/me/") => (vec![SecurityRequirement::new("member", scope(path))], true),
-        _ if matches!(o.operation_id.as_deref(), Some("health" | "signInOptions" | "signInWithLink" | "signInWithDirectory")) => (vec![], false),
+        _ if matches!(o.operation_id.as_deref(), Some("health" | "signInOptions" | "signInWithLink" | "beginSignIn" | "finishSignIn" | "signOut")) => {
+            (vec![], false)
+        }
         _ => (vec![SecurityRequirement::new("staff", none), SecurityRequirement::new("secret_key", none)], false),
     };
     let open = needs.is_empty();

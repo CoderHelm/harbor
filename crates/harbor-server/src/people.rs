@@ -73,7 +73,7 @@ fn like(text: &str) -> String {
     format!("%{escaped}%")
 }
 
-// $1 to $4 are the search, $5 the club, $6 the standing.
+// $1 to $3 are the search, $4 the club, $5 the standing, $6 the clubs the caller looks after.
 const MATCHES: &str = "
   ($1::text IS NULL
     OR lower(p.first_name || ' ' || p.last_name || ' ' || coalesce(p.preferred_name, '')) LIKE $1
@@ -82,6 +82,7 @@ const MATCHES: &str = "
     OR p.id IN (SELECT person_id FROM people.person_external_ref WHERE lower(value) = $3)
     OR p.id::text = $3 OR p.id = (SELECT merged_into FROM people.person WHERE id::text = $3))
   AND p.merged_into IS NULL
+  AND people.at_clubs(p.id, $6::uuid[])
   AND ($4::uuid IS NULL OR p.home_club_id = $4)
   AND ($5::text IS NULL
     OR ($5 = 'none' AND NOT EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.person_id = p.id))
@@ -103,7 +104,7 @@ const MATCHES: &str = "
 /// Find people.
 #[utoipa::path(get, path = "/v1/people", operation_id = "findPeople", tag = "People", params(Find), responses((status = 200, body = PersonPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>) -> Result<Json<PersonPage>> {
-    caller.need("people.read")?;
+    let mine = caller.clubs("people.read")?;
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     let digits = search
@@ -128,8 +129,8 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
     let sql = format!(
         "WITH page AS (
            SELECT p.* FROM people.person p WHERE {MATCHES}
-             AND ($6::text IS NULL OR (lower(p.last_name), lower(p.first_name), p.id) > ($6, $7, $8))
-           ORDER BY lower(p.last_name), lower(p.first_name), p.id LIMIT $9)
+             AND ($7::text IS NULL OR (lower(p.last_name), lower(p.first_name), p.id) > ($7, $8, $9))
+           ORDER BY lower(p.last_name), lower(p.first_name), p.id LIMIT $10)
          SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.status, c.name AS home_club,
            (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'email' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS email,
            (SELECT value FROM people.person_contact WHERE person_id = p.id AND kind = 'phone' AND ended_at IS NULL ORDER BY is_primary DESC, id LIMIT 1) AS phone,
@@ -144,7 +145,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
          LEFT JOIN LATERAL (
            SELECT coalesce(sum(l.amount_minor), 0)::bigint AS owes_minor, coalesce(min(l.currency), min(a.currency))::text AS currency
            FROM billing.account a LEFT JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-           WHERE a.person_id = p.id HAVING count(*) > 0 AND count(DISTINCT l.currency) <= 1) owed ON true
+           WHERE a.person_id = p.id AND ($6::uuid[] IS NULL OR a.club_id = ANY($6)) HAVING count(*) > 0 AND count(DISTINCT l.currency) <= 1) owed ON true
          ORDER BY lower(p.last_name), lower(p.first_name), p.id"
     );
     let count_sql = format!("SELECT count(*) FROM (SELECT 1 FROM people.person p WHERE {MATCHES} LIMIT 1000) x");
@@ -154,6 +155,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         .bind(&search)
         .bind(q.club_id)
         .bind(&q.standing)
+        .bind(&mine)
         .bind(last)
         .bind(first)
         .bind(id)
@@ -161,7 +163,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Find>)
         .fetch_all(&app.pool)
         .await?;
     let (count,): (i64,) =
-        sqlx::query_as(fixed(count_sql)).bind(&pattern).bind(&phone).bind(&search).bind(q.club_id).bind(&q.standing).fetch_one(&app.pool).await?;
+        sqlx::query_as(fixed(count_sql)).bind(&pattern).bind(&phone).bind(&search).bind(q.club_id).bind(&q.standing).bind(&mine).fetch_one(&app.pool).await?;
     let more = people.len() as i64 > limit;
     people.truncate(limit as usize);
     let next = match people.last() {
@@ -337,13 +339,33 @@ async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile>
     sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("person"))
 }
 
+/// The id this person has now, when they are known at one of these clubs. None is every club. Someone at
+/// another club is as good as not there.
+pub async fn known_at(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Result<Uuid> {
+    let id = now(db, id).await?;
+    let (there,): (bool,) = sqlx::query_as("SELECT people.at_clubs($1, $2)").bind(id).bind(clubs).fetch_one(db).await?;
+    if there { Ok(id) } else { Err(Error::not_found("person")) }
+}
+
+/// The same for someone a request names. Whoever a caller can open the page of, they can book for and sell to.
+/// A caller who sees no people at all, such as a key that only books, goes by the clubs where they may do this.
+pub async fn seen(db: &mut PgConnection, caller: &Caller, doing: &str, id: Uuid) -> Result<Uuid> {
+    let clubs = caller.clubs("people.read").or_else(|_| caller.clubs(doing))?;
+    known_at(db, id, &clubs).await
+}
+
+/// Says that there is nobody by that id in the words of a form.
+pub fn no_such(field: &str) -> impl FnOnce(Error) -> Error {
+    move |e| if matches!(e, Error::Told(_)) { Error::invalid(field, "There is no such person.") } else { e }
+}
+
 /// One person, with everything staff need to help them.
 #[utoipa::path(get, path = "/v1/people/{id}", operation_id = "readPerson", tag = "People", params(("id" = Uuid, Path)),
     responses((status = 200, body = Person), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need("people.read")?;
+    let mine = caller.clubs("people.read")?;
     let mut db = app.pool.acquire().await?;
-    let id = now(&mut db, id).await?;
+    let id = known_at(&mut db, id, &mine).await?;
     let profile = profile(&mut db, id, false).await?;
     let contacts: Vec<Contact> = sqlx::query_as(
         "SELECT id, kind, value, label, line1, line2, city, region, postal_code, country::text AS country, is_primary
@@ -383,9 +405,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
            a.currency::text AS currency, payer.id AS payer_id, payer.first_name || ' ' || payer.last_name AS payer_name
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
          JOIN billing.account a ON a.id = m.account_id JOIN people.person payer ON payer.id = a.person_id
-         WHERE a.person_id = $1 OR m.id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1)
+         WHERE (a.person_id = $1 OR m.id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1)) AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC, m.id",
-    ).bind(id).fetch_all(&mut *db).await?;
+    ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
     let mut memberships = Vec::with_capacity(terms.len());
     for t in terms {
         let people = sqlx::query_as(
@@ -408,8 +430,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
            pm.label AS pays_with, pm.expires_on AS pays_with_expires_on
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id
          LEFT JOIN LATERAL (SELECT coalesce(label, initcap(kind)) AS label, expires_on FROM billing.payment_method WHERE account_id = a.id ORDER BY is_default DESC, id LIMIT 1) pm ON true
-         WHERE a.person_id = $1 ORDER BY c.name, a.id",
-    ).bind(id).fetch_all(&mut *db).await?;
+         WHERE a.person_id = $1 AND ($2::uuid[] IS NULL OR a.club_id = ANY($2)) ORDER BY c.name, a.id",
+    ).bind(id).bind(&mine).fetch_all(&mut *db).await?;
     let notes: Vec<Note> = sqlx::query_as("SELECT id, body, author, written_at FROM people.person_note WHERE person_id = $1 ORDER BY written_at DESC, id DESC")
         .bind(id)
         .fetch_all(&mut *db)
@@ -526,7 +548,12 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
 #[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
     responses((status = 201, body = Profile), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let mine = caller.clubs("people.write")?;
+    match body.home_club_id {
+        Some(club) => caller.need_at("people.write", club)?,
+        None if mine.is_some() => return Err(Error::invalid("home_club_id", "Choose their home club.")),
+        None => {}
+    }
     let first = name("first_name", &body.first_name)?;
     let last = name("last_name", &body.last_name)?;
     birth(body.birth_date)?;
@@ -588,7 +615,7 @@ pub struct PersonChange {
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
     responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let mine = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
     let route = format!("PATCH /v1/people/{id} {expected}");
     let mut change = match change::begin(&app, &caller, &headers, &body, &route).await? {
@@ -596,8 +623,14 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let id = now(tx, id).await?;
+    let id = known_at(tx, id, &mine).await?;
     let before = profile(tx, id, true).await?;
+    if let Some(to) = body.home_club_id.filter(|to| Some(*to) != before.home_club_id) {
+        // Moving someone takes a say at both clubs.
+        for club in [Some(to), before.home_club_id].into_iter().flatten() {
+            caller.need_at("people.write", club)?;
+        }
+    }
     if before.version != expected {
         return Err(Error::stale());
     }
@@ -664,7 +697,7 @@ pub struct NewNote {
 #[utoipa::path(post, path = "/v1/people/{id}/notes", operation_id = "addNote", tag = "People", params(("id" = Uuid, Path)), request_body = NewNote,
     responses((status = 201, body = Note), (status = 422, body = Problem)))]
 pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewNote>) -> Result<Answer> {
-    caller.need("people.write")?;
+    let mine = caller.clubs("people.write")?;
     let text = body.body.trim();
     if text.is_empty() {
         return Err(Error::invalid("body", "Write something first."));
@@ -680,7 +713,7 @@ pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let id = now(tx, id).await?;
+    let id = known_at(tx, id, &mine).await?;
     let actor = caller.actor();
     let author = actor["name"].as_str().unwrap_or_default().to_string();
     let note: Note =

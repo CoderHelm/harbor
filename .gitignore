@@ -10,6 +10,9 @@ node_modules
 /web/test-results
 /web/shots
 /web/playwright-report
+/site/dist
+/site/test-results
+/site/playwright-report
 .env
 .env.*
 *.log

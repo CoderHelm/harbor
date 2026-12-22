@@ -115,6 +115,7 @@ pub struct Export {
 #[utoipa::path(post, path = "/v1/exports", operation_id = "startExport", tag = "Moving data", responses((status = 202, body = Export)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) -> Result<Answer> {
     caller.need("export.read")?;
+    caller.just_proved()?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), "POST /v1/exports").await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),

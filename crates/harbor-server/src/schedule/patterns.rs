@@ -371,7 +371,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| Error::not_found("pattern"))?;
-    caller.need_at("schedule.write", club)?;
+    caller.need_of("schedule.write", club, "pattern")?;
     lock_schedule(tx, club).await?;
     sessions::may_write(tx, &By::from(caller.actor()), Some(id)).await?;
     let p = one(tx, id).await?;
@@ -384,7 +384,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
 #[utoipa::path(patch, path = "/v1/schedule/patterns/{id}", operation_id = "changePattern", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PatternChange,
     responses((status = 200, body = PatternResult), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternChange>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let expected = change::expected_version(&headers)?;
     if body.dry_run {
         headers.remove("idempotency-key");
@@ -488,7 +488,7 @@ pub struct PatternEnd {
 #[utoipa::path(post, path = "/v1/schedule/patterns/{id}/end", operation_id = "endPattern", tag = "Schedule", params(("id" = Uuid, Path)), request_body = PatternEnd,
     responses((status = 200, body = PatternResult), (status = 422, body = Problem)))]
 pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternEnd>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     let reason = filled("reason", &body.reason)?;
     if body.dry_run {
         headers.remove("idempotency-key");

@@ -15,7 +15,7 @@ Each kind of caller is its own type in the code. A route for staff reads only th
 
 ## Apps
 
-An **app** is one website or phone app that the club lets in. Staff with `settings.manage` register it. It has:
+An **app** is one website or phone app that the club lets in. Staff with `settings.manage` register it, after a sign in from the last ten minutes. A secret key can list apps but not add or change one. It has:
 
 - a **publishable key** that starts with `hbp_`. It is also the app's `client_id` when members sign in. It can be read in the page's source and that is fine: it opens only what the club shows everybody. It is stored as it is, and shown again at any time;
 - **allowed origins**, such as `https://www.example.com`. Exact, with no wildcards;

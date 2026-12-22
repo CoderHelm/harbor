@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import api, { Failure, type Schemas, ask, once } from "../api";
+import api, { Failure, type Schemas, ask, once, sure } from "../api";
 import { useClub } from "../club";
 import { Area, Button, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Section, Tick, toast } from "../ui";
 import "./developers.css";
@@ -83,8 +83,8 @@ function Form({ app }: { app?: App }) {
     mutationFn: () => {
       const body: Schemas["AppFields"] = { name, origins: lines(origins), redirects: lines(redirects), scopes: may, clubs: some, may_join: join };
       return app
-        ? ask(api.PUT("/v1/apps/{id}", { params: { path: { id: app.id }, header: { "If-Match": `"${app.version}"` } }, headers: key, body }))
-        : ask(api.POST("/v1/apps", { headers: key, body }));
+        ? sure(() => api.PUT("/v1/apps/{id}", { params: { path: { id: app.id }, header: { "If-Match": `"${app.version}"` } }, headers: key, body }))
+        : sure(() => api.POST("/v1/apps", { headers: key, body }));
     },
     onSettled: () => renew(once()),
     onSuccess: async (saved) => {

@@ -1,6 +1,6 @@
 # Install Harbor in your AWS account
 
-> **There is no release yet, and this has not been tried in a real account.** The template is checked on every change. Try it in an account that holds nothing you need, and tell us what happened.
+> There is no release yet, so there is nothing to install from here until the first one is out. Installing, removing Harbor and bringing it back have been proven on a real AWS account. Updating, and signing in as it is now, have not been tried there yet. [What works today](status.md) has the latest.
 
 Everything Harbor makes is in one CloudFormation stack in your own account, named `harbor-<name>`. It takes 10 to 25 minutes, most of it waiting for the database and CloudFront. You need to be an administrator of the account.
 
@@ -41,18 +41,12 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Hostname`, `DomainCertificateArn` | Your own address. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
 | `AutoUpdate` | `on` lets Harbor update itself in the hour you choose |
 
-More staff are added in the Cognito console for now, in the user pool named after the install.
+More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
-## Updating
+## Afterwards
 
-Harbor looks for a release every hour and shows it under **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
-
-The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once by updating the stack in the CloudFormation console with a role of their own.
-
-## Removing
-
-Delete the stack, in the console or with `uninstall`. A last snapshot of the database is **always** kept, and so are the files unless `KeepFilesOnDelete` is `false`. Deleting in the console also leaves the update role and its limit, in IAM under the path `/harbor-update/`: a role cannot delete itself. They cost nothing, and `uninstall` removes them.
-
-AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure. To come back, run the command `uninstall` printed at the end, `npx -y github:CoderHelm/harbor install --restore <snapshot>`, or set `RestoreFromSnapshot` to the name of the snapshot in the console. Sign-in starts fresh: staff are invited again.
-
-Take a copy first if you are moving on: **Move data**, then **Make a copy**, gives you everything as plain files.
+- [What it costs](costs.md)
+- [Updating](updating.md)
+- [Backups and restoring](backups.md)
+- [Uninstalling](uninstalling.md)
+- [Moving your data in](moving-in.md)

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::door::Member;
 use super::oauth::{self, SignedIn};
-use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, Purpose, Receipt, Shared, When};
+use super::parts::{Asker, MemberBooking, NewBookingAsk, Page, Paper, PaymentPurpose, Receipt, Shared, When};
 use super::public::club_today;
 use crate::app::App;
 use crate::change::{self, Answer, Begin, audit, event, expected_version};
@@ -491,7 +491,7 @@ pub async fn receipts(State(app): State<App>, Extension(parts): Extension<Shared
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct PaymentAsk {
     pub club_id: Uuid,
-    pub purpose: Purpose,
+    pub purpose: PaymentPurpose,
     /// Where to come back to: a page of one of the app's allowed origins, or one of its redirect addresses.
     #[schema(example = "https://www.example.com/account")]
     pub return_url: String,

@@ -241,7 +241,7 @@ pub struct Page {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Purpose {
+pub enum PaymentPurpose {
     /// Pay what is owed.
     Pay,
     /// Store a card or a bank account for later payments.
@@ -320,7 +320,7 @@ pub trait Parts: Send + Sync {
         not_ready("receipts")
     }
     /// The provider's own page. Card details are typed there and nowhere else.
-    fn payment_page<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, club: Uuid, purpose: Purpose, return_url: &'a str) -> Later<'a, Page> {
+    fn payment_page<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, club: Uuid, purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
         not_ready("online payment")
     }
 }

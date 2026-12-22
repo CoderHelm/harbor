@@ -483,7 +483,7 @@ impl Parts for Sample {
         })
     }
 
-    fn payment_page<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, _club: Uuid, _purpose: Purpose, return_url: &'a str) -> Later<'a, Page> {
+    fn payment_page<'a>(&'a self, _tx: &'a mut PgConnection, _by: Asker<'a>, _club: Uuid, _purpose: PaymentPurpose, return_url: &'a str) -> Later<'a, Page> {
         Box::pin(async move { Ok(Page { url: paid(return_url) }) })
     }
 }

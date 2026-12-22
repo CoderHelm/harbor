@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use common::{actor, app, folder, with_key};
+use common::{Browser, actor, app, folder, with_key};
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
@@ -90,12 +90,16 @@ impl World {
         world
     }
 
+    /// The first to sign in, who may do everything.
+    async fn admin(&self) -> Browser {
+        Browser::staff(&self.app, "ivy@example.com", &[]).await
+    }
+
     /// Registers an app, with these fields in place of the usual ones.
     async fn site(&self, with: Value) -> (Uuid, String) {
         let mut body = json!({ "name": "Tidewater website", "origins": [SITE], "redirects": [BACK], "scopes": ["profile", "bookings", "membership", "documents", "billing"] });
         body.as_object_mut().unwrap().extend(with.as_object().unwrap().clone());
-        let staff = with_key(&self.app, &["settings.manage"]).await;
-        let made = staff.send("POST", "/v1/apps", Some(body)).await;
+        let made = self.admin().await.post("/v1/apps", body).await;
         assert_eq!(made.status, 201, "{}", made.body);
         (made.body["id"].as_str().unwrap().parse().unwrap(), made.body["key"].as_str().unwrap().into())
     }
@@ -560,8 +564,7 @@ async fn tokens_run_out_and_signing_out_ends_them(pool: PgPool) {
     // Somebody closed at the desk is out at once, and an app that is ended takes everybody with it.
     sqlx::query("UPDATE people.person SET status = 'closed' WHERE first_name = 'Ada'").execute(&w.app.pool).await.unwrap();
     assert_eq!((w.me(&one, "GET", "/v1/me", None).await.status, w.refresh(&one).await.status), (401, 400));
-    let staff = with_key(&w.app, &["settings.manage"]).await;
-    assert_eq!(staff.send("DELETE", &format!("/v1/apps/{}", w.id), None).await.status, 204);
+    assert_eq!(w.admin().await.send("DELETE", &format!("/v1/apps/{}", w.id), None, None).await.status, 204);
     let bearer = format!("Bearer {}", eve["access_token"].as_str().unwrap());
     assert_eq!(w.call("GET", "/v1/me", &[("authorization", &bearer)], None).await.status, 401);
     assert_eq!(w.call("GET", "/v1/public/clubs", &[("x-harbor-key", &w.key)], None).await.status, 401);
@@ -1040,6 +1043,43 @@ async fn a_block_on_signing_in_keeps_a_member_out(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_of_another_club_cannot_tell_that_a_member_exists(pool: PgPool) {
+    let w = World::new(pool).await;
+    w.sign_in("ada@example.com", &[]).await;
+    let ada = w.person("Ada").await;
+    sqlx::query("UPDATE people.person SET home_club_id = $1, birth_date = NULL, adult_said = true WHERE id = $2")
+        .bind(w.club)
+        .bind(ada)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    let south = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater South', 'America/New_York', 'USD', 'US')")
+        .bind(south)
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Looks after members', '{people.read,people.write}')")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    let there = Browser::staff(&w.app, "grace@example.com", &[("Looks after members", Some(vec![south]))]).await;
+    let ask = async |b: &Browser, id: Uuid| {
+        [
+            b.get(&format!("/v1/people/{id}/sign-ins")).await,
+            b.send("PUT", &format!("/v1/people/{id}/adult"), None, Some(json!({ "adult": true, "how": "Saw a card" }))).await,
+            b.send("DELETE", &format!("/v1/people/{id}/sign-ins"), None, None).await,
+        ]
+    };
+    for (theirs, missing) in ask(&there, ada).await.iter().zip(&ask(&there, Uuid::now_v7()).await) {
+        assert_eq!((theirs.status.as_u16(), &theirs.body), (404, &missing.body));
+    }
+    let here = Browser::staff(&w.app, "hugo@example.com", &[("Looks after members", Some(vec![w.club]))]).await;
+    let [signed_in, said, out] = ask(&here, ada).await;
+    assert_eq!((signed_in.body.as_array().unwrap().len(), said.status.as_u16(), out.status.as_u16()), (1, 200, 204), "{}", said.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn staff_sign_a_member_out_everywhere(pool: PgPool) {
     let w = World::new(pool).await;
     let (one, two, eve) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("ada@example.com", &[]).await, w.sign_in("eve@example.com", &[]).await);
@@ -1280,15 +1320,20 @@ async fn staff_look_after_apps(pool: PgPool) {
     let w = World::new(pool).await;
     let ada = w.sign_in("ada@example.com", &[]).await;
     assert_eq!(with_key(&w.app, &["people.read", "people.write"]).await.get("/v1/apps").await.status, 403);
-    let staff = with_key(&w.app, &["settings.manage"]).await;
-    let all = staff.get("/v1/apps").await.body;
+    // A key can look, and never decides who comes in.
+    let key = with_key(&w.app, &["settings.manage"]).await;
+    let all = key.get("/v1/apps").await.body;
     assert_eq!((all[0]["signed_in"].as_i64(), all[0]["version"].as_i64()), (Some(1), Some(1)));
     let path = format!("/v1/apps/{}", w.id);
     let less = json!({ "name": "Website", "origins": [SITE], "redirects": [BACK], "scopes": ["profile"] });
-    assert_eq!(staff.send("PUT", &path, Some(less.clone())).await.status, 428);
-    let staff = staff.with("if-match", "\"1\"");
-    assert_eq!(staff.send("PUT", &path, Some(less.clone())).await.status, 200);
-    assert_eq!(staff.send("PUT", &path, Some(less)).await.status, 412);
+    let key = key.with("if-match", "\"1\"");
+    for (method, path, body) in [("POST", "/v1/apps", Some(less.clone())), ("PUT", path.as_str(), Some(less.clone())), ("DELETE", path.as_str(), None)] {
+        assert_eq!(key.send(method, path, body).await.status, 403, "{method}");
+    }
+    let staff = w.admin().await;
+    assert_eq!(staff.send("PUT", &path, None, Some(less.clone())).await.status, 428);
+    assert_eq!(staff.send("PUT", &path, Some(1), Some(less.clone())).await.status, 200);
+    assert_eq!(staff.send("PUT", &path, Some(1), Some(less.clone())).await.status, 412);
     // What is taken from the app is taken from members signed in now, and stays gone after a refresh.
     assert_eq!(w.me(&ada, "GET", "/v1/me/balance", None).await.status, 403);
     assert_eq!(w.refresh(&ada).await.body["scope"], "profile");
@@ -1299,7 +1344,12 @@ async fn staff_look_after_apps(pool: PgPool) {
         json!({ "name": "x", "may_join": true }),
         json!({ "name": "x", "clubs": [] }),
     ] {
-        assert_eq!(staff.send("POST", "/v1/apps", Some(bad.clone())).await.status, 422, "{bad}");
+        assert_eq!(staff.post("/v1/apps", bad.clone()).await.status, 422, "{bad}");
+    }
+    // Where members come back to is where their sign-in goes, so it takes a fresh proof of who is asking.
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '1 hour'").execute(&w.app.pool).await.unwrap();
+    for r in [staff.post("/v1/apps", less.clone()).await, staff.send("PUT", &path, Some(2), Some(less)).await] {
+        assert_eq!((r.status.as_u16(), r.body["type"].as_str()), (403, Some("prove_again")));
     }
 }
 
