@@ -112,6 +112,20 @@ async fn two_readers_at_once_take_one_payment() -> Result<()> {
     w.proven().await
 }
 
+/// The other desk has not seen yet that the debt was paid.
+#[tokio::test]
+async fn a_debt_paid_at_one_reader_is_not_taken_at_another() -> Result<()> {
+    let (mut w, reader) = somebody_owes().await?;
+    let other = w.add_reader(DOOR).await?;
+    w.at_reader(DESK, vec![pays()]).await?;
+    w.at_reader(DOOR, vec![pays()]).await?;
+    assert!(w.pay_at_reader(&reader, 0, PRICE).await?.went()?, "nobody could pay");
+    w.deliver().await?;
+    w.pay_at_reader(&other, 0, PRICE).await?.went()?;
+    w.days(8).await?;
+    w.proven().await
+}
+
 #[tokio::test]
 async fn money_from_the_reader_is_given_back_once() -> Result<()> {
     let (mut w, reader) = somebody_owes().await?;

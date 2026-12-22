@@ -98,8 +98,7 @@ async fn a_debt_of_a_company_is_tried_again_after_it_left_the_reader() -> Result
 async fn an_open_page_for_a_new_card_does_not_lose_the_month() -> Result<()> {
     for company in [false, true] {
         let (mut w, n) = payer(company).await?;
-        let page = format!("/v1/billing/accounts/{}/methods", w.account(n));
-        w.post(&page, json!({ "kind": "card" })).await?.done()?;
+        w.open_page(w.account(n), "card").await?;
         w.bill().await?;
         w.days(ALL_STEPS).await?;
         w.rest().await?;

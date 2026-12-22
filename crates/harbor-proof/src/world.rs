@@ -1116,7 +1116,16 @@ impl World {
                     credit_before: credit,
                     by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history"),
                 });
-                for r in list(&self.get(&format!("/v1/payments/{id}")).await?["refunds"]) {
+                let whole = self.get(&format!("/v1/payments/{id}")).await?;
+                let open: i64 = list(&whole["disputes"]).iter().filter(|d| d["state"] == "open").map(|d| number(d, "/amount_minor")).sum();
+                if open > 0 && !p["look"].is_null() {
+                    let name = &self.told[self.told[n].gone_into.unwrap_or(n)].name;
+                    if let Some(payer) = b.payers.iter_mut().find(|p| p.name == *name) {
+                        payer.disputed += open;
+                        payer.listed.push("a payment in dispute".into());
+                    }
+                }
+                for r in list(&whole["refunds"]) {
                     b.refunds.push(GivenBack { id: string(r, "/id"), state: string(r, "/state"), amount: number(r, "/amount_minor") });
                 }
                 let item: Option<(String, String)> = sqlx::query_as(

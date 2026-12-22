@@ -201,6 +201,20 @@ async fn one_bill_is_charged_once_whoever_presses() -> Result<()> {
     w.proven().await
 }
 
+/// Somebody still has the bill open on their screen as it was before a colleague charged it.
+#[tokio::test]
+async fn a_bill_that_was_just_paid_is_not_charged_again() -> Result<()> {
+    let mut w = World::open(members(1)).await?;
+    w.next(0, empty_card()).await?;
+    w.bill().await?;
+    let bill = w.bill_for(0).await?;
+    assert!(w.charge(0, PRICE, Some(&bill)).await?.went()?, "nobody could charge it");
+    w.deliver().await?;
+    w.charge(0, PRICE, Some(&bill)).await?.went()?;
+    w.deliver().await?;
+    w.proven().await
+}
+
 #[tokio::test]
 async fn a_request_without_a_key_does_not_charge_twice() -> Result<()> {
     let mut w = World::open(members(1)).await?;

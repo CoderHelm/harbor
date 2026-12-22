@@ -1,5 +1,7 @@
 //! Payers that are a company, with no person behind them.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, ensure};
 use chrono::{Days, NaiveDate};
 use serde_json::json;
@@ -37,8 +39,7 @@ impl World {
         self.post_version(0, "PATCH", &path, version, charge).await?.done().context("the company is to be charged")?;
 
         let kind = if method == "visa" { "card" } else { "bank" };
-        let page = self.post(&format!("/v1/billing/accounts/{account}/methods"), json!({ "kind": kind })).await?.done()?;
-        ensure!(page["state"] == "ready", "the company got no page for its {kind}: {page}");
+        self.open_page(&account, kind).await?;
         self.bank(Event::StoredOnPage { token: token(n), method: method.into(), last_four: format!("100{n}") }).await?;
         self.deliver().await?;
         let now = self.get(&format!("/v1/billing/accounts/{account}")).await?;
@@ -61,6 +62,27 @@ impl World {
             ..Told::default()
         });
         Ok(n)
+    }
+
+    /// Asks for a page on which a card or bank account is typed in, and waits for its address the
+    /// way Harbor's own pages do: with a queue in between it comes after the first answer.
+    pub async fn open_page(&self, account: &str, kind: &str) -> Result<()> {
+        let mut ask = json!({ "kind": kind });
+        // Some versions of Harbor want to know which words the payer read and agreed to.
+        let words = self.send(0, "GET", &format!("/v1/billing/accounts/{account}/agreements"), &[], None).await?;
+        if words.status == 200 {
+            ask["agreed"] = words.done()?[kind]["version"].clone();
+        }
+        let mut page = self.post(&format!("/v1/billing/accounts/{account}/methods"), ask).await?.done()?;
+        for _ in 0..600 {
+            if page["state"] != "asked" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            page = self.get(&format!("/v1/billing/setups/{}", string(&page, "/id"))).await?;
+        }
+        ensure!(page["state"] == "ready" && page["url"].is_string(), "there was no page for a {kind} within a minute: {page}");
+        Ok(())
     }
 
     /// The names of the lists on which a payer is today, for a story that wants one of them.

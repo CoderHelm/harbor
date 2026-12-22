@@ -75,7 +75,8 @@ case ",$features," in
     # The power goes at a statement by way of the relay, and the functions are not behind it.
     if [ "${PROOF_PATH:-}" = aws ]; then
       prove functions --test functions -- "$story"
-      prove stories --test stories -- "$story" --skip power_was_cut
+      # A run does not wait there between two payers, so a card cannot be changed in the middle of it.
+      prove stories --test stories -- "$story" --skip power_was_cut --skip the_preview_did_not_show
     else
       prove stories --test stories -- "$story"
     fi

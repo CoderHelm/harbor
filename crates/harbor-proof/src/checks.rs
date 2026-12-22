@@ -30,6 +30,8 @@ pub struct Payer {
     pub harbor_owes: i64,
     /// What is listed as open elsewhere: days nobody is known to have billed, or a debt in another system that still collects it.
     pub open_elsewhere: i64,
+    /// What the provider holds back in disputes that Harbor shows as open. It is neither owed nor paid until they end.
+    pub disputed: i64,
     /// What another system took after it was no longer allowed to. Harbor cannot prevent it, and has to show it.
     pub taken_wrongly: i64,
     /// The lists on which a person sees today that this payer paid twice.
@@ -167,12 +169,13 @@ impl Books {
             } else if paid > p.owed && !theirs {
                 say(1, format!("{} paid {} and owed {}", p.name, money(paid), money(p.owed)));
             }
+            let disputed = p.disputed.min(returned);
             let short = p.owed - p.forgiven - p.goodwill - paid;
-            if short > 0 && (p.listed.is_empty() || p.harbor_owes.max(p.open_elsewhere) < short) {
+            if short > 0 && (p.listed.is_empty() || p.harbor_owes.max(p.open_elsewhere) + disputed < short) {
                 say(2, format!("{} has not paid {}. Harbor says they owe {}, and lists them for {:?}", p.name, money(short), money(p.harbor_owes), p.listed));
             }
             let back = returned + p.hand_out + p.harbor_credit + p.gifts_spent;
-            let kept = (p.owed - p.gifts_bought - p.forgiven - p.harbor_owes).max(0);
+            let kept = (p.owed - p.gifts_bought - p.forgiven - p.harbor_owes - disputed).max(0);
             let came = taken + p.hand_in + p.goodwill + p.gifts_used;
             if back > 0 && back + kept > came {
                 say(4, format!("{} got back or can spend {}, and keeps {} of membership, for {} that came in", p.name, money(back), money(kept), money(came)));
@@ -398,6 +401,19 @@ mod tests {
         assert_eq!(b.broken(), []);
         b.payers[0].harbor_owes = 10_000;
         assert_eq!(rules(&b), [2], "a list with too little on it");
+    }
+
+    #[test]
+    fn money_in_a_dispute_has_to_be_shown_and_is_not_owed_yet() {
+        let mut b = good();
+        b.provider.disputes.push(crate::bank::Dispute { psp: "D1".into(), payment: "PSP1".into(), amount: 12_900, withdrawn: true, at: Utc::now() });
+        assert_eq!(rules(&b), [2, 4]);
+        b.payers[0].disputed = 12_900;
+        assert_eq!(rules(&b), [2], "an open dispute nobody is shown");
+        b.payers[0].listed = vec!["a payment in dispute".into()];
+        assert_eq!(b.broken(), []);
+        b.payers[0].disputed = 10_000;
+        assert_eq!(rules(&b), [2, 4], "a dispute with too little in it");
     }
 
     #[test]

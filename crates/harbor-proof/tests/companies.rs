@@ -91,8 +91,9 @@ async fn a_company_loses_a_dispute() -> Result<()> {
     w.bar(company, "the company disputed a charge on it")?;
     w.deliver().await?;
     w.bank(Event::DisputeLost { payment }).await?;
-    w.days(8).await?;
+    w.deliver().await?;
     ensure!(!w.lists_with(company).await?.is_empty(), "a company whose money went back is on no list");
+    w.days(8).await?;
     w.proven().await
 }
 
