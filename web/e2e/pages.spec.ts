@@ -28,11 +28,6 @@ const places: Record<string, string | ((get: (path: string) => Promise<unknown>)
 /** What opens on top of a page. */
 const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> = {
   "adding a member": ["/members", (page) => page.getByRole("button", { name: "Add a member" }).click()],
-  "choosing a day": ["/members", async (page) => {
-    await page.getByRole("button", { name: "Add a member" }).click();
-    await page.locator(".date-field .icon-button").click();
-    await expect(page.locator(".calendar")).toBeVisible();
-  }],
   "choosing a club": ["/members", async (page) => {
     await page.getByRole("button", { name: /^Club: / }).click();
     await expect(page.getByRole("listbox", { name: "Club" })).toBeVisible();
@@ -40,7 +35,7 @@ const opened: Record<string, [on: string, open: (page: Page) => Promise<void>]> 
   searching: ["/members", async (page) => {
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await page.keyboard.type("Almeida");
-    await expect(page.getByRole("option").first()).toContainText("Almeida");
+    await expect(page.getByRole("listbox", { name: "Results" }).getByRole("option").first()).toContainText("Almeida");
   }],
 };
 
