@@ -10,6 +10,8 @@ A handler has `#[utoipa::path(...)]` with an `operation_id` and is added with `.
 
 The handler takes a `Caller` and asks before it reads the body for mistakes or looks anything up. Otherwise a refusal tells someone what exists.
 
+A handler that takes `Json<T>` answers `422` to a body it cannot read before it is asked anything. Take `body: Sent<T>` from `error.rs` instead, and write `let Json(body) = body?;` after the permission.
+
 | The route is about | Ask with |
 | --- | --- |
 | All clubs, such as settings or something every club shares | `caller.need("x.write")?` |
@@ -29,7 +31,7 @@ Four mistakes to look for:
 
 Something that cannot be undone, or that gives access or money away, also asks `caller.just_proved()?`, which wants a sign in from the last ten minutes. A key passes that, so where a key must never do it, ask `caller.proved_person()?` instead, or `caller.person()?` when an older sign in is good enough.
 
-Money has two rules more. Approving, starting or resuming a run, approving a write off and changing the payment provider ask `proved_person`, and the refund limit of a club asks `person`. Giving money away asks for `caller.gives_back()` where another route names a permission: `billing.write` for a person and `billing.refund` for a key. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
+Money has two rules more. Approving, starting or resuming a run, approving a write off, changing the payment provider and changing who shares a bill ask `proved_person`, and the refund limit of a club asks `person`. Giving money away asks for `caller.gives_back()` where another route names a permission: `billing.write` for a person and `billing.refund` for a key. Where the same person may not do both halves, compare `auth::behind`, so that a key does not stand in for whoever made it.
 
 A new permission goes in `PERMISSIONS` in `auth.rs`, in the table in [the API page](spec/04-api-and-events.md), in the roles of a migration where it belongs, and with words people understand in `web/src/pages/settings/rights.ts`.
 

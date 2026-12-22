@@ -77,6 +77,7 @@ const FREE: &[&str] = &[
     "DELETE /v1/switch-exceptions/{id}",
     "DELETE /v1/terminals/{id}",
     // Nothing is written.
+    "POST /v1/billing/splits/preview",
     "POST /v1/imports/{id}/mapping/try",
     "POST /v1/memberships/preview",
     "POST /v1/memberships/{id}/changes/preview",

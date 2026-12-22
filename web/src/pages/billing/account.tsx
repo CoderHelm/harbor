@@ -5,6 +5,7 @@ import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { date, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
+import { howMuch } from "./share";
 import { type Can, how, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
@@ -47,7 +48,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
         {!removing && <Wrong error={change.error} />}
         {a.methods.length > 0 && <p className="part"><TextButton onClick={() => setAsking("agreed")}>What the payer agreed to</TextButton></p>}
       </Section>
-      {a.splits.length > 0 && <Section title="Shared bills"><Facts rows={a.splits.map((s) => [s.plan, <>{s.share_ppm ? `${s.share_ppm / 10_000}%` : money(s.amount_minor ?? 0, c)} {s.account_id === a.id ? `of the membership of ${s.member ?? "somebody"}` : `paid by ${s.payer}`}{(s.note || s.ends_on) && <small>{[s.note, s.ends_on && `Until ${date(s.ends_on)}`].filter(Boolean).join(". ")}</small>}</>])} /></Section>}
+      {a.splits.length > 0 && <Section title="Shared bills"><Facts rows={a.splits.map((s) => [s.plan, <>{howMuch(s, c)}, {s.account_id === a.id ? `of the membership of ${s.member ?? "somebody"}` : `paid by ${s.payer}`}{(s.note || s.ends_on) && <small>{[s.note, s.ends_on && `Until ${date(s.ends_on)}`].filter(Boolean).join(". ")}</small>}<small><Link className="link" to={`/billing/share/${s.membership_id}`}>Who pays how much</Link></small></>])} /></Section>}
       {a.booking_fees.length > 0 && (
         <Section title="Late cancels and no shows">
           {a.booking_fees.some((f) => f.reason === "not_billed") && <p className="quiet">Fees that are not billed yet come with the next bill.</p>}

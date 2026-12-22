@@ -30,8 +30,11 @@ pub fn routes() -> Vec<Route> {
         ("listPayingCompanies", May("billing.read", Its), none()),
         // A company is the same at every club.
         ("changeCompanyBilling", May("billing.write", Every), none()),
-        ("splitBill", May("billing.write", Its), split),
-        ("endSplit", May("billing.write", Its), json!({ "ends_on": day })),
+        ("readShares", May("billing.read", Its), none()),
+        ("splitBill", person(May("billing.write", Its)), split.clone()),
+        ("previewSplit", May("billing.write", Its), json!({ "add": split })),
+        ("changeSplit", person(May("billing.write", Its)), json!({ "from": day, "amount_minor": 1 })),
+        ("endSplit", person(May("billing.write", Its)), json!({ "ends_on": day })),
         ("storePaymentMethod", May("billing.write", Its), json!({ "kind": "card" })),
         ("changePaymentMethod", May("billing.write", Its), json!({ "action": "use" })),
         ("readSetup", May("billing.read", Its), none()),

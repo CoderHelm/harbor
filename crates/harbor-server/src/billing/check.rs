@@ -1,7 +1,7 @@
 //! Whether a run left anybody out. It counts the days of every membership one by one and does not
 //! use what the run worked out, so a mistake there cannot hide itself here.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -66,6 +66,8 @@ pub struct LeftOver {
     pub reason: String,
     /// The days of the month nobody was billed for.
     pub days: i64,
+    /// For `not_paid`, `unknown` and `paid_too_much` what the bill comes to. When several here are on one bill it is with the
+    /// first of them, and zero with the others, so the amounts can be added up.
     pub amount_minor: i64,
     pub note: Option<String>,
     /// The credit to explain, for `credit_unclear`.
@@ -152,6 +154,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         booking_fees,
     };
     let the_club = settings::club(db, club).await?;
+    let mut bills: HashMap<Uuid, Vec<(Uuid, i64)>> = HashMap::new();
     let (mut billed, mut excused) = (BTreeMap::new(), BTreeMap::new());
     for some in ids.chunks(500) {
         let found = stretches(db, some).await?;
@@ -230,6 +233,10 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
                     if let Some(u) = m.unsettled.filter(|u| u.reason == reason) {
                         (row.note, row.credit_id) = (Some(u.note.clone()), u.credit_id);
                     }
+                    if ["not_paid", "unknown", "paid_too_much"].contains(&reason) {
+                        let each = |s: &Standing| (s.id, if reason == "paid_too_much" { s.total_minor } else { s.open_minor });
+                        bills.insert(k.membership_id, on_bills(&known, (first, last)).iter().filter_map(|i| standings.get(i)).map(each).collect());
+                    }
                     out.listed.push(row);
                 }
             }
@@ -237,6 +244,18 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     }
     for names in [&mut out.listed, &mut out.endless_freezes, &mut out.corrected_next, &mut out.old_days] {
         names.sort_by(|a, b| (&a.payer, a.membership_id).cmp(&(&b.payer, b.membership_id)));
+    }
+    let mut shown: HashMap<Uuid, String> = HashMap::new();
+    for row in &mut out.listed {
+        let on = bills.remove(&row.membership_id).unwrap_or_default();
+        if let Some(other) = on.iter().find_map(|b| shown.get(&b.0)) {
+            row.note = Some(format!("On the same bill as {other}."));
+            row.amount_minor = on.iter().filter(|b| !shown.contains_key(&b.0)).map(|b| b.1).sum();
+        }
+        let name = format!("{} of {}", row.plan, row.payer.as_deref().unwrap_or("somebody else"));
+        for (bill, _) in on {
+            shown.entry(bill).or_insert_with(|| name.clone());
+        }
     }
     let listed = |all: BTreeMap<&str, (i64, i64)>| all.into_iter().map(|(key, (count, amount_minor))| Tally { key: key.into(), count, amount_minor }).collect();
     // A whole club may wait for its move, and must not hide whoever was really missed.
@@ -375,6 +394,12 @@ fn off(life: &Life, known: &[Stretch]) -> i64 {
     ours.map(|s| cost(life, s) - s.amount_minor.unwrap_or(0) - s.corrected_minor).sum()
 }
 
+/// The bills Harbor made for what falls in the month.
+fn on_bills(known: &[Stretch], (first, last): (NaiveDate, NaiveDate)) -> BTreeSet<Uuid> {
+    let here = known.iter().filter(|s| s.billed_by == "harbor" && (s.once_key.is_some() || (s.first_day <= last && s.last_day >= first)));
+    here.flat_map(|s| s.invoices.iter().copied()).collect()
+}
+
 /// `off` is how much more the billed days cost now. None when there is nothing to say: it ran on no day here and was billed for none.
 fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (first, last): (NaiveDate, NaiveDate), off: i64) -> Option<Place> {
     let begins = known.iter().filter(|s| s.once_key.is_none() && s.addon_id.is_none()).map(|s| s.first_day).min();
@@ -420,8 +445,7 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     if ours().any(|s| s.amount_minor.unwrap_or(0) > 0 && s.invoices.is_empty()) {
         return Some(Place::Listed("not_billed", 0, owed));
     }
-    let ids: HashSet<Uuid> = ours().flat_map(|s| s.invoices.iter().copied()).collect();
-    let bills: Vec<&Standing> = ids.iter().filter_map(|i| standings.get(i)).collect();
+    let bills: Vec<&Standing> = on_bills(known, (first, last)).iter().filter_map(|i| standings.get(i)).collect();
     let open: i64 = bills.iter().map(|b| b.open_minor).sum();
     if bills.iter().any(|b| b.too_much) {
         return Some(Place::Listed("paid_too_much", 0, bills.iter().map(|b| b.total_minor).sum()));

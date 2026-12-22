@@ -208,7 +208,9 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(b.get(&photo).await.status, 404);
     // Companies, whose people have memberships that they help pay.
     let companies = b.get("/v1/companies").await.body.clone();
-    assert_eq!(companies.as_array().unwrap().len(), 4);
+    let mut names: Vec<&str> = companies.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Gannet Ferries", "Lantern and Sons", "Saltmarsh District School", "Tern & Quill Architects"], "what every copy begins with");
     assert_eq!(a.send("POST", "/v1/companies", json!({ "name": "Zebedee and Sons" })).await.status, 201);
     assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 5);
     assert_eq!(b.get("/v1/companies").await.body, companies);
@@ -385,6 +387,10 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     let session = a.get("/v1/session").await.body;
     assert_eq!(session["name"], "Jo Ek");
     assert!(session["permissions"]["people.read"].is_array(), "{session}");
+    // A schedule opens where most is going on.
+    let busiest = a.get("/v1/schedule/setup").await.body["busiest_club_id"].clone();
+    let harbour: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater Harbour'").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(busiest, json!(harbour));
     // Only what the front desk does, and only at its clubs.
     assert_eq!(a.get("/v1/people").await.status, 200);
     assert_eq!(a.get("/v1/imports").await.status, 403);
@@ -702,7 +708,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &staff
         };
         let path = path.replace("{id}", its).replace("{rule}", NOBODY);
-        a.extra = vec![("if-match".into(), "\"1\"".into())];
+        a.extra = vec![("if-match".into(), "\"1\"".into()), ("idempotency-key".into(), (*name).into())];
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;

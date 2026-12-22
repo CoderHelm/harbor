@@ -1,20 +1,9 @@
-import { expect, type Locator, type Page, test as plain } from "@playwright/test";
-import { link } from "./sign-in";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./sign-in";
 
 type Session = { id: string; name: string; starts_local: string; minutes: number; turnover_minutes: number; space_id: string | null; state: string; taken: number; capacity: number; staff: { instructor_id: string }[] };
 type Week = { sessions: Session[]; now_local: string };
 
-/** Each worker signs in once and keeps the session for its tests. */
-const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
-  session: [async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await page.goto(link());
-    await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
-    await use(await page.context().storageState());
-    await page.close();
-  }, { scope: "worker" }],
-  storageState: ({ session }, use) => use(session),
-});
 // These change the same club, so they run one after another.
 test.describe.configure({ mode: "default" });
 

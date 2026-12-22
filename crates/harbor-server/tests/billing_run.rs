@@ -431,6 +431,21 @@ async fn the_check_names_everybody_who_was_missed(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_open_bill_for_two_memberships_is_counted_once(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["declined", "good"]).await;
+    let sql = "UPDATE memberships.membership SET account_id = $1 WHERE account_id = $2";
+    sqlx::query(sql).bind(w.accounts[0]).bind(w.accounts[1]).execute(&w.pool).await.unwrap();
+    let run = w.billed().await;
+    w.sound().await;
+    let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    let listed: Vec<(&str, i64)> =
+        check["listed"].as_array().unwrap().iter().map(|l| (l["reason"].as_str().unwrap(), l["amount_minor"].as_i64().unwrap())).collect();
+    assert_eq!(listed, [("not_paid", 2 * PRICE), ("not_paid", 0)], "{check}");
+    assert!(check["listed"][1]["note"].as_str().unwrap().starts_with("On the same bill as One Club of Ada0"), "{check}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_payer_with_several_memberships_pays_each_once_in_one_charge(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["good", "good"]).await;

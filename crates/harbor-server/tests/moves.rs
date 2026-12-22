@@ -316,7 +316,7 @@ async fn the_database_itself_refuses_a_write_in_the_wrong_place(pool: PgPool) {
 async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;
-    start(&boss, "Tidewater North").await;
+    let north = start(&boss, "Tidewater North").await;
     let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
     assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice.clone())).await.status, 200);
     assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice)).await.status, 428);
@@ -353,7 +353,11 @@ async fn a_delivery_that_looks_odd_waits_and_changes_nothing(pool: PgPool) {
     // An older export that took longer to arrive must not undo a newer one.
     let old = send("3", clubs(&[]), json!({ "taken_at": "2030-01-01T10:01:00Z" })).await;
     assert_eq!(old["state"], "ready", "{old}");
-    assert!(old["held_why"][0].as_str().unwrap().contains("newer or equal"), "{old}");
+    // Both by the clock of the club, which is five hours behind.
+    assert!(old["held_why"][0].as_str().unwrap().starts_with("This export was made at 2030-01-01 05:01, and a newer or equal"), "{old}");
+    let steps = boss.get(&format!("/v1/moves/{north}")).await.body["steps"].clone();
+    let current = steps.as_array().unwrap().iter().find(|s| s["key"] == "current").unwrap();
+    assert!(current["evidence"].as_str().unwrap().ends_with("The newest data is from 2030-01-01 05:05."), "{current}");
     let mut short = clubs(&[("people", "fay,Fay,Lund,1985-07-08,N\n", "")]);
     for gone in ["memberships", "membership_people", "payment_methods"] {
         short.remove(&format!("{gone}.csv"));
@@ -1713,18 +1717,14 @@ async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: Pg
     load(&app, &export("fay", month(0), "80.00")).await;
     let (path, mut runs) = two_months_here(&app, &boss, &north, 2).await;
 
-    // Fay got 10.00 off for this month, and the money back.
-    let (bill, payment): (Uuid, Uuid) =
-        sqlx::query_as("SELECT i.id, p.id FROM billing.invoice i JOIN billing.payment p ON p.invoice_id = i.id WHERE i.period_start = $1")
-            .bind(month(0))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    // Fay got 10.00 of this month back, and owes that much less.
+    let payment: Uuid = sqlx::query_scalar("SELECT p.id FROM billing.invoice i JOIN billing.payment p ON p.invoice_id = i.id WHERE i.period_start = $1")
+        .bind(month(0))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let off = json!({ "amount_minor": 1_000, "reason": "The pool was closed" });
-    let credit = boss.send("POST", &format!("/v1/invoices/{bill}/credit"), Some(off.clone())).await;
-    assert!(credit.status.is_success(), "{}", credit.body);
-    let cashier = someone(&app, &["billing.read", "billing.refund"]).await;
-    let refund = cashier.send("POST", &format!("/v1/payments/{payment}/refunds"), Some(off)).await;
+    let refund = boss.send("POST", &format!("/v1/payments/{payment}/refunds"), Some(off)).await;
     assert!(refund.status.is_success(), "{}", refund.body);
     let given = async || {
         let sql = "SELECT to_jsonb(r)::text FROM billing.refund r UNION ALL SELECT to_jsonb(d)::text FROM billing.billed_days d WHERE last_day < $1 ORDER BY 1";
@@ -1746,7 +1746,7 @@ async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: Pg
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(credit, 0, "the credit went out with the refund, and no other was made");
+    assert_eq!(credit, 0, "no account credit was made");
     let taken: Vec<i64> =
         sqlx::query_scalar("SELECT taken_minor FROM billing.payment WHERE state = 'paid' ORDER BY created_at, id").fetch_all(&pool).await.unwrap();
     assert_eq!(taken, [8_000, 8_000, 9_500]);
