@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, Failure } from "../../api";
+import api, { Failure } from "../../api";
 import { many } from "../../format";
 import { Button, Choose, DateField, Dialog, Failed, Loading } from "../../ui";
-import { longDay, useChange, useLists } from "./data";
+import { ask, inWords, longDay, useChange, useLists } from "./data";
 import { clockOf, dayOf, shift } from "./plan";
 
 /** Everything that would become public, read before it does. */
@@ -21,7 +21,7 @@ export function Publish({ club, from: first, onClose }: { club: { id: string; na
   const fine = items.filter((i) => !i.concerns.length);
   const days = [...new Set(fine.map((i) => dayOf(i.session.starts_local)))];
   const row = (i: (typeof items)[number], day?: boolean) => (
-    <li key={i.session.id}><b>{day && `${longDay(dayOf(i.session.starts_local))}, `}{clockOf(i.session.starts_local)} {i.session.name}</b><small>{[i.session.space, i.session.staff.map((x) => x.name).join(", ")].filter(Boolean).join(", ")}</small>{i.concerns.map((c) => <p key={c} className="problem">{c}</p>)}</li>
+    <li key={i.session.id}><b>{day && `${longDay(dayOf(i.session.starts_local))}, `}{clockOf(i.session.starts_local)} {i.session.name}</b><small>{[i.session.space, i.session.staff.map((x) => x.name).join(", ")].filter(Boolean).join(", ")}</small>{i.concerns.map((c) => <p key={c} className="problem">{inWords(c)}</p>)}</li>
   );
   return (
     <Dialog title={`Publish at ${club.name}`} wide onClose={onClose}>

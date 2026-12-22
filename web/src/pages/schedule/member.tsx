@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { type Schemas } from "../../api";
 import { date } from "../../format";
 import { Button, Empty, Failed, List, Loading, Problem, Section, TextButton } from "../../ui";
 import { AppointmentForm } from "./appointment";
-import { clubMoment, longDay, useOneClub } from "./data";
+import { ask, clubMoment, longDay, useOneClub } from "./data";
 import { dayOf, span } from "./plan";
 import { CancelBooking } from "./session";
 import "../schedule.css";

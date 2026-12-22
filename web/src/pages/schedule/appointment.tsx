@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask } from "../../api";
+import api from "../../api";
 import { today } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, Loading } from "../../ui";
-import { longDay, loose, useChange, useLists, useOneClub, wrong } from "./data";
+import { ask, longDay, loose, useChange, useLists, useOneClub, wrong } from "./data";
 import { clockOf, dayOf, shift } from "./plan";
 
 /** Time with a coach: what for, then the first two weeks of free times. */

@@ -68,6 +68,22 @@ const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
   "schedule time with a coach": [member, press("Book time with a coach")],
 };
 
+/** Words that are split over two lines, and lines that a block of the timetable cuts off. */
+const broken = () => {
+  const seen = new Set<string>();
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange();
+  const hidden = (e: Element | null) => { for (let x = e; x; x = x.parentElement) if (getComputedStyle(x).clipPath !== "none") return true; return false; };
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    for (const { 0: word, index } of node.textContent!.matchAll(/[\p{L}\p{N}:]+/gu)) {
+      range.setStart(node, index); range.setEnd(node, index + word.length);
+      const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+      if (lines.size > 1 && !hidden(node.parentElement)) seen.add(word);
+    }
+  }
+  for (const e of document.querySelectorAll<HTMLElement>(".tt-block > button")) if (e.scrollHeight > e.clientHeight + 1) seen.add(`cut: ${e.innerText.replaceAll("\n", ", ")}`);
+  return [...seen];
+};
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const [name, [where, open]] of Object.entries(places)) {
     test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
@@ -88,6 +104,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: !open && name !== "schedule class" });
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        expect.soft(await page.evaluate(broken), `broken text at ${width}`).toEqual([]);
         if (width === 1024) continue;
         const { violations } = await new AxeBuilder({ page }).analyze();
         expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);

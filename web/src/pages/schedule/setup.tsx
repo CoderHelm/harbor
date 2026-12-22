@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { many } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Failed, Field, List, Loading, MoneyField, Page, Section, Tick, Views } from "../../ui";
-import { loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
+import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
 import "../schedule.css";
 
 type Activity = Lists["activities"][number];

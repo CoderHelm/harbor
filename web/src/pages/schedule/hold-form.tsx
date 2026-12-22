@@ -1,8 +1,8 @@
 import { useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { type Schemas } from "../../api";
 import { Button, Choose, DateField, Dialog, Failed, Field, Loading } from "../../ui";
-import { longDay, loose, useChange, useLists, useSetup, wrong } from "./data";
-import { clock, clockOf, dayOf, minutesOf, span } from "./plan";
+import { ask, longDay, loose, useChange, useLists, useSetup, wrong } from "./data";
+import { dayOf, minutesOf, plainClock, span, timeOf } from "./plan";
 
 /** Time a room is closed or kept, as it stands. */
 export function HoldForm({ hold: h, onClose }: { hold: Schemas["Hold"]; onClose: () => void }) {
@@ -23,8 +23,8 @@ export function NewHold({ club, space: first, local, onClose }: { club: string; 
   const [kind, setKind] = useState("upkeep");
   const [title, setTitle] = useState("");
   const [day, setDay] = useState<string | null>(dayOf(local));
-  const [from, setFrom] = useState(clockOf(local));
-  const [to, setTo] = useState(clock((minutesOf(local) % 1440) + 60));
+  const [from, setFrom] = useState(timeOf(local));
+  const [to, setTo] = useState(plainClock((minutesOf(local) % 1440) + 60));
   const minutes = minutesOf(`2030-01-01T${to || "00:00"}`) - minutesOf(`2030-01-01T${from || "00:00"}`);
   const save = useChange((_: void, key) => ask(api.POST("/v1/schedule/holds", { headers: key, body: { space_id: space, kind, title: title.trim(), starts_local: `${day}T${from}`, minutes } })), () => { onClose(); return `${lists.rooms.get(space)} is closed then.`; });
   const own = ["space_id", "kind", "title", "minutes", "starts_local"];

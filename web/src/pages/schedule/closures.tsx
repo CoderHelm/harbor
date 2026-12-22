@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { type Schemas } from "../../api";
 import { many } from "../../format";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, List, Loading, Page, PersonField, Problem, type Someone, Views } from "../../ui";
-import { longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
+import { ask, longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
 import { HoldForm, NewHold } from "./hold-form";
-import { clockOf, dayOf, localOf, shift, span } from "./plan";
+import { dayOf, localOf, shift, span } from "./plan";
 import "../schedule.css";
 
 type Rental = Schemas["Rental"];
@@ -86,7 +86,7 @@ function AskForm({ club, day: first, onClose }: { club: string; day: string; onC
   const [who, setWho] = useState<Someone | null>(null);
   const [space, setSpace] = useState("");
   const [day, setDay] = useState<string | null>(first);
-  const [time, setTime] = useState(clockOf("2030-01-01T18:00"));
+  const [time, setTime] = useState("18:00");
   const [minutes, setMinutes] = useState("60");
   const [purpose, setPurpose] = useState("");
   const [people, setPeople] = useState("");

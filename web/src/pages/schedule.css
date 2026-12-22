@@ -87,7 +87,7 @@ fieldset { min-width: 0; padding: 0; border: 0; } fieldset > legend { margin-bot
   .row-actions { flex-wrap: wrap; } .wraps { white-space: normal; } .section > header + .agenda { margin-top: 0; }
   .days { padding-inline: 0; } .days > .icon-button { display: none; } .days ol { gap: 4px; } .days :is(li > a, li > button) { padding: 8px 0; border-radius: 8px; } .days li b { font-size: 1.25rem; line-height: 1.625rem; } .days .long { display: none; } .days .short { display: inline; } .day-links { margin-bottom: 12px; }
   .agenda, .agenda tbody { display: block; } .agenda thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .agenda tbody tr { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; column-gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); } .agenda tbody > tr > * { padding: 0; border: 0; }
+  .agenda tbody tr { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; column-gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); } .agenda tbody > tr > * { padding: 0; border: 0; }
   .agenda .time { grid-row: 1 / 4; } .agenda .booked { grid-column: 3; grid-row: 1 / 4; text-align: right; } .agenda :is(tbody th, .coach, .room) { grid-column: 2; } .agenda :is(.coach, .room) { font-size: .875rem; line-height: 1.25rem; } .agenda .room { color: var(--mute); } .agenda .act { display: none; }
   .hours-row { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line); } .hours-row .field { flex: 1 1 40%; } .period .date-field { width: 100%; } .period > * { flex: 1 1 40%; }
   .roster .button { min-height: 44px; }

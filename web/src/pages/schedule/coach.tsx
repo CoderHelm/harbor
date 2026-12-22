@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
-import api, { ask, Failure, type Schemas } from "../../api";
+import api, { Failure, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, money, today as todayHere } from "../../format";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick } from "../../ui";
-import { longDay, loose, match, useChange, useSetup, weekdayName, wrong } from "./data";
+import { ask, longDay, loose, match, useChange, useSetup, weekdayName, wrong } from "./data";
 import { places } from "./grid";
 import { dayOf, shift, span } from "./plan";
 import "../schedule.css";

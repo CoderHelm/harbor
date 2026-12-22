@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, test as plain } from "@playwright/test";
 import { link } from "./sign-in";
 
-type Session = { id: string; name: string; starts_local: string; minutes: number; space_id: string | null; state: string; taken: number; capacity: number; staff: { instructor_id: string }[] };
+type Session = { id: string; name: string; starts_local: string; minutes: number; turnover_minutes: number; space_id: string | null; state: string; taken: number; capacity: number; staff: { instructor_id: string }[] };
 type Week = { sessions: Session[]; now_local: string };
 
 /** Each worker signs in once and keeps the session for its tests. */
@@ -23,8 +23,26 @@ const harbour = async (page: Page) => (await get<{ id: string; name: string }[]>
 const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 /** The Monday of a week from now on, so that every day of it is still to come. */
 const mondayIn = (weeks: number) => { const now = new Date(); return shift(now.toISOString().slice(0, 10), 1 - (now.getUTCDay() || 7) + 7 * weeks); };
-const rooms = async (page: Page) => (await get<{ spaces: { id: string; club_id: string; name: string }[] }>(page, "/v1/schedule/setup")).spaces;
 const weekOf = async (page: Page, from: string) => get<Week>(page, `/v1/schedule?club_id=${await harbour(page)}&from=${from}&to=${shift(from, 6)}`);
+
+const minute = (s: Session) => Date.parse(`${s.starts_local}:00Z`) / 60_000;
+/** Whether a class can start so many minutes later with its room and its coaches free. */
+const fits = (all: Session[], s: Session, by: number) => all.every((o) => {
+  if (o.id === s.id || o.state === "cancelled") return true;
+  const from = minute(s) + by, apart = from >= minute(o) + o.minutes + o.turnover_minutes || minute(o) >= from + s.minutes + s.turnover_minutes;
+  return apart || (o.space_id !== s.space_id && !o.staff.some((x) => s.staff.some((y) => y.instructor_id === x.instructor_id)));
+});
+/** Two classes of one room on one day, the first free to start as much later as asked. */
+async function pair(page: Page, by: number) {
+  for (const from of [mondayIn(1), mondayIn(2)]) {
+    const all = (await weekOf(page, from)).sessions.filter((s) => s.state !== "cancelled").sort((a, b) => minute(a) - minute(b));
+    for (const first of all) {
+      const second = all.find((s) => s.id !== first.id && s.space_id && s.space_id === first.space_id && s.starts_local.slice(0, 10) === first.starts_local.slice(0, 10) && minute(s) > minute(first));
+      if (second && first.minutes >= 45 && fits(all, first, by)) return { from, first, second };
+    }
+  }
+  throw new Error("No room has two classes on one day in the next two weeks.");
+}
 
 test.beforeEach(async ({ page }) => {
   const club = await harbour(page);
@@ -51,12 +69,9 @@ test("the day leads to a class, and the panel to its people", async ({ page }) =
 });
 
 test("a class moves with the pointer, a clash is named, and undo puts it back", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1400 });
-  const from = mondayIn(2);
-  const room = (await rooms(page)).find((r) => r.name === "Studio 2")!;
-  await page.goto(`/schedule?view=week&day=${from}&room=${room.id}`);
-  const its = (await weekOf(page, from)).sessions.filter((s) => s.space_id === room.id && s.starts_local.startsWith(from)).sort((a, b) => a.starts_local.localeCompare(b.starts_local));
-  const first = its[0]!, second = its[1]!;
+  await page.setViewportSize({ width: 1440, height: 2200 });
+  const { from, first, second } = await pair(page, 60);
+  await page.goto(`/schedule?view=week&day=${from}&room=${first.space_id}`);
   const block = page.locator(`[data-session="${first.id}"]`), other = page.locator(`[data-session="${second.id}"]`);
   await block.scrollIntoViewIfNeeded();
   const target = (await other.boundingBox())!;
@@ -78,11 +93,9 @@ test("a class moves with the pointer, a clash is named, and undo puts it back", 
 });
 
 test("the keys do what the pointer does, and say it", async ({ page }) => {
-  const from = mondayIn(2);
-  const room = (await rooms(page)).find((r) => r.name === "Studio 2")!;
-  await page.goto(`/schedule?view=week&day=${from}&room=${room.id}`);
-  const s = (await weekOf(page, from)).sessions.find((x) => x.space_id === room.id && x.starts_local.startsWith(from))!;
-  const block = page.locator(`[data-session="${s.id}"] button`);
+  const { from, first } = await pair(page, -10);
+  await page.goto(`/schedule?view=week&day=${from}&room=${first.space_id}`);
+  const block = page.locator(`[data-session="${first.id}"] button`);
   await block.focus();
   await page.keyboard.press("m");
   await expect(page.getByRole("status").filter({ hasText: "picked up" })).toHaveCount(1);
@@ -103,7 +116,7 @@ test("a class is added, stays planned, is published, takes a booking, and is can
   await form.getByLabel("Starts at").fill("14:00");
   await form.getByRole("button", { name: /^Add/ }).last().click();
   await expect(form).toHaveCount(0);
-  const row = page.locator(".agenda tr", { hasText: "Mat Pilates" }).filter({ hasText: "14:00" });
+  const row = page.locator(".agenda tr", { hasText: "Mat Pilates" }).filter({ hasText: "2:00 PM" });
   await expect(row).toContainText("Planned");
 
   await page.getByRole("button", { name: "Publish", exact: true }).click();

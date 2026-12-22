@@ -1,7 +1,7 @@
 import { type CSSProperties, memo, type ReactNode, useMemo, useRef } from "react";
 import type { Schemas } from "../../api";
 import { type Held, useMove } from "./move";
-import { clock, clockOf, dayOf, endOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, startOf, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, endOf, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, plainClock, type Session, startOf, type Timetable } from "./plan";
 
 /** One column: a day, and when the grid is about rooms or coaches, which one. */
 export type Column = { key: string; head: ReactNode; label: string; day: string; space?: string | null; coach?: string };
@@ -73,13 +73,13 @@ export function Grid({ columns, timetable: t, rooms, may, open, onOpen, onMove, 
     <div className="tt" style={{ "--columns": columns.length, "--tall": `${px((to - from) * 60)}px`, "--hour": `${px(60)}px` } as CSSProperties}>
       <div className="tt-heads" aria-hidden="true"><span />{columns.map((c) => <div key={c.key} className={c.day === today && columns.some((x) => x.day !== c.day) ? "today" : ""}>{c.head}</div>)}</div>
       <div className="tt-body" ref={body}>
-        <div className="tt-hours" aria-hidden="true">{Array.from({ length: to - from }, (_, n) => <span key={n} style={{ top: px(n * 60) }}>{clock((from + n) * 60)}</span>)}</div>
+        <div className="tt-hours" aria-hidden="true">{Array.from({ length: to - from }, (_, n) => <span key={n} style={{ top: px(n * 60) }}>{hourOf(from + n)}</span>)}</div>
         {columns.map((c, n) => (
           <section key={c.key} data-column aria-label={c.label} className="tt-column">
             {onEmpty && <button type="button" className="tt-empty" tabIndex={-1} aria-label={`Add to ${c.label}`} onClick={(e) => {
               if (grip.wasDrag()) return;
               const minutes = Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / TALL / 30) * 30 + from * 60;
-              onEmpty({ local: `${c.day}T${clock(minutes)}`, space: c.space, coach: c.coach });
+              onEmpty({ local: `${c.day}T${plainClock(minutes)}`, space: c.space, coach: c.coach });
             }} />}
             <Blocks sessions={inside[n]!.sessions} holds={inside[n]!.holds} from={from} grip={grip} may={may} lifted={held?.session.id} clashing={held?.clash?.with ?? undefined} open={open} now={t.now_local} rooms={c.space === undefined} onOpen={onOpen} onHold={onHold} />
             {held && target === n && <Ghost held={held} from={from} />}

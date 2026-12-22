@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../../api";
+import api, { Failure, once, type Schemas } from "../../api";
 import { count, many } from "../../format";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, SidePanel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { clubMoment, fresh, longDay, type Place, useChange, useOneClub, wrong } from "./data";
+import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useOneClub, wrong } from "./data";
 import { dayOf, span } from "./plan";
 
 type Detail = Schemas["SessionDetail"];
@@ -177,7 +177,7 @@ export function BookForm({ s, onClose }: { s: Detail; onClose: () => void }) {
         {c && (
           <div role="status" className="standing">
             {c.already ? <p className="problem">{who!.name} is already {c.already === "waiting" ? "on the waitlist" : "booked"}.</p>
-              : c.refusals.length ? c.refusals.map((r) => <p key={r.code} className="problem">{r.text}</p>)
+              : c.refusals.length ? c.refusals.map((r) => <p key={r.code} className="problem">{inWords(r.text)}</p>)
                 : <p>{c.covered_by ? `Covered by ${c.covered_by}.` : "May book."}</p>}
             {full ? <p className="problem">The class and its waitlist are full.</p> : <p className="quiet">{wait ? `The class is full. ${many(c.waitlist_left, "place", "places")} left on the waitlist.` : `${many(c.places_left, "place", "places")} left.`}</p>}
           </div>

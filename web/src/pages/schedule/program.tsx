@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useParams } from "react-router";
-import api, { ask, Failure, type Schemas } from "../../api";
+import api, { Failure, type Schemas } from "../../api";
 import { age, date, many } from "../../format";
 import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { ClassForm } from "./class-form";
-import { longDay, loose, match, useChange, useLists, weekdays, wrong } from "./data";
-import { clockOf, dayOf, span } from "./plan";
+import { ask, longDay, loose, match, useChange, useLists, weekdays, wrong } from "./data";
+import { clockOf, dayOf, sayTime, span } from "./plan";
 import { ages, ProgramForm } from "./programs";
 import { until } from "./weekly";
 import "../schedule.css";
@@ -33,7 +33,7 @@ export function Program() {
       <Button kind="main" onClick={() => setDoing({ what: "enrol" })}>Enroll someone</Button>
     </>}>
       <Columns aside={<>
-        <Aside title="When">{o.meets.length ? <ul>{o.meets.map((m) => <li key={m.at_time + m.weekdays + m.part_id}>{weekdays(m.weekdays)}, {m.at_time} to {until(m.at_time, m.minutes)}<small>{[o.parts.find((p) => p.id === m.part_id)?.name, m.space, m.instructor].filter(Boolean).join(", ")}</small></li>)}</ul> : <p className="quiet">{league ? "By game" : "No dates yet"}</p>}</Aside>
+        <Aside title="When">{o.meets.length ? <ul>{o.meets.map((m) => <li key={m.at_time + m.weekdays + m.part_id}>{weekdays(m.weekdays)}, {sayTime(m.at_time)} to {until(m.at_time, m.minutes)}<small>{[o.parts.find((p) => p.id === m.part_id)?.name, m.space, m.instructor].filter(Boolean).join(", ")}</small></li>)}</ul> : <p className="quiet">{league ? "By game" : "No dates yet"}</p>}</Aside>
         <Aside title="For"><p>{ages(o) || "Everyone"}</p></Aside>
         {o.parts.length > 0 && <Aside title="Parts"><ul>{o.parts.map((p) => <li key={p.id}>{p.name}<small>{[p.choice && `One choice for ${p.choice}`, p.starts_on && `${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ""}`, p.capacity != null ? `${p.taken} of ${p.capacity}` : `${p.taken} enrolled`].filter(Boolean).join(", ")}</small></li>)}</ul></Aside>}
         {o.description && <Aside title="About it"><p>{o.description}</p></Aside>}
