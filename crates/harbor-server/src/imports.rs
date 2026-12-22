@@ -996,13 +996,14 @@ fn is_own(row: &Row) -> bool {
 
 /// The fingerprints under which rows were loaded, by their keys.
 async fn remembered(db: &mut PgConnection, source: &str, file: &str, keys: &[&str]) -> Result<HashMap<String, String>> {
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT source_key, fingerprint FROM platform.import_record WHERE source = $1 AND file = $2 AND source_key = ANY($3) AND fingerprint IS NOT NULL")
-            .bind(source)
-            .bind(file)
-            .bind(keys)
-            .fetch_all(db)
-            .await?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT source_key, fingerprint FROM platform.import_record WHERE source = $1 AND file = $2 AND source_key = ANY($3) AND fingerprint IS NOT NULL",
+    )
+    .bind(source)
+    .bind(file)
+    .bind(keys)
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().collect())
 }
 
@@ -1093,7 +1094,9 @@ fn parts_stay(memberships: &[String]) -> Vec<Value> {
 async fn company_terms(db: &mut PgConnection, checked: &Checked, stands: &Stands, links: &Links) -> Result<()> {
     let Some(here) = links.0.get("companies") else { return Ok(()) };
     let rows = rows_of(checked, "companies").iter().filter(|r| stands.of("companies", r) == Stand::Take);
-    let terms = rows.filter_map(|r| Some(json!({ "id": here.get(&r.id)?, "collect": r.values["collect"], "terms_days": r.values["terms_days"], "po_number": r.values["po_number"] })));
+    let terms = rows.filter_map(|r| {
+        Some(json!({ "id": here.get(&r.id)?, "collect": r.values["collect"], "terms_days": r.values["terms_days"], "po_number": r.values["po_number"] }))
+    });
     sqlx::query(
         "UPDATE billing.account a SET collect = coalesce(r.collect, 'invoice'), terms_days = r.terms_days, po_number = r.po_number
          FROM jsonb_to_recordset($1) r(id uuid, collect text, terms_days int, po_number text)
@@ -1688,7 +1691,8 @@ async fn payers_proof(db: &mut PgConnection, checked: &Checked, memberships: &[(
     .bind(&targets)
     .fetch_all(&mut *db)
     .await?;
-    let own: HashMap<Uuid, (Uuid, Uuid, String, i64)> = own.into_iter().map(|(id, payer, club, currency, price)| (id, (payer, club, currency, price))).collect();
+    let own: HashMap<Uuid, (Uuid, Uuid, String, i64)> =
+        own.into_iter().map(|(id, payer, club, currency, price)| (id, (payer, club, currency, price))).collect();
     let dated: Vec<(Uuid, chrono::NaiveDate, Option<chrono::NaiveDate>, i64)> =
         sqlx::query_as("SELECT membership_id, starts_on, ends_on, amount_minor FROM memberships.brought_price WHERE membership_id = ANY($1)")
             .bind(&targets)
@@ -1737,13 +1741,14 @@ async fn payers_proof(db: &mut PgConnection, checked: &Checked, memberships: &[(
     }
     let names: HashMap<Uuid, String> = sqlx::query_as("SELECT id, name FROM platform.club").fetch_all(&mut *db).await?.into_iter().collect();
     let wrong: Vec<Uuid> = sums.values().flatten().filter(|(_, (a, b))| a != b).map(|(who, _)| *who).collect();
-    let payers: HashMap<Uuid, String> =
-        sqlx::query_as("SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1) UNION ALL SELECT id, name FROM people.company WHERE id = ANY($1)")
-            .bind(wrong)
-            .fetch_all(&mut *db)
-            .await?
-            .into_iter()
-            .collect();
+    let payers: HashMap<Uuid, String> = sqlx::query_as(
+        "SELECT id, first_name || ' ' || last_name FROM people.person WHERE id = ANY($1) UNION ALL SELECT id, name FROM people.company WHERE id = ANY($1)",
+    )
+    .bind(wrong)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
     let mut out = Vec::new();
     for ((club, currency), sums) in sums {
         let line = |payer: Option<String>, files_minor, harbor_minor| MoneyProof {
@@ -2158,7 +2163,13 @@ pub struct SayNobodyShares {
 /// It counts for every club that comes from the same system.
 #[utoipa::path(post, path = "/v1/imports/{id}/nobody-shares", operation_id = "sayNobodyShares", tag = "Moving data", params(("id" = Uuid, Path)), request_body = SayNobodyShares,
     responses((status = 200, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn nobody_shares(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SayNobodyShares>) -> Result<Answer> {
+pub async fn nobody_shares(
+    State(app): State<App>,
+    caller: Caller,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<SayNobodyShares>,
+) -> Result<Answer> {
     caller.need("imports.run")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/imports/{id}/nobody-shares"));
     let name = body.name.trim();

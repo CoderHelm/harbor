@@ -31,12 +31,12 @@ use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
-use crate::imports::{HALF_WRITTEN, half_written};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::imports::{HALF_WRITTEN, half_written};
 
 const CHANGED: &str = "This changed after the preview, so it was not billed.";
 
@@ -593,7 +593,11 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .await?;
     let Some((club, month, kind)) = row else { return Ok(()) };
     if half_written(&mut tx, club).await? {
-        sqlx::query("UPDATE billing.run SET state = 'failed', failure = $2, updated_at = now(), version = version + 1 WHERE id = $1").bind(id).bind(HALF_WRITTEN).execute(&mut *tx).await?;
+        sqlx::query("UPDATE billing.run SET state = 'failed', failure = $2, updated_at = now(), version = version + 1 WHERE id = $1")
+            .bind(id)
+            .bind(HALF_WRITTEN)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         return Ok(());
     }
