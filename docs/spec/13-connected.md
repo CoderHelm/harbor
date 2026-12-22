@@ -95,7 +95,7 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 - **A pass only says who somebody is, never that they may come in.** A reader with network asks each time. So a block counts at once, however long the phone was offline.
 - **A reader without network goes by its list,** which is good for 24 hours at first. A block made while the reader is cut off is late there, and nowhere else.
 - **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, on the child's 18th birthday, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
-- **A door without network cannot hear of a sign-out.** It goes by its last list until that list ends, 24 hours at most unless the club says otherwise.
+- **A door without network cannot hear of a sign-out.** Somebody who signed out or left can still come in until its list ends. That is 24 hours at most, a club can make it shorter, and the page of doors shows how old each list is.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
 - **While the other system decides,** the same card shows the code it gives. Harbor keeps only a fingerprint of it, so that one shown before the switch is still known after it. How long such a code lives is up to that system.
 
@@ -148,7 +148,8 @@ The last column is the test that proves it. A row without one is not proven yet.
 | The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
 | An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
 | A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
-| A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_door_alone_takes_a_code_once` |
+| A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_code_from_a_phone_opens_one_door_once` |
+| A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |
 | A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
 | A switch while something is open? | The database refuses it. What is held goes on once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
 | Something held and forgotten? | It ends as done or refused, and staff see it until whoever asked was told | `what_was_held_ends_where_somebody_sees_it`, `what_was_held_and_sent_is_never_called_refused_while_nobody_knows` |

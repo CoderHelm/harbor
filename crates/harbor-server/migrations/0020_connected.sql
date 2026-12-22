@@ -163,7 +163,7 @@ CREATE INDEX pass_session ON access.pass (session_id);
 -- its key, and for a child the right of the adult and the child's age. A child who turns 18 needs a sign-in of their own.
 CREATE VIEW access.live_pass AS
   SELECT p.id, p.session_id, p.holder_id, p.person_id, s.key_point,
-    least(p.good_until, s.live_until, CASE WHEN p.person_id <> p.holder_id THEN least((c.birth_date + interval '18 years')::date::timestamptz, t.until) END) AS until
+    least(p.good_until, s.live_until, CASE WHEN p.person_id <> p.holder_id THEN least((SELECT a.adult_from FROM people.adult_now a WHERE a.person_id = c.id), t.until) END) AS until
   FROM access.pass p
   JOIN members.live_sign_in s ON s.session_id = p.session_id AND s.person_id = p.holder_id AND s.key_point IS NOT NULL
   JOIN people.person c ON c.id = p.person_id
@@ -183,6 +183,12 @@ CREATE TABLE access.used_code (
   used_at    timestamptz NOT NULL,
   PRIMARY KEY (pass_id, made_at)
 );
+
+-- A door without its link cannot hear that somebody signed out or left, so it goes by its list for a day at most.
+UPDATE access.club_rule SET allow_list_hours = 24, version = version + 1, updated_at = now() WHERE allow_list_hours > 24;
+ALTER TABLE access.club_rule DROP CONSTRAINT club_rule_allow_list_hours_check, ADD CONSTRAINT club_rule_allow_list_hours_check CHECK (allow_list_hours BETWEEN 1 AND 24);
+-- The list a machine took last, and until when it goes by it.
+ALTER TABLE access.machine ADD COLUMN list_at timestamptz, ADD COLUMN list_until timestamptz;
 
 -- What a command made there is known by its id in both systems, and came with no delivery.
 ALTER TABLE platform.import_record ALTER COLUMN batch_id DROP NOT NULL,

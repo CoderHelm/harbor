@@ -35,7 +35,7 @@ fn desk() -> Vec<Route> {
         (
             "changeEntryRules",
             May("access.manage", Named),
-            json!({ "club_id": NOBODY, "code_seconds": 30, "allow_list_hours": 30, "guest_passes_month": 2, "version": 1 }),
+            json!({ "club_id": NOBODY, "code_seconds": 30, "allow_list_hours": 20, "guest_passes_month": 2, "version": 1 }),
         ),
         ("listPlanAccess", May("access.manage", Its), none()),
         ("changePlanAccess", May("access.manage", Every), json!({ "stretches": [] })),

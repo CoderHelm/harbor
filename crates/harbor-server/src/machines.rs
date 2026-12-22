@@ -44,6 +44,10 @@ pub struct Machine {
     pub devices: Vec<Device>,
     pub paired_at: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
+    /// When it last took the list of who may come in. Without a connection it goes by that list.
+    pub list_at: Option<DateTime<Utc>>,
+    /// After this it opens for nobody until it has a new list.
+    pub list_until: Option<DateTime<Utc>>,
     /// `waiting` to be paired, `connected`, `quiet` or `off`.
     #[sqlx(default)]
     pub state: String,
@@ -53,7 +57,7 @@ pub struct Machine {
     pub pair_until: Option<DateTime<Utc>>,
 }
 const MACHINE: &str = "SELECT m.id, m.club_id, c.name AS club, m.point_id, p.name AS point, m.name, m.kind, k.name AS kind_name, m.program_version, m.platform, m.devices, m.paired_at,
-    m.last_seen_at, m.switched_off_at, m.switched_off_why, CASE WHEN m.pair_expires_at > now() THEN m.pair_expires_at END AS pair_until
+    m.last_seen_at, m.list_at, m.list_until, m.switched_off_at, m.switched_off_why, CASE WHEN m.pair_expires_at > now() THEN m.pair_expires_at END AS pair_until
   FROM access.machine m JOIN platform.club c ON c.id = m.club_id JOIN access.point p ON p.id = m.point_id JOIN access.machine_kind k ON k.code = m.kind";
 
 impl Machine {
@@ -283,7 +287,7 @@ pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
     let key = format!("hbm_{}", auth::secret());
     let mut tx = app.pool.begin().await?;
     let row: Option<(Uuid, String, Uuid, i64)> = sqlx::query_as(
-        "UPDATE access.machine SET key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
+        "UPDATE access.machine SET key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, list_at = NULL, list_until = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
          WHERE pair_hash = $1 AND pair_expires_at > now() AND switched_off_at IS NULL RETURNING id, name, club_id, last_sequence",
     )
     .bind(&code.0)
@@ -436,6 +440,7 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
         .filter(|l| !l.holds.is_empty())
         .collect();
     listed.sort_by_key(|l| l.id);
+    sqlx::query("UPDATE access.machine SET list_at = $2, list_until = $3 WHERE id = $1").bind(at.id).bind(now).bind(good_until).execute(&mut *db).await?;
     let list =
         AllowList { club: at.club.id, time_zone: at.club.time_zone, issued_at: now, good_until, code_seconds: rule.code_seconds.into(), salt, people: listed };
     Ok(Json(rules::sign_list(&signing(&mut db).await?.pair, &list)?))

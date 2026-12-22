@@ -35648,6 +35648,22 @@
               "null"
             ]
           },
+          "list_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it last took the list of who may come in. Without a connection it goes by that list."
+          },
+          "list_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "After this it opens for nobody until it has a new list."
+          },
           "name": {
             "type": "string"
           },

@@ -19,6 +19,7 @@ This folder says what Harbor is, how it is built and in what order. When code an
 | [11. Building on Harbor](11-developers.md) | Who may call the API, member sign-in, and the elements for a club's own site |
 | [12. Side by side](12-side-by-side.md) | A design, not built: two systems at once, and no payer charged by both |
 | [13. Harbor in front](13-connected.md) | Being built: working in Harbor while the current system still decides |
+| [18. How members sign in](18-member-sign-in.md) | The ways a member proves who they are, and what their tokens are tied to |
 
 The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
 

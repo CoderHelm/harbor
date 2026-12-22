@@ -466,7 +466,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     let bounds = [
         ("owes_limit_minor", body.owes_limit_minor.is_none_or(|v| v >= 0), "This cannot be below zero."),
         ("code_seconds", (10..=300).contains(&body.code_seconds), "Use 10 to 300 seconds."),
-        ("allow_list_hours", (1..=168).contains(&body.allow_list_hours), "Use 1 to 168 hours."),
+        ("allow_list_hours", (1..=24).contains(&body.allow_list_hours), "Use 1 to 24 hours."),
         ("guest_passes_month", body.guest_passes_month >= 0, "This cannot be below zero."),
     ];
     if let Some((field, _, words)) = bounds.iter().find(|b| !b.1) {

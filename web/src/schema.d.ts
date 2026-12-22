@@ -9337,6 +9337,16 @@ export interface components {
             kind_name: string;
             /** Format: date-time */
             last_seen_at?: string | null;
+            /**
+             * Format: date-time
+             * @description When it last took the list of who may come in. Without a connection it goes by that list.
+             */
+            list_at?: string | null;
+            /**
+             * Format: date-time
+             * @description After this it opens for nobody until it has a new list.
+             */
+            list_until?: string | null;
             name: string;
             /**
              * Format: date-time

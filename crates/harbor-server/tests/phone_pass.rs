@@ -5,7 +5,7 @@ mod common;
 
 use chrono::{DateTime, Duration, Utc};
 use common::Client;
-use common::desk::{Place, member, place};
+use common::desk::{Place, member, person, place};
 use harbor::connected::pass::{self, Holder};
 use harbor_core::access::{AllowList, SignedList, decide_offline, open_list};
 use harbor_core::phone_code::{Seen, message, write};
@@ -160,6 +160,8 @@ async fn signing_out_ends_the_codes_also_at_a_door_without_its_link(pool: PgPool
     let late = kept.good_until + Duration::seconds(1);
     assert!(kept.good_until <= now + Duration::hours(24) + Duration::minutes(1));
     assert_eq!(alone(&kept, &phone.code(own, late), late), "not_on_list");
+    let shown = p.staff.get(&format!("/v1/access/machines?club_id={}", p.club)).await.body;
+    assert_eq!(shown[0]["list_until"].as_str().unwrap().parse::<DateTime<Utc>>().unwrap().timestamp(), kept.good_until.timestamp());
     // The first list after that has no phone.
     let next = list(&p, &side).await;
     assert!(next.people.iter().any(|l| l.id == p.ada) && next.people.iter().all(|l| l.phones.is_empty()));
@@ -167,35 +169,60 @@ async fn signing_out_ends_the_codes_also_at_a_door_without_its_link(pool: PgPool
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_childs_code_ends_on_the_18th_birthday(pool: PgPool) {
+async fn a_childs_code_ends_on_the_18th_birthday_in_the_club(pool: PgPool) {
     let p = family(pool).await;
     let db = &p.app.pool;
-    let born = async |days: i32| {
-        sqlx::query("UPDATE people.person SET birth_date = (current_date + $2::int - interval '18 years')::date WHERE id = $1")
-            .bind(p.leo)
-            .bind(days)
-            .execute(db)
-            .await
-            .unwrap();
-    };
-    born(1).await;
     let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
     let (own, childs) = (phone.pass(&p, p.ada).await, phone.pass(&p, p.leo).await);
     assert_eq!(check(&side, &phone.code(childs, Utc::now())).await, "ok");
-    // The door lost its link the day before. The list is still good on the day itself, and the child's code is not.
-    let kept = list(&p, &side).await;
-    let birthday: DateTime<Utc> = p.one("SELECT (current_date + 1)::timestamptz").await;
-    let (before, after) = (birthday - Duration::seconds(5), birthday + Duration::seconds(5));
-    assert_eq!(alone(&kept, &phone.code(childs, before), before), "ok");
-    if after < kept.good_until {
-        assert_eq!(alone(&kept, &phone.code(childs, after), after), "pass_ended");
-        assert_eq!(alone(&kept, &phone.code(own, after), after), "ok");
+    // These two clubs never have the same day, so this works at any hour. In the first the birthday has begun.
+    for (zone, n, says) in [("Pacific/Kiritimati", 1, "pass_ended"), ("Pacific/Pago_Pago", 2, "ok")] {
+        sqlx::query(
+            "WITH club AS (INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), $2, $2, 'USD', 'US') RETURNING id)
+             UPDATE people.person SET home_club_id = club.id, birth_date = ((now() AT TIME ZONE 'Pacific/Kiritimati')::date - interval '18 years')::date FROM club WHERE person.id = $1",
+        )
+        .bind(p.leo)
+        .bind(zone)
+        .execute(db)
+        .await
+        .unwrap();
+        assert_eq!(check(&side, &phone.code(childs, Utc::now() + Duration::seconds(5 * n))).await, says, "{zone}");
     }
-    born(0).await;
-    assert_eq!(check(&side, &phone.code(childs, Utc::now())).await, "pass_ended");
-    // The same when the right over the child is taken back.
-    born(100).await;
-    assert_eq!(check(&side, &phone.code(childs, Utc::now() + Duration::seconds(5))).await, "ok");
-    sqlx::query("UPDATE people.relationship SET rights = '{view}'").execute(db).await.unwrap();
-    assert_eq!(check(&side, &phone.code(childs, Utc::now() + Duration::seconds(10))).await, "pass_ended");
+    // The door loses its link before the birthday. Its list may still be good on the day itself, and the child's code is not.
+    let mut kept = list(&p, &side).await;
+    let begins: DateTime<Utc> = p.one("SELECT ((now() AT TIME ZONE 'Pacific/Kiritimati')::date)::timestamp AT TIME ZONE 'Pacific/Pago_Pago'").await;
+    let until = kept.people.iter().find(|l| l.id == p.leo).unwrap().phones[0].until;
+    assert_eq!(until, begins.min(kept.good_until));
+    kept.good_until = begins + Duration::hours(1);
+    let (before, after) = (until - Duration::seconds(5), until + Duration::seconds(5));
+    assert_eq!(alone(&kept, &phone.code(childs, before), before), "ok");
+    assert_eq!(alone(&kept, &phone.code(childs, after), after), "pass_ended");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_right_taken_back_ends_the_code_of_that_child_and_no_other(pool: PgPool) {
+    let p = family(pool).await;
+    let db = &p.app.pool;
+    let mia = person(db, p.club, "Mia", "2020-05-06").await;
+    member(db, p.ada, &[mia], p.club, p.plan, "active").await;
+    sqlx::query(
+        "INSERT INTO people.relationship (id, from_person_id, to_person_id, kind, rights) VALUES (gen_random_uuid(), $1, $2, 'guardian', '{book_for}')",
+    )
+    .bind(p.ada)
+    .bind(mia)
+    .execute(db)
+    .await
+    .unwrap();
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let all = phone.keep(&p, &[p.ada, p.leo, mia], false).await.unwrap();
+    let pass = |who| all.iter().find(|a| a.0 == who).unwrap().1;
+    let mut says = Vec::new();
+    for rights in ["{book_for}", "{view}"] {
+        sqlx::query("UPDATE people.relationship SET rights = $1::text[] WHERE to_person_id = $2").bind(rights).bind(p.leo).execute(db).await.unwrap();
+        let at = Utc::now() + Duration::seconds(5 * says.len() as i64);
+        for who in [p.ada, p.leo, mia] {
+            says.push(check(&side, &phone.code(pass(who), at)).await);
+        }
+    }
+    assert_eq!(says, ["ok", "ok", "ok", "ok", "pass_ended", "ok"]);
 }
