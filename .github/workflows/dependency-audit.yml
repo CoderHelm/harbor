@@ -1,6 +1,6 @@
 name: Dependency audit
 
-# Fails on a known advisory in what Harbor depends on. Also runs every Monday, since an
+# Fails on a known advisory in what Harbor depends on, or on a licence it may not use. Also runs every Monday, since an
 # advisory can be published about code nobody changed.
 on:
   pull_request:
@@ -44,5 +44,6 @@ jobs:
           persist-credentials: false
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-audit@0.23.0
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
       - run: cargo audit
+      - run: cargo deny --locked check licenses

@@ -1,9 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, once, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, today } from "../../format";
 import { everywhere, may, useSession } from "../../session";
-import { Button, Choose, DateField, Field, Now, Tick } from "../../ui";
+import { Button, Choose, DateField, Dialog, Failed, Field, Now, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { list, seen, useFamily } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
@@ -36,18 +37,35 @@ export function BlockDialog({ person, name, onClose }: { person: string; name: s
 /** What stops this person today, at the top of their page. */
 export function Blocked({ person }: { person: string }) {
   const blocks = useFamily(person).data?.blocks ?? [];
-  return <>{blocks.map((b) => <One key={b.id} block={b} />)}</>;
+  return <>{blocks.map((b) => <One key={b.id} block={b} person={person} />)}</>;
 }
-function One({ block: b }: { block: Block }) {
-  const save = useSave(() => lift(b), undefined, () => "The block is lifted.");
+function One({ block: b, person }: { block: Block; person: string }) {
+  const path = { params: { path: { id: person } } };
+  const online = b.scope.includes("sign_in");
+  // The ones from before the block. They wait behind it, and work again without it.
+  const old = useQuery({ queryKey: ["sign-ins", person], queryFn: () => ask(api.GET("/v1/people/{id}/sign-ins", path)), enabled: online }).data?.length ?? 0;
+  const [asking, setAsking] = useState(false);
+  const save = useSave<unknown, boolean>(async (key, out) => {
+    if (out) await ask(api.DELETE("/v1/people/{id}/sign-ins", { ...path, headers: key }));
+    return lift(b);
+  }, undefined, () => "The block is lifted.");
   const session = useSession().data;
   const mine = b.club_id ? may(session, ["people.write"]) : everywhere(session, "people.write");
   const from = list.format(b.scope.map((s) => (scopes.find(([code]) => code === s)?.[1] ?? s).toLowerCase()));
   return (
-    <Now problem title={`Blocked from ${from}`} label="Blocked" action={mine && <Button busy={save.isPending} onClick={() => save.mutate()}>Lift the block</Button>}>
+    <Now problem title={`Blocked from ${from}`} label="Blocked" action={mine && <Button busy={save.isPending} onClick={() => (online && old ? setAsking(true) : save.mutate(false))}>Lift the block</Button>}>
       <p>{b.reason}</p>
       <p>{[b.club ?? "Every club", b.ends_on ? `until ${date(b.ends_on)}` : "no end date", `by ${b.by} on ${date(b.starts_on)}`].join(", ")}</p>
-      {save.error && <p className="problem" role="alert">{save.error.message}</p>}
+      {save.error && !asking && <p className="problem" role="alert">{save.error.message}</p>}
+      {asking && (
+        <Dialog title="Lift the block?" onClose={() => setAsking(false)}>
+          <div className="stack">
+            <p>{old === 1 ? "A website or app they were signed in on before the block lets" : `${old} websites and apps they were signed in on before the block let`} them in again without asking. If somebody else may have been using them, sign out everywhere first.</p>
+            {save.error && <Failed error={save.error} />}
+            <footer><Button disabled={save.isPending} onClick={() => save.mutate(false)}>Lift it</Button><Button kind="main" busy={save.isPending} onClick={() => save.mutate(true)}>Sign out everywhere and lift it</Button></footer>
+          </div>
+        </Dialog>
+      )}
     </Now>
   );
 }

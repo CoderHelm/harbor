@@ -136,6 +136,13 @@ Read on 22 December 2026.
 | Sending email from AWS | Not built. Until it is, no member can sign in there |
 | A look by somebody independent | Not done. Nothing here is released before it |
 
+## Code from others
+
+- `webauthn-rs` checks passkeys, `argon2` stores passwords, `zxcvbn` refuses those that are easy to guess, and `jsonwebtoken` with `aws-lc-rs` checks signatures. Nothing here does cryptography of its own.
+- What `webauthn-rs` has to remember between its question and the answer is kept in Harbor's database, and never in the browser. It is for one browser, works once and for five minutes, and is deleted by the answer, right or wrong.
+- `kbkdf`, a release candidate, is compiled because `crypto-glue`, on which `webauthn-rs` stands, cannot leave it out. Only one module of `crypto-glue` uses it, and neither `webauthn-rs` nor Harbor calls that module.
+- `deny.toml` lists the licences Harbor may use. MPL-2.0 is let through for the five crates of `webauthn-rs` alone, by name.
+
 ## What an attacker would try next
 
 Written after building it, by going through each step and asking what is left.

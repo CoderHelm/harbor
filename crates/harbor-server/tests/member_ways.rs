@@ -262,6 +262,71 @@ async fn a_passkey_that_was_made_up_is_refused(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_for_a_passkey_is_answered_once_in_time_and_by_the_browser_that_got_it(pool: PgPool) {
+    let w = World::new(pool).await;
+    let phone = Phone::new();
+    let ask = async |page: &Page<'_>| page.post("/v1/oauth/passkey/ask", &[]).await.body;
+    let kept = "SELECT count(*) FROM members.attempt WHERE asked IS NOT NULL";
+    let count = async || w.count("SELECT count(*) FROM members.passkey").await;
+
+    // Making one: too late, from another browser, and twice.
+    let (page, other) = (w.open(&[]).await, w.open(&[]).await);
+    page.by_code(ADA).await;
+    let late = phone.create(&ask(&page).await, HOME, RP, SEEN);
+    set(&w, "UPDATE members.attempt SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 1)) WHERE asked IS NOT NULL").await;
+    assert!(page.post("/v1/oauth/passkey", &[("credential", &late)]).await.text.contains("That did not work"));
+    assert_eq!((count().await, w.count(kept).await), (0, 0), "a late answer uses it up too");
+    let good = phone.create(&ask(&page).await, HOME, RP, SEEN);
+    let stolen = w.call("POST", "/v1/oauth/passkey", &[("cookie", &other.cookie)], Some(&[("attempt", &page.attempt), ("credential", &good)])).await;
+    assert_eq!((stolen.status, count().await, w.count(kept).await), (400, 0, 1));
+    assert_eq!(w.call("POST", "/v1/oauth/passkey", &[], Some(&[("attempt", &page.attempt), ("credential", &good)])).await.status, 400);
+    assert_eq!(page.post("/v1/oauth/passkey", &[("credential", &good)]).await.status, 303);
+    assert_eq!((count().await, w.count(kept).await), (1, 0));
+    set(&w, "DELETE FROM members.passkey").await;
+    assert_ne!(page.post("/v1/oauth/passkey", &[("credential", &good)]).await.status, 303);
+    assert_eq!(count().await, 0, "the same answer made another one");
+
+    // Signing in with one: the same three.
+    let page = w.open(&[]).await;
+    set(&w, "DELETE FROM members.handle").await;
+    page.by_code(ADA).await;
+    assert_eq!(phone.add(&page).await.status, 303);
+    let (page, other) = (w.open(&[]).await, w.open(&[]).await);
+    let late = phone.get(&ask(&page).await, HOME, RP, SEEN);
+    set(&w, "UPDATE members.attempt SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 1)) WHERE asked IS NOT NULL").await;
+    assert_eq!(page.post("/v1/oauth/passkey", &[("credential", &late)]).await.status, 200);
+    let good = phone.get(&ask(&page).await, HOME, RP, SEEN);
+    let stolen = w.call("POST", "/v1/oauth/passkey", &[("cookie", &other.cookie)], Some(&[("attempt", &page.attempt), ("credential", &good)])).await;
+    assert_eq!((stolen.status, w.count(kept).await), (400, 1));
+    // Both at the same moment, and one gets in.
+    let (field, live) = ([("credential", good.as_str())], w.count("SELECT count(*) FROM members.session").await);
+    let (a, b) = tokio::join!(page.post("/v1/oauth/passkey", &field), page.post("/v1/oauth/passkey", &field));
+    assert_eq!([a.status, b.status].iter().filter(|s| **s == 303).count(), 1);
+    assert_eq!((w.count("SELECT count(*) FROM members.session").await, w.count(kept).await), (live + 1, 0));
+
+    // The same on Harbor's own page.
+    with_bea(&w).await;
+    set(&w, "UPDATE people.person_contact SET value = 'bea@example.com' WHERE person_id = (SELECT id FROM people.person WHERE first_name = 'Bea')").await;
+    let (v, theirs) = (visit(&w, ADA).await, visit(&w, "bea@example.com").await);
+    let question = async |v: &Visit<'_>| {
+        w.call("POST", "/v1/oauth/my-sign-in/ask", &[("cookie", &v.cookie), ("origin", HOME), ("sec-fetch-site", "same-origin")], Some(&[])).await.body
+    };
+    let before = count().await;
+    let another = Phone::new();
+    let late = another.create(&question(&v).await, HOME, RP, SEEN);
+    set(&w, "UPDATE members.visit SET asked = jsonb_set(asked, '{until}', to_jsonb(extract(epoch FROM now())::bigint - 1)) WHERE asked IS NOT NULL").await;
+    assert!(v.act(&[("act", "passkey_add"), ("credential", &late)]).await.text.contains("That did not work"));
+    let good = another.create(&question(&v).await, HOME, RP, SEEN);
+    question(&theirs).await;
+    assert!(theirs.act(&[("act", "passkey_add"), ("credential", &good)]).await.text.contains("That did not work"));
+    assert_eq!(count().await, before);
+    assert!(v.act(&[("act", "passkey_add"), ("credential", &good)]).await.text.contains("Your passkey is added"));
+    set(&w, "DELETE FROM members.passkey").await;
+    assert!(v.act(&[("act", "passkey_add"), ("credential", &good)]).await.text.contains("That did not work"));
+    assert_eq!(count().await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_passkey_ends_with_what_it_stands_on(pool: PgPool) {
     let w = World::new(pool).await;
     for sql in [
@@ -456,7 +521,7 @@ async fn the_page_belongs_to_whoever_just_signed_in_there(pool: PgPool) {
     let ada = w.sign_in(ADA, None).await;
     let bea = with_bea(&w).await;
     set(&w, "UPDATE people.person_contact SET value = 'bea@example.com' WHERE person_id = (SELECT id FROM people.person WHERE first_name = 'Bea')").await;
-    let hers = w.sign_in("bea@example.com", None).await;
+    let theirs = w.sign_in("bea@example.com", None).await;
     let v = visit(&w, ADA).await;
     let shown = v.show().await;
     assert!(shown.text.contains("Ada Moss") && shown.text.contains("Tidewater website") && !shown.text.contains("bea@"), "{}", shown.text);
@@ -481,7 +546,7 @@ async fn the_page_belongs_to_whoever_just_signed_in_there(pool: PgPool) {
     // Somebody else's things stay.
     let theirs: Uuid = sqlx::query_scalar("SELECT id FROM members.session WHERE person_id = $1").bind(bea).fetch_one(&w.app.pool).await.unwrap();
     assert!(v.act(&[("act", "place_end"), ("id", &theirs.to_string())]).await.text.contains("gone already"));
-    assert_eq!(w.me("Bearer", &hers, None).await.status, 200);
+    assert_eq!(w.me("Bearer", &theirs, None).await.status, 200);
     let mine: Uuid = sqlx::query_scalar("SELECT id FROM members.session WHERE person_id <> $1").bind(bea).fetch_one(&w.app.pool).await.unwrap();
     assert!(v.act(&[("act", "place_end"), ("id", &mine.to_string())]).await.text.contains("Signed out there"));
     assert_eq!(w.me("Bearer", &ada, None).await.status, 401);
@@ -489,7 +554,7 @@ async fn the_page_belongs_to_whoever_just_signed_in_there(pool: PgPool) {
     // Everywhere is also here.
     let ada = w.sign_in(ADA, None).await;
     assert!(v.act(&everywhere).await.text.contains("signed out everywhere"));
-    assert_eq!((w.me("Bearer", &ada, None).await.status, w.me("Bearer", &hers, None).await.status), (401, 200));
+    assert_eq!((w.me("Bearer", &ada, None).await.status, w.me("Bearer", &theirs, None).await.status), (401, 200));
     assert!(!v.show().await.text.contains("Ada Moss"));
     // Ten minutes, and a member the club signs out is out here too.
     let v = visit(&w, ADA).await;
@@ -813,8 +878,8 @@ async fn a_club_brings_its_own_sign_in(pool: PgPool) {
         ("client_secret", &secret),
     ];
     let bea = w.token(&[], &fields).await.body;
-    let hers = common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(&bea, "access_token")));
-    assert_eq!(hers.send("POST", "/v1/me/identity", Some(json!({ "token": good() }))).await.status, 409);
+    let theirs = common::Client::new(&w.app).with("authorization", &format!("Bearer {}", text(&bea, "access_token")));
+    assert_eq!(theirs.send("POST", "/v1/me/identity", Some(json!({ "token": good() }))).await.status, 409);
     // It goes with the email, and with the setting.
     let live = swap(&good()).await.body;
     let mut tx = w.app.pool.begin().await.unwrap();

@@ -685,16 +685,23 @@ async fn kept_out(db: &mut PgConnection, email: &str) -> Result<bool> {
 /// Sends the code for an attempt, if there is a reason to. Runs apart from the page, so how
 /// long it takes tells nobody anything.
 pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
-    let row: Option<(String, Uuid)> = sqlx::query_as(
+    let row: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "SELECT email, app_id FROM members.attempt WHERE id = $1 AND email IS NOT NULL AND code_hash IS NULL AND proven_at IS NULL AND ended_at IS NULL AND expires_at > now()",
     )
     .bind(id)
     .fetch_optional(&app.pool)
     .await?;
     let Some((email, site)) = row else { return Ok(()) };
-    let Some(site) = Site::by_id(app, site).await? else { return Ok(()) };
+    // Without an app it is for Harbor's own page, where nobody new can join.
+    let (name, may_join) = match site {
+        None => ("Harbor".to_string(), false),
+        Some(site) => match Site::by_id(app, site).await? {
+            Some(site) => (site.name, site.may_join),
+            None => return Ok(()),
+        },
+    };
     let known = adults(&mut *app.pool.acquire().await?, &email).await?;
-    if known.is_empty() && !site.may_join {
+    if known.is_empty() && !may_join {
         return Ok(());
     }
     let code = format!("{:08}", rand::random_range(0..100_000_000_u32));
@@ -708,7 +715,7 @@ pub async fn send_code(app: &App, id: Uuid) -> Result<()> {
     .execute(&app.pool)
     .await?;
     if kept.rows_affected() == 1 {
-        mail::send_code(app, &mail::Code { attempt: id, email, person: known.first().map(|k| k.0), app: site.name, code }).await?;
+        mail::send_code(app, &mail::Code { attempt: id, email, person: known.first().map(|k| k.0), app: name, code }).await?;
     }
     Ok(())
 }
