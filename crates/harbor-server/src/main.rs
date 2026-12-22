@@ -246,8 +246,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
             println!("Wrote blank files to {}.", folder.display());
         }
         Import::Check { folder } => {
-            let checked = check::check(&imports::read_own(&folder)?, &Known::new())?;
-            show_problems(&checked);
+            let (files, told) = imports::read_own(&folder)?;
+            let checked = check::check(&files, &Known::new())?;
+            show_problems(&checked, &told);
             println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
             for f in checked.summary() {
                 println!("{:<20}{:>10}{:>10}{:>10}{:>10}", f.file, f.rows, f.accepted, f.refused, f.warnings);
@@ -258,8 +259,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Preview { store, folder, overwrite } => {
             let app = open(&store, Work::Caller).await?;
-            let (checked, counts) = imports::preview_folder(&app, &imports::read_own(&folder)?, overwrite).await?;
-            show_problems(&checked);
+            let (files, told) = imports::read_own(&folder)?;
+            let (checked, counts) = imports::preview_folder(&app, &files, overwrite).await?;
+            show_problems(&checked, &told);
             show_counts(&counts);
         }
         Import::Run { store, folder, overwrite } => {
@@ -270,7 +272,7 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Reconcile { store, folder } => {
             let app = open(&store, Work::Caller).await?;
-            show_proof(&imports::reconcile_folder(&app, &imports::read_own(&folder)?).await?)?;
+            show_proof(&imports::reconcile_folder(&app, &imports::read_own(&folder)?.0).await?)?;
         }
     }
     Ok(())
@@ -292,7 +294,7 @@ fn show_done(done: imports::Import) -> anyhow::Result<()> {
     }
 }
 
-fn show_problems(checked: &Checked) {
+fn show_problems(checked: &Checked, told: &[String]) {
     const SHOWN: usize = 200;
     for p in checked.problems.iter().take(SHOWN) {
         let place = p.line.map(|l| format!(" line {l}")).unwrap_or_default();
@@ -301,6 +303,12 @@ fn show_problems(checked: &Checked) {
     }
     if checked.problems.len() > SHOWN {
         println!("and {} more", checked.problems.len() - SHOWN);
+    }
+    for why in told.iter().take(SHOWN) {
+        println!("{why}");
+    }
+    if told.len() > SHOWN {
+        println!("and {} more", told.len() - SHOWN);
     }
 }
 

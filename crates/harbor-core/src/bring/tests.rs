@@ -217,6 +217,26 @@ fn a_quotation_mark_that_is_never_closed_does_not_hide_the_rows_after_it() {
 }
 
 #[test]
+fn a_further_row_that_says_something_else_about_a_person_is_named() {
+    let folder = files(&[(
+        "members.csv",
+        "Member ID,First Name,Last Name,Home Club,Person Status,Joined\n1,Ada,Moss,North,active,2028-01-01\n1,Ada,Moss,South,inactive,2029-02-01\n2,Ben,Reed,North,active,\n2,Ben,Reed,north,,2029-03-01\n1,Ada,Moss,,Active,2028-01-01\n",
+    )]);
+    let (tables, sketches) = sketches(&folder);
+    let mut recipe = settled(guess(&sketches));
+    recipe.tables[0].columns.extend([("Home Club", "club"), ("Person Status", "status"), ("Joined", "joined_on")].map(|(h, f)| (h.to_string(), f.to_string())));
+    let (made, checked) = through(&tables, &recipe);
+    // The first row is kept. Filling its blanks is nothing to say, and neither is a row without a club.
+    let people = &checked.files.iter().find(|f| f.spec.name == "people").unwrap().rows;
+    assert_eq!(
+        people.iter().map(|p| (p.text("home_club_id"), p.text("joined_on"))).collect::<Vec<_>>(),
+        [(Some("north"), Some("2028-01-01")), (Some("north"), Some("2029-03-01"))]
+    );
+    let why = "Ada Moss is on an earlier row too, and that one is kept. This row has the home club South and not North, the status closed and not active, the joining day 2029-02-01 and not 2028-01-01.";
+    assert_eq!(made.differing, [(("members.csv".into(), 3), why.into())]);
+}
+
+#[test]
 fn two_people_with_only_the_same_name_are_not_taken_for_one() {
     let (tables, sketches) = sketches(&files(&[("members.csv", "First Name,Last Name,Phone\nAda,Moss,5550101234\nAda,Moss,5550104321\n")]));
     let recipe = settled(guess(&sketches));
