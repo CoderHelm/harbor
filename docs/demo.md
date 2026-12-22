@@ -38,8 +38,9 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 They come in as the invented general manager, and can become a club manager, someone at the front desk or a coach to see what each role shows. They can do what those can, except these:
 
-- Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
+- Change who comes in. Users, roles, sign-in, API keys, websites and apps, and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
+- Use a copy from another website or app. The publishable key a visitor sees there opens nothing, no member can sign in, and no code is sent.
 - Send anything out. No event, message or call leaves a copy.
 - Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports and 10 exports.
 

@@ -17,12 +17,13 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
+use crate::address::Address;
 use crate::app::{App, Job, Work, router};
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
-use crate::hosted::front::{self, Address, Demo};
+use crate::hosted::front::{self, Demo};
 use crate::hosted::{Limits, keeper};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
@@ -135,9 +136,8 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
-            // Written by the edge over whatever the caller sent, and only the edge gets this far.
-            let from = request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-            request.extensions_mut().insert(Address(from));
+            let from = Address::behind_the_edge(request.headers());
+            request.extensions_mut().insert(from);
             next.run(request).await
         }
     }));

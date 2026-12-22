@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use harbor::app::{App, Job, Work, openapi, router};
+use harbor::app::{App, Job, Work, openapi, router, router_with};
+use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
 use harbor::signin::Install;
@@ -40,6 +41,9 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
+        #[arg(long, conflicts_with = "demo")]
+        sample_parts: bool,
         /// Run as a public demo: every visitor gets a copy of Tidewater, thrown away after three hours.
         /// Refused when the database holds a real club.
         #[arg(long)]
@@ -167,7 +171,7 @@ fn main() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, demo } => {
+        Command::Serve { store, listen, sample_parts, demo } => {
             let app = open(&store, Work::Here).await?;
             db::migrate(&app.pool).await?;
             if demo {
@@ -208,7 +212,10 @@ async fn run(command: Command) -> anyhow::Result<()> {
             });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
-            axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
+            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() })
+                .await?;
         }
         Command::Migrate { store } => {
             db::migrate(&open(&store, Work::Caller).await?.pool).await?;
@@ -266,15 +273,7 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
     tracing::info!("The demo is running at http://{}", listener.local_addr()?);
-    let routes = front::router(demo).layer(axum::middleware::from_fn(
-        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
-         mut request: axum::extract::Request,
-         next: axum::middleware::Next| async move {
-            request.extensions_mut().insert(Address(from.ip().to_string()));
-            next.run(request).await
-        },
-    ));
-    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let service = front::router(demo).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
     Ok(())
 }

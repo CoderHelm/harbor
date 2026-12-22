@@ -41,6 +41,10 @@ BEGIN
   -- Signing in writes down when somebody was last here.
   CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR DELETE OR UPDATE OF name, email, disabled_at, invited_to ON platform.staff_user
     FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo();
+  -- Nor may another website, or a member, come in.
+  FOREACH t IN ARRAY ARRAY['app', 'attempt', 'session', 'token'] LOOP
+    EXECUTE format('CREATE TRIGGER closed_in_the_demo BEFORE INSERT OR UPDATE OR DELETE ON members.%I FOR EACH ROW EXECUTE FUNCTION platform.closed_in_the_demo()', t);
+  END LOOP;
 END $$;";
 
 /// When there is something to do again.

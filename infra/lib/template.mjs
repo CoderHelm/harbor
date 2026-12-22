@@ -23,11 +23,6 @@ const CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
 const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
 /** The zone every CloudFront address is in, for records that point at one. */
 const CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2";
-/** Tells the demo where a visitor calls from. Setting it replaces whatever the visitor sent under this name. */
-const SAY_ADDRESS = `function handler(event) {
-  event.request.headers["x-harbor-address"] = { value: event.viewer.ip };
-  return event.request;
-}`;
 const demoOnly = { Condition: "IsDemo" };
 
 export function template({ version, files, source, helper, updater }) {
@@ -353,9 +348,6 @@ export function template({ version, files, source, helper, updater }) {
   for (const [id, Type] of [["Record", "A"], ["RecordV6", "AAAA"]]) {
     add(id, "AWS::Route53::RecordSet", { HostedZoneId: ref("HostedZone"), Name: ref("Hostname"), Type, AliasTarget: { DNSName: att("Edge", "DomainName"), HostedZoneId: CLOUDFRONT_ZONE } }, { Condition: "HasZone" });
   }
-  add("SayAddress", "AWS::CloudFront::Function", {
-    Name: sub(`${NAME}-address`), AutoPublish: true, FunctionCode: SAY_ADDRESS, FunctionConfig: { Comment: "Tells the demo where a visitor calls from", Runtime: "cloudfront-js-2.0" },
-  }, demoOnly);
   const behavior = (cache, rest = {}) => ({ TargetOriginId: "harbor", ViewerProtocolPolicy: "redirect-to-https", Compress: true, CachePolicyId: cache, OriginRequestPolicyId: ALL_VIEWER_EXCEPT_HOST, ...rest });
   add("Edge", "AWS::CloudFront::Distribution", {
     Tags: tags,
@@ -370,7 +362,7 @@ export function template({ version, files, source, helper, updater }) {
         // Harbor answers only requests that carry this, so nobody goes around the edge.
         OriginCustomHeaders: [{ HeaderName: "x-harbor-edge", HeaderValue: { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] } }],
       }],
-      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"], FunctionAssociations: when("IsDemo", [{ EventType: "viewer-request", FunctionARN: att("SayAddress", "FunctionMetadata.FunctionARN") }]) }),
+      DefaultCacheBehavior: behavior(CACHING_DISABLED, { AllowedMethods: ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"] }),
       CacheBehaviors: [behavior(CACHING_OPTIMIZED, { PathPattern: "/assets/*", AllowedMethods: ["GET", "HEAD"] })],
     },
   });

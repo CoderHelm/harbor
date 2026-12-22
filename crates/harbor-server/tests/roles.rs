@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Both, May, Nothing, SignedIn};
+use routes::Asks::{Any, Both, ItsOwnKey, May, Nothing, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -83,7 +83,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             none_of.insert(*list, someone(&app, &name, &without).await);
         }
     }
-    let guest = Browser::new(&app);
+    let (guest, everyone) = (Browser::new(&app), someone(&app, "with everything", auth::PERMISSIONS).await);
     for (name, asks, body) in &table {
         let (method, path, _) = spec.iter().find(|r| r.2 == *name).unwrap();
         let path = &body.as_str().map_or(path.clone(), |q| format!("{path}?{q}"));
@@ -91,6 +91,11 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let r = ask(&guest).await;
         if *asks == Nothing {
             assert_ne!(r.body["type"], "signed_out", "{name}");
+            continue;
+        }
+        if *asks == ItsOwnKey {
+            let staff = ask(&everyone).await;
+            assert_eq!((r.status.as_u16(), staff.status.as_u16()), (401, 401), "{name} without a key of its own");
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (401, &json!("signed_out")), "{name} without signing in");
@@ -130,7 +135,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 7] = [
+const BESIDE: [&str; 13] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
@@ -141,6 +146,14 @@ const BESIDE: [&str; 7] = [
     "/v1/imports/{id}/files/{n}",
     // The description itself, which is public.
     "/v1/openapi.json",
+    // The pages where a member signs in, tried in developers.rs.
+    "/v1/oauth/email",
+    "/v1/oauth/code",
+    "/v1/oauth/person",
+    // The reference made from the description, and files for a club's own pages. All public.
+    "/v1/reference",
+    "/v1/pages/{file}",
+    "/elements/{file}",
     // Everything that does not exist.
     "/v1/{*rest}",
 ];

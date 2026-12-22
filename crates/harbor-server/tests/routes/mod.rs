@@ -1,6 +1,7 @@
 //! What every route asks of its caller, a file for each area. docs/routes.md says how to add one.
 
 mod back_office;
+mod developer;
 mod memberships;
 mod schedule;
 
@@ -13,6 +14,8 @@ pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
 pub enum Asks {
     /// Works for anyone, signed in or not.
     Nothing,
+    /// A member's token or the key of a website. What staff may do opens nothing here.
+    ItsOwnKey,
     /// Anyone who is signed in, about themselves.
     SignedIn,
     /// Any role at all.
@@ -40,7 +43,7 @@ pub enum Where {
 pub type Route = (&'static str, Asks, Value);
 
 pub fn all() -> Vec<Route> {
-    [back_office::routes(), memberships::routes(), schedule::routes()].into_iter().flatten().collect()
+    [back_office::routes(), developer::routes(), memberships::routes(), schedule::routes()].into_iter().flatten().collect()
 }
 
 fn none() -> Value {

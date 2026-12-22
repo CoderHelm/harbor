@@ -14,13 +14,15 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
+use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
 use crate::error::Result;
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::signin::{self, Install};
 use crate::{
-    blocks, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule, staff, updates, web,
+    adults, blocks, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers, schedule, staff,
+    updates, web,
 };
 
 #[derive(Clone)]
@@ -55,6 +57,8 @@ pub enum Job {
     Check(Uuid),
     Load(Uuid),
     Export(Uuid),
+    /// Sends the code of a member's visit to the sign-in page.
+    MemberCode(Uuid),
     /// Changes to memberships whose day has come.
     Memberships,
     PriceIncrease(Uuid),
@@ -121,6 +125,7 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
+            Job::MemberCode(id) => developer::oauth::send_code(self, id).await?,
             Job::Memberships => {
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(job).await?;
@@ -133,6 +138,7 @@ impl App {
             }
             Job::Tidy => {
                 tidy(self).await?;
+                developer::tidy(&self.pool).await?;
                 self.keep_schedule(deadline).await?;
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(Job::Memberships).await?;
@@ -196,7 +202,7 @@ async fn tidy(app: &App) -> Result<()> {
 struct Api;
 
 fn api() -> OpenApiRouter<App> {
-    OpenApiRouter::with_openapi(Api::openapi())
+    let api = OpenApiRouter::with_openapi(Api::openapi())
         .routes(routes!(health))
         .routes(routes!(signin::options))
         .routes(routes!(signin::current, signin::sign_in, signin::sign_out))
@@ -226,6 +232,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(people::find, people::create))
         .routes(routes!(people::read, people::update))
         .routes(routes!(people::add_note))
+        .routes(routes!(adults::say))
         .routes(routes!(family::read))
         .routes(routes!(family::start))
         .routes(routes!(family::rename))
@@ -276,11 +283,12 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
-        .merge(schedule::routes())
+        .merge(schedule::routes());
+    developer::routes(api)
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().split_for_parts().1
+    developer::describe::finish(api().split_for_parts().1)
 }
 
 /// Whether Harbor and its database answer.
@@ -296,17 +304,24 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
+    router_with(app, Arc::new(parts::NotYet))
+}
+
+/// The same, with what answers for classes, prices and bills on a club's own site.
+pub fn router_with(app: App, parts: parts::Shared) -> Router {
     let calls = app.may_call.clone();
-    dress(routes(), &calls).with_state(app)
+    let routes = routes().layer(axum::middleware::from_fn_with_state(app.clone(), developer::door::stand)).layer(axum::Extension(parts));
+    dress(routes, &calls).with_state(app)
 }
 
 /// Every route, before it is said which database they work on.
 pub(crate) fn routes() -> Router<App> {
     let (routes, spec) = api().split_for_parts();
-    routes
+    let spec = developer::describe::finish(spec);
+    developer::pages(routes)
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
-        .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
+        .route("/v1/openapi.json", get(move || async move { ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], axum::Json(spec)) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)
 }
@@ -322,7 +337,8 @@ pub(crate) fn dress<S: Clone + Send + Sync + 'static>(routes: Router<S>, may_cal
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
         .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
-        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY, policy))
+        // The sign-in pages of members set their own, stricter one.
+        .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))

@@ -54,6 +54,8 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 | `Named` | Is refused, as the line names another club. Put `NOBODY` where the club goes |
 | `Its` | Gets past the first question. The record decides the rest |
 
+A route for members or for a club's website is `ItsOwnKey`. The test asks for it without a key and as staff who may do everything, and both have to get `401`. What a member may see there is tried in `tests/developers.rs`.
+
 ## 4. Prove the club of a record
 
 The table asks for a record that does not exist, so it cannot see whether `Its` looks at the club. That takes a test of its own, with two clubs: someone with the permission at the first one works there, and gets for the same thing at the second the very answer an id that does not exist gets. `a_manager_of_one_club_changes_the_schedule_there` in `tests/roles.rs` is one to copy. For a list, check that nothing of the second club is in it, counts and totals included.

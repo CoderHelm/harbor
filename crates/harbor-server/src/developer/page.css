@@ -1,0 +1,59 @@
+/* The sign-in pages and the API reference: the same type and greys as the back office. */
+@font-face { font-family: Figtree; src: url(figtree.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+:root { --ink: #0a0a0a; --text: #18181b; --quiet: #5f5f69; --line: #e4e4e7; --edge: #8e8e98; --soft: #f4f4f5; --page: #fff; --blue: #0058d6; --red: #c01c1c; --main: #000; --on-main: #fff; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #fafafa; --text: #e4e4e7; --quiet: #a1a1aa; --line: #2e2e33; --edge: #71717a; --soft: #1b1b1e; --page: #0f0f10; --blue: #6ea8ff; --red: #ff8080; --main: #fff; --on-main: #000; }
+}
+* { box-sizing: border-box; margin: 0; }
+body { font: 400 15px/22px Figtree, system-ui, sans-serif; color: var(--text); background: var(--page); -webkit-font-smoothing: antialiased; }
+h1 { font-size: 36px; line-height: 42px; font-weight: 700; letter-spacing: -.022em; color: var(--ink); }
+h2 { font-size: 21px; line-height: 28px; font-weight: 700; letter-spacing: -.012em; color: var(--ink); }
+a, .link { color: var(--blue); font-weight: 600; text-decoration: none; }
+a:hover, .link:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.lead { color: var(--quiet); font-size: 17px; line-height: 26px; margin-top: 6px; overflow-wrap: anywhere; }
+
+.sign main { max-width: 440px; margin: 0 auto; padding: 88px 24px 44px; }
+.sign form { margin-top: 28px; }
+.sign label { display: block; font-weight: 600; color: var(--ink); margin: 20px 0 6px; }
+.sign input { width: 100%; height: 48px; border: 1px solid var(--edge); border-radius: 8px; padding: 0 14px; font: inherit; font-size: 16px; color: var(--ink); background: var(--page); }
+.sign .code { font-size: 22px; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.sign [aria-invalid] { border-color: var(--red); }
+.sign button { width: 100%; height: 48px; margin-top: 20px; border: 1px solid var(--main); border-radius: 24px; background: var(--main); color: var(--on-main); font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.sign .link { width: auto; height: 44px; margin: 0; padding: 0; border: 0; background: none; color: var(--blue); font-size: 15px; }
+.sign .problem { color: var(--red); font-weight: 600; margin-top: 8px; }
+.sign h2 { font-size: 15px; line-height: 22px; letter-spacing: 0; margin-top: 44px; padding-bottom: 8px; border-bottom: 1px solid var(--ink); }
+.sign ul { list-style: none; padding: 0; }
+.sign li { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.sign .rows { border-top: 1px solid var(--ink); }
+.sign .rows li { padding: 0; }
+.sign .row { height: 60px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; color: var(--ink); text-align: left; }
+.sign .row:hover { text-decoration: underline; }
+.sign .after { margin-top: 20px; }
+@media (max-width: 600px) { .sign main { padding-top: 44px; } }
+
+.ref { max-width: 1280px; margin: 0 auto; padding: 0 32px 88px; }
+.ref > header { padding: 44px 0 28px; }
+.ref .cols { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 72px; }
+.ref nav { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto; }
+.ref nav a { display: block; padding: 6px 0; color: var(--quiet); font-weight: 500; }
+.ref nav a:hover { color: var(--ink); }
+.ref section { margin-bottom: 72px; }
+.ref section > h2 { padding-bottom: 12px; border-bottom: 1px solid var(--ink); }
+.ref section > p { margin-top: 12px; max-width: 70ch; }
+.ref details { border-bottom: 1px solid var(--line); }
+.ref summary { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 16px; padding: 16px 0; cursor: pointer; list-style: none; }
+.ref summary::-webkit-details-marker { display: none; }
+.ref summary b { color: var(--ink); font-weight: 600; font-size: 16px; }
+.ref summary .m { color: var(--quiet); font-weight: 600; font-size: 14px; }
+.ref summary code { grid-column: 2; color: var(--quiet); }
+.ref details > div { padding: 0 0 28px 88px; }
+.ref h3 { font-size: 15px; font-weight: 700; color: var(--ink); margin: 20px 0 6px; }
+.ref code, .ref pre { font: 14px/20px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.ref pre { background: var(--soft); border-radius: 8px; padding: 14px 16px; overflow-x: auto; white-space: pre; }
+.ref table { width: 100%; border-collapse: collapse; }
+.ref td, .ref th { text-align: left; vertical-align: top; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--line); }
+.ref th { font-weight: 500; font-size: 14px; color: var(--quiet); border-bottom-color: var(--ink); }
+.ref td:first-child { width: 34%; }
+.ref small { display: block; font-size: 14px; line-height: 20px; color: var(--quiet); }
+@media (max-width: 800px) { .ref { padding: 0 20px 44px; } .ref .cols { grid-template-columns: minmax(0, 1fr); gap: 28px; } .ref nav { position: static; max-height: none; columns: 2; } .ref details > div { padding-left: 0; } }
