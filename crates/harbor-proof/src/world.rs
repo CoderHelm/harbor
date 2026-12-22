@@ -987,7 +987,7 @@ impl World {
         self.month_is_billed()
     }
 
-    fn month_is_billed(&mut self) -> Result<()> {
+    pub(crate) fn month_is_billed(&mut self) -> Result<()> {
         let first = self.today()?.format("%Y-%m-01").to_string().parse::<NaiveDate>()?;
         self.billed = Some(first + chrono::Months::new(1) - Days::new(1));
         Ok(())

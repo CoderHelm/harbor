@@ -109,7 +109,14 @@ impl Shared {
                 to_harbor.write_all(&bytes).await?;
             }
         });
-        tokio::select! { ended = asks => ended, ended = answers => ended }
+        // The programs that were cut off are gone, and the database lets go of what they held.
+        let mut power = self.off.subscribe();
+        let over = until_closed(async {
+            power.wait_for(|off| *off).await?;
+            power.wait_for(|off| !*off).await?;
+            Ok(())
+        });
+        tokio::select! { ended = asks => ended, ended = answers => ended, ended = over => ended }
     }
 }
 
@@ -203,6 +210,10 @@ mod tests {
         assert_eq!(got.recv().await.unwrap(), b"one");
         assert!(tokio::time::timeout(SOON, got.recv()).await.is_err(), "the second one arrived");
         assert_eq!(relay.statements(), 2);
+        drop(c);
+        relay.on();
+        let closed = tokio::time::timeout(Duration::from_secs(5), got.recv()).await;
+        assert!(matches!(closed, Ok(None)), "the database still waits for a program that is gone");
     }
 
     #[tokio::test]

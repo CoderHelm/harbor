@@ -132,8 +132,7 @@ impl World {
                 self.old_books(n, c)?;
             }
         }
-        self.billed = Some(next_month(today).0 - chrono::Days::new(1));
-        Ok(())
+        self.month_is_billed()
     }
 
     /// Somebody there presses the button for the payer's next month, whoever charges them now.
@@ -370,6 +369,11 @@ impl World {
     /// Bills this month for everybody Harbor charges: a few first, then the rest.
     pub async fn harbor_run(&mut self) -> Result<String> {
         let run = self.approved_preview().await?;
+        if crate::world::number(&self.get(&format!("/v1/billing/runs/{run}")).await?, "/payers") == 0 {
+            // Nobody is left to bill. Whether that is right, the books say.
+            self.month_is_billed()?;
+            return Ok(run);
+        }
         self.act(&run, json!({ "action": "start", "first": 1 })).await?;
         self.go_on(&run).await?;
         Ok(run)

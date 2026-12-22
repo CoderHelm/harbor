@@ -250,17 +250,20 @@ impl Books {
             }
         }
         for m in self.provider.moves.iter().filter(|m| m.batch.is_some()) {
-            let lines: Vec<&PaidOut> =
-                self.paid_out.iter().filter(|l| l.amount == m.amount && (l.provider_ref == m.psp || (!m.by.is_empty() && l.provider_ref == m.by))).collect();
-            let [line] = lines.as_slice() else {
-                say(6, format!("{} {} of {} was paid out, and Harbor has it {} times", m.kind, m.psp, money(m.amount), lines.len()));
+            // A payment can come in, go back and come in again, so all of one payment with one amount count together.
+            let same: Vec<_> = self.provider.moves.iter().filter(|o| o.batch.is_some() && o.psp == m.psp && o.amount == m.amount).collect();
+            let named = |l: &PaidOut| l.provider_ref == m.psp || same.iter().any(|o| !o.by.is_empty() && l.provider_ref == o.by);
+            let lines: Vec<&PaidOut> = self.paid_out.iter().filter(|l| l.amount == m.amount && named(l)).collect();
+            if lines.len() != same.len() {
+                say(6, format!("{} {} of {} was paid out {} times, and Harbor has it {} times", m.kind, m.psp, money(m.amount), same.len(), lines.len()));
                 continue;
-            };
-            if line.fee != m.fee {
-                say(6, format!("the fee for {} was {}, and Harbor says {}", m.psp, money(m.fee), money(line.fee)));
+            }
+            let (fee, theirs): (i64, i64) = (same.iter().map(|o| o.fee).sum(), lines.iter().map(|l| l.fee).sum());
+            if fee != theirs {
+                say(6, format!("the fee for {} was {}, and Harbor says {}", m.psp, money(fee), money(theirs)));
             }
             let plain = m.kind == "Settled" && self.payments.iter().any(|p| p.psp.as_ref() == Some(&m.psp) && p.state == "paid" && p.taken == Some(m.amount));
-            if let (true, Some(why)) = (plain, &line.problem) {
+            if let (true, Some(why)) = (plain, lines.iter().find_map(|l| l.problem.as_ref())) {
                 say(6, format!("Harbor cannot place its own payment {} in a payout: {why}", m.psp));
             }
         }
@@ -472,6 +475,11 @@ mod tests {
         assert_eq!(rules(&b), [6], "another fee");
         b.paid_out = vec![PaidOut { fee: 30, ..b.paid_out[0].clone() }; 2];
         assert_eq!(rules(&b), [6], "it has it twice");
+        // A dispute was won, so the same amount came in twice, and once under a number of its own.
+        let won = crate::bank::Move { by: "DIS1".into(), kind: "ChargebackReversed".into(), fee: 0, ..b.provider.moves[0].clone() };
+        b.provider.moves.push(won);
+        b.paid_out[1] = PaidOut { provider_ref: "DIS1".into(), fee: 0, ..b.paid_out[0].clone() };
+        assert_eq!(b.broken(), []);
     }
 
     #[test]

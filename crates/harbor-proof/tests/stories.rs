@@ -161,7 +161,8 @@ async fn two_records_become_one_in_the_middle_of_a_run() -> Result<()> {
     let run = w.preview().await?;
     w.act(&run, json!({ "action": "start" })).await?;
     w.between(&run, second).await?;
-    w.merge(first, second).await?;
+    // Harbor may also say no for as long as the run goes on.
+    eprintln!("in the middle of a run the two records became one: {}", w.merge(first, second).await?);
     w.finished(&run).await?;
     w.days(5).await?;
     w.proven().await
@@ -257,8 +258,9 @@ async fn a_run_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
         for cut in [Cut::Before(at), Cut::After(at)] {
             tried += 1;
             let mut w = World::open(members(2)).await?;
-            cut_off += u64::from(w.bill_through_a_power_cut(cut).await?);
-            w.proven().await.with_context(|| format!("the power was cut {cut:?} of {all}"))?;
+            let place = || format!("the power was cut {cut:?} of {all}");
+            cut_off += u64::from(w.bill_through_a_power_cut(cut).await.with_context(place)?);
+            w.proven().await.with_context(place)?;
         }
     }
     // Counting differs a little from one run to the next, so the last places can be missed.
