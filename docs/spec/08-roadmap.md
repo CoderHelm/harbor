@@ -1,6 +1,6 @@
 # 8. Roadmap
 
-Harbor is young. It is **not ready to run a club yet**. This page is the honest state of it.
+Harbor is young. It is **not ready to run a club yet**. This page is the order of the work.
 
 Work is ordered so that data can arrive first. Everything after that can then be tried with a club's own members.
 
@@ -19,11 +19,9 @@ Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought ou
 
 Milestone 4 is built and has only been tried with a pretend payment provider. The Stripe adapter follows Stripe's documentation and has never been used with a real account, and no club has billed with it.
 
-Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a program is noted but not charged. Fees for late cancels and no shows are on the next bill.
-
 The guided move, from following an old system to switching a club and going back, is built with its screens and [its guide](../moving/README.md). No club has moved with it yet. Signed documents, entries, packs, gift cards, programs and appointments cannot be brought over yet.
 
-Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Milestones ship when their "done when" is true, so there are no dates here.
+Milestone 1 is built and is being proven. It can be tried on your own machine. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a program is noted but not charged. Fees for late cancels and no shows are on the next bill. [What works today](../status.md) says what has been proven on AWS. Milestones ship when their "done when" is true, so there are no dates here.
 
 A public demo with a copy for each visitor is built and tested on one machine, and has not run on AWS yet. Hosting many clubs in one install is [a plan](09-hosted-clubs.md) and not a milestone.
 
