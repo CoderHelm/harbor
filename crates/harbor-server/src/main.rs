@@ -4,10 +4,12 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use harbor::app::{App, Job, Work, openapi, router};
+use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
 use harbor::hosted::front::{self, Address, Demo};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
+use harbor::signin::Install;
 use harbor::{auth, db, demo, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
@@ -158,12 +160,16 @@ enum Import {
 
 async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
+    // Secrets stay beside the files, and never among what can be downloaded.
+    let directory = Directory::new(Keep::Folder(store.files.join("secrets")), Accounts::None, None, true)?;
+    let sign_in = Install { links: true, ..Install::default() };
     Ok(App {
         pool,
         files: Files::Folder(store.files.clone()),
         work,
         secure_cookie: false,
-        sign_in: Arc::default(),
+        sign_in: Arc::new(sign_in),
+        directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
         address: None,
         place: None,
@@ -237,6 +243,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             });
             harbor::billing::runs::carry_on(&app).await?;
             harbor::moving_payments::proving::carry_on(&app).await?;
+            app.ask(uuid::Uuid::now_v7(), Question::Ready).await?;
             // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
             let clock = app.clone();
             tokio::spawn(async move {
@@ -270,7 +277,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             show_done(demo::fill(&app, people, mistakes).await?)?;
-            harbor::schedule::demo::seed(&app).await?;
             if moving {
                 harbor::moves::demo::fill(&app).await?;
             }

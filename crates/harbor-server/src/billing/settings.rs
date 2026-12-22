@@ -467,6 +467,9 @@ fn code(field: &str, value: &str) -> Result<()> {
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
 pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
+    if matches!(body, SettingsPart::Provider { .. }) {
+        caller.just_proved()?;
+    }
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/clubs/{id}/billing")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),

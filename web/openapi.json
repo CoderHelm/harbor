@@ -605,6 +605,7 @@
           "Billing"
         ],
         "summary": "Change how an account is collected. Needs `If-Match` with the version you read.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeAccount",
         "parameters": [
           {
@@ -663,8 +664,47 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
+      }
+    },
+    "/v1/billing/accounts/{id}/agreements": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "What a payer agreed to, newest first, and the words for a new agreement.",
+        "operationId": "listAgreements",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agreements"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/billing/accounts/{id}/credit": {
@@ -673,6 +713,7 @@
           "Billing"
         ],
         "summary": "Give somebody account credit. It pays what they owe first, and then the next bills.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "giveCredit",
         "parameters": [
           {
@@ -723,8 +764,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/accounts/{id}/gift-card": {
@@ -733,6 +773,7 @@
           "Billing"
         ],
         "summary": "Pay with a gift card.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "useGiftCard",
         "parameters": [
           {
@@ -783,8 +824,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/accounts/{id}/methods": {
@@ -871,6 +911,65 @@
         }
       }
     },
+    "/v1/billing/accounts/{id}/pay-link": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Make a link with which a payer pays what is due. It replaces the one made before, and works for 30 days.",
+        "operationId": "makePayLink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPayLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayLinkMade"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/companies": {
       "get": {
         "tags": [
@@ -887,6 +986,66 @@
                   "items": {
                     "$ref": "#/components/schemas/PayingCompany"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/credits/{id}": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.\nA credit for billed days counts when those days are corrected, so nobody gets the money twice.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "sayWhatCreditWasFor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreditAbout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditAbout"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -975,6 +1134,7 @@
           "Billing"
         ],
         "summary": "Charge what is due now, on the usual way to pay.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "chargeDebt",
         "parameters": [
           {
@@ -1006,8 +1166,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/debts/{id}/promise": {
@@ -1075,6 +1234,7 @@
           "Billing"
         ],
         "summary": "Ask to give up on a debt. Somebody else has to approve it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "askToWriteOff",
         "parameters": [
           {
@@ -1125,8 +1285,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/deposits": {
@@ -1135,6 +1294,7 @@
           "Billing"
         ],
         "summary": "Record money that reached the bank by hand, and the payments it is made of.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "recordDeposit",
         "requestBody": {
           "content": {
@@ -1174,8 +1334,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/deposits/{id}/match": {
@@ -1184,6 +1343,7 @@
           "Billing"
         ],
         "summary": "Say whose money a waiting deposit was. It pays what they owe.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "matchDeposit",
         "parameters": [
           {
@@ -1234,8 +1394,128 @@
               }
             }
           }
+        }
+      }
+    },
+    "/v1/billing/failures": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Payments that did not work or came back, and what follows from each. The latest 500, with\nthe soonest deadline first.",
+        "operationId": "listPaymentFailures",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "payment_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "held",
+            "in": "query",
+            "description": "Only the ones that wait for a person.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Failure"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/failures/{id}": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Decide about a payment that waits for a person.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "decideOnFailure",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Decide"
+              }
+            }
+          },
+          "required": true
         },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/billing/gift-cards": {
@@ -1244,6 +1524,7 @@
           "Billing"
         ],
         "summary": "Sell or give a gift card. Its code is shown once.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sellGiftCard",
         "requestBody": {
           "content": {
@@ -1283,8 +1564,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/journal": {
@@ -1592,12 +1872,113 @@
         }
       }
     },
+    "/v1/billing/nobody-charges": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Clubs with memberships that nobody charges, as far as Harbor knows.",
+        "operationId": "listNobodyCharges",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NobodyCharges"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/notices": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Notices from a provider that fit no payment and no payer here. The latest 500.",
+        "operationId": "listUnplacedNotices",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UnplacedNotice"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/paid-there": {
+      "get": {
+        "tags": [
+          "Moving payments"
+        ],
+        "summary": "Payers the old system charged since Harbor charges them. The latest 500.",
+        "operationId": "listPaidThere",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PaidThere"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/billing/payout-lines/{id}/settle": {
       "post": {
         "tags": [
           "Billing"
         ],
         "summary": "Settle a line of a payout that does not match, by saying what it was.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "settlePayoutLine",
         "parameters": [
           {
@@ -1648,8 +2029,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/payouts/{id}": {
@@ -1750,6 +2130,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConnectionTest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/billing/return-rates": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "How often bank debits came back, for each club that takes them.",
+        "operationId": "listReturnRates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReturnRate"
+                  }
                 }
               }
             }
@@ -1890,6 +2293,7 @@
           "Billing"
         ],
         "summary": "Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeBillingRun",
         "parameters": [
           {
@@ -1948,8 +2352,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/runs/{id}/check": {
@@ -2290,6 +2693,7 @@
           "Billing"
         ],
         "summary": "Let somebody else pay a part of a membership. The rest stays with its own payer.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "splitBill",
         "requestBody": {
           "content": {
@@ -2329,8 +2733,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/billing/splits/{id}/end": {
@@ -2339,6 +2742,7 @@
           "Billing"
         ],
         "summary": "End a shared bill. From the next bill after that day its own payer pays all of it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "endSplit",
         "parameters": [
           {
@@ -2389,8 +2793,41 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
+      }
+    },
+    "/v1/billing/unseen": {
+      "get": {
+        "tags": [
+          "Moving payments"
+        ],
+        "summary": "Clubs that moved although Harbor may not see whom the old system charges, until that is settled.",
+        "operationId": "listUnseenCharges",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Unseen"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/billing/write-offs/{id}": {
@@ -2399,6 +2836,7 @@
           "Billing"
         ],
         "summary": "Approve or refuse a write off that somebody else asked for.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "decideWriteOff",
         "parameters": [
           {
@@ -2449,8 +2887,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/blocks/{id}/lift": {
@@ -2723,6 +3160,75 @@
         }
       }
     },
+    "/v1/bookings/{id}/bill-fee": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "billBookingFee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillFee"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bookings/{id}/cancel": {
       "post": {
         "tags": [
@@ -2863,6 +3369,75 @@
         }
       }
     },
+    "/v1/bookings/{id}/waive-fee": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "waiveBookingFee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaiveFee"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaivedFee"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/clubs": {
       "get": {
         "tags": [
@@ -2929,6 +3504,7 @@
           "Billing"
         ],
         "summary": "Add or replace one part of a club's billing settings.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "setBillingPart",
         "parameters": [
           {
@@ -2970,14 +3546,14 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       },
       "patch": {
         "tags": [
           "Billing"
         ],
         "summary": "Change a club's billing settings. Needs `If-Match` with the version you read.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeBillingSettings",
         "parameters": [
           {
@@ -3036,8 +3612,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/clubs/{id}/method-links": {
@@ -4233,6 +4808,7 @@
           "Billing"
         ],
         "summary": "Change what a company's bills say and where they go. Needs `If-Match` with the company's version.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeCompanyBilling",
         "parameters": [
           {
@@ -4291,8 +4867,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/companies/{id}/people": {
@@ -4351,6 +4926,7 @@
           "Companies"
         ],
         "summary": "Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:\nfor another one, end this and add a new one. Memberships under it lose the company's part on the\nday after a new, sooner last day.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeAgreement",
         "parameters": [
           {
@@ -4409,8 +4985,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/company-people/{id}/leave": {
@@ -4419,6 +4994,7 @@
           "Companies"
         ],
         "summary": "Take someone off a company's list. The company stops paying its part tomorrow, for them and for\nfamily who only qualified through them.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "removeEmployee",
         "parameters": [
           {
@@ -4467,8 +5043,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/cover": {
@@ -6431,6 +7006,7 @@
           "Billing"
         ],
         "summary": "Bill somebody for something that is not a membership.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "createInvoice",
         "requestBody": {
           "content": {
@@ -6461,8 +7037,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/invoices/{id}": {
@@ -6511,6 +7086,7 @@
           "Billing"
         ],
         "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "creditInvoice",
         "parameters": [
           {
@@ -6552,8 +7128,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/invoices/{id}/installments": {
@@ -6562,6 +7137,7 @@
           "Billing"
         ],
         "summary": "Let what is left on an invoice be paid in parts. Each part is charged on its day.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "payInInstallments",
         "parameters": [
           {
@@ -6612,8 +7188,115 @@
               }
             }
           }
+        }
+      }
+    },
+    "/v1/keys": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "listKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiKey"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Make a key. It is in this answer and nowhere else.",
+        "operationId": "makeKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKey"
+              }
+            }
+          },
+          "required": true
         },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeKey"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/keys/{id}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Stop a key from working, at once and for good.",
+        "operationId": "revokeKey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKey"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/levels": {
@@ -6727,6 +7410,7 @@
           "Memberships"
         ],
         "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "undoMembershipChange",
         "parameters": [
           {
@@ -6784,8 +7468,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/membership-choices": {
@@ -6813,6 +7496,7 @@
           "Memberships"
         ],
         "summary": "Sell a membership.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "joinMembership",
         "requestBody": {
           "content": {
@@ -6852,8 +7536,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/memberships/preview": {
@@ -6950,6 +7633,7 @@
           "Memberships"
         ],
         "summary": "Make or schedule a change. Needs `If-Match` with the version its preview gave.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMembership",
         "parameters": [
           {
@@ -7017,8 +7701,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/memberships/{id}/changes/preview": {
@@ -7080,13 +7763,13 @@
         }
       }
     },
-    "/v1/method-links/open": {
+    "/v1/method-links/back": {
       "post": {
         "tags": [
           "Moving payments"
         ],
-        "summary": "Go to the provider's page from a link. Asking twice gives the same page while it is fresh.",
-        "operationId": "openMethodLink",
+        "summary": "Say that the payer is back from the provider's page. What came of it is asked at the provider.",
+        "operationId": "backFromMethodLink",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7115,8 +7798,56 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/method-links/open": {
+      "post": {
+        "tags": [
+          "Moving payments"
+        ],
+        "summary": "Go to the provider's page from a link. Asking twice gives the same page while it is fresh.",
+        "operationId": "openMethodLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -8724,6 +9455,7 @@
           "Moving data"
         ],
         "summary": "Switch, or rehearse it. Read the move again until this is `switched`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "switchToHarbor",
         "parameters": [
           {
@@ -8774,8 +9506,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/moves/{id}/turns/{turn}/back": {
@@ -8784,6 +9515,7 @@
           "Moving data"
         ],
         "summary": "Give them back to the current system. Harbor stops changing them at once, and lists all that changed since the switch.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "switchBack",
         "parameters": [
           {
@@ -8834,8 +9566,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/moves/{id}/turns/{turn}/billed": {
@@ -9055,6 +9786,7 @@
           "Moving data"
         ],
         "summary": "Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "confirmOffBilling",
         "parameters": [
           {
@@ -9114,8 +9846,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/moves/{id}/turns/{turn}/payers": {
@@ -9410,6 +10141,7 @@
           "Moving payments"
         ],
         "summary": "Get a payment of the old system ready to be refunded through Harbor. Refused while the old\nsystem still charges, since then it has to know of the refund.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "takeOnOldPayment",
         "parameters": [
           {
@@ -9441,8 +10173,70 @@
               }
             }
           }
+        }
+      }
+    },
+    "/v1/old-payments/{id}/what-for": {
+      "post": {
+        "tags": [
+          "Moving payments"
+        ],
+        "summary": "Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed\nalready are refused: then one of the two has to be given back.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "sayWhatOldPaymentWasFor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatFor"
+              }
+            }
+          },
+          "required": true
         },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PaidDays"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/overview": {
@@ -9544,6 +10338,7 @@
           "Billing"
         ],
         "summary": "Take a payment. One on file is charged, and the answer says how that went. On a hosted\ninstall the answer can take a few seconds: read the payment again while it is `sent`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "takePayment",
         "requestBody": {
           "content": {
@@ -9583,8 +10378,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/payments/{id}": {
@@ -9673,6 +10467,7 @@
           "Billing"
         ],
         "summary": "Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "cancelPayment",
         "parameters": [
           {
@@ -9704,8 +10499,66 @@
               }
             }
           }
+        }
+      }
+    },
+    "/v1/payments/{id}/let-go": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Stop waiting for a page, after looking in the provider's own records. Until then nothing else is charged. It is possible once the payment is listed, which is after a day.",
+        "operationId": "letGoOfPayment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LetGo"
+              }
+            }
+          },
+          "required": true
         },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/payments/{id}/looked": {
@@ -9748,12 +10601,63 @@
         }
       }
     },
+    "/v1/payments/{id}/pretend": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Finish the demo provider's pretend page for paying. It sends the same signed notice a real provider would.",
+        "operationId": "pretendToPay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PretendToPay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/payments/{id}/refunds": {
       "post": {
         "tags": [
           "Billing"
         ],
         "summary": "Give back a payment or part of it, the way it was paid.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "refundPayment",
         "parameters": [
           {
@@ -9813,8 +10717,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/payroll": {
@@ -10314,6 +11217,7 @@
           "People"
         ],
         "summary": "Make two records one. Everything of the other record moves to this one, and its id goes on working.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "mergePeople",
         "parameters": [
           {
@@ -10381,8 +11285,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/people/{id}/merge/{other}": {
@@ -10659,6 +11562,7 @@
           "Memberships"
         ],
         "summary": "Schedule a drafted increase for everyone in it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "commitPriceIncrease",
         "parameters": [
           {
@@ -10707,8 +11611,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/price-increases/{id}/drop": {
@@ -10717,6 +11620,7 @@
           "Memberships"
         ],
         "summary": "Drop a drafted increase. Nothing changes for anyone.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "dropPriceIncrease",
         "parameters": [
           {
@@ -10765,8 +11669,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/price-increases/{id}/members": {
@@ -10853,6 +11756,7 @@
           "Memberships"
         ],
         "summary": "Leave one member out of a drafted increase, or put them back.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "leaveOutOfPriceIncrease",
         "parameters": [
           {
@@ -10911,8 +11815,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/programs": {
@@ -11679,6 +12582,167 @@
             }
           },
           "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/roles": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "listRoles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Roles"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "addRole",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/roles/{id}": {
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change a role. Everyone who has it can do the new things, and no longer the old, from their next click.",
+        "operationId": "changeRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleTerms"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Remove a role nobody has.",
+        "operationId": "removeRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12701,6 +13765,7 @@
         "tags": [
           "Session"
         ],
+        "summary": "Who is signed in, and what they may do.",
         "operationId": "readSession",
         "responses": {
           "200": {
@@ -12740,15 +13805,7 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Session"
-                }
-              }
-            }
-          },
+          "204": {},
           "401": {
             "content": {
               "application/json": {
@@ -12766,28 +13823,108 @@
         ],
         "operationId": "signOut",
         "responses": {
-          "204": {}
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedOut"
+                }
+              }
+            }
+          }
         }
       }
     },
-    "/v1/session/directory": {
+    "/v1/session/begin": {
       "post": {
         "tags": [
           "Session"
         ],
-        "summary": "Sign in with a token from the staff directory.",
-        "operationId": "signInWithDirectory",
+        "summary": "Go to a sign-in page. The browser is remembered, and only it can come back.",
+        "operationId": "beginSignIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Begin"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Session"
+                  "$ref": "#/components/schemas/Trip"
                 }
               }
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/lock": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Lock this screen. Opening it again takes a new sign in.",
+        "operationId": "lockSession",
+        "responses": {
+          "204": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/open/{id}": {
+      "delete": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Sign out somewhere else.",
+        "operationId": "endSession",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12811,6 +13948,484 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SignInOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/profile": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Your own account: what you may do, how you sign in, and where you are signed in.",
+        "operationId": "readProfile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffProfile"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/session/return": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Come back from a sign-in page.",
+        "operationId": "finishSignIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Return"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Arrived"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Arrived"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "The company directories that are set up here.",
+        "operationId": "listProviders",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Provider"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Set a provider up. It is checked at once, and nobody else sees it yet.",
+        "operationId": "addProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Remove a provider and throw its secret away.",
+        "operationId": "removeProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change how a provider is set up. What decides who gets in has to be tried again before it is on.",
+        "operationId": "changeProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/groups": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Give everyone in a directory group a role.",
+        "operationId": "addGroupRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewGroupRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/groups/{rule}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Stop a group from giving a role. It takes effect at once.",
+        "operationId": "removeGroupRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/off": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Take it off the sign-in page, and sign everyone out who came in with it.",
+        "operationId": "switchProviderOff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/providers/{id}/on": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Put it on the sign-in page. It has to have signed an administrator in first.",
+        "operationId": "switchProviderOn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Provider"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sign-in/settings": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "readSignInSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "operationId": "saveSignInSettings",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSettings"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -12924,6 +14539,240 @@
         }
       }
     },
+    "/v1/staff": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Everyone who can sign in, or could.",
+        "operationId": "listStaff",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffMember"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Invite someone.",
+        "operationId": "inviteStaff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewStaff"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff/{id}": {
+      "patch": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Change someone's roles, or take their access away.",
+        "operationId": "changeStaff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff/{id}/second-step": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "For someone who lost their phone: the next sign in with their password sets up a new second step.",
+        "operationId": "resetSecondStep",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/staff/{id}/sessions": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Sign someone out everywhere.",
+        "operationId": "endStaffSessions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffMember"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/switch-exceptions/{id}": {
       "delete": {
         "tags": [
@@ -12944,6 +14793,66 @@
         ],
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/v1/switch-exceptions/{id}/settle": {
+      "post": {
+        "tags": [
+          "Moving payments"
+        ],
+        "summary": "Say that the old system charges nobody of a club any more, so that nobody has to compare. Needs `billing.refund`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "settleUnseenCharges",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleUnseen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettleUnseen"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -13100,6 +15009,7 @@
           "Billing"
         ],
         "summary": "Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "payAtTerminal",
         "parameters": [
           {
@@ -13150,8 +15060,7 @@
               }
             }
           }
-        },
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`."
+        }
       }
     },
     "/v1/updates": {
@@ -13207,238 +15116,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/v1/billing/credits/{id}": {
-      "post": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.\nA credit for billed days counts when those days are corrected, so nobody gets the money twice.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "sayWhatCreditWasFor",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreditAbout"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreditAbout"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/bookings/{id}/waive-fee": {
-      "post": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "waiveBookingFee",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WaiveFee"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WaivedFee"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/bookings/{id}/bill-fee": {
-      "post": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.",
-        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
-        "operationId": "billBookingFee",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BillFee"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Invoice"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/billing/nobody-charges": {
-      "get": {
-        "tags": [
-          "Billing"
-        ],
-        "summary": "Clubs with memberships that nobody charges, as far as Harbor knows.",
-        "operationId": "listNobodyCharges",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/NobodyCharges"
-                  }
-                }
-              }
-            },
-            "description": ""
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": ""
           }
         }
       }
@@ -13943,6 +15620,36 @@
           }
         }
       },
+      "Agreements": {
+        "type": "object",
+        "required": [
+          "card",
+          "bank",
+          "agreements"
+        ],
+        "properties": {
+          "agreements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GivenAgreement"
+            }
+          },
+          "bank": {
+            "$ref": "#/components/schemas/Wording",
+            "description": "What the payer has to read before a bank account is stored now."
+          },
+          "card": {
+            "$ref": "#/components/schemas/Wording",
+            "description": "What the payer has to read before a card is stored now."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AllHours": {
         "type": "object",
         "required": [
@@ -13954,6 +15661,77 @@
             "items": {
               "$ref": "#/components/schemas/Hours"
             }
+          }
+        }
+      },
+      "ApiKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "key_prefix",
+          "permissions",
+          "created_at"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null is every club."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key_prefix": {
+            "type": "string",
+            "description": "How the key begins, to tell it from others."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "made_by": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -13970,6 +15748,31 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "Arrived": {
+        "type": "object",
+        "required": [
+          "done",
+          "purpose"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "False while the directory has not answered. Send the same request again."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The provider that was tried."
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What the trip was for."
           }
         }
       },
@@ -14200,6 +16003,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "subject_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the member of staff, role, key or provider it is about."
+          },
           "subject_type": {
             "type": "string"
           }
@@ -14262,12 +16072,34 @@
           "credit"
         ]
       },
+      "Begin": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at, such as https://harbor.example.com"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/Purpose"
+          },
+          "way": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`password` or the id of a provider. Left out when proving who you are again."
+          }
+        }
+      },
       "BillChange": {
         "type": "object",
         "description": "Why a payer's bill is not what it was last month.",
         "required": [
           "kind",
-          "membership_id",
           "plan",
           "amount_minor"
         ],
@@ -14296,6 +16128,18 @@
           },
           "plan": {
             "type": "string"
+          }
+        }
+      },
+      "BillFee": {
+        "type": "object",
+        "required": [
+          "not_charged_elsewhere"
+        ],
+        "properties": {
+          "not_charged_elsewhere": {
+            "type": "boolean",
+            "description": "Yes, the other system has not charged this fee and will not."
           }
         }
       },
@@ -14358,9 +16202,9 @@
           "methods",
           "way_to_pay",
           "splits",
+          "booking_fees",
           "entries",
-          "version",
-          "booking_fees"
+          "version"
         ],
         "properties": {
           "blocked_since": {
@@ -14369,6 +16213,13 @@
               "null"
             ],
             "format": "date"
+          },
+          "booking_fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookingFee"
+            },
+            "description": "Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back."
           },
           "club": {
             "type": "string"
@@ -14473,13 +16324,6 @@
           "way_to_pay": {
             "type": "string",
             "description": "`chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`."
-          },
-          "booking_fees": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BookingFee"
-            },
-            "description": "Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back."
           }
         }
       },
@@ -14569,67 +16413,6 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/RunRow"
-          },
-          {
-            "type": "object",
-            "required": [
-              "net_minor",
-              "tax_minor",
-              "previous_minor",
-              "by_state",
-              "by_how",
-              "by_change",
-              "odd",
-              "by_line"
-            ],
-            "properties": {
-              "by_change": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Tally"
-                },
-                "description": "Why it is not what it was last month. These come to the whole difference without tax."
-              },
-              "by_how": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Tally"
-                },
-                "description": "How it will be collected: `card`, `bank`, `invoice` or `none`."
-              },
-              "by_line": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Tally"
-                },
-                "description": "By the words on the lines, without tax."
-              },
-              "by_state": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Tally"
-                }
-              },
-              "net_minor": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "odd": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Tally"
-                }
-              },
-              "previous_minor": {
-                "type": "integer",
-                "format": "int64",
-                "description": "What the same payers owed last month, without tax."
-              },
-              "tax_minor": {
-                "type": "integer",
-                "format": "int64"
-              }
-            }
           },
           {
             "type": "object",
@@ -14857,6 +16640,54 @@
           },
           "problem": {
             "type": "string"
+          }
+        }
+      },
+      "BookingFee": {
+        "type": "object",
+        "description": "A fee for a late cancel or a no show that something is still to be done about.",
+        "required": [
+          "booking_id",
+          "person_id",
+          "person",
+          "what",
+          "on",
+          "missed",
+          "amount_minor",
+          "reason"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The fee as the club writes prices. One that is to be given back is with its tax."
+          },
+          "booking_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "missed": {
+            "type": "boolean",
+            "description": "They did not come. Otherwise they cancelled late."
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "person": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills the three in the middle by itself. Somebody bills them once, or lets them go."
+          },
+          "what": {
+            "type": "string",
+            "description": "The class or court."
           }
         }
       },
@@ -16164,6 +17995,19 @@
           }
         }
       },
+      "CreditAbout": {
+        "type": "object",
+        "properties": {
+          "membership_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The membership whose billed days it made good. None when it was for something else."
+          }
+        }
+      },
       "CreditNote": {
         "type": "object",
         "required": [
@@ -16496,6 +18340,27 @@
           }
         }
       },
+      "Decide": {
+        "type": "object",
+        "required": [
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`allow` to charge this way to pay again, or `not_collected` for a payment the provider\ncould not collect and will not try again."
+          },
+          "provider_says_final": {
+            "type": "boolean",
+            "description": "For `not_collected` within ten days: the provider said that it will not try again."
+          },
+          "reason": {
+            "type": "string",
+            "description": "For `allow` after the payer had taken the permission back: how and when they agreed again."
+          }
+        }
+      },
       "Defaults": {
         "type": "object",
         "description": "What the files do not say.",
@@ -16632,6 +18497,10 @@
             ],
             "format": "uuid",
             "description": "The bill it is for. The oldest ones when left out."
+          },
+          "more_than_owed": {
+            "type": "boolean",
+            "description": "Take more than they owe. The rest becomes account credit."
           }
         }
       },
@@ -16756,12 +18625,18 @@
         "required": [
           "amount_minor",
           "state",
+          "counted_minor",
           "created_at"
         ],
         "properties": {
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "counted_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it took from this payment. Nothing when it is another one told under a second name."
           },
           "created_at": {
             "type": "string",
@@ -16793,9 +18668,9 @@
           "terms",
           "needs_waiver",
           "paid_ahead_minor",
+          "paid_elsewhere_minor",
           "fee_minor",
-          "set_aside",
-          "paid_elsewhere_minor"
+          "set_aside"
         ],
         "properties": {
           "after": {
@@ -16840,6 +18715,11 @@
             "format": "int64",
             "description": "How much less the next bill takes, for days Harbor has billed that this makes cheaper. Below zero is more."
           },
+          "paid_elsewhere_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same for days that another system billed. Harbor does not give this back or take it by itself."
+          },
           "set_aside": {
             "type": "array",
             "items": {
@@ -16863,11 +18743,6 @@
             "type": "integer",
             "format": "int32",
             "description": "Send this in `If-Match` to save. It no longer fits if anything changed in between."
-          },
-          "paid_elsewhere_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The same for days that another system billed. Harbor does not give this back or take it by itself."
           }
         }
       },
@@ -17369,6 +19244,109 @@
           },
           "yearly": {
             "type": "boolean"
+          }
+        }
+      },
+      "Failure": {
+        "type": "object",
+        "required": [
+          "payment_id",
+          "club_id",
+          "account_id",
+          "amount_minor",
+          "currency",
+          "kind",
+          "code",
+          "cause",
+          "next",
+          "happened_at",
+          "held",
+          "to_say",
+          "how"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "answer_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The last moment to answer the bank, at the provider."
+          },
+          "cause": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "collects_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the provider can still collect a payment it could not collect at first."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "happened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Whether charging by itself is held back until somebody decides."
+          },
+          "how": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`declined`, `returned`, `inquiry`, `fraud_report`, `incoming` or `dispute`."
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next": {
+            "type": "string",
+            "description": "`again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "to_say": {
+            "type": "string",
+            "description": "What the payer can be told."
           }
         }
       },
@@ -17935,11 +19913,6 @@
         ],
         "properties": {
           "code": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The whole code, once, when it is made. After that only its end is known.",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Secret",
@@ -17985,9 +19958,6 @@
             "type": "integer",
             "format": "int64"
           },
-          "reason": {
-            "type": "string"
-          },
           "membership_id": {
             "type": [
               "string",
@@ -17996,9 +19966,108 @@
             "format": "uuid",
             "description": "The membership whose billed days it makes good, such as days that were frozen too late. What a correction of those days gives back\nis then less by this much."
           },
+          "reason": {
+            "type": "string"
+          },
           "something_else": {
             "type": "boolean",
             "description": "It is for something else than billed days. When neither is said, Harbor asks before it corrects any."
+          }
+        }
+      },
+      "GivenAgreement": {
+        "type": "object",
+        "required": [
+          "kind",
+          "how",
+          "agreed_on"
+        ],
+        "properties": {
+          "agreed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "browser": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "came_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "how": {
+            "type": "string",
+            "description": "`link` when the payer agreed on the page of a link, `desk` when they were there and staff\nrecorded it, or `brought` when another system knew of it."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The way to pay it was for. Empty when the payer never finished storing one."
+          },
+          "recorded_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "words": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exactly what they read. Another system's words stay there."
+          },
+          "words_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Grant": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null for every club."
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -18031,6 +20100,48 @@
         "properties": {
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "GroupRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "group_value",
+          "label",
+          "role_id",
+          "role"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null is every club."
+          },
+          "group_value": {
+            "type": "string",
+            "description": "The group as the directory sends it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "description": "What people call it."
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -20073,6 +22184,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "credit_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The credit to explain, for `credit_unclear`."
+          },
           "days": {
             "type": "integer",
             "format": "int64",
@@ -20107,14 +22226,23 @@
           "reason": {
             "type": "string",
             "description": "`not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,\n`not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. For billed days that cost something\nelse now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for\nthem is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then\nwhat is still owed, or below zero what is to be given back.\nThe lists of their own have `endless_freeze`, `corrected_next`, `credit_left` and `old_days`."
+          }
+        }
+      },
+      "LetGo": {
+        "type": "object",
+        "required": [
+          "looked_there",
+          "reason"
+        ],
+        "properties": {
+          "looked_there": {
+            "type": "boolean",
+            "description": "Whoever lets go has looked in the provider's own records and found no payment."
           },
-          "credit_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The credit to explain, for `credit_unclear`."
+          "reason": {
+            "type": "string",
+            "description": "What they found there."
           }
         }
       },
@@ -20228,24 +22356,58 @@
         "description": "What the page behind a link shows. It names the club and nobody else.",
         "required": [
           "club",
+          "what",
           "kind",
           "state"
         ],
         "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What is due now, or what the page that is open asks for."
+          },
           "club": {
             "type": "string"
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "type": "string"
           },
           "state": {
             "type": "string",
-            "description": "`new`, `asked`, `ready` once there is a page to go to, `failed` or `done`."
+            "description": "`new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also\n`on_its_way` while a payment has no answer yet, `closing` when the page was closed\nand it is not certain yet that nothing was paid on it, and `settled` when nothing is due."
           },
           "url": {
-            "type": [
-              "string",
-              "null"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "what": {
+            "type": "string",
+            "description": "`store` to add a way to pay, or `pay` to pay what is due."
+          },
+          "words": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Wording",
+                "description": "What the payer agrees to by going on, for a way to pay."
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }
@@ -20394,6 +22556,13 @@
             "type": "boolean",
             "description": "Whether it may be charged without the payer being there."
           },
+          "same_account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same for everybody who pays with this bank account. The number cannot be read from it."
+          },
           "token": {
             "type": "string"
           }
@@ -20468,6 +22637,29 @@
             "description": "The membership's version now."
           }
         }
+      },
+      "MadeKey": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiKey"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Secret",
+                    "description": "The key itself, only in the first answer. Harbor does not keep it."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ]
       },
       "Mapping": {
         "type": "object",
@@ -20929,7 +23121,8 @@
           "kind",
           "expired",
           "is_default",
-          "provider"
+          "provider",
+          "new_details"
         ],
         "properties": {
           "expired": {
@@ -20941,6 +23134,13 @@
               "null"
             ],
             "format": "date"
+          },
+          "finished": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nothing is charged to it any more, for this reason."
           },
           "id": {
             "type": "string",
@@ -20958,6 +23158,10 @@
               "string",
               "null"
             ]
+          },
+          "new_details": {
+            "type": "boolean",
+            "description": "The bank says that the account has new details, so the payer has to store it again."
           },
           "provider": {
             "type": "string"
@@ -21925,6 +24129,13 @@
             },
             "description": "Each one by itself. There is no way to accept all of a kind at once."
           },
+          "covers": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`people` when something about the whole club is only taken on for those who move first, and\nthere is no turn yet. It counts for the next turn, and every other one is asked again."
+          },
           "note": {
             "type": "string",
             "description": "Why it is fine, or who takes care of it."
@@ -22006,6 +24217,37 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "NewGroupRule": {
+        "type": "object",
+        "required": [
+          "group_value",
+          "role_id"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Left out for every club."
+          },
+          "group_value": {
+            "type": "string",
+            "description": "The group exactly as the directory sends it: a name, or an id for Microsoft."
+          },
+          "label": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -22264,6 +24506,44 @@
           }
         }
       },
+      "NewKey": {
+        "type": "object",
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "properties": {
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Left out for every club."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Left out for a key that does not expire."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is for."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "NewLine": {
         "type": "object",
         "required": [
@@ -22391,6 +24671,13 @@
           "kind"
         ],
         "properties": {
+          "agreed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of the words the payer has read here and agreed to. A bank account needs it."
+          },
           "kind": {
             "type": "string",
             "description": "`card` or `bank`."
@@ -22507,6 +24794,18 @@
           }
         }
       },
+      "NewPayLink": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`card` or `bank`."
+          }
+        }
+      },
       "NewPayment": {
         "type": "object",
         "required": [
@@ -22522,6 +24821,10 @@
           "amount_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "even_if_open": {
+            "type": "boolean",
+            "description": "Take cash, a check or a wire although a card or bank payment has no answer yet, so both may be taken."
           },
           "how": {
             "type": "string",
@@ -22542,6 +24845,10 @@
             ],
             "format": "uuid",
             "description": "Which one on file. The usual one when left out."
+          },
+          "more_than_owed": {
+            "type": "boolean",
+            "description": "Take more than they owe. The rest becomes account credit."
           },
           "received_on": {
             "type": [
@@ -22663,6 +24970,59 @@
             "type": [
               "string",
               "null"
+            ]
+          }
+        }
+      },
+      "NewProvider": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "issuer",
+          "client_id",
+          "address",
+          "domains"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address people open Harbor at."
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The email domains people may have."
+          },
+          "groups_claim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderProof",
+                "description": "Proof of a second step to insist on."
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }
@@ -22961,6 +25321,32 @@
           }
         }
       },
+      "NewStaff": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "way"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            }
+          },
+          "way": {
+            "type": "string",
+            "description": "The one way they may come in the first time: `password`, the id of a provider, or `link` where links are used."
+          }
+        }
+      },
       "NewStep": {
         "type": "object",
         "required": [
@@ -23104,6 +25490,48 @@
           },
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "NobodyCharges": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "club",
+          "why",
+          "since",
+          "memberships",
+          "monthly_minor",
+          "currency"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Live memberships with a price that Harbor does not charge."
+          },
+          "monthly_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What they come to in a month. A yearly price counts for a twelfth."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "why": {
+            "type": "string",
+            "description": "`nobody_said` when the memberships came from another system and no move is planned, or\n`not_confirmed` when Harbor took over and nobody confirmed that the other system stopped."
           }
         }
       },
@@ -23584,6 +26012,36 @@
           }
         }
       },
+      "OldNotices": {
+        "type": "object",
+        "description": "What the provider's notices of the last 31 days said about payments the old system took.\nWithout them Harbor cannot see whom the old system still charges, and the switch waits.",
+        "required": [
+          "heard",
+          "no_payer",
+          "no_how",
+          "still"
+        ],
+        "properties": {
+          "heard": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "no_how": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Do not say whether the payer was there. Harbor holds these payers back until a person decides."
+          },
+          "no_payer": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Do not say who paid. Harbor would not notice that the old system charged somebody too."
+          },
+          "still": {
+            "type": "boolean",
+            "description": "Whether the latest one still leaves something out."
+          }
+        }
+      },
       "OldPayment": {
         "type": "object",
         "description": "A payment the old system took.",
@@ -23813,6 +26271,65 @@
           }
         }
       },
+      "OpenLink": {
+        "type": "object",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "agreed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of the words on the page, which the payer agrees to by going on. A link to pay has none."
+          },
+          "secret": {
+            "type": "string"
+          }
+        }
+      },
+      "OpenSession": {
+        "type": "object",
+        "required": [
+          "id",
+          "device",
+          "started_at",
+          "last_seen_at",
+          "expires_at",
+          "locked",
+          "here"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "The browser and the kind of machine."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "here": {
+            "type": "boolean",
+            "description": "Whether it is the one asking."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Opening": {
         "type": "object",
         "required": [
@@ -23870,14 +26387,10 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ExpectedPayment",
-                "description": "The next time something is paid, after what was billed already."
+                "description": "What the next bill takes for this membership, by the run that will take it. Other memberships of the same payer come on top."
               },
               {
                 "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ExpectedPayment",
-                "description": "What the next bill takes for this membership, by the run that will take it. Other memberships of the same payer come on top."
               }
             ]
           }
@@ -23912,15 +26425,76 @@
               "$ref": "#/components/schemas/Month"
             }
           },
-          "totals": {
-            "$ref": "#/components/schemas/Totals"
-          },
           "nobody_charges": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/NobodyCharges"
             },
             "description": "Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well."
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Totals"
+          }
+        }
+      },
+      "OwnRole": {
+        "type": "object",
+        "required": [
+          "name",
+          "about"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "clubs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Null is every club."
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The directory group it came from."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "OwnWay": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "last_sign_in_at"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "last_sign_in_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for the password account."
           }
         }
       },
@@ -23976,6 +26550,110 @@
           },
           "number": {
             "type": "string"
+          }
+        }
+      },
+      "PaidDays": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "PaidThere": {
+        "type": "object",
+        "description": "A payment the old system took although Harbor charges its payer. Until somebody says what it\nwas for, or it is given back, Harbor charges this payer nothing by itself.",
+        "required": [
+          "id",
+          "club_id",
+          "account_id",
+          "taken_at",
+          "amount_minor",
+          "refunded_minor",
+          "currency"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "harbor_amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "harbor_payment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What Harbor took, or is about to take, from the same payer within a month of it. Empty when\nHarbor held back."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payment_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refunded_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "taken_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -24367,6 +27045,33 @@
           }
         }
       },
+      "PayLinkMade": {
+        "type": "object",
+        "required": [
+          "url",
+          "amount_minor",
+          "currency",
+          "expires_at"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is due now. Whoever opens the link pays what is due then."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "url": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "Shown this once. Harbor keeps only what it takes to recognize it."
+          }
+        }
+      },
       "PayerReady": {
         "type": "object",
         "description": "Whether Harbor can collect from one payer after the switch.",
@@ -24676,7 +27381,8 @@
           "payers",
           "proven",
           "rules",
-          "blockers"
+          "blockers",
+          "notices"
         ],
         "properties": {
           "blockers": {
@@ -24689,6 +27395,9 @@
             "type": "integer",
             "format": "int64",
             "description": "Memberships that will be billed."
+          },
+          "notices": {
+            "$ref": "#/components/schemas/OldNotices"
           },
           "payers": {
             "type": "integer",
@@ -25621,6 +28330,18 @@
           }
         }
       },
+      "PretendToPay": {
+        "type": "object",
+        "required": [
+          "paid"
+        ],
+        "properties": {
+          "paid": {
+            "type": "boolean",
+            "description": "Whether the pretend bank says yes."
+          }
+        }
+      },
       "PriceReason": {
         "type": "object",
         "required": [
@@ -25907,6 +28628,32 @@
           }
         }
       },
+      "Provider": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProviderRow"
+          },
+          {
+            "type": "object",
+            "required": [
+              "return_address",
+              "groups"
+            ],
+            "properties": {
+              "groups": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GroupRule"
+                }
+              },
+              "return_address": {
+                "type": "string",
+                "description": "The address to give the provider, exactly."
+              }
+            }
+          }
+        ]
+      },
       "ProviderAccount": {
         "type": "object",
         "required": [
@@ -25967,6 +28714,63 @@
           }
         }
       },
+      "ProviderChange": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domains": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "groups_claim": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty for no groups."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only until it has been checked once."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderProof",
+                "description": "An empty claim asks for no proof."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ProviderField": {
         "type": "object",
         "required": [
@@ -26001,6 +28805,128 @@
             "items": {
               "$ref": "#/components/schemas/ProviderField"
             }
+          }
+        }
+      },
+      "ProviderProof": {
+        "type": "object",
+        "required": [
+          "claim",
+          "values"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string",
+            "description": "`amr` or `acr`, whichever the provider sends."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Any one of these is enough."
+          }
+        }
+      },
+      "ProviderRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "issuer",
+          "client_id",
+          "address",
+          "domains",
+          "proof_values",
+          "state",
+          "people",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "groups_claim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`microsoft`, `okta`, `google` or `openid`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "on_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People who sign in this way."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof_claim": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "proof_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking`, `problem`, `checked` when it can be tried, `tried` when it can be switched on, or `on`."
+          },
+          "trial": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What came back the last time it was tried."
+          },
+          "tried_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -26137,6 +29063,15 @@
             "format": "date"
           }
         }
+      },
+      "Purpose": {
+        "type": "string",
+        "enum": [
+          "sign_in",
+          "again",
+          "try",
+          "link"
+        ]
       },
       "Qualification": {
         "type": "object",
@@ -26899,6 +29834,95 @@
           }
         }
       },
+      "Return": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "What the sign-in page sent back in the address."
+          }
+        }
+      },
+      "ReturnRate": {
+        "type": "object",
+        "description": "How often bank debits of a club came back in the last 60 days, against what the network for\nbank payments in the United States allows. Shares are in millionths.",
+        "required": [
+          "club_id",
+          "club",
+          "debits",
+          "unauthorized",
+          "unauthorized_ppm",
+          "administrative",
+          "administrative_ppm",
+          "returned",
+          "returned_ppm",
+          "over",
+          "warning"
+        ],
+        "properties": {
+          "administrative": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Came back because the account was closed or not found. The limit is 3 percent."
+          },
+          "administrative_ppm": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "debits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "over": {
+            "type": "boolean",
+            "description": "One of them is over its limit."
+          },
+          "returned": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Came back for any reason. The limit is 15 percent."
+          },
+          "returned_ppm": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unauthorized": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Came back because the payer had not agreed, or says so. The limit is 0.5 percent."
+          },
+          "unauthorized_ppm": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "warning": {
+            "type": "boolean",
+            "description": "One of them has reached four fifths of its limit."
+          }
+        }
+      },
       "Review": {
         "type": "object",
         "required": [
@@ -26927,6 +29951,55 @@
           }
         }
       },
+      "Role": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "about",
+          "everything",
+          "permissions",
+          "people",
+          "groups",
+          "version"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "everything": {
+            "type": "boolean",
+            "description": "Can do everything, and cannot be changed or removed."
+          },
+          "groups": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Directory groups that give it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Staff who hold it by name."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "RoleChange": {
         "type": "object",
         "required": [
@@ -26935,6 +30008,49 @@
         "properties": {
           "role": {
             "type": "string"
+          }
+        }
+      },
+      "RoleTerms": {
+        "type": "object",
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Roles": {
+        "type": "object",
+        "required": [
+          "roles",
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every permission a role can have."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            }
           }
         }
       },
@@ -27263,11 +30379,11 @@
           "excused",
           "endless_freezes",
           "listed",
-          "booking_fees",
-          "booking_fees_minor",
           "corrected_next",
           "credit_left",
-          "old_days"
+          "old_days",
+          "booking_fees",
+          "booking_fees_minor"
         ],
         "properties": {
           "billed": {
@@ -27276,32 +30392,6 @@
               "$ref": "#/components/schemas/Tally"
             },
             "description": "Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later."
-          },
-          "endless_freezes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LeftOver"
-            },
-            "description": "The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too."
-          },
-          "excused": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Tally"
-            },
-            "description": "Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or\n`billed_before` by another system."
-          },
-          "listed": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LeftOver"
-            },
-            "description": "Somebody has to look at these."
-          },
-          "memberships": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Every membership that runs on some day of the month. Each is in exactly one of the three lists."
           },
           "booking_fees": {
             "type": "array",
@@ -27329,12 +30419,70 @@
             },
             "description": "Payers with nothing left to bill here, who have credit from a correction. Somebody has to give it back."
           },
+          "endless_freezes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOver"
+            },
+            "description": "The names behind a freeze that nothing ends, also when a fee was billed for it. They are in one of the other lists too."
+          },
+          "excused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tally"
+            },
+            "description": "Nothing to bill, for a reason: `frozen`, `endless_freeze` when nothing says until when, `free`, `paid_ahead`, or\n`billed_before` by another system."
+          },
+          "listed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOver"
+            },
+            "description": "Somebody has to look at these."
+          },
+          "memberships": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every membership that runs on some day of the month. Each is in exactly one of the three lists."
+          },
           "old_days": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LeftOver"
             },
             "description": "Something was changed for days that another system billed. Harbor never corrects those."
+          }
+        }
+      },
+      "RunCorrections": {
+        "type": "object",
+        "description": "Days that were billed before and cost something else now, with tax.",
+        "required": [
+          "count",
+          "less_minor",
+          "more_minor",
+          "to_credit_minor"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many memberships have one."
+          },
+          "less_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What bills are less by. Below zero."
+          },
+          "more_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What bills are more by."
+          },
+          "to_credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What goes back as account credit, because it is more than the bill comes to. It pays that bill first."
           }
         }
       },
@@ -27347,13 +30495,13 @@
           "net_minor",
           "tax_minor",
           "total_minor",
+          "credit_minor",
           "previous_minor",
           "currency",
           "how",
           "lines",
           "changes",
-          "odd",
-          "credit_minor"
+          "odd"
         ],
         "properties": {
           "account_id": {
@@ -27365,6 +30513,18 @@
             "items": {
               "$ref": "#/components/schemas/BillChange"
             }
+          },
+          "credit_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What goes back as account credit, because corrections come to more than the bill."
+          },
+          "credit_note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "currency": {
             "type": "string"
@@ -27451,18 +30611,6 @@
           "total_minor": {
             "type": "integer",
             "format": "int64"
-          },
-          "credit_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What goes back as account credit, because corrections come to more than the bill."
-          },
-          "credit_note_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
           }
         }
       },
@@ -27479,6 +30627,18 @@
             "type": "integer",
             "format": "int64",
             "description": "The price as the club writes prices, with or without tax in it."
+          },
+          "booking_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The booking a fee is for."
+          },
+          "corrects": {
+            "type": "boolean",
+            "description": "It corrects days that were billed before. The words say which days, and why."
           },
           "description": {
             "type": "string"
@@ -27525,18 +30685,6 @@
               "null"
             ],
             "format": "date"
-          },
-          "booking_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The booking a fee is for."
-          },
-          "corrects": {
-            "type": "boolean",
-            "description": "It corrects days that were billed before. The words say which days, and why."
           },
           "to_credit": {
             "type": "boolean",
@@ -28037,6 +31185,10 @@
           }
         ]
       },
+      "Secret": {
+        "type": "string",
+        "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
+      },
       "SendTo": {
         "type": "object",
         "required": [
@@ -28062,15 +31214,77 @@
       "Session": {
         "type": "object",
         "required": [
+          "id",
           "name",
-          "email"
+          "email",
+          "kind",
+          "permissions"
         ],
         "properties": {
           "email": {
             "type": "string"
           },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idle_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes without use before the screen locks. Null for a key."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`staff` or `key`."
+          },
           "name": {
             "type": "string"
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Each permission held, with the clubs it is held at. Null is every club.",
+            "additionalProperties": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "proved_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Until when the most serious actions need no new sign in."
+          },
+          "way": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Way",
+                "description": "How this person signed in. Null for a one time link."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -28261,11 +31475,11 @@
           "prices_include_tax",
           "default_ledger_code",
           "default_tax",
+          "fee_ledger_code",
           "refund_limit_minor",
           "approve_runs",
           "grace_days",
-          "version",
-          "fee_ledger_code"
+          "version"
         ],
         "properties": {
           "address": {
@@ -28286,6 +31500,17 @@
           },
           "default_tax": {
             "type": "string"
+          },
+          "fee_ledger_code": {
+            "type": "string",
+            "description": "The income account for fees for late cancels and no shows."
+          },
+          "fee_tax": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How those fees are taxed. The usual tax when empty."
           },
           "grace_days": {
             "type": "integer",
@@ -28327,17 +31552,6 @@
           "version": {
             "type": "integer",
             "format": "int32"
-          },
-          "fee_ledger_code": {
-            "type": "string",
-            "description": "The income account for fees for late cancels and no shows."
-          },
-          "fee_tax": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "How those fees are taxed. The usual tax when empty."
           }
         }
       },
@@ -28370,6 +31584,18 @@
             ]
           },
           "default_tax": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fee_ledger_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fee_tax": {
             "type": [
               "string",
               "null"
@@ -28425,18 +31651,6 @@
               "null"
             ],
             "format": "int32"
-          },
-          "fee_ledger_code": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "fee_tax": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         }
       },
@@ -28653,6 +31867,63 @@
                     "type": "string"
                   },
                   "settings": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A payment provider account. A club can have one for cards and another for bank debits.",
+            "required": [
+              "provider"
+            ],
+            "properties": {
+              "provider": {
+                "type": "object",
+                "description": "A payment provider account. A club can have one for cards and another for bank debits.",
+                "required": [
+                  "provider",
+                  "key_name",
+                  "settings",
+                  "on"
+                ],
+                "properties": {
+                  "id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The account to change. A new one is added when left out."
+                  },
+                  "key_name": {
+                    "type": "string"
+                  },
+                  "kinds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "`card`, `bank` or both, which is what it is when left out."
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "on": {
+                    "type": "boolean"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "settings": {
                     "type": "object",
                     "additionalProperties": {
                       "type": "string"
@@ -28700,6 +31971,17 @@
           "state": {
             "type": "string",
             "description": "`open`, `harbor`, `theirs`, or `entered` for a class, a booking or a change to a membership, which few systems export."
+          }
+        }
+      },
+      "SettleUnseen": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
           }
         }
       },
@@ -28928,32 +32210,52 @@
       },
       "SignInOptions": {
         "type": "object",
-        "description": "How this install signs staff in.",
+        "required": [
+          "ways",
+          "links"
+        ],
         "properties": {
-          "authorize_url": {
+          "links": {
+            "type": "boolean",
+            "description": "Whether one time links are used here."
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Way"
+            },
+            "description": "The ways that are on, in the order to show them."
+          }
+        }
+      },
+      "SignInSettings": {
+        "type": "object",
+        "required": [
+          "idle_minutes",
+          "session_hours"
+        ],
+        "properties": {
+          "idle_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes without use before a screen locks, from 5 to 240."
+          },
+          "session_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Hours before everyone signs in again, 12 at most."
+          }
+        }
+      },
+      "SignedOut": {
+        "type": "object",
+        "properties": {
+          "go_to": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The sign-in page of the staff directory. Empty when links are used."
-          },
-          "client_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "sign_out_url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "token_url": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Where to send the browser so that the sign-in page forgets it too."
           }
         }
       },
@@ -29273,6 +32575,186 @@
           }
         }
       },
+      "StaffChange": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "off": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "True takes their access away at once, false gives it back."
+          },
+          "roles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "description": "All the roles they should have from now on."
+          }
+        }
+      },
+      "StaffMember": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "state",
+          "roles",
+          "group_roles",
+          "ways",
+          "added_at",
+          "open_sessions",
+          "version"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string"
+          },
+          "group_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "description": "Roles that come from directory groups."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they last used Harbor."
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where they are signed in now."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong with their password account."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "description": "Roles given by name."
+          },
+          "state": {
+            "type": "string",
+            "description": "`active`, `invited` until the first sign in, `waiting` for a role, or `off`."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffWay"
+            }
+          }
+        }
+      },
+      "StaffProfile": {
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "roles",
+          "ways",
+          "sessions"
+        ],
+        "properties": {
+          "add_passkey_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where to add a passkey to a password account, for someone who has one."
+          },
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnRole"
+            }
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenSession"
+            }
+          },
+          "ways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnWay"
+            }
+          }
+        }
+      },
+      "StaffWay": {
+        "type": "object",
+        "required": [
+          "name",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for a password account."
+          }
+        }
+      },
       "Standing": {
         "type": "object",
         "description": "Whether a person can have a place, before asking for one.",
@@ -29384,11 +32866,6 @@
             "description": "`asked`, `ready` once there is a page to open, `done` or `failed`."
           },
           "url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The provider's own page, where the card is typed in. Harbor never sees it.",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Secret",
@@ -29480,6 +32957,7 @@
         "required": [
           "id",
           "problem",
+          "covers",
           "note",
           "created_at"
         ],
@@ -29497,9 +32975,20 @@
             ],
             "format": "uuid"
           },
+          "covers": {
+            "type": "string",
+            "description": "`club`, or `people` when it was only taken on for those who move first."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their turn. Empty while it waits for the next one."
           },
           "id": {
             "type": "string",
@@ -30134,6 +33623,18 @@
           }
         }
       },
+      "Trip": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The sign-in page to send the browser to."
+          }
+        }
+      },
       "Turn": {
         "type": "object",
         "required": [
@@ -30322,6 +33823,129 @@
           }
         }
       },
+      "UnplacedNotice": {
+        "type": "object",
+        "required": [
+          "provider_account_id",
+          "notice_id",
+          "club_id",
+          "provider",
+          "kind",
+          "why",
+          "received_at"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "The provider's own word for what happened."
+          },
+          "notice_id": {
+            "type": "string"
+          },
+          "payer_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the provider knows the payer."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "why": {
+            "type": "string",
+            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`\nfor a payment that was never heard of. Money that left is listed at once, anything else after a day."
+          }
+        }
+      },
+      "Unseen": {
+        "type": "object",
+        "description": "A club where Harbor may not see whom the old system charges, and who took that on.",
+        "required": [
+          "id",
+          "club_id",
+          "club",
+          "covers",
+          "said",
+          "note",
+          "created_at"
+        ],
+        "properties": {
+          "accepted_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "covers": {
+            "type": "string",
+            "description": "`club`, or `people` when it was only taken on for those who move first."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their turn. Empty while it waits for the next one."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The exception, to settle it with."
+          },
+          "note": {
+            "type": "string"
+          },
+          "said": {
+            "type": "string",
+            "description": "What Harbor cannot see, and what to do meanwhile."
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many people move in that turn, or pay at the club."
+          }
+        }
+      },
       "Upcoming": {
         "allOf": [
           {
@@ -30455,6 +34079,10 @@
           },
           "code": {
             "type": "string"
+          },
+          "even_if_open": {
+            "type": "boolean",
+            "description": "Use it although a card or bank payment has no answer yet, so both may be taken."
           }
         }
       },
@@ -30535,6 +34163,7 @@
           "write_offs",
           "unanswered",
           "look",
+          "decide",
           "unmatched",
           "collected_minor",
           "on_the_way_minor"
@@ -30553,6 +34182,11 @@
           "debts_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "decide": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Payments that wait until a person decides what follows."
           },
           "look": {
             "type": "integer",
@@ -30582,6 +34216,37 @@
           "write_offs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "WaiveFee": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "WaivedFee": {
+        "type": "object",
+        "required": [
+          "booking_id"
+        ],
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credit_note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set when the fee was billed already. What was paid of it is then account credit."
           }
         }
       },
@@ -31036,6 +34701,46 @@
         ],
         "description": "What to change. Days are days at the club."
       },
+      "Way": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`password`, or the id of a provider."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`password`, `microsoft`, `okta`, `google` or `openid`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "WhatFor": {
+        "type": "object",
+        "required": [
+          "days",
+          "reason"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaidDays"
+            },
+            "description": "The days it paid for, which Harbor then never bills. Empty when it was for something else,\nand Harbor goes on as usual."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
       "WhichPeople": {
         "type": "object",
         "description": "Which people to move before the rest of their club.",
@@ -31141,185 +34846,20 @@
           }
         }
       },
-      "BookingFee": {
+      "Wording": {
         "type": "object",
-        "description": "A fee for a late cancel or a no show that something is still to be done about.",
+        "description": "The words a payer reads before a way to pay is stored.",
         "required": [
-          "amount_minor",
-          "booking_id",
-          "on",
-          "person",
-          "person_id",
-          "what",
-          "missed",
-          "reason"
+          "version",
+          "text"
         ],
         "properties": {
-          "amount_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The fee as the club writes prices. One that is to be given back is with its tax."
-          },
-          "booking_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "missed": {
-            "type": "boolean",
-            "description": "They did not come. Otherwise they cancelled late."
-          },
-          "on": {
-            "type": "string",
-            "format": "date"
-          },
-          "person": {
+          "text": {
             "type": "string"
           },
-          "person_id": {
+          "version": {
             "type": "string",
-            "format": "uuid"
-          },
-          "reason": {
-            "type": "string",
-            "description": "- `not_billed`: the next bill has it.\n- `before_harbor`: from before Harbor began to charge this payer.\n- `went_back`: another system charges the payer again since.\n- `theirs`: another system runs and charges this payer.\n- `give_back`: it was billed, and the booking has no fee any more.\n\nHarbor never bills the three in the middle by itself. Somebody bills them once, or lets them go."
-          },
-          "what": {
-            "type": "string",
-            "description": "The class or court."
-          }
-        }
-      },
-      "CreditAbout": {
-        "type": "object",
-        "properties": {
-          "membership_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The membership whose billed days it made good. None when it was for something else."
-          }
-        }
-      },
-      "RunCorrections": {
-        "type": "object",
-        "description": "Days that were billed before and cost something else now, with tax.",
-        "required": [
-          "count",
-          "less_minor",
-          "more_minor",
-          "to_credit_minor"
-        ],
-        "properties": {
-          "count": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many memberships have one."
-          },
-          "less_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What bills are less by. Below zero."
-          },
-          "more_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What bills are more by."
-          },
-          "to_credit_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What goes back as account credit, because it is more than the bill comes to. It pays that bill first."
-          }
-        }
-      },
-      "Secret": {
-        "type": "string",
-        "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
-      },
-      "WaiveFee": {
-        "type": "object",
-        "required": [
-          "reason"
-        ],
-        "properties": {
-          "reason": {
-            "type": "string"
-          }
-        }
-      },
-      "WaivedFee": {
-        "type": "object",
-        "required": [
-          "booking_id"
-        ],
-        "properties": {
-          "booking_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "credit_note_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Set when the fee was billed already. What was paid of it is then account credit."
-          }
-        }
-      },
-      "BillFee": {
-        "type": "object",
-        "required": [
-          "not_charged_elsewhere"
-        ],
-        "properties": {
-          "not_charged_elsewhere": {
-            "type": "boolean",
-            "description": "Yes, the other system has not charged this fee and will not."
-          }
-        }
-      },
-      "NobodyCharges": {
-        "type": "object",
-        "required": [
-          "club_id",
-          "club",
-          "why",
-          "since",
-          "memberships",
-          "monthly_minor",
-          "currency"
-        ],
-        "properties": {
-          "club": {
-            "type": "string"
-          },
-          "club_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "memberships": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Live memberships with a price that Harbor does not charge."
-          },
-          "monthly_minor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "What they come to in a month. A yearly price counts for a twelfth."
-          },
-          "since": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "why": {
-            "type": "string",
-            "description": "`nobody_said` when the memberships came from another system and no move is planned, or\n`not_confirmed` when Harbor took over and nobody confirmed that the other system stopped."
+            "description": "Sent back to say that the payer agreed to these words and no others."
           }
         }
       }

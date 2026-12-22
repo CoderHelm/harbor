@@ -299,6 +299,44 @@ pub fn dispute(id: Uuid, amount_minor: i64, state: &str) -> About {
     }
 }
 
+/// A class on a day, and a place in it that cost a fee.
+pub async fn missed(w: &World, n: usize, day: NaiveDate, fee: Option<i64>) -> Uuid {
+    let (group, class, session, booking) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO bookings.activity_group (id, name) VALUES ($1, $1::text)").bind(group).execute(&w.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.activity (id, group_id, kind, name, minutes, capacity, rule_id)
+         SELECT $1, $2, (SELECT min(code) FROM bookings.activity_kind), 'Row', 45, 10, id FROM bookings.booking_rule WHERE is_default",
+    )
+    .bind(class)
+    .bind(group)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.session (id, activity_id, club_id, starts_at, ends_at, on_date, capacity, state)
+         VALUES ($1, $2, $3, ($4::date + time '12:00') AT TIME ZONE 'America/New_York', ($4::date + time '12:45') AT TIME ZONE 'America/New_York', $4, 10, 'published')",
+    )
+    .bind(session)
+    .bind(class)
+    .bind(w.club)
+    .bind(day)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bookings.booking (id, session_id, person_id, state, late, penalty, fee_minor, cancelled_at)
+         SELECT $1, $2, person_id, 'cancelled', true, CASE WHEN $4::bigint IS NULL THEN 'lose_session' ELSE 'fee' END, $4, now() FROM billing.account WHERE id = $3",
+    )
+    .bind(booking)
+    .bind(session)
+    .bind(w.accounts[n])
+    .bind(fee)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    booking
+}
+
 pub async fn send(client: &Client, method: &str, path: &str, body: Value, version: Option<i64>) -> Reply {
     let mut c = Client { app: client.app.clone(), headers: client.headers.clone() }.with("idempotency-key", &Uuid::now_v7().to_string());
     if let Some(v) = version {

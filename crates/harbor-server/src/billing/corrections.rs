@@ -573,7 +573,7 @@ pub struct CreditAbout {
 #[utoipa::path(post, path = "/v1/billing/credits/{id}", operation_id = "sayWhatCreditWasFor", tag = "Billing", params(("id" = Uuid, Path)), request_body = CreditAbout,
     responses((status = 200, body = CreditAbout), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CreditAbout>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/credits/{id}"));
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar(
@@ -585,7 +585,7 @@ pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .fetch_optional(&mut **tx)
     .await?;
     let payer = hold(tx, account.ok_or_else(|| Error::not_found("credit"))?).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "credit")?;
     say(tx, payer.id, id, body.membership_id, &caller.actor()).await?;
     let actor = caller.actor();
     audit(tx, &actor, "credit.explained", ("account", payer.id), payer.person_id, None, Some(json!({ "credit_id": id, "membership_id": body.membership_id })))

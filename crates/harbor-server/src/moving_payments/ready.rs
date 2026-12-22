@@ -331,11 +331,18 @@ pub struct ReadyFind {
     pub turn: Option<Uuid>,
 }
 
-async fn of_turn(db: &mut PgConnection, turn: Option<Uuid>) -> Result<Option<Vec<Uuid>>> {
-    match turn {
-        Some(turn) => payers_of(db, turn).await,
-        None => Ok(None),
+async fn of_turn(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Result<Option<Vec<Uuid>>> {
+    let Some(turn) = turn else { return Ok(None) };
+    let here: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id WHERE t.id = $1 AND m.club_id = $2)")
+            .bind(turn)
+            .bind(club)
+            .fetch_one(&mut *db)
+            .await?;
+    if !here {
+        return Err(Error::not_found("turn"));
     }
+    payers_of(db, turn).await
 }
 
 /// Whether Harbor can take over a club's payments, and what stands in the way.
@@ -343,7 +350,7 @@ async fn of_turn(db: &mut PgConnection, turn: Option<Uuid>) -> Result<Option<Vec
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ReadyFind>) -> Result<Json<PaymentsReady>> {
     caller.need_at("billing.read", id)?;
     let mut db = app.pool.acquire().await?;
-    let payers = of_turn(&mut db, q.turn).await?;
+    let payers = of_turn(&mut db, id, q.turn).await?;
     Ok(Json(payments_ready(&mut db, id, payers.as_deref()).await?))
 }
 
@@ -374,7 +381,7 @@ pub struct OpenFind {
 pub async fn open(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<OpenFind>) -> Result<Json<Vec<Open>>> {
     caller.need_at("billing.read", id)?;
     let mut db = app.pool.acquire().await?;
-    let payers = of_turn(&mut db, q.turn).await?;
+    let payers = of_turn(&mut db, id, q.turn).await?;
     let (_, found) = look(&mut db, id, payers.as_deref()).await?;
     let taken = accepted(&mut db, id, payers.as_deref()).await?;
     let sql = format!("SELECT a.id, a.person_id, {PAYER} FROM billing.account a WHERE a.club_id = $1");
@@ -464,13 +471,14 @@ pub async fn exceptions(State(app): State<App>, caller: Caller, Path(id): Path<U
     responses((status = 201, body = [SwitchException]), (status = 422, body = Problem)))]
 pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewExceptions>) -> Result<Answer> {
     caller.need_at("billing.refund", id)?;
+    caller.just_proved()?;
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Say why this is fine, or who takes care of it."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/moving/exceptions"));
     let tx = &mut change.tx;
-    let payers = of_turn(tx, body.turn).await?;
+    let payers = of_turn(tx, id, body.turn).await?;
     let early = payers.is_some() || body.covers.as_deref() == Some("people");
     let (_, found) = look(tx, id, payers.as_deref()).await?;
     let actor = caller.actor();
@@ -516,7 +524,7 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 /// Take an exception back, so that it stops the switch again.
 #[utoipa::path(delete, path = "/v1/switch-exceptions/{id}", operation_id = "withdrawSwitchException", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 204)))]
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
-    caller.need("billing.refund")?;
+    caller.need_any(&["billing.refund"])?;
     let mut tx = app.pool.begin().await?;
     let row: Option<(Uuid, String, Option<Uuid>)> =
         sqlx::query_as("SELECT club_id, problem, membership_id FROM billing.switch_exception WHERE id = $1 FOR UPDATE")
@@ -524,7 +532,7 @@ pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             .fetch_optional(&mut *tx)
             .await?;
     let (club, problem, membership) = row.ok_or_else(|| Error::not_found("exception"))?;
-    caller.need_at("billing.refund", club)?;
+    caller.need_of("billing.refund", club, "exception")?;
     if charged_because(&mut tx, id).await? {
         return Err(Error::conflict("Harbor charges people because of this already. Say how it was settled instead."));
     }
@@ -597,15 +605,16 @@ pub async fn unseen(State(app): State<App>, caller: Caller, Query(q): Query<Unse
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Settle {
+pub struct SettleUnseen {
     pub reason: String,
 }
 
 /// Say that the old system charges nobody of a club any more, so that nobody has to compare. Needs `billing.refund`.
-#[utoipa::path(post, path = "/v1/switch-exceptions/{id}/settle", operation_id = "settleUnseenCharges", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = Settle,
-    responses((status = 200, body = Settle), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Settle>) -> Result<Answer> {
-    caller.need("billing.refund")?;
+#[utoipa::path(post, path = "/v1/switch-exceptions/{id}/settle", operation_id = "settleUnseenCharges", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = SettleUnseen,
+    responses((status = 200, body = SettleUnseen), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleUnseen>) -> Result<Answer> {
+    caller.need_any(&["billing.refund"])?;
+    caller.just_proved()?;
     let why = reason(&body.reason)?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.switch_exception WHERE id = $1 AND problem = $2")
         .bind(id)
@@ -613,7 +622,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .fetch_optional(&app.pool)
         .await?;
     let club = club.ok_or_else(|| Error::not_found("exception"))?;
-    caller.need_at("billing.refund", club)?;
+    caller.need_of("billing.refund", club, "exception")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/switch-exceptions/{id}/settle"));
     let tx = &mut change.tx;
     if !charged_because(tx, id).await? {

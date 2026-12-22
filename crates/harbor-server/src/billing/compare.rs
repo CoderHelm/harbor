@@ -109,7 +109,7 @@ fn amount(text: &str, currency: &str) -> Result<i64, String> {
 #[utoipa::path(post, path = "/v1/billing/runs/{id}/comparisons", operation_id = "compareBillingRun", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewComparison,
     responses((status = 201, body = Comparison), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewComparison>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id}/comparisons"));
     let tx = &mut change.tx;
     let run: Option<(Uuid, String, String)> =
@@ -118,7 +118,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .fetch_optional(&mut **tx)
             .await?;
     let (club, state, currency) = run.ok_or_else(|| Error::not_found("billing run"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "billing run")?;
     if state == "previewing" || state == "failed" {
         return Err(Error::conflict("The month has not been worked out yet."));
     }
@@ -325,9 +325,9 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 /// The comparisons made with a run, newest first.
 #[utoipa::path(get, path = "/v1/billing/runs/{id}/comparisons", operation_id = "listComparisons", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = [Comparison]), (status = 404, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Comparison>>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
-    caller.need_at("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?)?;
+    caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?, "billing run")?;
     Ok(Json(
         sqlx::query_as(
             "SELECT id, file_name, created_at, actor ->> 'name' AS by, result FROM billing.comparison WHERE run_id = $1 ORDER BY created_at DESC LIMIT 20",

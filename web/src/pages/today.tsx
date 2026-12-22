@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { useClub } from "../club";
 import { count, many, money, month } from "../format";
+import { may, useSession } from "../session";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
 import { NobodyCharges } from "./billing/nobody";
@@ -15,6 +16,7 @@ const title = () => new Intl.DateTimeFormat(undefined, { weekday: "long", month:
 export function Today() {
   const q = useOverview();
   const { id, club } = useClub();
+  const session = useSession().data;
   if (q.error) return <Page title={title()}><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title={title()}><Loading rows={8} /></Page>;
   const { totals, clubs, months } = q.data;
@@ -34,7 +36,7 @@ export function Today() {
       <Attention club={club?.id ?? ""} />
       {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}
       {!one && <Section title="Memberships started and ended"><Months months={months} /></Section>}
-      <Latest />
+      {may(session, ["audit.read"]) && <Latest />}
     </Page>
   );
 }

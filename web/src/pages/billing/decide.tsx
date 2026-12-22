@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, many, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, List, Loading, Problem, Section, Tick, toast } from "../../ui";
 import { PaymentPanel } from "./payment";
@@ -74,7 +74,7 @@ export function ToDecide({ club }: { club?: string }) {
 /** The old system is off for good, so nobody has to compare any more. */
 function Settled({ unseen: u, onClose }: { unseen: Unseen; onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const does = useDo((_: void, key) => ask(api.POST("/v1/switch-exceptions/{id}/settle", { params: { path: { id: u.id } }, headers: key, body: { reason } })), () => { toast("Settled."); onClose(); });
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/switch-exceptions/{id}/settle", { params: { path: { id: u.id } }, headers: key, body: { reason } })), () => { toast("Settled."); onClose(); });
   return (
     <Dialog title={`Is this settled at ${u.club}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && reason.trim()) does.mutate(); }}>
@@ -94,7 +94,7 @@ function WhatFor({ paid: p, onClose }: { paid: PaidThere; onClose: () => void })
   const found = useQuery({ queryKey: ["billing", "pays-with", p.club_id, p.payer], queryFn: () => ask(api.GET("/v1/clubs/{id}/moving/pays-with", { params: { path: { id: p.club_id }, query: { search: p.payer ?? undefined, limit: 200 } } })) });
   const theirs = found.data?.filter((m) => m.account_id === p.account_id) ?? [];
   const membership = chosen ?? theirs[0]?.membership_id ?? "";
-  const does = useDo((_: void, key) => ask(api.POST("/v1/old-payments/{id}/what-for", { params: { path: { id: p.id } }, headers: key, body: { days: dues ? [{ membership_id: membership, from, to }] : [], reason } })), () => { toast("Saved."); onClose(); });
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/old-payments/{id}/what-for", { params: { path: { id: p.id } }, headers: key, body: { days: dues ? [{ membership_id: membership, from, to }] : [], reason } })), () => { toast("Saved."); onClose(); });
   const done = Boolean(reason.trim()) && (!dues || Boolean(membership && from && to));
   return (
     <Dialog title={`What was ${money(p.amount_minor, p.currency)} for?`} onClose={onClose}>
@@ -138,7 +138,7 @@ export function Decision({ payment }: { payment: string }) {
 function Decide({ failure: f, action, onClose }: { failure: PaymentFailure; action: "allow" | "not_collected"; onClose: () => void }) {
   const [reason, setReason] = useState(""), [final, setFinal] = useState(false), allow = action === "allow";
   const early = !allow && Boolean(f.collects_until) && new Date(f.collects_until!) > new Date();
-  const does = useDo((_: void, key) => ask(api.POST("/v1/billing/failures/{payment_id}", { params: { path: { payment_id: f.payment_id } }, headers: key, body: { action, reason, provider_says_final: final } })), () => { toast("Saved."); onClose(); });
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: f.payment_id } }, headers: key, body: { action, reason, provider_says_final: final } })), () => { toast("Saved."); onClose(); });
   return (
     <Dialog title={allow ? "Allow charging again?" : "Was it not collected?"} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(); }}>

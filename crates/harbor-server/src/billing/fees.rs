@@ -219,17 +219,21 @@ pub struct BillFee {
 #[utoipa::path(post, path = "/v1/bookings/{id}/bill-fee", operation_id = "billBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = BillFee,
     responses((status = 201, body = Invoice), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<BillFee>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if !body.not_charged_elsewhere {
         return Err(Error::invalid("not_charged_elsewhere", "Make sure first that the other system has not charged it."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/bill-fee"));
     let tx = &mut change.tx;
-    let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM bookings.booking WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    let person = person.ok_or_else(|| Error::not_found("booking"))?;
+    let row: Option<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT s.club_id, b.person_id FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.id = $1 FOR UPDATE OF b")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let (club, person) = row.ok_or_else(|| Error::not_found("booking"))?;
+    caller.need_of("billing.write", club, "booking")?;
     let fee = open(tx, None::<Uuid>, Which { bookings: Some(&[id]), refused: true, ..Which::default() }).await?.pop();
     let fee = fee.ok_or_else(|| Error::conflict("There is no fee on this booking, or it is on a bill already."))?;
-    caller.need_at("billing.write", fee.club_id)?;
     if fee.reason == "not_billed" {
         return Err(Error::conflict("This fee comes with the next bill by itself."));
     }
@@ -262,7 +266,7 @@ pub struct WaivedFee {
 #[utoipa::path(post, path = "/v1/bookings/{id}/waive-fee", operation_id = "waiveBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = WaiveFee,
     responses((status = 200, body = WaivedFee), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WaiveFee>) -> Result<Answer> {
-    caller.need("bookings.write")?;
+    caller.need_any(&["bookings.write"])?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/waive-fee"));
     let tx = &mut change.tx;
@@ -273,7 +277,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .fetch_optional(&mut **tx)
     .await?;
     let (club, person, has_fee) = row.ok_or_else(|| Error::not_found("booking"))?;
-    caller.need_at("bookings.write", club)?;
+    caller.need_of("bookings.write", club, "booking")?;
     let billed: Option<(Uuid, Uuid, i64, bool)> = sqlx::query_as(
         "SELECT i.id, i.account_id, l.net_minor + l.tax_minor, EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = $2)
          FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.once_key = $1",
@@ -288,6 +292,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         Some((invoice, account, amount, false)) => {
             let payer = hold(tx, account).await?;
             caller.need_at("billing.write", payer.club_id)?;
+            caller.just_proved()?;
             let club = settings::club(tx, payer.club_id).await?;
             limit(&caller, &club, amount)?;
             let note = invoices::fee_back(tx, &club, &payer, invoice, id, why, &actor).await?;

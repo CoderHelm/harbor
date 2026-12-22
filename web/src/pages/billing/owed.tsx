@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, sure, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, List, Loading, Menu, MoneyField, Page, Problem, SidePanel, toast, Views } from "../../ui";
@@ -82,7 +82,7 @@ function OneDebt({ debt: d, onClose }: { debt: Debt; onClose: () => void }) {
 }
 
 function Decide({ debt: d, off }: { debt: Debt; off: Off }) {
-  const decide = useDo((approve: boolean, key) => ask(api.POST("/v1/billing/write-offs/{id}", { params: { path: { id: off.id } }, headers: key, body: { approve } })), () => toast("Decided."));
+  const decide = useDo((approve: boolean, key) => sure(() => api.POST("/v1/billing/write-offs/{id}", { params: { path: { id: off.id } }, headers: key, body: { approve } })), () => toast("Decided."));
   return (
     <section className="now"><div><h2>Write off {money(off.amount_minor, d.currency)}?</h2><p>{off.reason}</p><Wrong error={decide.error} />
       <div className="actions part"><Button small busy={decide.isPending} onClick={() => decide.mutate(true)}>Approve</Button><Button small busy={decide.isPending} onClick={() => decide.mutate(false)}>Refuse</Button></div></div>

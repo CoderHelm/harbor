@@ -105,13 +105,13 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 /// Take a card reader out of use.
 #[utoipa::path(delete, path = "/v1/terminals/{id}", operation_id = "removeTerminal", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
-    caller.need("settings.manage")?;
+    caller.need_any(&["settings.manage"])?;
     let mut tx = app.pool.begin().await?;
     let club: Option<Uuid> = sqlx::query_scalar("UPDATE billing.terminal SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING club_id")
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-    caller.need_at("settings.manage", club.ok_or_else(|| Error::not_found("card reader"))?)?;
+    caller.need_of("settings.manage", club.ok_or_else(|| Error::not_found("card reader"))?, "card reader")?;
     audit(&mut tx, &caller.actor(), "terminal.removed", ("terminal", id), None, None, None).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -132,7 +132,7 @@ pub struct DeskPayment {
 #[utoipa::path(post, path = "/v1/terminals/{id}/payments", operation_id = "payAtTerminal", tag = "Billing", params(("id" = Uuid, Path)), request_body = DeskPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<DeskPayment>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if body.amount_minor <= 0 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
@@ -147,8 +147,9 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             .fetch_optional(&mut **tx)
             .await?;
     let (club, account, device) = row.ok_or_else(|| Error::not_found("card reader"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "card reader")?;
     let payer = hold(tx, body.account_id).await?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     if payer.club_id != club {
         return Err(Error::invalid("account_id", "This payer belongs to another club."));
     }
@@ -207,10 +208,10 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 /// Ask the provider to stop a payment nobody has an answer for. It says later whether that worked.
 #[utoipa::path(post, path = "/v1/payments/{id}/cancel", operation_id = "cancelPayment", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 409, body = Problem)))]
 pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
-    caller.need_at("billing.write", pay.club_id)?;
+    caller.need_of("billing.write", pay.club_id, "payment")?;
     let (true, Some(account)) = (matches!(pay.state.as_str(), "sent" | "unknown"), pay.provider_account_id) else {
         return Err(Error::conflict("Only a payment without an answer can be stopped. Refund this one instead."));
     };

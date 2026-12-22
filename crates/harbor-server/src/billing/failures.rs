@@ -354,15 +354,16 @@ pub struct Decide {
 }
 
 /// Decide about a payment that waits for a person.
-#[utoipa::path(post, path = "/v1/billing/failures/{payment_id}", operation_id = "decideOnFailure", tag = "Billing", params(("payment_id" = Uuid, Path)), request_body = Decide,
+#[utoipa::path(post, path = "/v1/billing/failures/{id}", operation_id = "decideOnFailure", tag = "Billing", params(("id" = Uuid, Path)), request_body = Decide,
     responses((status = 200, body = super::payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Decide>) -> Result<Answer> {
-    caller.need("billing.refund")?;
+    caller.need_any(&["billing.refund"])?;
+    caller.just_proved()?;
     let said = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/failures/{id}"));
     let tx = &mut change.tx;
     let (payer, pay) = payments::held(tx, id).await?;
-    caller.need_at("billing.refund", pay.club_id)?;
+    caller.need_of("billing.refund", pay.club_id, "payment")?;
     let row: Option<(String, String, String)> =
         sqlx::query_as("SELECT cause, next, kind FROM billing.payment_failure WHERE payment_id = $1 AND lifted_at IS NULL FOR UPDATE")
             .bind(id)

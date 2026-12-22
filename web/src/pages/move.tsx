@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, Fragment, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import api, { ask, Failure, once, type Schemas } from "../api";
+import api, { ask, Failure, once, type Schemas, sure } from "../api";
 import { ago, count, many, money, size } from "../format";
+import { may, useSession } from "../session";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { useMoves } from "./moving/use";
@@ -17,15 +18,17 @@ const sum = (counts: Counts[], of: keyof Omit<Counts, "file">) => counts.reduce(
 const words: Record<string, string> = { receiving: "Not finished", checking: "Checking", mapping: "Waiting for you", ready: "Ready to load", loading: "Loading", done: "Loaded", failed: "Stopped" };
 
 export function MoveData() {
-  const imports = useQuery({ queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : false) });
+  const session = useSession().data;
+  const [bring, take] = [may(session, ["imports.run"]), may(session, ["export.read"])];
+  const imports = useQuery({ enabled: bring, queryKey: ["imports"], queryFn: () => ask(api.GET("/v1/imports")), refetchInterval: (q) => (q.state.data?.some((i) => ["checking", "loading"].includes(i.state)) ? 2000 : false) });
   return (
     <Page title="Move data" about="Bring your data in from another system, or take all of it out.">
       <div className="both">
-        <Bring />
-        <TakeOut />
+        {bring && <Bring />}
+        {take && <TakeOut />}
       </div>
-      <Moves />
-      <Section title="Earlier imports">
+      {bring && <Moves />}
+      {bring && <Section title="Earlier imports">
         {imports.error ? <Failed error={imports.error} again={() => imports.refetch()} /> : !imports.data ? <Loading rows={3} /> : !imports.data.length ? <p className="quiet">None yet.</p> : (
           <List
             label="Earlier imports" rows={imports.data} id={(i) => i.id} to={(i) => `/move/${i.id}`} name={(i) => i.name} sub={(i) => i.source && `From ${i.source}`}
@@ -36,7 +39,7 @@ export function MoveData() {
             ]}
           />
         )}
-      </Section>
+      </Section>}
     </Page>
   );
 }
@@ -79,7 +82,7 @@ function Bring() {
 
 function TakeOut() {
   const [id, setId] = useState<string>();
-  const start = useMutation({ mutationFn: () => ask(api.POST("/v1/exports", { headers: once() })), onSuccess: (e) => setId(e.id) });
+  const start = useMutation({ mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/exports", { headers: key })); }, onSuccess: (e) => setId(e.id) });
   const q = useQuery({ queryKey: ["export", id], enabled: Boolean(id), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id: id! } } })), refetchInterval: (x) => (x.state.data?.state === "writing" ? 1500 : false) });
   const writing = start.isPending || (id !== undefined && (!q.data || q.data.state === "writing") && !q.error);
   return (
@@ -107,7 +110,7 @@ export function Import() {
   const [last, setLast] = useState(false);
   const moves = useMoves();
   const load = useMutation({
-    mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
+    mutationFn: () => sure(() => api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite, last_for: last ? ending?.id : undefined } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports", "moves", "move", "feeds"]) client.invalidateQueries({ queryKey: [key] }); },
   });
   if (q.error) return <Page title="Import"><Failed error={q.error} again={() => q.refetch()} /></Page>;

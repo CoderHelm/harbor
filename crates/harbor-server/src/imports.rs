@@ -1729,7 +1729,18 @@ pub struct LoadChoice {
 #[utoipa::path(post, path = "/v1/imports/{id}/load", operation_id = "loadImport", tag = "Moving data", params(("id" = Uuid, Path)), request_body = LoadChoice, responses((status = 202, body = Import), (status = 409, body = Problem)))]
 pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LoadChoice>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
-    begin_load(&mut *app.pool.acquire().await?, id, &body).await?;
+    let mut db = app.pool.acquire().await?;
+    let cards: Option<bool> =
+        sqlx::query_scalar("SELECT coalesce(preview, '[]') @> '[{\"file\": \"payment_methods\"}]' FROM platform.import_batch WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?;
+    // Whoever says which card is charged for whom has just signed in.
+    if cards == Some(true) {
+        caller.just_proved()?;
+    }
+    begin_load(&mut db, id, &body).await?;
+    drop(db);
     app.start(Job::Load(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
 }
@@ -1814,7 +1825,8 @@ pub fn zip_up(folder: &Folder) -> anyhow::Result<Vec<u8>> {
 
 /// Blank files to fill in, as a zip.
 #[utoipa::path(get, path = "/v1/imports/template", operation_id = "importTemplate", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
-pub async fn template(_caller: Caller) -> Result<Response> {
+pub async fn template(caller: Caller) -> Result<Response> {
+    caller.need("imports.run")?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())
 }

@@ -246,8 +246,10 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | --- | --- |
 | `billing.read` | Seeing invoices, payments, runs, debts and the journal |
 | `billing.write` | Billing, charging, taking payments, small refunds, matching |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. Taking on a risk before a switch, deciding about a failed payment and letting go of a payment page |
 | `settings.manage` | Changing accounts, tax, debt steps and providers |
+
+Each counts at the clubs a person has it for. A record of another club answers as if it did not exist. Refunds, approvals and everything that could make somebody pay twice also want a sign in from the last ten minutes.
 
 ## Events
 

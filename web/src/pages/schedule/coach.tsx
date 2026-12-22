@@ -27,21 +27,23 @@ export function Coach() {
   const i = q.data, failed = drop.error ?? back.error;
   const close = () => setDoing(undefined);
   const nameOf = (club: string) => clubs.find((c) => c.id === club)?.name;
+  // Pay is there only for someone who may change this coach.
+  const writes = i.rates != null;
   const where = i.club_ids.map(nameOf).filter(Boolean).join(" and ");
   return (
-    <Page title={i.name} initials={i.name} about={i.state === "left" ? "No longer teaches." : where && `Teaches at ${where}.`} actions={<Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button>}>
+    <Page title={i.name} initials={i.name} about={i.state === "left" ? "No longer teaches." : where && `Teaches at ${where}.`} actions={writes && <Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button>}>
       {failed && <Failed error={failed} />}
       <Columns aside={<>
         {i.has_photo && <img className="portrait" src={`/v1/instructors/${i.id}/photo?v=${i.version}`} alt={i.name} />}
         {i.bio && <Aside title="About"><p>{i.bio}</p></Aside>}
         <Aside title="Bookable hours">
           {i.hours.length ? <ul>{i.hours.map((h) => <li key={h.club_id + h.weekday + h.from}>{weekdayName(h.weekday)}, {h.from} to {h.to}{i.club_ids.length > 1 && <small>{nameOf(h.club_id)}</small>}</li>)}</ul> : <p className="quiet">None, so nobody can book their time</p>}
-          <TextButton onClick={() => setDoing("hours")}>Change hours</TextButton>
+          {writes && <TextButton onClick={() => setDoing("hours")}>Change hours</TextButton>}
         </Aside>
         <Aside title="Away">
           {/* The end is the midnight after the last day. */}
-          {i.away.length ? <ul>{i.away.map((a) => <li key={a.id}>{date(a.starts_at.slice(0, 10))} to {date(new Date(new Date(a.ends_at).getTime() - 43_200_000).toISOString().slice(0, 10))}<small>{a.reason && `${a.reason}. `}<TextButton onClick={() => back.mutate(a.id)}>Take back</TextButton></small></li>)}</ul> : <p className="quiet">Nothing planned</p>}
-          <TextButton onClick={() => setDoing("away")}>Add time away</TextButton>
+          {i.away.length ? <ul>{i.away.map((a) => <li key={a.id}>{date(a.starts_at.slice(0, 10))} to {date(new Date(new Date(a.ends_at).getTime() - 43_200_000).toISOString().slice(0, 10))}<small>{a.reason && `${a.reason}. `}{writes && <TextButton onClick={() => back.mutate(a.id)}>Take back</TextButton>}</small></li>)}</ul> : <p className="quiet">Nothing planned</p>}
+          {writes && <TextButton onClick={() => setDoing("away")}>Add time away</TextButton>}
         </Aside>
       </>}>
         <Section title="Next classes">
@@ -49,10 +51,10 @@ export function Coach() {
             { name: "Room", cell: (s) => s.space ?? "No room" }, { name: "Booked", phone: true, right: true, cell: (s) => (s.state === "planned" ? "Planned" : places(s)) },
           ]} /> : <p className="quiet">None planned.</p>}
         </Section>
-        <Section title="May teach" aside={<TextButton onClick={() => setDoing("holds")}>Add a qualification</TextButton>}>
+        <Section title="May teach" aside={writes && <TextButton onClick={() => setDoing("holds")}>Add a qualification</TextButton>}>
           {i.qualifications.length ? <List label="May teach" first="Qualification" rows={i.qualifications} id={(h) => h.id} name={(h) => h.name} sub={(h) => [h.level > 1 && `Level ${h.level}`, h.club_id ? `only at ${nameOf(h.club_id)}` : clubs.length > 1 && "every club"].filter(Boolean).join(", ")} columns={[
             { name: "Valid", phone: true, cell: (h) => (!h.expires_on ? "Does not run out" : h.expires_on < today ? <Problem>Ran out on {date(h.expires_on)}</Problem> : h.expires_on <= shift(today, 30) ? <Problem>Until {date(h.expires_on)}</Problem> : `Until ${date(h.expires_on)}`) },
-            { name: "Do", quiet: true, right: true, cell: (h) => <Button small aria-label={`Remove ${h.name}`} onClick={() => drop.mutate(h.id)}>Remove</Button> },
+            { name: "Do", quiet: true, right: true, cell: (h) => writes && <Button small aria-label={`Remove ${h.name}`} onClick={() => drop.mutate(h.id)}>Remove</Button> },
           ]} /> : <p className="quiet">Nothing recorded, so they can only teach classes that need no qualification.</p>}
         </Section>
         {i.rates && <Section title="Pay" aside={<TextButton onClick={() => setDoing("rate")}>Set a rate</TextButton>}>

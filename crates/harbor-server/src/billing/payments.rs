@@ -1814,9 +1814,9 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Payment> {
 /// One payment, with what it paid for and what was given back.
 #[utoipa::path(get, path = "/v1/payments/{id}", operation_id = "readPayment", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let payment = one(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_at("billing.read", payment.row.club_id)?;
+    caller.need_of("billing.read", payment.row.club_id, "payment")?;
     Ok(Json(payment))
 }
 
@@ -1856,7 +1856,7 @@ pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Pay
 /// Closes the page a payer may have open, so that they do not pay there as well.
 pub(crate) async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
     let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     pay_links::close(app, account).await
 }
 
@@ -1894,7 +1894,7 @@ pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, meant: bool)
 #[utoipa::path(post, path = "/v1/payments", operation_id = "takePayment", tag = "Billing", request_body = NewPayment,
     responses((status = 201, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPayment>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
@@ -1905,7 +1905,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     };
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     if let Some(invoice) = body.invoice_id {
         let ours: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.invoice WHERE id = $1 AND account_id = $2 AND kind = 'invoice'")
@@ -2032,9 +2032,9 @@ pub async fn by_hand(tx: &mut PgConnection, club: &Club, payer: &Payer, h: &ByHa
 /// Ask the provider again what became of a payment and its refunds.
 #[utoipa::path(post, path = "/v1/payments/{id}/ask", operation_id = "askAboutPayment", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem)))]
 pub async fn ask_again(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let payment = one(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_at("billing.write", payment.row.club_id)?;
+    caller.need_of("billing.write", payment.row.club_id, "payment")?;
     let open = |state: &str| matches!(state, "sent" | "unknown" | "pending");
     if payment.row.cause == "link" {
         pay_links::asked_by_staff(&app, payment.row.account_id).await?;
@@ -2065,7 +2065,8 @@ fn yes() -> bool {
 #[utoipa::path(post, path = "/v1/payments/{id}/refunds", operation_id = "refundPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewRefund,
     responses((status = 201, body = Payment), (status = 403, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRefund>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
+    caller.just_proved()?;
     let why = reason(&body.reason)?;
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, &format!("POST /v1/payments/{id}/refunds")).await? {
         crate::change::Begin::New(change) => change,
@@ -2073,7 +2074,7 @@ pub async fn refund(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     let tx = &mut change.tx;
     let (payer, pay) = held(tx, id).await?;
-    caller.need_at("billing.write", pay.club_id)?;
+    caller.need_of("billing.write", pay.club_id, "payment")?;
     let club = settings::club(tx, pay.club_id).await?;
     let Some(taken) = pay.taken_minor else { return Err(Error::conflict("This payment did not go through, so there is nothing to give back.")) };
     let disputed: Option<i32> =
@@ -2172,10 +2173,10 @@ async fn cards_used(tx: &mut PgConnection, payment: Uuid) -> Result<i64> {
 /// Clears the mark on a payment that somebody has looked at.
 #[utoipa::path(post, path = "/v1/payments/{id}/looked", operation_id = "markPaymentLookedAt", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Payment), (status = 404, body = Problem)))]
 pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Payment>> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = held(&mut tx, id).await?;
-    caller.need_at("billing.write", pay.club_id)?;
+    caller.need_of("billing.write", pay.club_id, "payment")?;
     let before: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     if let Some(before) = before {
         sqlx::query("UPDATE billing.payment SET look = NULL, version = version + 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;

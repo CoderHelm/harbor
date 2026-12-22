@@ -64,7 +64,7 @@ pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct Agreement {
+pub struct GivenAgreement {
     /// The way to pay it was for. Empty when the payer never finished storing one.
     pub method_id: Option<Uuid>,
     pub kind: String,
@@ -89,16 +89,17 @@ pub struct Agreements {
     pub card: Wording,
     /// What the payer has to read before a bank account is stored now.
     pub bank: Wording,
-    pub agreements: Vec<Agreement>,
+    pub agreements: Vec<GivenAgreement>,
 }
 
 /// What a payer agreed to, newest first, and the words for a new agreement.
 #[utoipa::path(get, path = "/v1/billing/accounts/{id}/agreements", operation_id = "listAgreements", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = Agreements), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Agreements>> {
+    caller.need_any(&["billing.read"])?;
     let sql = format!("SELECT c.id, c.name, {} FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1", super::ledger::PAYER);
     let row: Option<(Uuid, String, Option<String>)> = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_optional(&app.pool).await?;
     let (club, name, payer) = row.ok_or_else(|| Error::not_found("account"))?;
-    caller.need_at("billing.read", club)?;
+    caller.need_of("billing.read", club, "account")?;
     let agreements = sqlx::query_as(
         "SELECT g.method_id, g.kind, m.label, g.how, (g.agreed_at AT TIME ZONE c.time_zone)::date AS agreed_on, g.agreed_at, g.words, g.words_version, g.came_from, g.browser, g.recorded_by ->> 'name' AS recorded_by
          FROM billing.agreement g JOIN billing.account a ON a.id = g.account_id JOIN platform.club c ON c.id = a.club_id LEFT JOIN billing.payment_method m ON m.id = g.method_id WHERE g.account_id = $1

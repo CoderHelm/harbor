@@ -1392,10 +1392,10 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 #[utoipa::path(get, path = "/v1/billing/runs/{id}", operation_id = "readBillingRun", tag = "Billing", params(("id" = Uuid, Path)),
     responses((status = 200, body = BillingRun), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<BillingRun>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let mut db = app.pool.acquire().await?;
     let run = one(&mut db, id).await?;
-    caller.need_at("billing.read", run.row.club_id)?;
+    caller.need_of("billing.read", run.row.club_id, "billing run")?;
     Ok(Json(run))
 }
 
@@ -1479,9 +1479,9 @@ pub struct ItemPage {
 /// The payers in a run.
 #[utoipa::path(get, path = "/v1/billing/runs/{id}/items", operation_id = "listBillingRunItems", tag = "Billing", params(("id" = Uuid, Path), ItemFind), responses((status = 200, body = ItemPage)))]
 pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ItemFind>) -> Result<Json<ItemPage>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
-    caller.need_at("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?)?;
+    caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?, "billing run")?;
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let filter = format!(
         "FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id WHERE i.run_id = $1 AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > 0))
@@ -1528,7 +1528,10 @@ pub struct RunAction {
 #[utoipa::path(post, path = "/v1/billing/runs/{id}", operation_id = "changeBillingRun", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RunAction,
     responses((status = 200, body = BillingRun), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RunAction>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
+    if ["approve", "start", "resume"].contains(&body.action.as_str()) {
+        caller.just_proved()?;
+    }
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
     let tx = &mut change.tx;
@@ -1538,7 +1541,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             .fetch_optional(&mut **tx)
             .await?;
     let (club, kind, state, version, created_by, waits) = row.ok_or_else(|| Error::not_found("billing run"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "billing run")?;
     if version != expected {
         return Err(Error::stale());
     }

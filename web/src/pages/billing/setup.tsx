@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, sure, type Schemas } from "../../api";
 import { ago, date, many, money, today } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick, toast, Views } from "../../ui";
 import { OneClub, useDo, useSettings, wrong, Wrong } from "./shared";
@@ -29,7 +29,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
   );
 }
 
-const useSet = (club: string, done: () => void) => useDo((body: Part, key) => ask(api.POST("/v1/clubs/{id}/billing", { params: { path: { id: club } }, headers: key, body })), done);
+const useSet = (club: string, done: () => void) => useDo((body: Part, key) => sure(() => api.POST("/v1/clubs/{id}/billing", { params: { path: { id: club } }, headers: key, body })), done);
 
 function General({ all }: Shown) {
   const [editing, setEditing] = useState(false), s = all.settings;

@@ -17,6 +17,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
 pub struct Player {
@@ -69,8 +70,9 @@ pub async fn of(db: &mut PgConnection, o: &Offering) -> Result<Vec<Team>> {
     .await?)
 }
 
-async fn league(tx: &mut PgConnection, id: Uuid) -> Result<(Offering, i32)> {
+async fn league(tx: &mut PgConnection, caller: &Caller, permission: &str, id: Uuid, what: &str) -> Result<(Offering, i32)> {
     let o = programs::held(tx, id).await?;
+    caller.need_of(permission, o.club_id, what)?;
     let size = o.team_size.ok_or_else(|| Error::conflict("This program has no teams. Give it a team size first."))?;
     Ok((o, size))
 }
@@ -121,13 +123,15 @@ pub struct NewTeam {
 /// Add a team. Its captain plays in it.
 #[utoipa::path(post, path = "/v1/programs/{id}/teams", operation_id = "addTeam", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewTeam,
     responses((status = 201, body = [Team]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewTeam>) -> Result<Answer> {
-    caller.need("bookings.write")?;
+pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewTeam>) -> Result<Answer> {
+    caller.need_any(&["bookings.write"])?;
     let name = filled("name", &body.name)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/teams"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let (o, size) = league(tx, id).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    let (o, size) = league(tx, &caller, "bookings.write", id, "program").await?;
+    if let Some(captain) = body.captain_id {
+        body.captain_id = Some(people::seen(tx, &caller, "bookings.write", captain).await?);
+    }
     let team = Uuid::now_v7();
     sqlx::query("INSERT INTO bookings.team (id, offering_id, name, captain_id) VALUES ($1, $2, $3, $4)")
         .bind(team)
@@ -146,10 +150,10 @@ pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     change.finish(&app, answer).await
 }
 
-async fn team_of(tx: &mut PgConnection, team: Uuid) -> Result<(Offering, i32, String)> {
+async fn team_of(tx: &mut PgConnection, caller: &Caller, team: Uuid, what: &str) -> Result<(Offering, i32, String)> {
     let row: Option<(Uuid, String)> = sqlx::query_as("SELECT offering_id, name FROM bookings.team WHERE id = $1").bind(team).fetch_optional(&mut *tx).await?;
     let (offering, name) = row.ok_or_else(|| Error::not_found("team"))?;
-    let (o, size) = league(tx, offering).await?;
+    let (o, size) = league(tx, caller, "bookings.write", offering, what).await?;
     Ok((o, size, name))
 }
 
@@ -161,14 +165,12 @@ pub struct Invite {
 /// Invite someone to a team.
 #[utoipa::path(post, path = "/v1/teams/{id}/invites", operation_id = "inviteToTeam", tag = "Programs", params(("id" = Uuid, Path)), request_body = Invite,
     responses((status = 201, body = [Team]), (status = 409, body = Problem)))]
-pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Invite>) -> Result<Answer> {
-    caller.need("bookings.write")?;
+pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<Invite>) -> Result<Answer> {
+    caller.need_any(&["bookings.write"])?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/teams/{id}/invites"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let (o, _, name) = team_of(tx, id).await?;
-    caller.need_at("bookings.write", o.club_id)?;
-    let person: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM people.person WHERE id = $1").bind(body.person_id).fetch_optional(&mut **tx).await?;
-    person.ok_or_else(|| Error::not_found("person"))?;
+    let (o, _, name) = team_of(tx, &caller, id, "team").await?;
+    body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     let invited: Option<(Uuid,)> = sqlx::query_as(
         "INSERT INTO bookings.team_member (id, team_id, offering_id, person_id, state) VALUES ($1, $2, $3, $4, 'invited')
          ON CONFLICT (team_id, person_id) DO UPDATE SET state = 'invited', updated_at = now() WHERE team_member.state IN ('declined', 'left') RETURNING id",
@@ -196,7 +198,7 @@ pub struct InviteAnswer {
 #[utoipa::path(post, path = "/v1/team-members/{id}/answer", operation_id = "answerTeamInvite", tag = "Programs", params(("id" = Uuid, Path)), request_body = InviteAnswer,
     responses((status = 200, body = [Team]), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn answer_invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<InviteAnswer>) -> Result<Answer> {
-    caller.need("bookings.write")?;
+    caller.need_any(&["bookings.write"])?;
     if !["playing", "declined", "left"].contains(&body.state.as_str()) {
         return Err(Error::invalid("state", "Answer with playing, declined or left."));
     }
@@ -205,8 +207,7 @@ pub async fn answer_invite(State(app): State<App>, caller: Caller, Path(id): Pat
     let row: Option<(Uuid, Uuid)> =
         sqlx::query_as("SELECT team_id, person_id FROM bookings.team_member WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let (team, person) = row.ok_or_else(|| Error::not_found("team member"))?;
-    let (o, size, name) = team_of(tx, team).await?;
-    caller.need_at("bookings.write", o.club_id)?;
+    let (o, size, name) = team_of(tx, &caller, team, "team member").await?;
     let (was,): (String,) = sqlx::query_as("SELECT state FROM bookings.team_member WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     match (was.as_str(), body.state.as_str()) {
         ("playing", "playing") => {}
@@ -243,16 +244,16 @@ pub struct NewGame {
 #[utoipa::path(post, path = "/v1/programs/{id}/games", operation_id = "addGame", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewGame,
     responses((status = 201, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn add_game(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewGame>) -> Result<Answer> {
-    caller.need("schedule.write")?;
+    caller.need_any(&["schedule.write"])?;
     if body.home_team_id == body.away_team_id {
         return Err(Error::invalid("away_team_id", "A team cannot play itself."));
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/games"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = programs::offering(tx, id).await?.club_id;
-    caller.need_at("schedule.write", club)?;
+    caller.need_of("schedule.write", club, "program")?;
     lock_schedule(tx, club).await?;
-    let (o, _) = league(tx, id).await?;
+    let (o, _) = league(tx, &caller, "schedule.write", id, "program").await?;
     let names: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM bookings.team WHERE offering_id = $1").bind(id).fetch_all(&mut **tx).await?;
     let name =
         |field: &str, id: Uuid| names.iter().find(|t| t.0 == id).map(|t| t.1.clone()).ok_or_else(|| Error::invalid(field, "Choose a team of this league."));
@@ -285,13 +286,13 @@ pub struct Score {
 #[utoipa::path(put, path = "/v1/games/{id}/score", operation_id = "setScore", tag = "Programs", params(("id" = Uuid, Path)), request_body = Score,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn set_score(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Score>) -> Result<Answer> {
-    caller.need("bookings.write")?;
+    caller.need_any(&["bookings.write"])?;
     within("home", body.home, 0, 10_000)?;
     within("away", body.away, 0, 10_000)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/games/{id}/score"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    caller.need_of("bookings.write", sessions::one(tx, id).await?.club_id, "session")?;
     let s = sessions::held(tx, &actor, id).await?;
-    caller.need_at("bookings.write", s.club_id)?;
     if s.home_team_id.is_none() || s.state == "cancelled" {
         return Err(Error::conflict("This is not a game that was played."));
     }

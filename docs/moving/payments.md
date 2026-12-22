@@ -177,6 +177,12 @@ Try this once with the test club.
 
 A paid through date is a day at the club. Harbor reads `2030-01-31`, and also a time that stands for the start or the end of a day in the club's time zone. Any other time, such as the middle of the afternoon, is refused and named, because it could be the day before or after.
 
+## Who may do it
+
+Looking takes `billing.read`, and proving, links and saying what a payment was for take `billing.write`. Taking on a risk by name, settling it later and deciding about a payment take `billing.refund`. All of it counts only at the clubs a person has it for, so somebody who moves one club sees nothing of the others.
+
+Bringing in the tokens of stored cards, pointing a card at another token, taking on a risk, letting a payment page go and settling what the old system took also ask for a new sign in when the last one is older than ten minutes.
+
 ## Not covered yet
 
 - A pack of visits that is bought again when it is used up cannot be moved as something Harbor renews. One that renews by date comes over as a membership.

@@ -11,8 +11,6 @@ use aws_sdk_eventbridge::types::PutEventsRequestEntry;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::IntoResponse;
-use lambda_http::RequestExt;
-use lambda_http::request::RequestContext;
 use lambda_runtime::{LambdaEvent, service_fn};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -20,8 +18,8 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
 use crate::app::{App, Job, Work, router};
-use crate::auth::Verified;
 use crate::db;
+use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
 use crate::hosted::front::{self, Address, Demo};
@@ -44,6 +42,7 @@ pub async fn run() -> anyhow::Result<()> {
         "relay" => relay().await,
         "keeper" => keeper().await,
         "payments" => payments().await,
+        "directory" => directory().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
     ended.map_err(|e| anyhow::anyhow!("{e}"))
@@ -116,22 +115,12 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         work: Work::Queue,
         secure_cookie: true,
         sign_in: Arc::new(serde_json::from_str(&var("HARBOR_SIGN_IN").unwrap_or_else(|_| "{}".into())).context("HARBOR_SIGN_IN could not be read")?),
+        // A function outside this network does it.
+        directory: None,
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         address: var("HARBOR_URL").ok().map(Into::into),
         place: None,
     })
-}
-
-/// What the gateway proved about the caller. It checks the token's signature, issuer,
-/// audience and expiry before this function is ever started, and callers cannot set this.
-fn verified(context: Option<&RequestContext>) -> Option<Verified> {
-    let Some(RequestContext::ApiGatewayV2(context)) = context else { return None };
-    let claims = &context.authorizer.as_ref()?.jwt.as_ref()?.claims;
-    if claims.get("token_use").map(String::as_str) != Some("id") {
-        return None;
-    }
-    let email = claims.get("email")?.clone();
-    Some(Verified { email, name: claims.get("name").cloned().unwrap_or_default() })
 }
 
 async fn api() -> Result<(), lambda_http::Error> {
@@ -151,10 +140,6 @@ async fn api() -> Result<(), lambda_http::Error> {
             // Written by the edge over whatever the caller sent, and only the edge gets this far.
             let from = request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Address(from));
-            request.extensions_mut().remove::<Verified>();
-            if let Some(who) = verified(request.request_context_ref()) {
-                request.extensions_mut().insert(who);
-            }
             next.run(request).await
         }
     }));
@@ -244,6 +229,24 @@ async fn keeper() -> Result<(), lambda_runtime::Error> {
         let next = keeper::keep(&app, &Limits::default(), false).await.map_err(anyhow::Error::from)?;
         app.files.put(NEXT, serde_json::to_vec(&next)?).await?;
         database.pool.close().await;
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
+/// Speaks to the directories staff sign in with. Runs outside the database's network and cannot reach the database.
+async fn directory() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")? };
+    let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
+    let accounts = Accounts::Cognito { client: aws_sdk_cognitoidentityprovider::Client::new(&config), pool: var("HARBOR_POOL")? };
+    let password: Kept = serde_json::from_str(&var("HARBOR_PASSWORD_PAGE")?).context("HARBOR_PASSWORD_PAGE could not be read")?;
+    let directory = Directory::new(keep, accounts, Some(password), false)?;
+    let (files, directory) = (&files, &directory);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        for key in keys(&event.payload)? {
+            directory.act_on_file(files, &key).await?;
+        }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
     .await

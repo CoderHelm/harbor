@@ -437,13 +437,13 @@ const DEPOSITS: &str =
 /// Every line of a payout.
 #[utoipa::path(get, path = "/v1/billing/payouts/{id}", operation_id = "readPayout", tag = "Billing", params(("id" = Uuid, Path)), responses((status = 200, body = [PayoutLine]), (status = 404, body = Problem)))]
 pub async fn payout(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<PayoutLine>>> {
-    caller.need("billing.read")?;
+    caller.need_any(&["billing.read"])?;
     let club: Option<Uuid> =
         sqlx::query_scalar("SELECT v.club_id FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE o.id = $1")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
-    caller.need_at("billing.read", club.ok_or_else(|| Error::not_found("payout"))?)?;
+    caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("payout"))?, "payout")?;
     let sql = format!("{} ORDER BY l.problem IS NULL, abs(l.gross_minor) DESC, l.id LIMIT 2000", lines("l.payout_id = $1"));
     Ok(Json(sqlx::query_as(fixed(sql)).bind(id).fetch_all(&app.pool).await?))
 }
@@ -459,7 +459,7 @@ pub struct Settle {
 #[utoipa::path(post, path = "/v1/billing/payout-lines/{id}/settle", operation_id = "settlePayoutLine", tag = "Billing", params(("id" = Uuid, Path)), request_body = Settle,
     responses((status = 200, body = PayoutLine), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Settle>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let note = super::invoices::reason(&body.note)?;
     if !["differences", "fees", "other_income"].contains(&body.to.as_str()) {
         return Err(Error::invalid("to", "Choose where this money belongs."));
@@ -474,7 +474,7 @@ pub async fn settle_line(State(app): State<App>, caller: Caller, Path(id): Path<
     .fetch_optional(&mut **tx)
     .await?;
     let (club, currency, held, open) = row.ok_or_else(|| Error::not_found("line"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "line")?;
     if !open {
         return Err(Error::conflict("This line has been settled already."));
     }
@@ -605,10 +605,11 @@ pub struct Whose {
 #[utoipa::path(post, path = "/v1/billing/deposits/{id}/match", operation_id = "matchDeposit", tag = "Billing", params(("id" = Uuid, Path)), request_body = Whose,
     responses((status = 200, body = DepositRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Whose>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/deposits/{id}/match"));
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     type Row = (Uuid, String, i64, String, NaiveDate, Option<String>, String);
     let row: Option<Row> =
         sqlx::query_as("SELECT club_id, kind, amount_minor, currency::text, received_on, reference, state FROM billing.deposit WHERE id = $1 FOR UPDATE")
@@ -616,7 +617,7 @@ pub async fn whose(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .fetch_optional(&mut **tx)
             .await?;
     let (club, kind, amount, currency, on, reference, state) = row.ok_or_else(|| Error::not_found("deposit"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "deposit")?;
     if state != "waiting" {
         return Err(Error::conflict("This deposit has been matched already."));
     }

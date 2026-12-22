@@ -310,14 +310,14 @@ pub struct TakenOn {
 #[utoipa::path(post, path = "/v1/old-payments/{id}/take-on", operation_id = "takeOnOldPayment", tag = "Moving payments", params(("id" = Uuid, Path)),
     responses((status = 200, body = TakenOn), (status = 409, body = Problem)))]
 pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let row: Option<(Uuid, Uuid, Option<Uuid>)> =
         sqlx::query_as("SELECT a.club_id, a.id, a.person_id FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")
             .bind(id)
             .fetch_optional(&app.pool)
             .await?;
     let (club, account, person) = row.ok_or_else(|| Error::not_found("payment"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "payment")?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/old-payments/{id}/take-on"));
     let tx = &mut change.tx;
     if !payments::may_charge(tx, account).await? {
@@ -392,7 +392,8 @@ pub struct WhatFor {
 #[utoipa::path(post, path = "/v1/old-payments/{id}/what-for", operation_id = "sayWhatOldPaymentWasFor", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = WhatFor,
     responses((status = 200, body = [PaidDays]), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WhatFor>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
+    caller.just_proved()?;
     let why = reason(&body.reason)?;
     let row: Option<(Uuid, Uuid, Option<Uuid>)> =
         sqlx::query_as("SELECT a.club_id, a.id, a.person_id FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")
@@ -400,7 +401,7 @@ pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             .fetch_optional(&app.pool)
             .await?;
     let (club, account, person) = row.ok_or_else(|| Error::not_found("payment"))?;
-    caller.need_at("billing.write", club)?;
+    caller.need_of("billing.write", club, "payment")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/old-payments/{id}/what-for"));
     let tx = &mut change.tx;
     hold(tx, account).await?;
@@ -560,8 +561,9 @@ pub struct OldInvoice {
 /// The bills the old system made for one payer, newest first.
 #[utoipa::path(get, path = "/v1/billing/accounts/{id}/old-invoices", operation_id = "listOldInvoices", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = [OldInvoice])))]
 pub async fn invoices(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<OldInvoice>>> {
+    caller.need_any(&["billing.read"])?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.account WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
-    caller.need_at("billing.read", club.ok_or_else(|| Error::not_found("account"))?)?;
+    caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("account"))?, "account")?;
     Ok(Json(
         sqlx::query_as(
             "SELECT i.id, i.membership_id, i.number, i.description, i.issued_on, i.due_on, i.period_from, i.period_to, i.amount_minor, i.open_minor, a.currency::text AS currency

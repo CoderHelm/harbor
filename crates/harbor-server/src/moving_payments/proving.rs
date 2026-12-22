@@ -469,6 +469,7 @@ pub struct Fixed {
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
 pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Fixes>) -> Result<Answer> {
     caller.need_at("billing.write", id)?;
+    caller.just_proved()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
     let tx = &mut change.tx;
     let next_run: Option<NaiveDate> = sqlx::query_scalar("SELECT next_run FROM billing.proof_run WHERE club_id = $1 ORDER BY created_at DESC LIMIT 1")
@@ -546,10 +547,10 @@ async fn tested(db: &mut PgConnection, id: Uuid) -> Result<ConnectionTest> {
 /// Try a provider account's keys with a call that charges nothing.
 #[utoipa::path(post, path = "/v1/billing/provider-accounts/{id}/test", operation_id = "testProviderAccount", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = ConnectionTest)))]
 pub async fn works(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ConnectionTest>> {
-    caller.need("settings.manage")?;
+    caller.need_any(&["settings.manage"])?;
     let mut tx = app.pool.begin().await?;
     let account = provider_account(&mut tx, id).await?;
-    caller.need_at("settings.manage", account.club_id)?;
+    caller.need_of("settings.manage", account.club_id, "payment provider")?;
     let ask = question(&mut tx, &account, "works", id, What::Works).await?;
     tx.commit().await?;
     let asked = ask.id;
@@ -560,6 +561,13 @@ pub async fn works(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 /// What came of trying a provider account's keys.
 #[utoipa::path(get, path = "/v1/billing/provider-tests/{id}", operation_id = "readProviderTest", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = ConnectionTest)))]
 pub async fn test_result(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ConnectionTest>> {
-    caller.need("settings.manage")?;
+    caller.need_any(&["settings.manage"])?;
+    let club: Option<Uuid> = sqlx::query_scalar(
+        "SELECT v.club_id FROM billing.provider_ask q JOIN billing.provider_account v ON v.id = q.provider_account_id WHERE q.id = $1 AND q.what = 'works'",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    caller.need_of("settings.manage", club.ok_or_else(|| Error::not_found("connection test"))?, "connection test")?;
     Ok(Json(tested(&mut *app.pool.acquire().await?, id).await?))
 }

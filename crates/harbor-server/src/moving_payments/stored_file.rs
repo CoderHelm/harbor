@@ -82,6 +82,9 @@ pub struct FileRead {
     responses((status = 200, body = FileRead), (status = 422, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<Reading>, body: Bytes) -> Result<Json<FileRead>> {
     caller.need_at("billing.write", id)?;
+    if q.save {
+        caller.just_proved()?;
+    }
     let provider = q.provider.trim().to_lowercase();
     if provider.is_empty() {
         return Err(Error::invalid("provider", "Say which provider the file is from."));

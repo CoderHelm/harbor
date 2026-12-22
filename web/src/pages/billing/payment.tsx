@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, moment, money } from "../../format";
+import { useMay } from "../../session";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
 import { Decision } from "./decide";
 import { how, paymentWord, useDo, wrong, Wrong } from "./shared";
@@ -74,7 +75,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   const q = useQuery({ queryKey: ["billing", "payment", id], queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
-  const [lettingGo, setLettingGo] = useState(false);
+  const [lettingGo, setLettingGo] = useState(false), decides = useMay("billing.refund");
   const p = q.data;
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
@@ -86,7 +87,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
     <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
-        {p.cause === "link" && open && p.look && <Button onClick={() => setLettingGo(true)}>Let go</Button>}
+        {decides && p.cause === "link" && open && p.look && <Button onClick={() => setLettingGo(true)}>Let go</Button>}
         {p.look && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
         {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
@@ -113,7 +114,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
 /** Stops waiting for a page the provider says nothing about, once somebody has looked there. */
 function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
   const [looked, setLooked] = useState(false), [reason, setReason] = useState("");
-  const go = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
+  const go = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
   return (
     <Dialog title="Stop waiting for this payment" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!go.isPending && looked) go.mutate(); }}>
@@ -131,7 +132,7 @@ function Refund({ payment: p, left, first, onClose }: { payment: Payment; left: 
   const [minor, setMinor] = useState<number | null>(Math.min(first ?? left, left));
   const [less, setLess] = useState(true);
   const [reason, setReason] = useState("");
-  const give = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/refunds", { params: { path: { id: p.id } }, headers: key, body: { amount_minor: minor, reason, owes_less: less } })), () => { toast(`Refund of ${money(minor ?? 0, p.currency)} sent.`); onClose(); });
+  const give = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/refunds", { params: { path: { id: p.id } }, headers: key, body: { amount_minor: minor, reason, owes_less: less } })), () => { toast(`Refund of ${money(minor ?? 0, p.currency)} sent.`); onClose(); });
   const over = (minor ?? 0) > left;
   return (
     <Dialog title={`Refund ${p.payer ?? ""}`.trim()} onClose={onClose}>

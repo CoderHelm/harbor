@@ -41,13 +41,13 @@ pub struct PayLinkMade {
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/pay-link", operation_id = "makePayLink", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewPayLink,
     responses((status = 201, body = PayLinkMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewPayLink>) -> Result<Answer> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
     let mut tx = app.pool.begin().await?;
     let payer = hold(&mut tx, id).await?;
-    caller.need_at("billing.write", payer.club_id)?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     if !payments::may_charge(&mut tx, id).await? {
         return Err(Error::conflict(NOT_OURS));
     }
@@ -466,10 +466,11 @@ pub struct LetGo {
 #[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
-    caller.need("billing.refund")?;
+    caller.need_any(&["billing.refund"])?;
+    caller.just_proved()?;
     let mut tx = app.pool.begin().await?;
     let (payer, pay) = payments::held(&mut tx, id).await?;
-    caller.need_at("billing.refund", pay.club_id)?;
+    caller.need_of("billing.refund", pay.club_id, "payment")?;
     if !body.looked_there {
         return Err(Error::invalid("looked_there", "Look for this payment at the provider first. If it was paid there, letting go could charge them twice."));
     }
@@ -506,10 +507,10 @@ pub struct PretendToPay {
 #[utoipa::path(post, path = "/v1/payments/{id}/pretend", operation_id = "pretendToPay", tag = "Billing", params(("id" = Uuid, Path)), request_body = PretendToPay,
     responses((status = 200, body = Payment), (status = 409, body = Problem)))]
 pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<PretendToPay>) -> Result<Json<Payment>> {
-    caller.need("billing.write")?;
+    caller.need_any(&["billing.write"])?;
     let mut db = app.pool.acquire().await?;
     let Payment { row, .. } = payments::one(&mut db, id).await?;
-    caller.need_at("billing.write", row.club_id)?;
+    caller.need_of("billing.write", row.club_id, "payment")?;
     let account: Option<Uuid> = sqlx::query_scalar("SELECT provider_account_id FROM billing.payment WHERE id = $1 AND provider = 'demo' AND cause = 'link'")
         .bind(id)
         .fetch_optional(&mut *db)

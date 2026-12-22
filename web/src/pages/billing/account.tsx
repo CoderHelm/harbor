@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import api, { ask, Failure, type Schemas } from "../../api";
+import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { date, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
@@ -109,7 +109,7 @@ export function SettleFee({ fee: f, currency, onClose }: { fee: Schemas["Booking
 /** Lets a fee go. One that was billed is taken off that bill. */
 function WaiveFee({ fee: f, currency, onClose }: { fee: Schemas["BookingFee"]; currency: string; onClose: () => void }) {
   const [reason, setReason] = useState(""), billed = f.reason === "give_back";
-  const waive = useDo((_: void, key) => ask(api.POST("/v1/bookings/{id}/waive-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { reason } })), () => { toast(billed ? "Given back." : "The fee is let go."); onClose(); });
+  const waive = useDo((_: void, key) => sure(() => api.POST("/v1/bookings/{id}/waive-fee", { params: { path: { id: f.booking_id } }, headers: key, body: { reason } })), () => { toast(billed ? "Given back." : "The fee is let go."); onClose(); });
   return (
     <Dialog title={billed ? `Give back ${money(f.amount_minor, currency)}?` : `Let the fee of ${money(f.amount_minor, currency)} go?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!waive.isPending) waive.mutate(); }}>
@@ -209,7 +209,7 @@ function Credit({ account: a, onClose }: { account: Account; onClose: () => void
   const [minor, setMinor] = useState<number | null>(null), [reason, setReason] = useState(""), [about, setAbout] = useState("");
   const held = useQuery({ queryKey: ["memberships", a.person_id], enabled: Boolean(a.person_id), queryFn: () => ask(api.GET("/v1/people/{id}/memberships", { params: { path: { id: a.person_id! } } })) });
   const theirs = held.data?.filter((m) => m.club_id === a.club_id) ?? [];
-  const give = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/credit", { params: { path: { id: a.id } }, headers: key, body: { amount_minor: minor ?? 0, reason, membership_id: theirs.some((m) => m.id === about) ? about : null, something_else: about === "else" } })), () => { toast("Credit given."); onClose(); });
+  const give = useDo((_: void, key) => sure(() => api.POST("/v1/billing/accounts/{id}/credit", { params: { path: { id: a.id } }, headers: key, body: { amount_minor: minor ?? 0, reason, membership_id: theirs.some((m) => m.id === about) ? about : null, something_else: about === "else" } })), () => { toast("Credit given."); onClose(); });
   return (
     <Dialog title="Give credit" onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!give.isPending && minor) give.mutate(); }}>
