@@ -15,7 +15,11 @@ pub async fn connect(options: PgConnectOptions, connections: u32) -> anyhow::Res
 }
 
 pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
-    MIGRATIONS.run(pool).await.context("the database changes could not be applied")
+    // An update that is taken back puts the program before it over a database that has already gone on.
+    // Changes always work with the release before, so what that program does not know is left alone.
+    let mut known = Migrator::with_migrations(MIGRATIONS.iter().cloned().collect());
+    known.set_ignore_missing(true);
+    known.run(pool).await.context("the database changes could not be applied")
 }
 
 /// Lets the program's own user work in this database. On a developer's machine there is no such user.

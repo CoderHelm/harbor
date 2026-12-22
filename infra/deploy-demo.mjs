@@ -8,6 +8,10 @@
  * The host name's zone has to be in the same account. It is looked up, so nothing about the
  * account is written down here. The stack makes a certificate for the host name, or uses the
  * one given with --certificate and its ARN.
+ *
+ * From GitHub it goes without a person: --zone says what would be looked up, --role is what
+ * CloudFormation works with, and --boundary limits every role in the stack (see infra/deploys).
+ * There, nothing about the account is printed.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -18,6 +22,7 @@ import { parseArgs } from "node:util";
 import { aws, awsInTerminal } from "../installer/lib/aws.mjs";
 import { missing, output, settle, signedIn, stackOf, why, withTemplate } from "../installer/lib/commands.mjs";
 import { fetchRelease } from "../installer/lib/release.mjs";
+import { answers, sayer, version } from "./lib/quiet.mjs";
 
 // CloudFront reads its certificate, and the firewall in front of it, only from here.
 const REGION = "us-east-1";
@@ -43,11 +48,6 @@ export function zoneFor(host, zones) {
   return zone.Id.split("/").pop();
 }
 
-const newer = (a, b) => {
-  const [x, y] = [a, b].map((v) => v.slice(1).split(".").map(Number));
-  return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) > 0;
-};
-
 export async function deploy(o, io) {
   if (!HOST.test(o.host ?? "")) throw new Error("--host needs the demo's own address, such as demo.example.com.");
   const name = `harbor-${o.name}`;
@@ -57,17 +57,17 @@ export async function deploy(o, io) {
   // The template asks for this too, and the program refuses a real club. This says it before anything is touched.
   if (there && there.Parameters.find((p) => p.ParameterKey === "Demo")?.ParameterValue !== "on") throw new Error(`${name} is an install and not a demo. Choose another --name.`);
   if (there && !/^(CREATE|UPDATE|UPDATE_ROLLBACK)_COMPLETE$/.test(there.StackStatus)) throw new Error(`${name} is ${there.StackStatus}. ${there.StackStatus === "ROLLBACK_COMPLETE" ? "Delete that empty stack first." : "Wait until it has settled."}`);
-  const { HostedZones: zones } = await io.aws(["route53", "list-hosted-zones"]);
-  const zone = zoneFor(o.host, zones);
+  const zone = o.zone ?? zoneFor(o.host, (await io.aws(["route53", "list-hosted-zones"])).HostedZones);
   const release = o.dist ? io.readRelease(o.dist) : await io.fetchRelease(o.version ?? "latest");
   const now = there && output(there, "Version");
-  if (now && !newer(release.version, now)) throw new Error(`The demo runs ${now}. A deploy needs a higher version than that, and this is ${release.version}.`);
+  // Any other version will do, also a lower one: a build of main is v0.0 and a number, and a release goes over it.
+  if (now === release.version) { io.say(`The demo already runs ${now}. A changed program needs another version.`); return 0; }
 
   io.say(`Account  ${account}\nStack    ${name}, ${REGION}\nAddress  https://${o.host}\nVersion  ${now ? `${now} to ` : ""}${release.version}`);
   if (there) io.say("Every copy of the demo that is open now ends.");
   if (!o.yes && !/^y(es)?$/i.test(await io.ask("Deploy (yes/no)"))) { io.say("Nothing was changed."); return 1; }
 
-  const parameters = { ...(o.email && { AdminEmail: o.email }), Stage: o.name, Hostname: o.host, HostedZone: zone, ...(o.certificate && { DomainCertificateArn: o.certificate }), Demo: "on", DatabaseMin: "0", DatabaseMax: "2", KeepFilesOnDelete: "false" };
+  const parameters = { ...(o.email && { AdminEmail: o.email }), Stage: o.name, Hostname: o.host, HostedZone: zone, ...(o.certificate && { DomainCertificateArn: o.certificate }), Demo: "on", DatabaseMin: "0", DatabaseMax: "2", KeepFilesOnDelete: "false", ...(o.boundary && { RolesBoundary: o.boundary }) };
   const kept = (there?.Parameters ?? []).map((p) => p.ParameterKey).filter((k) => !(k in parameters)).map((ParameterKey) => ({ ParameterKey, UsePreviousValue: true }));
   const given = Object.entries(parameters).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue }));
   // A program that is not published yet goes into the stack's own bucket, where the stack looks
@@ -82,7 +82,7 @@ export async function deploy(o, io) {
   };
   return withTemplate(io, { account, region: REGION, template: release.template }, async (url) => {
     if (there) await put();
-    await io.aws(["cloudformation", there ? "update-stack" : "create-stack", "--stack-name", name, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", "--parameters", JSON.stringify([...given, ...kept])], { region: REGION });
+    await io.aws(["cloudformation", there ? "update-stack" : "create-stack", "--stack-name", name, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", ...(o.role ? ["--role-arn", o.role] : []), "--parameters", JSON.stringify([...given, ...kept])], { region: REGION });
     io.say(there ? "Updating. This usually takes 5 to 10 minutes." : "Installing. This usually takes 20 to 30 minutes.");
     // A new stack makes the bucket in its first minute and asks for the program only after the database is up.
     for (let tries = 0; !there && !(await put()); tries++) {
@@ -91,22 +91,19 @@ export async function deploy(o, io) {
     }
     const stack = await settle(io, name, REGION);
     if (!["CREATE_COMPLETE", "UPDATE_COMPLETE"].includes(stack.StackStatus)) throw new Error(`The deploy did not finish, and AWS took it back.\n${await why(io, name, REGION)}`);
-    for (let tries = 0; tries < 20; tries++) {
-      const running = await io.version(`https://${o.host}/v1/health`);
-      if (running === release.version) { io.say(`The demo runs ${release.version} at https://${o.host}`); return 0; }
-      await io.wait(15);
-    }
+    if (await answers(io, o.host, release.version)) { io.say(`The demo runs ${release.version} at https://${o.host}`); return 0; }
     throw new Error(`The stack is in place, but https://${o.host} does not answer with ${release.version} yet. A new address can take a while. Open it in some minutes.`);
   });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const text = { type: "string" };
-  const { values } = parseArgs({ options: { host: text, email: text, dist: text, version: text, certificate: text, name: { ...text, default: "demo" }, yes: { type: "boolean", default: false } } });
+  const { values } = parseArgs({ options: { host: text, email: text, dist: text, version: text, certificate: text, zone: text, role: text, boundary: text, name: { ...text, default: "demo" }, yes: { type: "boolean", default: false } } });
+  const said = sayer([values.host, values.email, values.zone, values.role, values.boundary, values.certificate]);
   const lines = createInterface({ input: process.stdin, output: process.stdout });
   const io = {
-    aws, awsInTerminal, fetchRelease, readRelease, say: console.log, ask: (q) => lines.question(`${q}: `), wait: (s) => new Promise((r) => setTimeout(r, s * 1000)),
-    version: (url) => fetch(url, { signal: AbortSignal.timeout(20_000) }).then((r) => r.json()).then((h) => h.version).catch(() => undefined),
+    aws, awsInTerminal, fetchRelease, readRelease, say: said(console.log), ask: (q) => lines.question(`${q}: `), wait: (s) => new Promise((r) => setTimeout(r, s * 1000)),
+    version,
   };
-  deploy(values, io).then((code) => { process.exitCode = code; }, (e) => { console.error(e.message); process.exitCode = 1; }).finally(() => lines.close());
+  deploy(values, io).then((code) => { process.exitCode = code; }, (e) => { said(console.error)(e.message); process.exitCode = 1; }).finally(() => lines.close());
 }
