@@ -7,18 +7,19 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 target=${PROOF_TARGET:-$root/target}
+mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
 name=harbor-proof-$$
 stop() { docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"; }
 trap stop EXIT
 trap 'exit 130' INT TERM
 
+"$cargo" test --locked -p harbor-proof --features stories --no-run
+"$cargo" build --locked -p harbor-proof --bin proof-provider
 if [ -z "${PROOF_HARBOR:-}" ]; then
   "$cargo" build --locked -p harbor-server --bin harbor
   PROOF_HARBOR=$target/debug/harbor
 fi
-"$cargo" test --locked -p harbor-proof --features stories --no-run
-"$cargo" build --locked -p harbor-proof --bin proof-provider
 
 if [ "$(uname)" = Darwin ]; then
   cc -O2 -Wall -Wextra -Werror -dynamiclib -o "$work/shift" "$here/clock/shift.c"

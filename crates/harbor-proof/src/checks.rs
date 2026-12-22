@@ -278,7 +278,7 @@ mod tests {
         b.payers[0].harbor_owes = 12_900;
         assert_eq!(rules(&b), [2], "a debt nobody is shown");
         b.payers[0].listed = vec!["debts".into()];
-        assert_eq!(rules(&b), []);
+        assert_eq!(b.broken(), []);
         b.payers[0].harbor_owes = 10_000;
         assert_eq!(rules(&b), [2], "a list with too little on it");
     }
@@ -303,7 +303,7 @@ mod tests {
         b.provider.refunds.push(refund(Back::Given));
         b.refunds.push(GivenBack { id: "ref1".into(), state: "done".into(), amount: 12_900 });
         b.payers[0].forgiven = 12_900;
-        assert_eq!(rules(&b), []);
+        assert_eq!(b.broken(), []);
         b.payers[0].harbor_credit = 12_900;
         assert_eq!(rules(&b), [4], "refunded and credited");
         b.payers[0].harbor_credit = 0;
@@ -325,9 +325,9 @@ mod tests {
         b.bars.push(Bar { shopper: "S1".into(), token: Some("T1".into()), from: at - chrono::TimeDelta::hours(1), why: "a dispute".into() });
         assert_eq!(rules(&b), [5]);
         b.bars[0].from = at;
-        assert_eq!(rules(&b), []);
+        assert_eq!(b.broken(), []);
         b.bars[0] = Bar { token: Some("T2".into()), from: at - chrono::TimeDelta::hours(1), ..b.bars[0].clone() };
-        assert_eq!(rules(&b), [], "another of their cards");
+        assert_eq!(b.broken(), [], "another of their cards");
     }
 
     #[test]
@@ -336,7 +336,7 @@ mod tests {
         b.payments[0] = Paid { state: "missed".into(), taken: None, psp: None, ..b.payments[0].clone() };
         assert_eq!(rules(&b), [6]);
         b.payments[0].look = true;
-        assert_eq!(rules(&b), []);
+        assert_eq!(b.broken(), []);
         let mut b = good();
         b.provider.charges[0].state = State::CaptureFailed;
         assert_eq!(rules(&b), [2, 6]);
