@@ -1827,7 +1827,7 @@ async fn a_part_the_other_system_left_out_stays_open_until_it_is_billed_once_or_
     assert_eq!(say(json!([]), &due["to"]).await.status, 422);
     assert_eq!(say(json!([payer("Fay Lund")]), &Value::Null).await.status, 422);
     let said = say(json!([payer("Fay Lund")]), &due["to"]).await;
-    assert_eq!((said.status, said.body.as_array().map(Vec::len)), (200, Some(0)), "{}", said.body);
+    assert_eq!((said.status, said.body.as_array().map(Vec::len)), (StatusCode::OK, Some(0)), "{}", said.body);
 
     let list = format!("/v1/moves/{north}/parts");
     let parts = async || boss.get(&list).await.body.as_array().unwrap().clone();
