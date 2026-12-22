@@ -1,0 +1,156 @@
+# 13. Harbor in front of another system
+
+> **Being built.** [What is built](#what-is-built) says how far it is. Nothing here has been tried with a real other system. Harbor ships a pretend one.
+
+A club works in Harbor from the first day, while its current system still decides. Staff, members, doors, the website and the app talk to Harbor. Harbor passes each action on and shows the answer. The switch at the end is a setting, and nothing that people touch changes with it.
+
+## Who decides
+
+For each club and each kind of data, one system decides at any moment. `platform.run_by` and `platform.person_here` say which, and nothing else does.
+
+| State | Who decides | What Harbor does with an action |
+| --- | --- | --- |
+| **Followed** | The current system | Refuses it and says where to do it. This is how a [move](05-moving-your-data.md) begins |
+| **Connected** | The current system | Passes it on through a connector, gives its answer and keeps a copy |
+| **Harbor** | Harbor | Decides |
+
+Connected is not a third side. `run_by` still says that the current system decides. `platform.connected` only says that Harbor may act there, and through what. The database refuses a direct change in both states.
+
+Screens, routes and ids are the same in all three.
+
+## One path for an action
+
+Each action is a command: one row, saved before anything is sent.
+
+| State | Meaning | What follows |
+| --- | --- | --- |
+| `held` | A switch is under way, and nobody was asked | It goes on once, in the system that decides after it |
+| `saved` | Nothing was sent | It is sent once |
+| `sent` | It left, and there is no answer yet | After its time is up it becomes `not_known` |
+| `not_known` | It may or may not have been done | Harbor looks it up there. It never sends it again |
+| `done` | Done there | The record is read back, so that the copy is what the other system says |
+| `refused` | Not done, with the reason | Nothing. Asking again is a new command |
+
+- **An answer that got lost is not a no.** Payment providers advise the same: treat it as unknown and [find out before you repeat it](https://docs.stripe.com/error-low-level). None of the systems looked at so far documents a way to have a repeated request recognised, so Harbor looks and never repeats.
+- **"Not there" counts only later.** A request can still arrive after the one who asked gave up. Each connector says how late, and until then the command stays `not_known`.
+- **What cannot be looked up waits for a person.** It is on a list, with what to check.
+- **One open command for one thing.** Whoever books a class again while the first is being checked gets the first one's answer. The database holds this.
+- **Saved and sent are apart**, as in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html). A queue may deliver twice, so the sender first leaves a mark that only one can leave.
+
+Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended.
+
+## Area by area
+
+| Area | Connected | What makes the switch quiet |
+| --- | --- | --- |
+| Entry | Readers ask Harbor. Harbor knows its own codes, the other system's codes and the cards | Codes of both kinds work at the readers before the switch, and for 14 days after it |
+| Classes | The current system gives the place, also the last one | Bookings and the waitlist in its order are here already |
+| Memberships and people | Done there by its rules and prices, then read back | Ids here never change |
+| Dues | The current system bills and charges. Harbor never does | [Payer by payer](12-side-by-side.md), each proven to have stopped there |
+| Payments at the desk or online | **Off.** See [payments](#payments) | |
+| Messages | Harbor is silent about what the other system did | It starts to send with the switch |
+
+## At the door
+
+Somebody is standing there, so a door never waits for the other system longer than the club allows, 1.2 seconds at first.
+
+1. **An answer asked ahead.** Harbor asks when a member opens their card and before a class they booked. A fresh one, 10 minutes at first, decides, whether yes or no.
+2. **Asking now**, where Harbor can call out by itself.
+3. **The copy.** The same rules Harbor uses for itself, on the copied membership.
+4. **The desk**, for what the copy cannot answer, such as somebody it does not know, or a copy that is older than the club allows.
+
+A block always counts, however old the copy is. A club can choose that 3 is left out, so that everybody goes to the desk while the other system does not answer.
+
+The visit is written there afterwards, once. If the other system would have refused it, the visit is on a list for staff.
+
+- **After three failures in a row Harbor stops asking for 30 seconds**, so that a queue at the door does not wait for each one.
+- **Some systems write a visit when they are asked.** A connector has to say so, and is then never asked ahead.
+- **If the other system names another person than Harbor's copy does,** the door stays shut and the desk decides.
+- **A member of a club that Harbor runs already,** at one that is still connected: Harbor decides on that membership. A block at the club counts either way.
+- **On AWS** the function that answers a door cannot call out. There the question goes through a file and a second function, and how long that takes has not been measured. So a door on AWS uses 1, 3 and 4.
+
+### The code on the phone
+
+| Must hold | How |
+| --- | --- |
+| A picture sent to a friend is soon worth nothing | The phone makes a new code every 15 seconds. It is good for 30 seconds and 20 more for clocks, and each code once |
+| A phone without network opens the door | The phone signs the time with its own key. It needs nothing from Harbor |
+| Nothing about the person is in it | A random number, the time and a signature |
+| A reader without network can check it | Its list, signed by Harbor, has the public half of each phone's key |
+| A stolen reader cannot make codes | It holds public keys only |
+
+The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) as in [rotating wallet passes](https://developers.google.com/wallet/generic/resources/rotating-barcodes). To check one, a reader has to hold the secret it is made from, and one stolen reader could then make a code for everybody. A signature has no such secret.
+
+**The format.** `HB2`, then base32 without padding of 84 bytes: the pass (16), the time in seconds (4, big endian) and an ECDSA P-256 signature (64, r then s) over `harbor entry code 2`, the pass and the time. That is 138 capital letters and digits.
+
+- **A pass only says who somebody is, never that they may come in.** A reader with network asks each time. So a block counts at once, however long the phone was offline.
+- **A reader without network goes by its list,** which is good for 24 hours at first. A block made while the reader is cut off is late there, and nowhere else.
+- **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
+- **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
+- **While the other system decides,** the same card shows the code it gives. Harbor keeps only a fingerprint of it, so that one shown before the switch is still known after it. How long such a code lives is up to that system.
+
+## Payments
+
+Off, and the screen says so. These are open, and each could charge somebody twice:
+
+| What can happen | What has to be true first |
+| --- | --- |
+| Harbor takes a payment, and the other system charges the same debt before it hears of it | The connector can show that the debt is in no batch, retry or payment link, and can hold it |
+| The answer to writing a payment there is lost | The payment can be found there by Harbor's reference. A plain yes or no is not enough |
+| It is written there as a payment, and that system charges a card for it | Proven with one test payer |
+| A bank takes a payment back | The system that took it writes it to both |
+
+When it is built, the other system takes the payments by its own payment call, because then one system knows the debt. Harbor as the taker stays off until a connector can show the first row. There is one taker for each club, never two. A lost answer about writing a payment never touches the card again.
+
+## Rehearsal
+
+While connected, Harbor also works out what it would have answered itself, at the same moment and on the same facts. It never acts on it, and nobody waits for it. GitHub did the same with [reads only](https://blog.github.com/developer-skills/application-development/scientist/), for the same reason: a trial may not change anything.
+
+Each difference has a reason in words, and stays open until somebody has looked at it. The page shows for each kind of data how many were compared, how many agreed and what is open.
+
+## The switch
+
+One page for each club, one button. Nothing can be switched while
+
+- an action is still being checked,
+- a difference about money is open, or others were not looked at,
+- the copy is older than the club allows,
+- Harbor cannot do that part itself yet, such as a waitlist whose order the other system did not say.
+
+Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on with the copy. Then one transaction checks everything again and changes who decides. An action is either before it or after it, never both: each saves who decided while the switch cannot happen.
+
+- **People see "One moment"**, at the desk and in the app, and not an error. What they asked for is saved as `held`.
+- **What was held goes on by itself**, once, in the system that then decides.
+- **If the quiet minute does not come, nothing has changed.** The page says what was still open, and what was held goes on where it would have gone.
+
+Going back is the same button until Harbor has billed. After that it is the [careful handover](12-side-by-side.md).
+
+## What could go wrong
+
+| Question | Answer |
+| --- | --- |
+| One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between |
+| A payment missed? | Whoever is charged by neither side is listed with the days and the amount |
+| A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems |
+| A booking lost? | An older delivery from the other system never removes what was done after it was taken |
+| A member locked out? | A timeout is never a no. The copy decides, then the desk |
+| A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door |
+| A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up |
+
+## Writing a connector
+
+A connector is a Rust type that implements `harbor_core::acting::Connector`. It can live outside Harbor. It says what it can do, turns an action into calls, and reads the answers. It is never given the database.
+
+`harbor_core::acting::trial` holds the tests that every connector has to pass, against its own recorded answers. They are the ones the pretend system passes: lost answers before and after the work was done, late arrivals, refusals, answers nobody expected, and the same command twice.
+
+## What is built
+
+| Part | State |
+| --- | --- |
+| The interface, the pretend system and the shared tests | Being built |
+| Who decides, commands and the one path | Being built |
+| Entry | Being built |
+| Classes | Not built |
+| Memberships and people | Not built |
+| Payments | Not built, and off |
+| Rehearsal, the page and the switch | Not built |
