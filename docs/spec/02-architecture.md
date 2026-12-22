@@ -4,23 +4,36 @@
 
 Harbor is one Rust program and one PostgreSQL database. In production it runs in your own AWS account with no servers to look after: one CloudFormation template makes everything, functions grow and shrink with use, and the database can sleep when nobody is there. The same program runs on a laptop as a single process, which is how it is developed and tested.
 
+How a request gets to the database:
+
 ```mermaid
-flowchart LR
+flowchart TD
   people[Staff, website, partner tools] --> edge[CloudFront and firewall]
-  edge --> gateway[API Gateway] --> api
+  edge --> gateway[API Gateway]
   directory[Cognito or your own directory] -. sign-in .-> gateway
   subgraph private[Private network with no way out]
     api[API function]
     worker[Worker function]
     db[(Aurora PostgreSQL, serverless)]
   end
+  gateway --> api
   api --> db
   worker --> db
-  api --> files[(File bucket)]
-  files -- jobs --> q1[Queue] --> worker
-  worker --> files
-  files -- events --> q2[Queue] --> relay[Relay function] --> bus[EventBridge]
-  files -- messages --> q3[Queue] --> courier[Courier function] --> out[Email and webhooks]
+```
+
+How longer work, events and messages travel:
+
+```mermaid
+flowchart TD
+  work[API and worker functions] --> files[(File bucket)]
+  files -- jobs --> q1[Queue]
+  q1 --> worker[Worker function]
+  files -- events --> q2[Queue]
+  q2 --> relay[Relay function]
+  relay --> bus[EventBridge]
+  files -- messages --> q3[Queue]
+  q3 --> courier[Courier function]
+  courier --> out[Email and webhooks]
 ```
 
 - **The API and the worker have no route to the internet.** They reach the database and the file bucket, and nothing else. The relay can reach the event bus and cannot reach the database. The courier sends email through Amazon SES and calls webhooks, and writes a file with how each one ended. It cannot reach the database either.
