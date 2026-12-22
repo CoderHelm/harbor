@@ -55,6 +55,12 @@ The team adds a CNAME record and presses check. A certificate is asked for only 
 
 CloudFront can serve many host names with their own certificates from one setup. Which of its ways to use is **not decided**: price and limits have to be compared first.
 
+## Mail
+
+Everything a team sends comes from the server's own host name, such as `no-reply@app.example.com`. A team cannot send from its own domain yet. AWS lets the program send from that one name only, so a fault in it cannot send in the name of a domain that is somebody else's.
+
+For a team's own domain, the team would first have to prove that the domain is theirs, with records it adds itself. The program would then be let send from that domain for that team alone. None of this is built.
+
 ## Signing in
 
 As in every Harbor, and set by each team for itself: Microsoft, Okta, Google or any other directory, or a password with a second step.

@@ -670,10 +670,6 @@ Resources:
                     Action: "secretsmanager:GetSecretValue"
                     Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!cluster-*" }]
                   - { Ref: "AWS::NoValue" }
-          - Effect: Allow
-            Action: ["cognito-idp:DeleteUserPool", "cognito-idp:DeleteUserPoolDomain"]
-            Resource: [{ "Fn::Sub": "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*" }]
-            Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-hosted" } }
           - Effect: Deny
             Action: "cognito-idp:TagResource"
             Resource: "*"

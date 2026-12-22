@@ -85,8 +85,9 @@ impl Count {
     /// PostgreSQL sends each row by itself.
     fn add(&mut self, row: &[u8]) {
         self.rows += 1;
-        for (sum, part) in self.sum.iter_mut().zip(Sha256::digest(row).chunks_exact(8)) {
-            *sum = part.iter().fold(0, |n, b| n << 8 | u64::from(*b)).wrapping_add(*sum);
+        let hash: [u8; 32] = Sha256::digest(row).into();
+        for (sum, part) in self.sum.iter_mut().zip(hash.as_chunks::<8>().0) {
+            *sum = u64::from_be_bytes(*part).wrapping_add(*sum);
         }
     }
 

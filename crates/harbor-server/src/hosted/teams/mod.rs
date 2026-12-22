@@ -56,7 +56,6 @@ pub struct Team {
     /// The name of its database, and of the only user that can enter it.
     database: String,
     sign_in: Install,
-    version: i64,
 }
 
 pub type Later<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send>>;
@@ -212,10 +211,10 @@ impl Teams {
 
     /// Nothing while it has no database.
     fn team(&self, row: Row) -> Result<Option<Arc<Team>>> {
-        let (Some(database), Some(version)) = (row.database, row.version) else { return Ok(None) };
+        let Some(database) = row.database else { return Ok(None) };
         let origin = self.parts.base.of(&row.address);
         let sign_in = row.sign_in.map(|s| s.0).unwrap_or_default();
-        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in, version })))
+        Ok(Some(Arc::new(Team { id: row.id, name: row.name, address: row.address, origin, database, sign_in })))
     }
 
     /// Harbor for one team: its database, its files, its sign-in, its secrets.

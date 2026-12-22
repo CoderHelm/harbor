@@ -1030,7 +1030,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Write down what a company agreed to pay, and for whom. */
+        /** Write down what a company agreed to pay, and for whom. Takes a person who just signed in. */
         post: operations["addAgreement"];
         delete?: never;
         options?: never;
@@ -1091,7 +1091,7 @@ export interface paths {
         /**
          * Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
          *     for another one, end this and add a new one. Memberships under it lose the company's part on the
-         *     day after a new, sooner last day.
+         *     day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         patch: operations["changeAgreement"];

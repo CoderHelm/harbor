@@ -134,8 +134,6 @@ function partsLimit(stage) {
   // The database's first password. RDS makes its name up, so once it is there it is given here.
   const secret = when(`${id}HasSecret`, allow("secretsmanager:GetSecretValue", ref(`${id}Secret`)), when(making, allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*"))));
   const teams = stage === "hosted" ? [
-    // Each team has its own people. What makes them is in the product's own limit, and this is for when a team goes.
-    allow(["cognito-idp:DeleteUserPool", "cognito-idp:DeleteUserPoolDomain"], arn("cognito-idp", "userpool/*"), { Condition: { StringEquals: { "aws:ResourceTag/harbor:install": name } } }),
     // Giving a pool the tag would make it Harbor's, so never one that another stack made.
     { Effect: "Deny", Action: "cognito-idp:TagResource", Resource: "*", Condition: { Null: { "aws:ResourceTag/aws:cloudformation:stack-name": "false" }, StringNotEquals: { "aws:ResourceTag/aws:cloudformation:stack-name": name } } },
     allow("ses:SendEmail", arn("ses", "identity/${HostedHost}")),
