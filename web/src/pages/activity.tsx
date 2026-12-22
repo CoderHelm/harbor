@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, local, moment, today } from "../format";
+import { Addresses } from "./settings/email";
 import { detail, done } from "./settings/words";
 import { Empty, Failed, Loading, More, Page } from "../ui";
 import { scheduleWords } from "./schedule/words";
@@ -55,15 +56,15 @@ export function Entries({ entries, own }: { entries: AuditEntry[]; own?: boolean
             <tr key={e.id}>
               <td><time dateTime={e.occurred_at}>{dayOf(e.occurred_at) === today() ? clock(e.occurred_at) : moment(e.occurred_at)}</time></td>
               <td>
-                {own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e, own) : sentence(e)}
-                {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}>{e.person_name ?? "someone"}</Link></>}
+                <Addresses text={own ? { "person.created": "Added", "note.added": "Wrote a note", "person.updated": "Changed" }[e.action] ?? sentence(e, own) : sentence(e)} />
+                {!own && e.person_id && <> <Link className="link" to={`/members/${e.person_id}`}><Addresses text={e.person_name ?? "someone"} /></Link></>}
                 {e.subject_type === "import" && <> <Link className="link" to={`/move/${e.subject_id}`}>View</Link></>}
-                {detail(e).map((d) => <small key={d}>{d}</small>)}
-                {says(e.after) && <small>{local(says(e.after)!)}</small>}
-                {changed.map((f) => <small key={f}>{fields[f] ?? f}: {show(f, (e.before as Record<string, unknown>)?.[f])}, now {show(f, (e.after as Record<string, unknown>)?.[f])}</small>)}
-                <small className="by">By {by}</small>
+                {detail(e).map((d) => <small key={d}><Addresses text={d} /></small>)}
+                {says(e.after) && <small><Addresses text={local(says(e.after)!)} /></small>}
+                {changed.map((f) => <small key={f}><Addresses text={`${fields[f] ?? f}: ${show(f, (e.before as Record<string, unknown>)?.[f])}, now ${show(f, (e.after as Record<string, unknown>)?.[f])}`} /></small>)}
+                <small className="by">By <Addresses text={by} /></small>
               </td>
-              <td>{by}</td>
+              <td><Addresses text={by} /></td>
             </tr>
           );
         })}

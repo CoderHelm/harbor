@@ -4,7 +4,7 @@ import api, { ask, type Schemas } from "../../api";
 import { clock } from "../../format";
 import type { Session } from "../../session";
 import { Button, Choose, Effect, Labelled, TextButton, Tick } from "../../ui";
-import { type Clubs, clubNames, grouped, right, why } from "./rights";
+import { type Clubs, clubNames, full, grouped, right, sensitive, why } from "./rights";
 
 export type Staff = Schemas["StaffMember"];
 export type Role = Schemas["Role"];
@@ -117,15 +117,17 @@ export function Changes({ name, gains, loses, clubs }: { name: string; gains: Ch
 }
 
 /** Rights to choose from. Those the person choosing does not hold cannot be given away. */
-export function RightsPicker({ every, chosen, onChange, session }: { every: string[]; chosen: string[]; onChange: (p: string[]) => void; session?: Session }) {
+export function RightsPicker({ every, chosen, onChange, session, forKey }: { every: string[]; chosen: string[]; onChange: (p: string[]) => void; session?: Session; forKey?: boolean }) {
   const has = (p: string) => Boolean(session && p in session.permissions);
+  const guarded = (p: string) => forKey && sensitive.includes(p);
+  const free = (p: string) => has(p) && (!guarded(p) || full(session));
   return (
     <div className="rights">
       {grouped(every).map((g) => (
         <fieldset key={g.group} className="ticks">
           <legend>{g.group}</legend>
           {g.items.map(([p, words]) => (
-            <Tick key={p} label={<span>{words}{!has(p) && <small>You cannot give this, because you do not have it</small>}</span>} disabled={!has(p) && !chosen.includes(p)} checked={chosen.includes(p)}
+            <Tick key={p} label={<span>{words}{!has(p) && <small>You cannot give this, because you do not have it</small>}{guarded(p) && <small>Sensitive. {full(session) ? "Give it only to a program that has to have it" : "Only someone who may do everything can give this to a key"}</small>}</span>} disabled={!free(p) && !chosen.includes(p)} checked={chosen.includes(p)}
               onChange={(e) => onChange(e.target.checked ? [...chosen, p] : chosen.filter((x) => x !== p))} />
           ))}
         </fieldset>

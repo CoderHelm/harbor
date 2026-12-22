@@ -82,6 +82,10 @@ pub async fn make(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         return Err(Error::invalid("expires_at", "Choose a day in the future."));
     }
     caller.may_give(false, &body.permissions, body.clubs.as_deref())?;
+    // Nobody stands behind a key to say why it looked.
+    if body.permissions.iter().any(|p| p == "health.read") && caller.may_give(true, &[], None).is_err() {
+        return Err(Error::forbidden("Only someone who may do everything can make a key that reads about health."));
+    }
     let mut c = match change::begin(&app, &caller, &headers, &body, "makeKey").await? {
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
