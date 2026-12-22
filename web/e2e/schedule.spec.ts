@@ -1,4 +1,3 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test as plain } from "@playwright/test";
 import { link } from "./sign-in";
 
@@ -17,7 +16,7 @@ const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwri
   storageState: ({ session }, use) => use(session),
 });
 // These change the same club, so they run one after another.
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "default" });
 
 const get = async <T>(page: Page, path: string) => (await (await page.request.get(path)).json()) as T;
 const harbour = async (page: Page) => (await get<{ id: string; name: string }[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!.id;
@@ -167,23 +166,3 @@ test("three hundred classes in a week stay quick", async ({ page }) => {
   // Half of the frames under two refreshes, on a shared machine without a graphics card.
   expect(frames[Math.floor(frames.length / 2)]!).toBeLessThan(34);
 });
-
-const places: Record<string, string> = {
-  "the day": "/schedule", "the week": "/schedule?view=week", "the weekly plan": "/weekly", programs: "/programs", rooms: "/rooms", coaches: "/coaches", cover: "/coaches/cover", pay: "/coaches/pay",
-  closures: "/closures", "requests to rent": "/closures/requests", "what is taught": "/schedule-setup", "booking rules": "/schedule-setup/rules", levels: "/schedule-setup/levels", "my day": "/my-day",
-};
-for (const colorScheme of ["light", "dark"] as const) for (const [name, path] of Object.entries(places)) {
-  test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
-    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-    await page.goto(path);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.locator(".loading")).toHaveCount(0);
-    for (const width of [1440, 1024, 390]) {
-      await page.setViewportSize({ width, height: 900 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
-      if (width === 1024) continue;
-      const { violations } = await new AxeBuilder({ page }).analyze();
-      expect(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
-    }
-  });
-}

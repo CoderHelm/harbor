@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { date, many, moment } from "../../format";
+import { date, many, moment, today as todayHere } from "../../format";
 import { Button, Choose, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, Page, Problem, Section } from "../../ui";
 import { Gaps } from "./class-form";
-import { loose, match, todayHere, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
+import { loose, match, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
 import { shift } from "./plan";
 import { until } from "./weekly";
 import "../schedule.css";

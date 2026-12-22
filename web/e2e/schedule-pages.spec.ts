@@ -1,0 +1,90 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test as plain } from "@playwright/test";
+import { link } from "./sign-in";
+
+/** Each worker signs in once and keeps the session for its tests. */
+const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
+  session: [async ({ browser }, use) => {
+    const page = await browser.newPage();
+    await page.goto(link());
+    await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+    await use(await page.context().storageState());
+    await page.close();
+  }, { scope: "worker" }],
+  storageState: ({ session }, use) => use(session),
+});
+test.describe.configure({ mode: "parallel" });
+
+type Get = <T>(path: string) => Promise<T>;
+type Row = { id: string; name: string };
+type Session = Row & { taken: number; starts_local: string };
+type Offering = Row & { team_size: number | null; waiting: number };
+const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const program = async (get: Get, club: string, its: (o: Offering) => boolean) => `/programs/${(await get<{ offerings: Offering[] }[]>(`/v1/seasons?club_id=${club}`)).flatMap((s) => s.offerings).find(its)!.id}`;
+const coach = async (get: Get) => `/coaches/${(await get<Row[]>("/v1/instructors")).find((c) => c.name === "Priya Santoro")!.id}`;
+const room = async (get: Get, club: string) => (await get<{ spaces: (Row & { club_id: string })[] }>("/v1/schedule/setup")).spaces.find((r) => r.club_id === club && r.name === "Studio 2")!.id;
+const ride = async (get: Get, club: string) => (await get<{ sessions: Session[] }>(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(7)}`)).sessions.find((s) => s.name === "Ride 45" && s.taken > 3)!;
+const member = async (get: Get, club: string) => `/members/${(await get<{ roster: { person_id: string }[] }>(`/v1/schedule/sessions/${(await ride(get, club)).id}`)).roster[0]!.person_id}/bookings`;
+const press = (name: string | RegExp) => (page: Page) => page.getByRole("button", { name }).first().click();
+
+type Where = string | ((get: Get, club: string) => Promise<string>);
+/** Where it is, and what is opened there. */
+const places: Record<string, [Where, ((page: Page) => Promise<void>)?]> = {
+  "schedule day": [`/schedule?day=${day(1)}`],
+  "schedule week": [`/schedule?view=week&day=${day(7)}`],
+  "schedule week of a room": [async (get, club) => `/schedule?view=week&day=${day(7)}&room=${await room(get, club)}`],
+  "schedule class": [async (get, club) => { const s = await ride(get, club); return `/schedule?day=${s.starts_local.slice(0, 10)}&class=${s.id}`; }],
+  "schedule adding a class": ["/schedule", press("Add a class")],
+  "schedule publishing": ["/schedule?view=week", press(/^Publish$/)],
+  "schedule weekly plan": ["/weekly"],
+  "schedule programs": ["/programs"],
+  "schedule program": [(get, club) => program(get, club, (o) => !o.team_size)],
+  "schedule enrolling": [(get, club) => program(get, club, (o) => !o.team_size), press("Enroll someone")],
+  "schedule league": [(get, club) => program(get, club, (o) => Boolean(o.team_size))],
+  "schedule rooms": [`/rooms?day=${day(1)}`],
+  "schedule coaches": ["/coaches"],
+  "schedule coach": [coach],
+  "schedule coach hours": [coach, press("Change hours")],
+  "schedule cover": ["/coaches/cover"],
+  "schedule pay": ["/coaches/pay"],
+  "schedule closures": ["/closures"],
+  "schedule rentals": ["/closures/requests"],
+  "schedule what is taught": ["/schedule-setup"],
+  "schedule editing what is taught": ["/schedule-setup", press("Ride 45")],
+  "schedule rooms of a club": ["/schedule-setup/rooms"],
+  "schedule booking rules": ["/schedule-setup/rules"],
+  "schedule editing a rule": ["/schedule-setup/rules", press("Popular classes")],
+  "schedule levels": ["/schedule-setup/levels"],
+  "schedule my day": ["/my-day"],
+  "schedule bookings of a member": [member],
+  "schedule time with a coach": [member, press("Book time with a coach")],
+};
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [name, [where, open]] of Object.entries(places)) {
+    test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
+      const wrong: string[] = [];
+      page.on("pageerror", (e) => wrong.push(e.message));
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      const get: Get = async (path) => (await page.request.get(path)).json();
+      const club = (await get<Row[]>("/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!.id;
+      await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
+      await page.goto(typeof where === "string" ? where : await where(get, club));
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.locator(".loading")).toHaveCount(0);
+      await open?.(page);
+      if (open) await expect(page.locator("dialog[open]")).toBeVisible();
+      await expect(page.locator(".loading")).toHaveCount(0);
+      for (const width of [1440, 1024, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: !open && name !== "schedule class" });
+        // Soft, so every width is looked at. The test still fails.
+        expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        if (width === 1024) continue;
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        expect.soft(violations.map((v) => `${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+      }
+      expect(wrong).toEqual([]);
+    });
+  }
+}

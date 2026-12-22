@@ -92,6 +92,3 @@ export function weekdays(days: number[]) {
   if (d.length > 2 && d.at(-1)! - d[0]! === d.length - 1) return `${weekdayName(d[0]!)} to ${weekdayName(d.at(-1)!)}`;
   return new Intl.ListFormat(undefined, { type: "conjunction" }).format(d.map((n) => weekdayName(n)));
 }
-
-/** Today on this device, until the club's own day is known. */
-export const todayHere = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
