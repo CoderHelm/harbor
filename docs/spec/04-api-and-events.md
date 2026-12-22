@@ -90,7 +90,17 @@ A reader that keeps its own copy of members needs `person.merged`.
 | `instructor.qualification_expiring` | A qualification runs out soon. Written once |
 | `rental.asked`, `rental.answered` | Somebody asks for a room, and gets an answer |
 
-Harbor does not send messages yet. These events are what a message will start from.
+### Messages
+
+Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/message-kinds` lists all of them, on or off, with the event that sets each one off. Where that event does not exist yet, `missing` says so, and the kind cannot be switched on.
+
+- **A club sends nothing until it begins.** `sends_from` in `/v1/message-rules` is the moment it began. What happened before sets nothing off, and an import sets nothing off either.
+- **One event makes one message** for each kind, person and way, also after a restart. Before it leaves, Harbor asks again whether it is still true, still wanted and still allowed. A reminder for a class that moved is not sent.
+- **Texts** are blocks: `text`, `button`, `details` and `address`. Words to fill in stand in double curly brackets. Every value is escaped and no HTML is accepted. A button names a page, such as `pay`, and never an address. A text with a word nobody knows, or without something its kind must say, cannot be published.
+- **News** needs a yes, and carries the two headers of RFC 8058, so that a mailbox can stop it with one press. A text message needs a yes too. Everything else by email is about what somebody has, and goes unless they said no.
+- **Some days ahead**, Harbor writes an event of its own: `membership.freeze_ends_soon`, `membership.commitment_ends_soon`, `membership.price_changes_soon`, `booking.starts_soon`, `enrolment.starts_soon`, `payment_method.ends_soon` and `sign_link.waiting`. Webhooks can listen to these as well.
+
+A program of your own that sends messages tells Harbor what came back with `POST /v1/message-adapters/{id}/word`: `came_back`, `complained`, `stop`, `start` or `help`. The body is signed with the secret of that way out, in the same form as a webhook.
 
 ### Webhooks
 

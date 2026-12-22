@@ -19,6 +19,14 @@
 .writing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; margin-bottom: 44px; } .reads { padding-top: 28px; } .reads h2 { margin-bottom: 16px; } .writing form { align-content: start; } .writing form > .menu-of { justify-self: start; align-self: start; }
 .question { display: grid; grid-template-columns: minmax(0, 1fr) 200px 40px; align-items: end; gap: 12px 16px; padding: 18px 0; border-bottom: 1px solid var(--line); } .question > :is(.quick, .field:has(textarea)) { grid-column: 1 / -1; }
 
+/* A message beside how it looks in a mailbox */
+.whose { display: flex; flex-wrap: wrap; align-items: end; gap: 16px 24px; margin-bottom: 20px; } .whose p { padding-bottom: 10px; color: var(--mute); }
+.block { position: relative; display: grid; gap: 14px; min-width: 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--line); } .block legend { float: left; color: var(--ink); font-weight: 600; } .block > .menu-of { position: absolute; top: 18px; right: 0; } .block > .field:first-of-type { clear: both; }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 40px; align-items: end; gap: 12px; }
+.mail-look { position: sticky; top: 24px; align-self: start; min-width: 0; } .mail-look .views button { flex: none; padding-bottom: 6px; border-bottom: 2px solid transparent; color: var(--mute); } .mail-look .views [aria-pressed="true"] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .mail-look .views .last { margin-left: auto; }
+.mailbox { overflow: hidden; border: 1px solid var(--edge); border-radius: 8px; background: #fff; color-scheme: light; } .mailbox.dark { background: #0f0f10; color-scheme: dark; } .mailbox.phone { max-width: 390px; margin: 0 auto; } .mailbox > p { padding: 14px 20px; border-bottom: 1px solid var(--line); color: var(--mute); overflow-wrap: anywhere; } .mailbox > p strong { display: block; color: var(--ink); }
+.mail { display: block; max-height: 720px; overflow: auto; } .sms { max-width: 320px; padding: 14px 18px; border-radius: 18px; background: var(--soft); color: var(--ink); white-space: pre-line; overflow-wrap: anywhere; }
+
 /* The front desk: full screen, read from two steps away */
 .desk { min-height: 100dvh; display: flex; flex-direction: column; } .desk > .loading { padding: 44px 32px; }
 .desk-bar { display: flex; align-items: center; gap: 20px; height: 64px; padding: 0 32px; border-bottom: 1px solid var(--line); } .desk-bar .logo { color: var(--ink); } .desk-clock { margin-left: auto; color: var(--ink); font-size: 1.125rem; font-weight: 600; }

@@ -47,7 +47,8 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Documents | Who still has to sign, the texts, letters and what must be signed | built |
 | Signing | What a member or a parent signs, on their own phone or at the desk | built |
 | Settings, Access | Entry rules, desks, doors and machines | built |
-| Settings, Messages | What was sent, which event sends what, and quiet hours | built |
+| Settings, Messages | What was sent and what did not arrive, every kind of message with its text, and how each club writes | built |
+| Stop news | What a link under news opens, without signing in | built |
 | Settings, Webhooks | Addresses, their deliveries and each try | built |
 | Schedule, Classes | The day and the week, moving classes, rosters and check in | built |
 | Schedule, Weekly plan | Classes that repeat, made weeks ahead, published after a look at what changes | built |

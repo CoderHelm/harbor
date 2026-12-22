@@ -28,7 +28,7 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
   const [text, setText] = useState(start);
   const [publishing, setPublishing] = useState(false);
   const [retiring, setRetiring] = useState(false);
-  const changed = JSON.stringify(text) !== JSON.stringify(start), signs = !["letter", "message"].includes(t.kind);
+  const changed = JSON.stringify(text) !== JSON.stringify(start), signs = t.kind !== "letter";
   const save = useChange((body: Text, key) => ask(api.PUT("/v1/document-templates/{id}/draft", { params: { path: { id: t.id }, header: { "If-Match": `"${draft?.version ?? 0}"` } }, headers: key, body })), { fresh: ["templates"], done: () => toast("Draft saved.") });
   const retire = useChange((_: null, key) => ask(api.POST("/v1/document-templates/{id}/retire", { params: { path: { id: t.id } }, headers: key })), { fresh: ["templates"], done: () => { toast(`${t.name} is no longer used.`); go("/documents/texts"); } });
   const put = (word: string) => setText((x) => ({ ...x, body: `${x.body}{{${word}}}` }));
@@ -38,7 +38,7 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
     <Page title={t.name} about={`${kindWords[t.kind] ?? t.kind}. ${live ? `Version ${live.number} is in use since ${date(dayOf(live.published_at!))}.` : "Not published yet."}`} actions={<Button onClick={() => setRetiring(true)}>Stop using it</Button>}>
       <div className="writing">
         <form onSubmit={(e) => { e.preventDefault(); save.go(text); }} noValidate>
-          <Field label={t.kind === "message" ? "Subject" : "Title"} value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} error={save.wrong("title")} autoComplete="off" />
+          <Field label="Title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} error={save.wrong("title")} autoComplete="off" />
           <Area label="Text" rows={20} value={text.body} onChange={(e) => setText({ ...text, body: e.target.value })} error={save.wrong("body")} hint="Start a line with # for a heading, or with - for a list." />
           <Menu words="Put in a name, a date or a sum" end={false} items={Object.entries(fills).map(([word, name]) => ({ name, do: () => put(word) }))} />
         </form>

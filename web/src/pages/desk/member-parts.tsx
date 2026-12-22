@@ -8,6 +8,7 @@ import { Say } from "../adult";
 import { Face, save, Sure, useChange } from "./common";
 import { kindWords, whyWords } from "./documents";
 import { EntryList, useEntries } from "./entries";
+import { Language } from "./message-text";
 import { MessageList, useMessages } from "./messages";
 import "../desk.css";
 
@@ -143,6 +144,8 @@ export function MemberMessages({ person: p }: { person: Person }) {
   const all = useQuery({ queryKey: ["consents", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/consents", { params: { path: { id: p.id } } })) });
   const sent = useMessages({ person_id: p.id });
   const set = useChange((c: Schemas["Consent"], key) => ask(api.POST("/v1/people/{id}/consents", { params: { path: { id: p.id } }, headers: key, body: { channel: c.channel, purpose: c.purpose, agreed: !c.agreed, how: "Said so to staff" } })), { fresh: ["consents"], done: () => toast("Written down.") });
+  const spoken = useQuery({ queryKey: ["language", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/language", { params: { path: { id: p.id } } })) });
+  const speak = useChange((language: string, key) => ask(api.PUT("/v1/people/{id}/language", { params: { path: { id: p.id } }, headers: key, body: { language: language || undefined } })), { fresh: ["language"], done: () => toast("Saved.") });
   const channel: Record<string, string> = { email: "Email", sms: "Text message" };
   return (
     <>
@@ -152,6 +155,7 @@ export function MemberMessages({ person: p }: { person: Person }) {
           <ul className="lines">{all.data.map((c) => <li key={c.channel + c.purpose}><span><strong>{c.purpose === "news" ? "News" : "About the membership"}, {(channel[c.channel] ?? c.channel).toLowerCase()}</strong><small>{c.agreed ? "Yes" : "No"}. {c.how ? `${c.how}${c.noted_at ? `, ${date(dayOf(c.noted_at))}` : ""}` : "Never asked"}</small></span><Button small busy={set.busy} onClick={() => set.go(c)}>{c.agreed ? "Said no" : "Said yes"}</Button></li>)}</ul>
         )}
       </Section>
+      {spoken.data && <Section title="Written to in">{speak.error && <Failed error={speak.error} />}<div className="whose"><Language empty="The language of the club" value={spoken.data.language ?? ""} onChange={(l) => speak.go(l)} /></div></Section>}
       <Section title="Sent"><MessageList query={sent} person /></Section>
     </>
   );

@@ -40,11 +40,11 @@ export function Sure({ title, children, does, busy, onDo, onClose }: { title: st
   return <Dialog title={title} onClose={onClose}>{children}<footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={onDo}>{does}</Button></footer></Dialog>;
 }
 
-const words: Record<string, string> = { "membership.started": "A membership starts", "membership.frozen": "A membership is frozen", "membership.ended": "A membership ends", "sale.made": "Something is sold at a desk", "sale.returned": "Something is returned at a desk", "payment.taken": "Money is taken at a desk", "entry.let_in": "Somebody comes in", "entry.refused": "Somebody is not let in" };
-/** membership.ended as A membership ends. One without words of its own reads as Letter: filed. */
+const words: Record<string, string> = { "membership.joined": "A membership starts", "membership.state_changed": "A membership changes state", "membership.state_changed:frozen": "A membership is frozen", "membership.state_changed:ended": "A membership ends", "person.created": "Somebody is added", "person.updated": "Somebody's record changes", "booking.made": "A place is booked", "booking.cancelled": "A booking is cancelled", "sale.made": "Something is sold at a desk", "sale.returned": "Something is returned at a desk", "payment.taken": "Money is taken at a desk", "entry.let_in": "Somebody comes in", "entry.refused": "Somebody is not let in" };
+/** One without words of its own reads as Letter: filed. */
 export function eventWords(type: string) {
   const [thing = "", what = ""] = type.split(".");
-  const plain = (t: string) => t.replace(/_/g, " ");
+  const plain = (t: string) => t.replace(/[_:]/g, " ");
   return words[type] ?? `${plain(thing).replace(/^./, (c) => c.toUpperCase())}: ${plain(what)}`;
 }
 export const useEvents = () => useQuery({ queryKey: ["event-types"], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/event-types")) });

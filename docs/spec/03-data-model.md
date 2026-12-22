@@ -155,7 +155,14 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 
 | Table | One row is | |
 | --- | --- | --- |
-| `adapter`, `trigger`, `club_rule` | How messages leave, which event sends which text, and a club's quiet hours | built |
+| `adapter`, `sender_check` | How messages leave, and what the domain of a sender said about SPF, DKIM and DMARC | built |
+| `setup`, `club_rule` | Where buttons lead, and for each club when it began to send, its address, quiet hours and limit for a day | built |
+| `kind_rule`, `own_kind` | What was chosen for a kind of message, and the kinds a club made for events of its choice | built |
+| `text_version` | A draft or a published text of a kind, by club and language. A published one is never edited | built |
+| `reminded` | One thing that came up and was written about, so that it is written about once | built |
+| `address_stop` | An address nothing is sent to any more, and why | built |
+| `stop_link` | The code behind a link that stops news, as a hash | built |
+| `person_language` | The language somebody is written to in | built |
 | `consent` | A yes or no from one person for one channel | built |
 | `message` | One message to one person, and what became of it | built |
 

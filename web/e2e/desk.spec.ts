@@ -247,11 +247,70 @@ test("a new text says who has to sign again before it is published", async () =>
   await axe();
 });
 
+test("the words of a message are changed, seen, published and brought back", async () => {
+  await page.goto("/messages/texts");
+  await page.getByRole("link", { name: "Booking confirmed" }).click();
+  const look = page.getByRole("region", { name: "How it looks" });
+  await expect(look.locator(".mailbox strong")).toBeVisible();
+  await pictures("message-editor");
+  const subject = page.getByLabel("Subject");
+  await subject.fill("See you at {{clas}}");
+  await expect(page.locator(".mail-form .wrong")).toBeVisible();
+  await subject.fill("See you at ");
+  await page.getByRole("button", { name: "Put in a name, a day or a sum" }).click();
+  await page.getByRole("menuitem", { name: /^Class, / }).click();
+  await expect(subject).toHaveValue("See you at {{class}}");
+  await expect(look.locator(".mailbox > p strong")).toHaveText(/^See you at \w/);
+  await look.getByRole("button", { name: "Phone" }).click();
+  await look.getByRole("button", { name: "Dark" }).click();
+  await axe();
+  await look.getByRole("button", { name: "Text message" }).click();
+  await expect(look.locator(".sms")).toBeVisible();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText("You changed this text.")).toBeVisible();
+  await page.getByRole("button", { name: "Go back to the text that comes with Harbor" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText("This is the text that comes with Harbor.")).toBeVisible();
+});
+
+test("eight finished emails, on a phone and a computer, light and dark", async () => {
+  test.setTimeout(180_000);
+  const shown = await context.newPage();
+  for (const kind of ["welcome", "membership_started", "price_will_change", "receipt", "payment_method_finished", "booking_made", "course_starts_soon", "guardian_asked"]) {
+    for (const dark of [false, true]) {
+      const answer = await page.request.post(`/v1/message-kinds/${kind}/preview`, { data: { language: "en", dark }, headers: { "Harbor-Request": "1" } });
+      expect(answer.ok(), `${kind}: ${answer.status()}`).toBe(true);
+      const { mail, wrongs } = await answer.json() as { mail: { html: string; text: string }; wrongs: unknown[] };
+      expect(wrongs).toEqual([]);
+      expect(mail.text).not.toContain("{{");
+      await shown.setContent(mail.html);
+      for (const width of [1440, 390]) {
+        await shown.setViewportSize({ width, height: 900 });
+        expect(await shown.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${kind} moves sideways at ${width}`).toBeLessThanOrEqual(0);
+        await shown.screenshot({ path: `shots/mail-${kind}-${width}-${dark ? "dark" : "light"}.png`, fullPage: true });
+      }
+    }
+  }
+  await shown.close();
+});
+
+test("a link that is not whole says so without signing in", async ({ browser }) => {
+  const other = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const phone = await other.newPage();
+  await phone.goto(`${new URL(page.url()).origin}/stop#nothing`);
+  await expect(phone.getByRole("heading", { name: "This link is not whole" })).toBeVisible();
+  await axe(phone);
+  await other.close();
+});
+
 test("what opens beside a list reads well", async () => {
   test.setTimeout(120_000);
   const open: [name: string, path: string, press: string][] = [
     ["sale-panel", "/sales", ".opens"], ["stock-panel", "/stock", ".opens"], ["machine-panel", "/access/machines", ".opens"], ["message-panel", "/messages", ".opens"],
-    ["stock-add", "/stock", ".top .button.main"], ["sign-rule", "/documents/rules", ".top .button.main"], ["send-new", "/messages/rules", ".top .button.main"], ["plan-times", "/access", ".lines .button"],
+    ["stock-add", "/stock", ".top .button.main"], ["sign-rule", "/documents/rules", ".top .button.main"], ["message-new", "/messages/texts", ".top .button.main"], ["plan-times", "/access", ".lines .button"],
   ];
   for (const [name, path, press] of open) {
     await page.goto(path);
@@ -283,7 +342,7 @@ test("a webhook is added, and its secret is shown once", async () => {
   await expect(page.getByRole("heading", { level: 1, name: "Door screen" })).toBeVisible();
 });
 
-const pages = ["/entries", "/sales", "/sales?show=ways", "/stock", "/documents", "/documents/rules", "/documents/texts", "/documents/letters", "/access", "/access/doors", "/access/machines", "/messages", "/messages/rules", "/messages/setup", "/webhooks"];
+const pages = ["/entries", "/sales", "/sales?show=ways", "/stock", "/documents", "/documents/rules", "/documents/texts", "/documents/letters", "/access", "/access/doors", "/access/machines", "/messages", "/messages/texts", "/messages/texts/booking_made", "/messages/texts/receipt", "/messages/setup", "/webhooks"];
 for (const colorScheme of ["light", "dark"] as const) {
   test(`every page of the desk works for everyone on any screen, ${colorScheme}`, async () => {
     test.setTimeout(240_000);

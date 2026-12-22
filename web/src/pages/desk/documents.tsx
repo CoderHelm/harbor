@@ -8,7 +8,7 @@ import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Prob
 import { eventWords, Sure, useChange, useEvents, useOneClub } from "./common";
 import { Editor } from "./template";
 
-export const kindWords: Record<string, string> = { waiver: "Waiver", contract: "Contract", form: "Form", letter: "Letter", message: "Message" };
+export const kindWords: Record<string, string> = { waiver: "Waiver", contract: "Contract", form: "Form", letter: "Letter" };
 export const useTemplates = () => useQuery({ queryKey: ["templates"], queryFn: () => ask(api.GET("/v1/document-templates")) });
 export const whyWords = (n: Schemas["Needed"]) => (n.why === "never" ? "Never signed" : n.why === "ran_out" ? `Ran out${n.last_signed_on ? `, signed ${date(n.last_signed_on)}` : ""}` : "The text has changed");
 type Text = Schemas["TemplateRow"];
@@ -56,10 +56,10 @@ function Texts() {
   const texts = useTemplates();
   if (texts.error) return <Failed error={texts.error} again={() => texts.refetch()} />;
   if (!texts.data) return <Loading />;
-  if (!texts.data.length) return <Empty title="No texts yet">Waivers, contracts, letters and messages are all written here.</Empty>;
+  if (!texts.data.length) return <Empty title="No texts yet">Waivers, contracts and letters are written here.</Empty>;
   return <List label="Texts" rows={texts.data} id={(t) => t.id} name={(t) => t.name} sub={(t) => kindWords[t.kind] ?? t.kind} to={(t) => `/documents/texts/${t.id}`} columns={[
     { name: "Published", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>{date(dayOf(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
-    { name: "Draft", cell: (t) => t.draft && "Changes not published" }, { name: "Signed", right: true, cell: (t) => (["letter", "message"].includes(t.kind) ? null : count(t.signed_count)) },
+    { name: "Draft", cell: (t) => t.draft && "Changes not published" }, { name: "Signed", right: true, cell: (t) => (t.kind === "letter" ? null : count(t.signed_count)) },
   ]} />;
 }
 
@@ -119,7 +119,7 @@ function Links() {
 
 function NewRule({ onClose }: { onClose: () => void }) {
   const { clubs } = useClub();
-  const texts = useTemplates().data?.filter((t) => t.live && !["letter", "message"].includes(t.kind)) ?? [];
+  const texts = useTemplates().data?.filter((t) => t.live && t.kind !== "letter") ?? [];
   const plans = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")) }).data ?? [];
   const add = useChange((form: FormData, key) => {
     const get = (n: string) => String(form.get(n) ?? "").trim() || undefined, whole = (n: string) => (get(n) ? Number(get(n)) : undefined);
@@ -158,7 +158,7 @@ function NewLetter({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Add a letter" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
-        <Choose key={events.length} label="When" name="event_type" defaultValue="membership.ended">{events.map((e) => <option key={e} value={e}>{eventWords(e)}</option>)}</Choose>
+        <Choose key={events.length} label="When" name="event_type" defaultValue="membership.state_changed:ended">{["membership.state_changed:frozen", "membership.state_changed:ended", ...events].map((e) => <option key={e} value={e}>{eventWords(e)}</option>)}</Choose>
         <Choose label="Write" name="template_id">{texts.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Choose>
         {add.error && <Failed error={add.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={add.busy}>Add letter</Button></footer>
