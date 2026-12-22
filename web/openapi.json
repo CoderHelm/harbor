@@ -10667,6 +10667,43 @@
           }
         }
       },
+      "BookingFee": {
+        "type": "object",
+        "description": "A fee that was noted on a booking and is on no bill.",
+        "required": [
+          "amount_minor",
+          "booking_id",
+          "on",
+          "person",
+          "person_id",
+          "what"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "booking_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "person": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "what": {
+            "type": "string",
+            "description": "The class or court."
+          }
+        }
+      },
       "Busy": {
         "type": "object",
         "description": "Time an instructor cannot be given: away, or teaching at another club.",
@@ -20187,13 +20224,15 @@
       "RunCheck": {
         "type": "object",
         "required": [
-          "memberships",
           "billed",
-          "excused",
-          "endless_freezes",
-          "listed",
+          "booking_fees",
+          "booking_fees_minor",
           "corrected_next",
           "credit_left",
+          "endless_freezes",
+          "excused",
+          "listed",
+          "memberships",
           "old_days"
         ],
         "properties": {
@@ -20203,6 +20242,18 @@
               "$ref": "#/components/schemas/Tally"
             },
             "description": "Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later."
+          },
+          "booking_fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookingFee"
+            },
+            "description": "Fees for late cancels and no shows up to the end of the month that are on no bill."
+          },
+          "booking_fees_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What those fees come to, before tax."
           },
           "corrected_next": {
             "type": "array",

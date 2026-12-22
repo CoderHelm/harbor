@@ -3323,6 +3323,20 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description A fee that was noted on a booking and is on no bill. */
+        BookingFee: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: uuid */
+            booking_id: string;
+            /** Format: date */
+            on: string;
+            person: string;
+            /** Format: uuid */
+            person_id: string;
+            /** @description The class or court. */
+            what: string;
+        };
         /** @description Time an instructor cannot be given: away, or teaching at another club. */
         Busy: {
             /** @description Where they are. Empty when they are away. */
@@ -6432,6 +6446,13 @@ export interface components {
         RunCheck: {
             /** @description Billed for the whole month: `paid`, `on_its_way`, or `invoiced` when it is paid later. */
             billed: components["schemas"]["Tally"][];
+            /** @description Fees for late cancels and no shows up to the end of the month that are on no bill. */
+            booking_fees: components["schemas"]["BookingFee"][];
+            /**
+             * Format: int64
+             * @description What those fees come to, before tax.
+             */
+            booking_fees_minor: number;
             /**
              * @description They cost something else now than when their days were billed. The next run corrects that by itself, by this amount.
              *     They are in one of the lists above too.

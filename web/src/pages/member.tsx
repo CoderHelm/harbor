@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../api";
 import { age, date, local, money, month, phone } from "../format";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, Loading, Menu, Now, Page, Problem, TextButton, toast, Views } from "../ui";
+import { MemberPayments } from "./billing/account";
 import { BlockDialog, Blocked } from "./memberships/blocks";
 import { History } from "./memberships/history";
 import { Household } from "./memberships/household";
@@ -30,8 +31,8 @@ export function Member() {
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} about={about} actions={<><Menu words="More" items={[{ name: "Sell a membership", to: `/members/join?person=${id}` }, { name: "Make two records one", line: true, to: `/members/${id}/merge` }, { name: "Block", do: () => setDoing("block") }]} /><Button kind="main" onClick={() => setDoing("edit")}>Edit details</Button></>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, { to: `/members/${id}/bookings`, name: "Bookings" }, { to: `/members/${id}/history`, name: "History" }]} />
-      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", end: true }, { to: `/members/${id}/household`, name: "Household" }, { to: `/members/${id}/bookings`, name: "Bookings" }, { to: `/members/${id}/payments`, name: "Payments" }, { to: `/members/${id}/history`, name: "History" }]} />
+      {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} />}>
           <Blocked person={p.id} />
           <Attention person={p} />

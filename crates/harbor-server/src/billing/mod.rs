@@ -7,6 +7,7 @@ pub mod compare;
 pub mod corrections;
 pub mod debts;
 pub mod demo;
+pub mod fees;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;

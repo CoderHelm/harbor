@@ -1,5 +1,13 @@
 import type { ComponentType } from "react";
 import { Activity } from "./pages/activity";
+import { PretendPage, Stored } from "./pages/billing/account";
+import { InvoicePage, Invoices } from "./pages/billing/invoices";
+import { Matching, PayoutPage } from "./pages/billing/matching";
+import { Owed } from "./pages/billing/owed";
+import { Payments } from "./pages/billing/payments";
+import { RunPage } from "./pages/billing/run";
+import { Runs } from "./pages/billing/runs";
+import { Setup } from "./pages/billing/setup";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Coming } from "./pages/memberships/coming";
@@ -47,6 +55,12 @@ export const places: Place[] = [
   { area: "Members", name: "Everyone", to: "/members", page: Members, inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
+  { area: "Billing", name: "Runs", to: "/billing", page: Runs, inner: { ":id": RunPage, "stored/:id": Stored, "pretend/:id": PretendPage }, also: "bill month charge" },
+  { area: "Billing", name: "Owed", to: "/owed", page: Owed, also: "debt late failed payments declined" },
+  { area: "Billing", name: "Invoices", to: "/invoices", page: Invoices, inner: { ":id": InvoicePage }, also: "bills credit notes" },
+  { area: "Billing", name: "Payments", to: "/payments", page: Payments, also: "charges refunds money" },
+  { area: "Billing", name: "Matching", to: "/matching", page: Matching, inner: { ":id": PayoutPage }, also: "bank payouts deposits checks cash" },
+  { area: "Billing", name: "Setup", to: "/billing-setup", page: Setup, inner: { "*": Setup }, also: "provider tax accounts journal export settings" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, also: "prices memberships" },
   { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, inner: { ":id": Increase } },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, inner: { ":id": Import }, also: "import export files copy download" },

@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::corrections::{self, Unsettled, first_day};
+use super::fees::{self, BookingFee};
 use super::ledger::PAYER;
 use super::owed::{AT_CLUB, billed_once, once_key};
 use super::runs::Tally;
@@ -43,6 +44,10 @@ pub struct RunCheck {
     pub credit_left: Vec<LeftOver>,
     /// Something was changed for days that another system billed. Harbor never corrects those.
     pub old_days: Vec<LeftOver>,
+    /// Fees for late cancels and no shows up to the end of the month that are on no bill.
+    pub booking_fees: Vec<BookingFee>,
+    /// What those fees come to, before tax.
+    pub booking_fees_minor: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,7 +74,7 @@ pub struct LeftOver {
 impl RunCheck {
     /// How many somebody has to look at.
     pub fn left_over(&self) -> usize {
-        self.listed.len() + self.credit_left.len() + self.old_days.len()
+        self.listed.len() + self.credit_left.len() + self.old_days.len() + self.booking_fees.len()
     }
 }
 
@@ -127,6 +132,7 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
     let ids: Vec<Uuid> = abouts.iter().map(|a| a.id).collect();
     let mut abouts: HashMap<Uuid, About> = abouts.into_iter().map(|a| (a.id, a)).collect();
     let mut by: HashMap<Uuid, Vec<Stretch>> = HashMap::new();
+    let booking_fees = fees::not_billed(db, club, last).await?;
     let mut out = RunCheck {
         memberships: 0,
         billed: Vec::new(),
@@ -136,6 +142,8 @@ pub async fn check(db: &mut PgConnection, run: Uuid) -> Result<RunCheck> {
         corrected_next: Vec::new(),
         credit_left: credit_left(db, club, last).await?,
         old_days: Vec::new(),
+        booking_fees_minor: booking_fees.iter().map(|f| f.amount_minor).sum(),
+        booking_fees,
     };
     let the_club = settings::club(db, club).await?;
     let (mut billed, mut excused) = (BTreeMap::new(), BTreeMap::new());
