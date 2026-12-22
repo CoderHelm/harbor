@@ -244,12 +244,11 @@ export function template({ version, files, source, helper, updater }) {
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo") }, { DependsOn: "DatabaseWriter" });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
-
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
   custom("ConnectionsEnd", { Kind: "secrets", Path: sub(`/${NAME}/connections`) }, { DependsOn: "HelperRole" });
 
   // Copies of the demo are databases and files, so only a demo's owner may make and remove them.
-  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves"].map((p) => s3("files", `/${p}/*`)))];
+  const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves", "photos"].map((p) => s3("files", `/${p}/*`)))];
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, DependsOn: ["Release", "BucketDoor"] });
   // Runs before the new program is put in place. Database changes always work with the release before.
   custom("Migration", { Kind: "migrate", Version: version, Program: program, Demo: ref("Demo") }, { DependsOn: ["Migrate", "DatabaseUsers", "MigrateRole", "Files"] });
@@ -266,7 +265,7 @@ export function template({ version, files, source, helper, updater }) {
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*"))],
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*"), s3("files", "/photos/*")]), allow("s3:DeleteObject", s3("files", "/photos/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*")])],
   });
   // The only function that ever holds a client secret or a pass from a directory. It cannot reach the database.

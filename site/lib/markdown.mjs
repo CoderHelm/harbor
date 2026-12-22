@@ -96,6 +96,7 @@ export function page(source, file, { picture }) {
     if (!beside(tokens[n - 1])) sets++;
     return `${beside(tokens[n - 1]) ? "" : `<div class="tabs" data-tabs="${sets}">`}<section data-tab="${esc(tab)}"><p class="tab-name">${esc(tab)}</p>${block}</section>${beside(tokens[n + 1]) ? "" : "</div>"}`;
   };
+  md.renderer.rules.code_block = (tokens, n) => codeBlock(tokens[n].content, "");
   // A short name or option stays in one piece at the end of a line.
   md.renderer.rules.code_inline = (tokens, n) => { const text = tokens[n].content; return `<code${/^\S{1,22}$/.test(text) ? ' class="whole"' : ""}>${esc(text)}</code>`; };
   md.renderer.rules.image = (tokens, n) => picture(join(ROOT, posix.dirname(file), tokens[n].attrGet("src")), tokens[n].content);

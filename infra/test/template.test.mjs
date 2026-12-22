@@ -38,6 +38,12 @@ test("a role reaches everything only where AWS allows no narrower choice", () =>
   }
 });
 
+test("photos can be stored, shown and replaced, and go with a copy of the demo", () => {
+  const may = (role) => statements(t.Resources[role]).filter((s) => [s.Resource].flat().some((r) => text(r).includes("/photos/*"))).flatMap((s) => s.Action).toSorted();
+  assert.deepEqual(may("ApiRole"), ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);
+  assert.deepEqual(may("KeeperRole"), ["s3:DeleteObject"]);
+});
+
 test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);

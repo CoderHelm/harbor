@@ -159,6 +159,9 @@ async fn catch_up(app: &App) -> Result<()> {
 
 /// Reads wherever it is time to, and forgets what nobody needs any more.
 pub async fn upkeep(app: &App) -> Result<()> {
+    if app.place.is_some() {
+        return Ok(());
+    }
     let due: Vec<String> = sqlx::query_scalar(
         "SELECT f.source FROM platform.connection c JOIN platform.feed f ON f.id = c.feed_id WHERE c.keeps AND c.asked IS NULL AND f.stopped_at IS NULL
            AND (c.read_at IS NULL OR c.read_at + make_interval(mins => f.every_minutes) <= now())",
@@ -327,9 +330,9 @@ fn password(text: Option<&str>) -> Result<Option<&str>> {
 
 fn admin(app: &App, caller: &Caller) -> Result<()> {
     caller.need("imports.run")?;
+    not_the_demo(app)?;
     caller.person()?;
-    caller.just_proved()?;
-    not_the_demo(app)
+    caller.just_proved()
 }
 
 fn not_the_demo(app: &App) -> Result<()> {
@@ -566,6 +569,7 @@ pub struct FixAddress {
     responses((status = 202, body = ReaderAddress), (status = 403, body = Problem), (status = 409, body = Problem)))]
 pub async fn fix_address(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<FixAddress>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    not_the_demo(&app)?;
     caller.person()?;
     caller.just_proved()?;
     let now = address_now(&app).await?;

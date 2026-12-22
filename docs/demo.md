@@ -1,6 +1,6 @@
 # Run a public demo
 
-A demo is a whole Harbor that anyone can walk into without an account. Each visitor gets a copy of Tidewater, an invented club, in a database of their own. It is thrown away after three hours with everything they typed.
+A demo is a whole Harbor that anyone can walk into without an account. Each visitor gets a copy of Tidewater, an invented club with members, companies and a week of classes, in a database of their own. It is thrown away after three hours with everything they typed.
 
 **Never use it for a club.** Harbor refuses to run as a demo when its database holds a club or a person that is not invented, and turning the demo on for a real install fails and is taken back.
 
@@ -11,6 +11,8 @@ harbor serve --demo
 ```
 
 It needs a database user that may make databases. With `./dev` running, the one in `compose.yaml` can.
+
+The browser tests of the demo look for it on another port, beside the Harbor the other tests use: `harbor serve --demo --listen 127.0.0.1:4617`, then `npm --prefix web test -- demo`.
 
 ## In your AWS account
 
@@ -34,9 +36,10 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 ## What visitors can and cannot do
 
-They can do everything the invented general manager can, except these:
+They come in as the invented general manager, and can become a club manager, someone at the front desk or a coach to see what each role shows. They can do what those can, except these:
 
-- Sign in as anyone who is not invented, or install updates. Both are switched off.
+- Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
+- Sign in as anyone who is not invented.
 - Send anything out. No event, message or call leaves a copy.
 - Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports and 10 exports.
 
@@ -51,10 +54,10 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 | [Firewall](https://aws.amazon.com/waf/pricing/): $5 and four rules at $1. AWS changes this price in February 2027 | $9.00 |
 | [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
 | [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
-| [Six alarms](https://aws.amazon.com/cloudwatch/pricing/). The first ten in an account are free | $0.60 |
+| [Seven alarms](https://aws.amazon.com/cloudwatch/pricing/). The first ten in an account are free | $0.70 |
 | [The database](https://aws.amazon.com/rds/aurora/pricing/), awake about 15 minutes a night to make the day's invented data, at one unit | about $0.90 |
 | Its storage, at $0.10 a GB | about $0.10 |
-| **Together** | **about $11.50** |
+| **Together** | **about $11.60** |
 
 A visit costs the time the database is awake: $0.12 for each unit and hour, at half a unit to two units. It falls asleep ten minutes after the last visitor. Half an hour's visit is then 4 to 16 cents, and a demo that somebody is always in comes to about $44 a month at half a unit. Requests, functions and traffic of a small demo stay within what AWS gives free each month for [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/).
 
@@ -62,7 +65,7 @@ These are sums from the price pages. No bill has been compared with them yet.
 
 ## Waking up
 
-A database that sleeps [takes about 15 seconds to wake](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and 30 or more after a whole day. The first page does not touch the database. When a visitor asks to come in, a page says what is happening and for how long. To have no wait, set `DatabaseMin` to `0.5`, for about $44 a month.
+A database that sleeps [takes about 15 seconds to wake](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and 30 or more after a whole day. The first page does not touch the database. When a visitor asks to come in, a page says what is happening and for how long. To have no wait, set `DatabaseMin` to `0.5`, for about $44 a month. Set it again after each deploy, because the script puts it back to `0`.
 
 ## Removing it
 

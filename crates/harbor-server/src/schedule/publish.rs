@@ -92,7 +92,7 @@ pub async fn publish(State(app): State<App>, caller: Caller, mut headers: Header
         .into_iter()
         .map(|session| {
             let mut concerns = Vec::new();
-            if session.staff.is_empty() {
+            if session.needs_coach && session.staff.is_empty() {
                 concerns.push("Nobody teaches it yet".into());
             }
             if session.space_id.is_none() {

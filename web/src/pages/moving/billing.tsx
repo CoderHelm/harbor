@@ -64,7 +64,7 @@ function Causes({ proof: p, onSay }: { proof: Proof; onSay: (c: Cause) => void }
   return (
     <>
       {p.causes.map((c) => (
-        <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Explain it"}<span className="hidden">, {c.title}</span></TextButton>}>
+        <Section key={c.key} title={`${c.title}: ${count(c.payers.length)}`} aside={<TextButton onClick={() => onSay(c)}>{c.reason ? "Change the reason" : "Explain it"}<span className="hidden"> {c.title}</span></TextButton>}>
           <p>{c.advice}</p>
           {c.reason && <p>Explained by {c.reason_by}: {c.reason}</p>}
           <Differing cause={c} currency={cur} />

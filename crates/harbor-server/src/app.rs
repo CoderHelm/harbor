@@ -16,7 +16,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::directory::{self, Directory, Question};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::moves::{self, after, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
@@ -108,6 +108,9 @@ impl App {
 
     /// Asks the reader something. The answer is found under this id.
     pub async fn read(&self, id: Uuid, question: outside::Question) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("The demo reads no other system."));
+        }
         let Some(reader) = self.reader.clone() else { return Ok(outside::send(&self.files, id, &question).await?) };
         if self.work == Work::Caller {
             return Ok(reader.act(&self.files, id, question, None).await?);

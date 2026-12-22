@@ -183,7 +183,7 @@ test("two months of billing are compared, by cause", async () => {
   await compare(0, "North, this month.csv");
   await expect(page.getByRole("heading", { name: "Everyone on Student differs by the same amount: 3" })).toBeVisible();
   await fine("billing");
-  await page.getByRole("button", { name: /^Explain it, Everyone on Student/ }).click();
+  await page.getByRole("button", { name: /^Explain it Everyone on Student/ }).click();
   await say("Students keep the price of last year until August.", "Explain");
   await expect(page.getByText(/Explained by .*Students keep/)).toBeVisible();
   await view("Steps");

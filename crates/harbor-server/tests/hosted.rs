@@ -13,6 +13,7 @@ use axum::http::{Request, header};
 use common::{Client, Reply, actor, app, folder, with_key};
 use harbor::app::{App, Job};
 use harbor::demo;
+use harbor::demo_memberships::WAITING;
 use harbor::hosted::front::{self, Address, Demo};
 use harbor::hosted::keeper::keep;
 use harbor::hosted::{Limits, Places};
@@ -190,6 +191,35 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
         assert!(demo.of_job(key).await.unwrap().is_none(), "{key}");
     }
 
+    // The schedule, and a coach's photo.
+    let club = |clubs: &Reply| clubs.body.as_array().unwrap().iter().find(|c| c["name"] == "Tidewater Harbour").unwrap()["id"].as_str().unwrap().to_string();
+    let today = common::day();
+    let week = format!("/v1/schedule?club_id={}&from={}&to={}", club(&a.get("/v1/clubs").await), today + chrono::Days::new(1), today + chrono::Days::new(6));
+    let before = a.get(&week).await.body["sessions"].clone();
+    let session = before.as_array().unwrap().iter().find(|s| s["state"] == "published").unwrap()["id"].as_str().unwrap().to_string();
+    let cancelled = a.send("POST", &format!("/v1/schedule/sessions/{session}/cancel"), json!({ "reason": "The room is being painted." })).await;
+    assert_eq!(cancelled.status, 200, "{:?}", cancelled.body);
+    assert_ne!(a.get(&week).await.body["sessions"], before);
+    assert_eq!(b.get(&week).await.body["sessions"], before);
+    let coach = a.get("/v1/instructors").await.body[0]["id"].as_str().unwrap().to_string();
+    let photo = format!("/v1/instructors/{coach}/photo");
+    assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 204);
+    assert_eq!(a.get(&photo).await.bytes, b"\x89PNG mine");
+    assert_eq!(b.get(&photo).await.status, 404);
+    // Companies, whose people have memberships that they help pay.
+    let companies = b.get("/v1/companies").await.body.clone();
+    assert_eq!(companies.as_array().unwrap().len(), 3);
+    assert_eq!(a.send("POST", "/v1/companies", json!({ "name": "Zebedee and Sons" })).await.status, 201);
+    assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 4);
+    assert_eq!(b.get("/v1/companies").await.body, companies);
+    // Whoever comes next finds everything as it was.
+    keep(&main, &limits(), false).await.unwrap();
+    let mut next = Visitor::new(&demo, "192.0.2.5");
+    next.enter().await;
+    assert_eq!(next.get(&week).await.body["sessions"], before);
+    assert_eq!(next.get(&photo).await.status, 404);
+    assert_eq!(next.get("/v1/companies").await.body, companies);
+
     // Copies of everything.
     let export = id(&a.send("POST", "/v1/exports", json!({})).await);
     job(&demo, &of_a, Job::Export(export)).await;
@@ -230,6 +260,7 @@ async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
     let name = of_a.place.as_ref().unwrap().name.clone();
     of_a.files.put("imports/1/0", b"typed".to_vec()).await.unwrap();
     of_a.files.put("exports/1.zip", b"typed".to_vec()).await.unwrap();
+    of_a.files.put("photos/1", b"typed".to_vec()).await.unwrap();
     // Coming back is the same copy, also after signing out.
     a.send("DELETE", "/v1/session", json!({})).await;
     assert_eq!(a.get("/v1/session").await.status, 401);
@@ -255,6 +286,7 @@ async fn a_copy_ends_on_time_and_leaves_nothing(pool: PgPool) {
     assert_eq!(databases(&main, &gone).await, 0);
     assert_eq!(main.files.get(&format!("imports/{name}/1/0")).await.unwrap(), None);
     assert_eq!(main.files.get(&format!("exports/{name}/1.zip")).await.unwrap(), None);
+    assert_eq!(main.files.get(&format!("photos/{name}/1")).await.unwrap(), None);
     assert_eq!(b.get("/v1/session").await.status, 200);
 
     // The next morning there is new data. Who is inside stays inside.
@@ -358,7 +390,9 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     assert_eq!(a.get("/v1/imports").await.status, 403);
     assert_eq!(a.get("/v1/staff").await.status, 403);
     assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[3]["id"] })).await.status, 200);
-    assert_eq!(a.get("/v1/my-day").await.status, 200);
+    let day = a.get("/v1/my-day").await.body;
+    assert!(!day["sessions"].as_array().unwrap().is_empty(), "{day}");
+    assert_eq!(day["busy_days"].as_array().unwrap().len(), 7, "{day}");
     assert_eq!(a.get("/v1/people").await.status, 403);
 
     // Without a copy there is nothing to see but the page, and it says what it is.
@@ -368,6 +402,47 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     }
     assert_eq!(nobody.get("/v1/health").await.status, 200);
     assert_eq!(&nobody.get("/v1/demo/old-system.zip").await.bytes[..2], b"PK");
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
+    let main = App { reads_from: Some("192.0.2.10".into()), ..app(pool) };
+    let small = Limits { ready: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let there = "/v1/feeds/old-system/connection";
+    let typed = json!({ "engine": "postgres", "host": "localhost", "port": 5432, "database": "desk", "user": "reader", "password": "seven-green-boats" });
+    let acts = ["try", "keep", "read", "stop"].map(|act| ("POST", there, json!({ "do": act })));
+    let rest = [("PUT", there, typed), ("DELETE", there, json!({})), ("PUT", "/v1/connections/address", json!({ "on": true }))];
+    for (method, path, body) in acts.into_iter().chain(rest) {
+        let said = a.send(method, path, body.clone()).await;
+        assert_eq!(said.status, 409, "{method} {path} {body}: {}", said.body);
+        assert!(said.body.to_string().contains("The demo reads no other system."), "{}", said.body);
+    }
+    assert_eq!(a.get("/v1/connections/address").await.body, json!({ "can": false, "address": null, "changing": false, "problem": null }));
+
+    // Not from its own clock either, whatever is written in its database.
+    let place = a.place(&main).await;
+    sqlx::raw_sql(
+        "DELETE FROM platform.connection;
+         INSERT INTO platform.feed (id, source, every_minutes, full_every_days, shrink_percent) VALUES (gen_random_uuid(), 'other-desk', 15, 1, 10);
+         INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name, recipe, keeps)
+         SELECT gen_random_uuid(), id, 'postgres', 'localhost', 5432, 'desk', 'reader', 'version = 1', true FROM platform.feed WHERE source = 'other-desk'",
+    )
+    .execute(&place.pool)
+    .await
+    .unwrap();
+    job(&demo, &place, Job::Follow).await;
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connection WHERE asked IS NOT NULL").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(asked, 0);
+    for files in [&main.files, &place.files] {
+        for folder in ["reading/", "updates/requests/"] {
+            assert_eq!(files.list(folder).await.unwrap(), Vec::<String>::new(), "{folder}");
+        }
+    }
     end(&main).await;
 }
 
@@ -451,7 +526,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     // Past that refusal, the database of a copy says no as well.
     let sure: Vec<String> = vec!["people.read".into()];
     assert!(harbor::auth::create_key(&of_a.pool, "mine", &sure).await.is_err());
-    assert!(harbor::auth::ensure_staff(&mut *of_a.pool.acquire().await.unwrap(), "mine@example.com", "Mine").await.is_err());
+    assert!(harbor::auth::ensure_staff(&mut of_a.pool.acquire().await.unwrap(), "mine@example.com", "Mine").await.is_err());
     assert!(harbor::auth::sign_in_link(&of_a.pool, "grace.lin@tidewater.example.com", "Grace Lin").await.is_err());
     for sql in [
         "UPDATE platform.role SET permissions = '{}'",
@@ -498,6 +573,43 @@ async fn a_real_club_is_never_run_as_a_demo(pool: PgPool) {
     mine.insert("clubs.csv".into(), b"id,name,time_zone,currency,country\nC1,Tidewater Harbour,America/New_York,USD,US\n".to_vec());
     run_folder(&main, &mine, "mine", false, &actor()).await.unwrap();
     refused().await;
+}
+
+/// Fills a demo, and says how many could be on a company's list.
+async fn filled(main: &App, people: usize) -> i64 {
+    demo::fill(main, people, false).await.unwrap();
+    demo::only_invented(&main.pool).await.unwrap();
+    let waiting: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT c.name, array_agg(e.name ORDER BY e.name) FILTER (WHERE e.person_id IS NULL) FROM people.company c JOIN people.company_employee e ON e.company_id = c.id GROUP BY c.id",
+    )
+    .fetch_all(&main.pool)
+    .await
+    .unwrap();
+    assert_eq!(waiting.len(), 3);
+    let mut names = WAITING.map(String::from);
+    names.sort();
+    for (company, on_the_list) in waiting {
+        assert_eq!(on_the_list, names, "{company}");
+    }
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM bookings.session").fetch_one(&main.pool).await.unwrap();
+    assert!(sessions > 100, "{sessions}");
+    sqlx::query_scalar(
+        "SELECT count(*) FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE p.name = 'All Clubs' AND m.state = 'active'",
+    )
+    .fetch_one(&main.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_small_demo_has_all_companies(pool: PgPool) {
+    // Too few for three companies of nine.
+    assert!(filled(&app(pool), limits().people).await < 27);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_demo_with_hardly_anyone_has_all_companies(pool: PgPool) {
+    assert!(filled(&app(pool), 12).await < 9);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
