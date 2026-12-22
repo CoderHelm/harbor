@@ -22671,6 +22671,10 @@
           "waitlist_size": {
             "format": "int32",
             "type": "integer"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           }
         },
         "required": [
@@ -22691,6 +22695,7 @@
           "taken",
           "waiting",
           "state",
+          "needs_coach",
           "staff",
           "version"
         ],
@@ -31749,6 +31754,10 @@
           "weeks_ahead": {
             "format": "int32",
             "type": "integer"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           }
         },
         "required": [
@@ -31765,6 +31774,7 @@
           "weeks_ahead",
           "publishes",
           "makes",
+          "needs_coach",
           "staff",
           "gaps",
           "version"
