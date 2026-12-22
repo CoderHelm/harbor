@@ -410,15 +410,15 @@ async fn who_will_be_charged_is_told_once_a_run_is_approved_and_not_charged_befo
             .unwrap();
     }
     let day = harbor::billing::settings::today("America/New_York") + chrono::Days::new(4);
-    let runs = async |approved: Option<Value>| {
+    let runs = async |waits: bool| {
         let run = Uuid::now_v7();
         // The month of a run begins on its first day, which is rarely four days from now.
         sqlx::query("ALTER TABLE billing.run DROP CONSTRAINT IF EXISTS run_period_start_check").execute(db).await.unwrap();
-        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, needs_approval, approved_by) VALUES ($1, $2, $3, $3 + 30, 'ready', '{}', true, $4)")
+        sqlx::query("INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, needs_approval, approved_by) VALUES ($1, $2, $3, $3 + 30, 'ready', '{}', $4, NULL)")
             .bind(run)
             .bind(p.club)
             .bind(day)
-            .bind(approved)
+            .bind(waits)
             .execute(db)
             .await
             .unwrap();
@@ -440,7 +440,7 @@ async fn who_will_be_charged_is_told_once_a_run_is_approved_and_not_charged_befo
         sent.sort();
         sent
     };
-    let run = runs(None).await;
+    let run = runs(true).await;
     assert!(look().await.is_empty(), "nobody approved it yet");
     sqlx::query("UPDATE billing.run SET approved_by = '{}' WHERE id = $1").bind(run).execute(db).await.unwrap();
     let told = [("payment_coming".to_string(), "ada@example.com".to_string()), ("payment_differs".into(), "ben@example.com".into())];
@@ -448,10 +448,17 @@ async fn who_will_be_charged_is_told_once_a_run_is_approved_and_not_charged_befo
     assert_eq!(look().await, told, "once");
     let differs: String = p.one("SELECT body FROM messages.message WHERE kind = 'payment_differs'").await;
     assert!(differs.contains("$50.00") && differs.contains("$40.00"), "{differs}");
-    // Worked out again with the same sums: nobody hears it twice, and it still waits for the day.
+    // Worked out again where nobody has to approve it: the same sums are not told twice, and it still waits for the day.
     sqlx::query("UPDATE billing.run SET state = 'dropped' WHERE id = $1").bind(run).execute(db).await.unwrap();
-    let again = runs(Some(json!({}))).await;
+    let again = runs(false).await;
     assert_eq!(look().await, told);
+    sqlx::query("UPDATE billing.run_item SET total_minor = 6000, net_minor = 6000 WHERE run_id = $1 AND account_id = $2")
+        .bind(again)
+        .bind(ada)
+        .execute(db)
+        .await
+        .unwrap();
+    assert_eq!(look().await.len(), 3, "another sum is told, also without an approval");
     let boss = common::with_person(&p.app, &["billing.read", "billing.write", "billing.refund"]).await;
     let start = async || keyed(&boss, &format!("/v1/billing/runs/{again}"), Some(1), json!({ "action": "start" })).await;
     let r = start().await;

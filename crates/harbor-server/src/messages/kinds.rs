@@ -151,14 +151,14 @@ pub static KINDS: &[Kind] = &[
     kind("desk_return", PAYMENTS, "Money back at the desk", "When something is brought back", "sale.returned", About::Sale)
         .needs(&["amount"])
         .only(|d| !d["person_id"].is_null()),
-    kind("payment_coming", PAYMENTS, "Payment coming", "Some days before, once somebody approved the billing run", "payment.coming", About::Payment)
+    kind("payment_coming", PAYMENTS, "Payment coming", "Some days before, once the billing run is worked out and approved", "payment.coming", About::Payment)
         .needs(&["amount", "pays_on", "method"])
         .ahead(5),
     kind(
         "payment_differs",
         PAYMENTS,
         "Payment will differ",
-        "Some days before a payment that is not what the last run took, once the run is approved",
+        "Some days before a payment that is not what the last run took",
         "payment.differs",
         About::Payment,
     )

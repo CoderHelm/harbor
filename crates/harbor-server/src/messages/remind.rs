@@ -20,7 +20,7 @@ struct Coming {
     find: &'static str,
 }
 
-/// Everybody a run that somebody approved will charge: the day it begins, and what is taken after their credit.
+/// Everybody a run that is ready will charge, once it is approved where that is needed: the day it begins, and what is taken after their credit.
 /// `usual` is what the last run took from them. A run worked out again tells nobody the same twice.
 macro_rules! approved {
     () => {
@@ -28,7 +28,7 @@ macro_rules! approved {
    FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id JOIN sending s ON s.club_id = r.club_id
    CROSS JOIN LATERAL (SELECT i.total_minor - greatest(0, -coalesce(sum(amount_minor), 0)) AS amount FROM billing.ledger_entry WHERE account_id = i.account_id AND ledger_code = 'credit') t
    LEFT JOIN LATERAL (SELECT amount_minor AS usual FROM billing.payment WHERE account_id = i.account_id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1) u ON true
-   WHERE r.kind = 'bill' AND r.state = 'ready' AND r.approved_by IS NOT NULL AND i.state = 'new' AND i.how IN ('card', 'bank') AND t.amount > 0
+   WHERE r.kind = 'bill' AND r.state = 'ready' AND (r.approved_by IS NOT NULL OR NOT r.needs_approval) AND i.state = 'new' AND i.how IN ('card', 'bank') AND t.amount > 0
      AND s.today BETWEEN r.period_start - $2::int AND r.period_start - 1
              AND NOT EXISTS (SELECT 1 FROM messages.reminded m JOIN billing.run_item o ON o.id = m.subject_id JOIN billing.run q ON q.id = o.run_id WHERE m.kind IN ('payment_coming', 'payment_differs')
                AND q.club_id = r.club_id AND q.period_start = r.period_start AND o.account_id = i.account_id AND o.id <> i.id AND o.total_minor = i.total_minor)"
