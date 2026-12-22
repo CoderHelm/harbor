@@ -87,6 +87,13 @@ test("only the sign-in route takes a token, and the gateway checks it", () => {
   assert.deepEqual(routes, [["$default", undefined], ["POST /v1/session/directory", "JWT"]]);
 });
 
+test("the worker can take deliveries away, and a clock tells it to look for them", () => {
+  const files = statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes("s3:DeleteObject"));
+  assert.ok(files.some((s) => JSON.stringify(s.Resource).includes("/incoming/*")));
+  assert.ok(files.every((s) => !JSON.stringify(s.Resource).includes("/moves/*")));
+  assert.equal(t.Resources.Follow.Properties.Targets[0].Input, '{"job":"follow"}');
+});
+
 test("a version that is not a release is refused", () => {
   assert.throws(() => build({ version: "latest", program: "x" }), /not a version/);
 });

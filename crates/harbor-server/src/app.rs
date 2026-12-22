@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
+use crate::moves::{self, after, feeds, look, owner, proof, sheet, steps, turn};
 use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
 
 #[derive(Clone)]
@@ -47,6 +48,10 @@ pub enum Job {
     Check(Uuid),
     Load(Uuid),
     Export(Uuid),
+    /// A switch, or the way back.
+    Turn(Uuid),
+    /// New deliveries from the systems that are followed.
+    Follow,
     Tidy,
 }
 
@@ -91,6 +96,8 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
+            Job::Turn(id) => turn::run(self, id).await?,
+            Job::Follow => feeds::look(self).await?,
             Job::Tidy => tidy(self).await?,
         }
         self.publish().await;
@@ -162,6 +169,45 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(mapping::file))
         .routes(routes!(imports::problems))
         .routes(routes!(imports::problems_file))
+        .routes(routes!(owner::list))
+        .routes(routes!(feeds::list))
+        .routes(routes!(feeds::save))
+        .routes(routes!(feeds::deliveries))
+        .routes(routes!(moves::list, moves::create))
+        .routes(routes!(moves::read, moves::update))
+        .routes(routes!(moves::drop_move))
+        .routes(routes!(moves::plan_file))
+        .routes(routes!(moves::asks))
+        .routes(routes!(moves::save_ask))
+        .routes(routes!(moves::add_reason))
+        .routes(routes!(steps::refused))
+        .routes(routes!(steps::payers))
+        .routes(routes!(steps::pass, steps::unpass))
+        .routes(routes!(steps::staff, steps::save_staff))
+        .routes(routes!(look::read, look::pick))
+        .routes(routes!(look::mark))
+        .routes(routes!(proof::list, proof::create))
+        .routes(routes!(sheet::read, sheet::add))
+        .routes(routes!(sheet::file))
+        .routes(routes!(sheet::update))
+        .routes(routes!(turn::freeze))
+        .routes(routes!(turn::who))
+        .routes(routes!(turn::start))
+        .routes(routes!(turn::stop))
+        .routes(routes!(turn::back))
+        .routes(routes!(turn::payers))
+        .routes(routes!(turn::payers_file))
+        .routes(routes!(turn::confirm))
+        .routes(routes!(turn::changes))
+        .routes(routes!(turn::changes_list))
+        .routes(routes!(turn::changes_file))
+        .routes(routes!(turn::settle))
+        .routes(routes!(turn::classes))
+        .routes(routes!(turn::incoming))
+        .routes(routes!(turn::settle_incoming))
+        .routes(routes!(after::days))
+        .routes(routes!(after::look))
+        .routes(routes!(after::close))
         .routes(routes!(export::create))
         .routes(routes!(export::read))
         .routes(routes!(export::download))

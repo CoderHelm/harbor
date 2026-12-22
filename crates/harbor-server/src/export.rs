@@ -21,7 +21,7 @@ use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
 
 /// One query for each file. Every column comes back as text under its name in the format.
-fn query(file: &str) -> &'static str {
+pub(crate) fn query(file: &str) -> &'static str {
     match file {
         "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
         "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",

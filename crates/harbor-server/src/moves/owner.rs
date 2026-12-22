@@ -1,0 +1,366 @@
+//! Who runs what: a club's current system, which Harbor follows, or Harbor. The database refuses a
+//! write in the wrong place. This says it in words beforehand, and tells an import what to leave alone.
+
+use std::collections::{HashMap, HashSet};
+
+use axum::Json;
+use axum::extract::{Query, State};
+use chrono::{DateTime, Utc};
+use harbor_core::check::{Checked, Row};
+use harbor_core::format::HARBOR_SOURCE;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{FromRow, PgConnection};
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use super::choose::{self, Chosen};
+use crate::app::App;
+use crate::auth::Caller;
+use crate::error::{Error, Problem, Result};
+
+pub const AREAS: &[(&str, &str)] = &[
+    ("people", "People"),
+    ("memberships", "Memberships"),
+    ("payments", "Payments"),
+    ("classes", "Classes and bookings"),
+    ("documents", "Documents"),
+    ("access", "Entry and cards"),
+];
+
+pub fn area_name(area: &str) -> &'static str {
+    AREAS.iter().find(|a| a.0 == area).map_or("This", |a| a.1)
+}
+
+fn there(area: &str) -> Error {
+    Error::run_there(format!("{} at this club are still run by your current system. Make the change there, and it shows here after the next update.", area_name(area)))
+}
+
+/// Refuses a change to something the current system still runs. Every write of a club's own data asks this.
+pub async fn may_write(db: &mut PgConnection, club: Uuid, area: &str, person: Option<Uuid>, activity: Option<Uuid>) -> Result<()> {
+    let runner: Option<String> =
+        sqlx::query_scalar("SELECT platform.runner($1, $2, $3, $4)").bind(club).bind(area).bind(person).bind(activity).fetch_one(db).await?;
+    if runner.as_deref() == Some("there") { Err(there(area)) } else { Ok(()) }
+}
+
+/// The words for what the database refused, when it was about who runs it.
+pub fn refused(e: &sqlx::Error) -> Option<Error> {
+    let e = e.as_database_error()?;
+    let area = e.try_downcast_ref::<sqlx::postgres::PgDatabaseError>().and_then(|e| e.detail()).unwrap_or_default().to_string();
+    match e.code()?.as_ref() {
+        "HB012" => Some(there(&area)),
+        "HB013" => Some(Error::conflict(format!("{} at this club are run by Harbor now, so an import cannot change them.", area_name(&area)))),
+        "HB014" => Some(Error::conflict("Your current system may still bill this payer. Confirm first, under Move data, that it no longer does.")),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- for imports
+
+/// Whether an import may write a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stand {
+    Take,
+    /// The club waits for its last import.
+    Frozen,
+    /// Harbor runs it.
+    Here,
+    NotChosen,
+}
+
+/// What an import has to leave alone. Rows that are not listed may be written.
+#[derive(Default)]
+pub struct Reach(HashMap<&'static str, HashMap<String, Stand>>);
+
+impl Reach {
+    pub fn of(&self, file: &str, id: &str) -> Stand {
+        self.0.get(file).and_then(|f| f.get(id)).copied().unwrap_or(Stand::Take)
+    }
+}
+
+/// Which area the rows of a file belong to.
+pub fn area_of(file: &str) -> &'static str {
+    match file {
+        "memberships" | "membership_people" | "freezes" => "memberships",
+        "payment_methods" | "balances" => "payments",
+        _ => "people",
+    }
+}
+
+/// The ids here of everything loaded from a source, for one file.
+pub async fn ids(db: &mut PgConnection, source: &str, file: &str) -> Result<HashMap<String, Uuid>> {
+    Ok(sqlx::query_as::<_, (String, Uuid)>("SELECT source_key, target_id FROM platform.import_record WHERE source = $1 AND file = $2")
+        .bind(source)
+        .bind(file)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+struct Known {
+    clubs: HashMap<String, Uuid>,
+    people: HashMap<String, Uuid>,
+    memberships: HashMap<String, Uuid>,
+    /// Who runs each area of a club, and whether it is frozen.
+    runs: HashMap<(Uuid, String), Stand>,
+    here: HashSet<Uuid>,
+    /// Home club and other clubs of people already in Harbor.
+    homes: HashMap<Uuid, (Option<Uuid>, Vec<Uuid>)>,
+    /// Club and payer of memberships already in Harbor.
+    held: HashMap<Uuid, (Uuid, Option<Uuid>)>,
+}
+
+impl Known {
+    fn club(&self, key: &str) -> Option<Uuid> {
+        self.clubs.get(key).copied().or_else(|| key.parse().ok())
+    }
+    fn at(&self, club: Option<Uuid>, area: &str) -> Stand {
+        club.and_then(|c| self.runs.get(&(c, area.to_string()))).copied().unwrap_or(Stand::Take)
+    }
+    fn is_here(&self, person: Option<&str>) -> bool {
+        person.and_then(|p| self.people.get(p)).is_some_and(|p| self.here.contains(p))
+    }
+
+    /// The same answer as platform.person_runner in the database.
+    fn person(&self, key: &str, area: &str, file: &HashMap<&str, (Option<&str>, Vec<&str>)>) -> Stand {
+        if self.is_here(Some(key)) {
+            return Stand::Here;
+        }
+        let (home, mut clubs) = match self.people.get(key).and_then(|p| self.homes.get(p)) {
+            Some((home, clubs)) => (*home, clubs.clone()),
+            None => (file.get(key).and_then(|f| f.0).and_then(|c| self.club(c)), Vec::new()),
+        };
+        if home.is_some() {
+            return self.at(home, area);
+        }
+        clubs.extend(file.get(key).into_iter().flat_map(|f| &f.1).filter_map(|c| self.club(c)));
+        let all: Vec<Stand> = clubs.into_iter().map(|c| self.at(Some(c), area)).collect();
+        if all.is_empty() || all.contains(&Stand::Take) {
+            Stand::Take
+        } else if all.contains(&Stand::Here) {
+            Stand::Here
+        } else {
+            Stand::Frozen
+        }
+    }
+}
+
+/// Works out which rows of a checked folder may be written.
+pub async fn reach(db: &mut PgConnection, checked: &Checked, last_for: Option<Uuid>, chosen: Option<&Chosen>) -> Result<Reach> {
+    let mut out = Reach::default();
+    let runs: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
+        "SELECT r.club_id, r.area, r.runner = 'here',
+           EXISTS (SELECT 1 FROM platform.move m WHERE m.club_id = r.club_id AND m.state = 'preparing' AND m.frozen_at IS NOT NULL AND m.id IS DISTINCT FROM $1)
+         FROM platform.run_by r WHERE r.activity_id IS NULL",
+    )
+    .bind(last_for)
+    .fetch_all(&mut *db)
+    .await?;
+    let here: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE ended_at IS NULL AND since IS NOT NULL").fetch_all(&mut *db).await?;
+    let runs: HashMap<(Uuid, String), Stand> = runs
+        .into_iter()
+        .filter_map(|(club, area, here, frozen)| {
+            let stand = if here { Stand::Here } else if frozen { Stand::Frozen } else { return None };
+            Some(((club, area), stand))
+        })
+        .collect();
+    let rows = |name: &str| checked.files.iter().find(|f| f.spec.name == name).map(|f| f.rows.as_slice()).unwrap_or_default();
+
+    if !(runs.is_empty() && here.is_empty()) {
+        let source = checked.source.as_str();
+        let own = |name: &str| rows(name).iter().filter_map(|r| Some((r.id.clone(), r.id.parse().ok()?))).collect::<HashMap<String, Uuid>>();
+        let (clubs, people, memberships) = if source == HARBOR_SOURCE {
+            (own("clubs"), own("people"), own("memberships"))
+        } else {
+            (ids(db, source, "clubs").await?, ids(db, source, "people").await?, ids(db, source, "memberships").await?)
+        };
+        let homes: Vec<(Uuid, Option<Uuid>, Vec<Uuid>)> = sqlx::query_as(
+            "SELECT p.id, p.home_club_id, coalesce(array_agg(a.club_id) FILTER (WHERE a.club_id IS NOT NULL), '{}') FROM people.person p
+             LEFT JOIN billing.account a ON a.person_id = p.id WHERE p.id = ANY($1) GROUP BY p.id",
+        )
+        .bind(people.values().copied().collect::<Vec<_>>())
+        .fetch_all(&mut *db)
+        .await?;
+        let held: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT m.id, m.club_id, a.person_id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = ANY($1)",
+        )
+        .bind(memberships.values().copied().collect::<Vec<_>>())
+        .fetch_all(&mut *db)
+        .await?;
+        let known = Known {
+            clubs,
+            people,
+            memberships,
+            runs,
+            here: here.into_iter().collect(),
+            homes: homes.into_iter().map(|(p, h, c)| (p, (h, c))).collect(),
+            held: held.into_iter().map(|(m, c, p)| (m, (c, p))).collect(),
+        };
+        judge(checked, &known, &mut out);
+    }
+    if let Some(chosen) = chosen.filter(|c| !c.is_empty()) {
+        choose::narrow(checked, chosen, &mut out.0)?;
+    }
+    Ok(out)
+}
+
+fn judge(checked: &Checked, known: &Known, out: &mut Reach) {
+    let rows = |name: &str| checked.files.iter().find(|f| f.spec.name == name).map(|f| f.rows.as_slice()).unwrap_or_default();
+    let mut in_file: HashMap<&str, (Option<&str>, Vec<&str>)> = HashMap::new();
+    for r in rows("people") {
+        in_file.entry(&r.id).or_default().0 = r.text("home_club_id");
+    }
+    // People whom a club that is still followed needs, whatever their home club is.
+    let mut needed: HashSet<&str> = HashSet::new();
+    for (file, payer) in [("memberships", "payer_person_id"), ("payment_methods", "payer_person_id"), ("balances", "person_id")] {
+        for r in rows(file) {
+            if let (Some(p), Some(c)) = (r.text(payer), r.text("club_id")) {
+                in_file.entry(p).or_default().1.push(c);
+                if known.at(known.club(c), area_of(file)) == Stand::Take {
+                    needed.insert(p);
+                }
+            }
+        }
+    }
+    let mut membership: HashMap<&str, Stand> = HashMap::new();
+    let of_membership = |club: Option<Uuid>, payer_here: bool| if payer_here { Stand::Here } else { known.at(club, "memberships") };
+    for r in rows("memberships") {
+        let new = of_membership(r.text("club_id").and_then(|c| known.club(c)), known.is_here(r.text("payer_person_id")));
+        let old = known.memberships.get(&r.id).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))));
+        membership.insert(&r.id, if old.is_some_and(|o| o != Stand::Take) { old.unwrap_or(new) } else { new });
+    }
+    for r in rows("membership_people") {
+        if let (Some(p), Some(Stand::Take)) = (r.text("person_id"), r.text("membership_id").and_then(|m| membership.get(m))) {
+            needed.insert(p);
+        }
+    }
+    let stored = |key: &str| known.memberships.get(key).and_then(|m| known.held.get(m)).map(|(c, p)| of_membership(Some(*c), p.is_some_and(|p| known.here.contains(&p))));
+    let person = |r: &Row, column: &str| r.text(column).map_or(Stand::Take, |p| known.person(p, "people", &in_file));
+    for f in &checked.files {
+        let name = f.spec.name;
+        let stands = f.rows.iter().filter_map(|r| {
+            let stand = match name {
+                "plans" => Stand::Take,
+                "clubs" => known.at(known.club(&r.id), "people"),
+                "people" => match known.person(&r.id, "people", &in_file) {
+                    _ if !known.people.contains_key(&r.id) && needed.contains(r.id.as_str()) => Stand::Take,
+                    stand => stand,
+                },
+                "households" => person(r, "primary_person_id"),
+                "relationships" => person(r, "to_person_id"),
+                "memberships" => membership.get(r.id.as_str()).copied().unwrap_or(Stand::Take),
+                "membership_people" | "freezes" => {
+                    r.text("membership_id").and_then(|m| membership.get(m).copied().or_else(|| stored(m))).unwrap_or(Stand::Take)
+                }
+                "payment_methods" | "balances" => {
+                    let payer = r.text(if name == "balances" { "person_id" } else { "payer_person_id" });
+                    if known.is_here(payer) { Stand::Here } else { known.at(r.text("club_id").and_then(|c| known.club(c)), "payments") }
+                }
+                _ => person(r, "person_id"),
+            };
+            (stand != Stand::Take).then(|| (r.id.clone(), stand))
+        });
+        let stands: HashMap<String, Stand> = stands.collect();
+        if !stands.is_empty() {
+            out.0.insert(name, stands);
+        }
+    }
+}
+
+// --------------------------------------------------------------------- routes
+
+#[derive(Serialize, ToSchema)]
+pub struct RunBy {
+    pub club_id: Uuid,
+    /// `people`, `memberships`, `payments`, `classes`, `documents` or `access`.
+    pub area: String,
+    pub name: String,
+    /// `there` is the club's current system, which Harbor follows. `here` is Harbor.
+    pub runner: String,
+    /// The type of class, when it differs from the club's other classes.
+    pub activity_id: Option<Uuid>,
+    pub since: DateTime<Utc>,
+    /// When the newest data from the current system was taken.
+    pub data_from: Option<DateTime<Utc>>,
+    /// The next update is overdue, so what is shown may be old.
+    pub late: bool,
+    /// Harbor runs payments, and still waits for the club to confirm that the current system bills nobody.
+    pub waits_to_charge: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RunByFind {
+    pub club_id: Option<Uuid>,
+}
+
+/// Who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor.
+#[utoipa::path(get, path = "/v1/run-by", operation_id = "listRunBy", tag = "Moving data", params(RunByFind), responses((status = 200, body = [RunBy]), (status = 403, body = Problem)))]
+pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunByFind>) -> Result<Json<Vec<RunBy>>> {
+    let clubs = caller.clubs("people.read")?;
+    #[derive(FromRow)]
+    struct Line {
+        club_id: Uuid,
+        area: String,
+        runner: String,
+        activity_id: Option<Uuid>,
+        since: DateTime<Utc>,
+        charge_from: Option<DateTime<Utc>>,
+        data_from: Option<DateTime<Utc>>,
+        late: bool,
+    }
+    let lines: Vec<Line> = sqlx::query_as(
+        "SELECT r.club_id, r.area, r.runner, r.activity_id, r.since, r.charge_from, last.taken AS data_from,
+           coalesce(f.stopped_at IS NULL AND last.taken < now() - make_interval(mins => f.every_minutes * 2), false) AS late
+         FROM platform.run_by r
+         LEFT JOIN platform.move m ON m.club_id = r.club_id AND m.state IN ('preparing', 'switched')
+         LEFT JOIN platform.feed f ON f.source = m.source
+         LEFT JOIN LATERAL (SELECT max(coalesce(b.taken_at, b.created_at)) AS taken FROM platform.import_batch b WHERE b.source = m.source AND b.state = 'done') last ON true
+         WHERE ($1::uuid IS NULL OR r.club_id = $1) AND ($2::uuid[] IS NULL OR r.club_id = ANY($2)) ORDER BY r.club_id, r.area, r.activity_id NULLS FIRST",
+    )
+    .bind(q.club_id)
+    .bind(clubs)
+    .fetch_all(&app.pool)
+    .await?;
+    let of = |l: Line| {
+        let follows = l.runner == "there";
+        RunBy {
+            name: area_name(&l.area).into(),
+            data_from: l.data_from.filter(|_| follows),
+            late: l.late && follows,
+            waits_to_charge: l.area == "payments" && !follows && l.charge_from.is_none(),
+            club_id: l.club_id,
+            area: l.area,
+            runner: l.runner,
+            activity_id: l.activity_id,
+            since: l.since,
+        }
+    };
+    Ok(Json(lines.into_iter().map(of).collect()))
+}
+
+/// Keeps a change that came for something Harbor runs, once for each version of it.
+pub async fn keep_incoming(db: &mut PgConnection, source: &str, file: &str, batch: Uuid, rows: &[Value]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO platform.incoming_change (id, source, file, source_key, club_id, person_id, values, fingerprint, batch_id)
+         SELECT gen_random_uuid(), $1, $2, r.key,
+           coalesce(club.target_id, (SELECT m.club_id FROM platform.import_record im JOIN memberships.membership m ON m.id = im.target_id WHERE im.source = $1 AND im.file = 'memberships' AND im.source_key = r.membership),
+             (SELECT p.home_club_id FROM people.person p WHERE p.id = person.target_id)),
+           person.target_id, r.values, r.fingerprint, $3
+         FROM jsonb_to_recordset($4) r(key text, club text, person text, membership text, values jsonb, fingerprint text)
+         LEFT JOIN platform.import_record club ON club.source = $1 AND club.file = 'clubs' AND club.source_key = r.club
+         LEFT JOIN platform.import_record person ON person.source = $1 AND person.file = 'people' AND person.source_key = r.person
+         ON CONFLICT (source, file, source_key, fingerprint) DO NOTHING",
+    )
+    .bind(source)
+    .bind(file)
+    .bind(batch)
+    .bind(Value::Array(rows.to_vec()))
+    .execute(db)
+    .await?;
+    Ok(())
+}

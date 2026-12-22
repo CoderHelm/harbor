@@ -48,7 +48,7 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 utoipa = { version = "6.0.0", features = ["axum_extras", "uuid", "chrono"] }
 utoipa-axum = "0.3.0"
-uuid = { version = "1.29.3", features = ["v7", "serde"] }
+uuid = { version = "1.29.3", features = ["v7", "v8", "serde"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]

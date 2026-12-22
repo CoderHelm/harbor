@@ -203,7 +203,7 @@ export function template({ version, files, source, helper, updater }) {
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", s3("files", "/events/*"))],
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", s3("files", "/events/*"))],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
@@ -228,11 +228,12 @@ export function template({ version, files, source, helper, updater }) {
   feed("WorkerFeed", "Worker", "Jobs", 1, 5);
   feed("RelayFeed", "Relay", "Events", 10, 10);
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
-  const clock = (id, name, target, schedule) => {
-    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, Targets: [{ Id: "it", Arn: att(target) }] });
+  const clock = (id, name, target, schedule, job) => {
+    add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, Targets: [{ Id: "it", Arn: att(target), ...(job ? { Input: JSON.stringify({ job }) } : {}) }] });
     add(`${id}Allowed`, "AWS::Lambda::Permission", { FunctionName: ref(target), Action: "lambda:InvokeFunction", Principal: "events.amazonaws.com", SourceArn: att(id) });
   };
   clock("Tidy", "tidy", "Worker", "cron(20 9 * * ? *)");
+  clock("Follow", "follow", "Worker", "rate(5 minutes)", "follow");
   clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)");
 
   // ------------------------------------------------------------------ sign in

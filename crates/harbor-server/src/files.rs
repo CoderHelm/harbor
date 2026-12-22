@@ -65,6 +65,39 @@ impl Files {
         }
     }
 
+    /// The keys of all files that start with this, which ends with a slash.
+    pub async fn list(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+        match self {
+            Files::Folder(folder) => {
+                let mut out = Vec::new();
+                let mut open = vec![prefix.trim_end_matches('/').to_string()];
+                while let Some(at) = open.pop() {
+                    let mut entries = match tokio::fs::read_dir(Self::path(folder, &at)?).await {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        entries => entries.context("could not list files")?,
+                    };
+                    while let Some(entry) = entries.next_entry().await? {
+                        let key = format!("{at}/{}", entry.file_name().to_string_lossy());
+                        if entry.file_type().await?.is_dir() { open.push(key) } else { out.push(key) }
+                    }
+                }
+                out.sort();
+                Ok(out)
+            }
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket } => {
+                let mut pages = client.list_objects_v2().bucket(bucket).prefix(prefix).into_paginator().send();
+                let mut out = Vec::new();
+                while let Some(page) = pages.next().await {
+                    out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(String::from)));
+                }
+                // Some programs make an empty file for a folder.
+                out.retain(|k| !k.ends_with('/'));
+                Ok(out)
+            }
+        }
+    }
+
     pub async fn remove(&self, key: &str) -> anyhow::Result<()> {
         match self {
             Files::Folder(folder) => match tokio::fs::remove_file(Self::path(folder, key)?).await {

@@ -42,6 +42,10 @@ impl Error {
     pub fn conflict(detail: impl Into<String>) -> Self {
         told(StatusCode::CONFLICT, "conflict", detail, None)
     }
+    /// The change belongs in the club's current system, which Harbor only follows.
+    pub fn run_there(detail: impl Into<String>) -> Self {
+        told(StatusCode::CONFLICT, "run_there", detail, None)
+    }
     pub fn signed_out() -> Self {
         told(StatusCode::UNAUTHORIZED, "signed_out", "Sign in to continue.", None)
     }
@@ -70,7 +74,7 @@ impl std::fmt::Display for Error {
 
 impl From<sqlx::Error> for Error {
     fn from(e: sqlx::Error) -> Self {
-        Error::Broken(e.into())
+        crate::moves::owner::refused(&e).unwrap_or_else(|| Error::Broken(e.into()))
     }
 }
 impl From<anyhow::Error> for Error {

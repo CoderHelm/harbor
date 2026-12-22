@@ -1,0 +1,406 @@
+-- Who runs what while a club moves here from another system, and the move itself.
+
+-- ---------------------------------------------------------------- who runs it
+
+-- No row means the club never followed another system: files may be loaded and staff may edit.
+CREATE TABLE platform.run_by (
+  id           uuid PRIMARY KEY,
+  club_id      uuid NOT NULL REFERENCES platform.club (id),
+  area         text NOT NULL CHECK (area IN ('people', 'memberships', 'payments', 'classes', 'documents', 'access')),
+  -- one type of class. Empty for all that have no row of their own
+  activity_id  uuid,
+  -- there: the current system, and Harbor follows it. here: Harbor
+  runner       text NOT NULL CHECK (runner IN ('there', 'here')),
+  since        timestamptz NOT NULL DEFAULT now(),
+  -- set for payments once the club confirmed that nobody is billed there any more
+  charge_from  timestamptz,
+  version      int NOT NULL DEFAULT 1,
+  UNIQUE NULLS NOT DISTINCT (club_id, area, activity_id),
+  CHECK (activity_id IS NULL OR area = 'classes'),
+  CHECK (charge_from IS NULL OR (area = 'payments' AND runner = 'here'))
+);
+
+CREATE TABLE platform.move (
+  id             uuid PRIMARY KEY,
+  -- what the club is called, also before it is in Harbor
+  name           text NOT NULL CHECK (name <> ''),
+  club_id        uuid REFERENCES platform.club (id),
+  -- the short name of the current system, the same as in its imports
+  source         text CHECK (source ~ '^[a-z0-9-]{1,60}$' AND source <> 'harbor'),
+  size           text NOT NULL CHECK (size IN ('small', 'large')),
+  switch_on      date NOT NULL,
+  billing_day    int NOT NULL CHECK (billing_day BETWEEN 1 AND 31),
+  lead           text NOT NULL DEFAULT '',
+  state          text NOT NULL DEFAULT 'preparing' CHECK (state IN ('preparing', 'switched', 'closed', 'dropped')),
+  -- from here on only the last import may change this club
+  frozen_at      timestamptz,
+  last_import_id uuid REFERENCES platform.import_batch (id),
+  -- how many members staff compare by eye
+  sample         int NOT NULL DEFAULT 20 CHECK (sample BETWEEN 5 AND 200),
+  switched_at    timestamptz,
+  keep_files     boolean NOT NULL DEFAULT false,
+  closed_at      timestamptz,
+  version        int NOT NULL DEFAULT 1,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now(),
+  CHECK (state NOT IN ('switched', 'closed') OR (club_id IS NOT NULL AND switched_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX move_club ON platform.move (club_id) WHERE state IN ('preparing', 'switched');
+CREATE INDEX move_source ON platform.move (source) WHERE state IN ('preparing', 'switched');
+
+-- Harbor taking over a club, some of its people or some of its classes, in earnest or as a rehearsal.
+CREATE TABLE platform.move_turn (
+  id            uuid PRIMARY KEY,
+  move_id       uuid NOT NULL REFERENCES platform.move (id),
+  what          text NOT NULL CHECK (what IN ('club', 'people', 'classes')),
+  name          text NOT NULL,
+  rehearsal     boolean NOT NULL DEFAULT false,
+  activities    uuid[] NOT NULL DEFAULT '{}',
+  -- the rows of run_by it changed, which is what going back returns
+  took          uuid[] NOT NULL DEFAULT '{}',
+  state         text NOT NULL DEFAULT 'switching' CHECK (state IN ('switching', 'switched', 'returning', 'back', 'stopped', 'closed')),
+  -- all it covers as it was at the switch, as a file
+  snapshot_key  text,
+  failure       text,
+  started_by    jsonb NOT NULL,
+  started_at    timestamptz NOT NULL DEFAULT now(),
+  switched_at   timestamptz,
+  -- who confirmed that the current system no longer bills them
+  confirmed_by  jsonb,
+  confirmed_at  timestamptz,
+  returned_by   jsonb,
+  why_back      text,
+  returned_at   timestamptz,
+  CHECK (state NOT IN ('switched', 'returning', 'back', 'closed') OR (switched_at IS NOT NULL AND snapshot_key IS NOT NULL)),
+  CHECK (NOT rehearsal OR confirmed_at IS NULL),
+  CHECK (what = 'classes' OR activities = '{}')
+);
+CREATE UNIQUE INDEX move_turn_club ON platform.move_turn (move_id) WHERE what = 'club' AND state IN ('switching', 'switched', 'returning');
+
+-- People Harbor runs before the rest of their club.
+CREATE TABLE platform.person_here (
+  turn_id      uuid NOT NULL REFERENCES platform.move_turn (id),
+  person_id    uuid NOT NULL REFERENCES people.person (id),
+  -- why this person comes along, when nobody chose them by name
+  why          text,
+  since        timestamptz,
+  charge_from  timestamptz,
+  ended_at     timestamptz,
+  PRIMARY KEY (turn_id, person_id)
+);
+CREATE UNIQUE INDEX person_here_live ON platform.person_here (person_id) WHERE ended_at IS NULL;
+
+-- ------------------------------------------------------------ the steps of it
+
+CREATE TABLE platform.move_ask (
+  move_id  uuid NOT NULL REFERENCES platform.move (id),
+  kind     text NOT NULL,
+  state    text NOT NULL CHECK (state IN ('asked', 'here', 'none')),
+  note     text,
+  actor    jsonb NOT NULL,
+  at       timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (move_id, kind),
+  CHECK (state <> 'none' OR (note IS NOT NULL AND note <> ''))
+);
+
+-- Why something may stay as it is, with a name under it.
+CREATE TABLE platform.move_reason (
+  id          uuid PRIMARY KEY,
+  move_id     uuid NOT NULL REFERENCES platform.move (id),
+  about       text NOT NULL CHECK (about IN ('refused', 'billing', 'payer', 'gone')),
+  key         text NOT NULL,
+  reason      text NOT NULL CHECK (reason <> ''),
+  actor       jsonb NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  ended_at    timestamptz
+);
+CREATE UNIQUE INDEX move_reason_live ON platform.move_reason (move_id, about, key) WHERE ended_at IS NULL;
+
+CREATE TABLE platform.move_look (
+  id          uuid PRIMARY KEY,
+  move_id     uuid NOT NULL REFERENCES platform.move (id),
+  person_id   uuid NOT NULL REFERENCES people.person (id),
+  position    int NOT NULL,
+  why         text[] NOT NULL,
+  state       text NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'right', 'wrong')),
+  note        text,
+  actor       jsonb,
+  looked_at   timestamptz,
+  -- a fingerprint of what was on the screen, to tell whether it changed since
+  seen        text,
+  version     int NOT NULL DEFAULT 1,
+  UNIQUE (move_id, person_id),
+  CHECK (state <> 'wrong' OR (note IS NOT NULL AND note <> ''))
+);
+
+CREATE TABLE platform.move_proof (
+  id          uuid PRIMARY KEY,
+  move_id     uuid NOT NULL REFERENCES platform.move (id),
+  month       date NOT NULL CHECK (extract(day FROM month) = 1),
+  file_name   text NOT NULL,
+  result      jsonb NOT NULL,
+  causes      jsonb NOT NULL,
+  actor       jsonb NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX move_proof_month ON platform.move_proof (move_id, month, created_at DESC);
+
+CREATE TABLE platform.move_staff (
+  id          uuid PRIMARY KEY,
+  move_id     uuid NOT NULL REFERENCES platform.move (id),
+  name        text NOT NULL CHECK (name <> ''),
+  email       text NOT NULL CHECK (email LIKE '%_@_%'),
+  trained_at  timestamptz,
+  trained_by  jsonb,
+  ended_at    timestamptz,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX move_staff_live ON platform.move_staff (move_id, lower(email)) WHERE ended_at IS NULL;
+
+CREATE TABLE platform.move_pass (
+  id          uuid PRIMARY KEY,
+  move_id     uuid NOT NULL REFERENCES platform.move (id),
+  gate        text NOT NULL CHECK (gate IN ('data', 'billing', 'payments', 'staff', 'back')),
+  reason      text NOT NULL CHECK (length(reason) >= 10),
+  actor       jsonb NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  ended_at    timestamptz
+);
+CREATE UNIQUE INDEX move_pass_live ON platform.move_pass (move_id, gate) WHERE ended_at IS NULL;
+
+CREATE TABLE platform.move_line (
+  id         uuid PRIMARY KEY,
+  move_id    uuid NOT NULL REFERENCES platform.move (id),
+  rehearsal  boolean NOT NULL,
+  -- empty for a line the club added
+  key        text,
+  title      text NOT NULL CHECK (title <> ''),
+  detail     text NOT NULL DEFAULT '',
+  day        date NOT NULL,
+  starts_at  time NOT NULL,
+  minutes    int NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
+  owner      text NOT NULL DEFAULT '',
+  done_at    timestamptz,
+  done_by    jsonb,
+  ended_at   timestamptz,
+  version    int NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX move_line_key ON platform.move_line (move_id, rehearsal, key) WHERE key IS NOT NULL AND ended_at IS NULL;
+
+-- What changed in Harbor between a switch and going back, for bringing the current system up to date.
+CREATE TABLE platform.move_change (
+  id             uuid PRIMARY KEY,
+  move_id        uuid NOT NULL REFERENCES platform.move (id),
+  turn_id        uuid NOT NULL REFERENCES platform.move_turn (id),
+  file           text NOT NULL,
+  harbor_id      uuid NOT NULL,
+  -- its key in the current system. Empty while it is only here
+  source_key     text,
+  kind           text NOT NULL CHECK (kind IN ('added', 'changed', 'removed')),
+  person_id      uuid REFERENCES people.person (id),
+  before         jsonb NOT NULL,
+  after          jsonb NOT NULL,
+  -- entered: a later export has it. harbor: that system has no place for it. theirs: its own value counts
+  state          text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'entered', 'harbor', 'theirs')),
+  actor          jsonb,
+  settled_at     timestamptz,
+  version        int NOT NULL DEFAULT 1,
+  UNIQUE (turn_id, file, harbor_id)
+);
+CREATE INDEX move_change_live ON platform.move_change (move_id, file) WHERE state <> 'entered';
+
+CREATE TABLE platform.move_day (
+  move_id  uuid NOT NULL REFERENCES platform.move (id),
+  day      date NOT NULL,
+  note     text NOT NULL DEFAULT '',
+  actor    jsonb NOT NULL,
+  at       timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (move_id, day)
+);
+
+-- ------------------------------------------------------------------ following
+
+-- Exports that arrive again and again.
+CREATE TABLE platform.feed (
+  id              uuid PRIMARY KEY,
+  source          text NOT NULL UNIQUE CHECK (source ~ '^[a-z0-9-]{1,60}$' AND source <> 'harbor'),
+  every_minutes   int NOT NULL DEFAULT 1440 CHECK (every_minutes BETWEEN 5 AND 10080),
+  -- a row deleted there can be seen only by comparing everything
+  full_every_days int NOT NULL DEFAULT 1 CHECK (full_every_days BETWEEN 1 AND 31),
+  shrink_percent  int NOT NULL DEFAULT 20 CHECK (shrink_percent BETWEEN 1 AND 99),
+  -- who to bring, when it is not everyone
+  chosen          jsonb,
+  stopped_at      timestamptz,
+  told_late_at    timestamptz,
+  version         int NOT NULL DEFAULT 1,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE platform.import_batch
+  ADD COLUMN feed_id uuid REFERENCES platform.feed (id),
+  -- everything there is, or only what changed since the delivery before
+  ADD COLUMN whole boolean NOT NULL DEFAULT true,
+  -- when the export was made, which can be long before it came
+  ADD COLUMN taken_at timestamptz,
+  -- why a delivery waits for a person instead of being loaded
+  ADD COLUMN held_why text[] NOT NULL DEFAULT '{}',
+  ADD COLUMN chosen jsonb,
+  -- the last import before this move switches. It may write what the freeze holds back
+  ADD COLUMN last_for uuid REFERENCES platform.move (id);
+CREATE INDEX import_batch_source ON platform.import_batch (source, created_at DESC) WHERE source IS NOT NULL;
+
+-- When a complete export no longer had it. The record itself stays.
+ALTER TABLE platform.import_record ADD COLUMN gone_at timestamptz;
+CREATE INDEX import_record_gone ON platform.import_record (source, file) WHERE gone_at IS NOT NULL;
+
+-- A change that arrived for something Harbor runs. It is shown and not applied.
+CREATE TABLE platform.incoming_change (
+  id           uuid PRIMARY KEY,
+  source       text NOT NULL,
+  file         text NOT NULL,
+  source_key   text NOT NULL,
+  club_id      uuid REFERENCES platform.club (id),
+  person_id    uuid REFERENCES people.person (id),
+  values       jsonb NOT NULL,
+  fingerprint  text NOT NULL,
+  batch_id     uuid NOT NULL REFERENCES platform.import_batch (id),
+  first_at     timestamptz NOT NULL DEFAULT now(),
+  -- somebody read it and did what was needed here
+  settled_at   timestamptz,
+  settled_by   jsonb,
+  UNIQUE (source, file, source_key, fingerprint)
+);
+CREATE INDEX incoming_change_open ON platform.incoming_change (club_id, first_at DESC) WHERE settled_at IS NULL;
+
+-- ------------------------------------------------- what the database refuses
+
+CREATE FUNCTION platform.club_people(club uuid) RETURNS TABLE (person_id uuid) LANGUAGE sql STABLE AS $$
+  SELECT id FROM people.person WHERE home_club_id = club
+  UNION SELECT a.person_id FROM billing.account a WHERE a.club_id = club AND a.person_id IS NOT NULL
+  UNION SELECT p.person_id FROM memberships.membership_person p JOIN memberships.membership m ON m.id = p.membership_id WHERE m.club_id = club
+$$;
+
+-- Who runs this for a club, and for one person or type of class when given: there, here, or nothing.
+CREATE FUNCTION platform.runner(club uuid, what text, person uuid DEFAULT NULL, activity uuid DEFAULT NULL) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT coalesce(
+    (SELECT 'here' FROM platform.person_here WHERE person_id = person AND ended_at IS NULL AND since IS NOT NULL AND what <> 'classes'),
+    (SELECT runner FROM platform.run_by WHERE club_id = club AND area = what AND activity_id = activity),
+    (SELECT runner FROM platform.run_by WHERE club_id = club AND area = what AND activity_id IS NULL))
+$$;
+
+-- The same for what belongs to a person and to no club. The home club decides, and without one any club that is still run there.
+CREATE FUNCTION platform.person_runner(person uuid, what text) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT coalesce(
+    (SELECT platform.runner(coalesce(p.home_club_id, '00000000-0000-0000-0000-000000000000'), what, person) FROM people.person p WHERE p.id = person),
+    (SELECT max(r.runner) FROM people.person p JOIN billing.account a ON a.person_id = p.id JOIN platform.run_by r ON r.club_id = a.club_id AND r.area = what
+     WHERE p.id = person AND p.home_club_id IS NULL))
+$$;
+
+-- Whether this payer may be charged by Harbor at this club.
+CREATE FUNCTION platform.may_charge(club uuid, person uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND ended_at IS NULL AND since IS NOT NULL)
+      THEN EXISTS (SELECT 1 FROM platform.person_here WHERE person_id = person AND ended_at IS NULL AND charge_from <= now())
+    ELSE coalesce((SELECT runner = 'here' AND charge_from IS NOT NULL AND charge_from <= now() FROM platform.run_by WHERE club_id = club AND area = 'payments'), true)
+  END
+$$;
+
+-- An import says so in its own transaction. Everything else is a person or a program at work in Harbor.
+CREATE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
+DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';
+BEGIN
+  IF runner = 'there' AND NOT follows THEN
+    RAISE EXCEPTION 'the current system still runs %', what USING ERRCODE = 'HB012', DETAIL = what;
+  ELSIF runner = 'here' AND follows THEN
+    RAISE EXCEPTION 'Harbor runs % now', what USING ERRCODE = 'HB013', DETAIL = what;
+  END IF;
+END $$;
+
+CREATE FUNCTION platform.guard_person() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE r jsonb := to_jsonb(NEW); person uuid;
+BEGIN
+  IF TG_TABLE_NAME = 'person' THEN
+    IF TG_OP = 'INSERT' THEN
+      -- A new person harms nobody, and rows of another club may need them.
+      IF coalesce(current_setting('harbor.follows', true), '') <> 'on' THEN
+        PERFORM platform.guard(platform.runner((r ->> 'home_club_id')::uuid, 'people'), 'people');
+      END IF;
+      RETURN NEW;
+    END IF;
+    person := (r ->> 'id')::uuid;
+  ELSE
+    person := (r ->> coalesce(TG_ARGV[1], 'person_id'))::uuid;
+  END IF;
+  PERFORM platform.guard(platform.person_runner(person, TG_ARGV[0]), TG_ARGV[0]);
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION platform.guard_account() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM platform.guard(platform.runner(a.club_id, TG_ARGV[0], a.person_id), TG_ARGV[0]) FROM billing.account a WHERE a.id = NEW.account_id;
+  RETURN NEW;
+END $$;
+
+CREATE FUNCTION platform.guard_membership() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM platform.guard(platform.runner(m.club_id, 'memberships', a.person_id), 'memberships')
+    FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = NEW.membership_id;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER person_run_by BEFORE INSERT OR UPDATE ON people.person FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
+CREATE TRIGGER person_contact_run_by BEFORE INSERT OR UPDATE ON people.person_contact FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
+CREATE TRIGGER person_note_run_by BEFORE INSERT OR UPDATE ON people.person_note FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
+CREATE TRIGGER household_run_by BEFORE INSERT OR UPDATE ON people.household FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people', 'primary_person_id');
+CREATE TRIGGER household_member_run_by BEFORE INSERT OR UPDATE ON people.household_member FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people');
+CREATE TRIGGER relationship_run_by BEFORE INSERT OR UPDATE ON people.relationship FOR EACH ROW EXECUTE FUNCTION platform.guard_person('people', 'to_person_id');
+CREATE TRIGGER membership_run_by BEFORE INSERT OR UPDATE ON memberships.membership FOR EACH ROW EXECUTE FUNCTION platform.guard_account('memberships');
+CREATE TRIGGER membership_person_run_by BEFORE INSERT OR UPDATE ON memberships.membership_person FOR EACH ROW EXECUTE FUNCTION platform.guard_membership();
+CREATE TRIGGER membership_freeze_run_by BEFORE INSERT OR UPDATE ON memberships.membership_freeze FOR EACH ROW EXECUTE FUNCTION platform.guard_membership();
+CREATE TRIGGER membership_price_run_by BEFORE INSERT OR UPDATE ON memberships.membership_price_line FOR EACH ROW EXECUTE FUNCTION platform.guard_membership();
+CREATE TRIGGER payment_method_run_by BEFORE INSERT OR UPDATE ON billing.payment_method FOR EACH ROW EXECUTE FUNCTION platform.guard_account('payments');
+CREATE TRIGGER opening_balance_run_by BEFORE INSERT OR UPDATE ON billing.opening_balance FOR EACH ROW EXECUTE FUNCTION platform.guard_account('payments');
+
+-- Whatever makes a bill or asks for money goes through these two tables.
+CREATE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE payer uuid;
+BEGIN
+  SELECT person_id INTO payer FROM billing.account WHERE id = NEW.account_id;
+  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+    RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- A class, its times and its places belong to whoever runs that type of class at that club.
+CREATE FUNCTION platform.guard_classes() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE r jsonb := to_jsonb(NEW);
+BEGIN
+  IF NOT r ? 'activity_id' THEN
+    IF r ? 'session_id' THEN
+      EXECUTE 'SELECT to_jsonb(s) FROM bookings.session s WHERE id = $1' INTO r USING (r ->> 'session_id')::uuid;
+    ELSE
+      EXECUTE 'SELECT to_jsonb(p) FROM bookings.pattern p WHERE id = $1' INTO r USING (r ->> 'pattern_id')::uuid;
+    END IF;
+  END IF;
+  PERFORM platform.guard(platform.runner((r ->> 'club_id')::uuid, 'classes', NULL, (r ->> 'activity_id')::uuid), 'classes');
+  RETURN NEW;
+END $$;
+
+-- Puts the guards on the tables that are there. Safe to call again when more of them exist.
+CREATE FUNCTION platform.place_guards() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['billing.invoice', 'billing.payment'] LOOP
+    IF to_regclass(t) IS NOT NULL THEN
+      EXECUTE format('CREATE OR REPLACE TRIGGER may_charge BEFORE INSERT ON %s FOR EACH ROW EXECUTE FUNCTION platform.guard_charge()', t);
+    END IF;
+  END LOOP;
+  FOREACH t IN ARRAY ARRAY['pattern', 'pattern_staff', 'pattern_gap', 'session', 'session_staff', 'booking'] LOOP
+    IF to_regclass('bookings.' || t) IS NOT NULL THEN
+      EXECUTE format('CREATE OR REPLACE TRIGGER run_by BEFORE INSERT OR UPDATE ON bookings.%I FOR EACH ROW EXECUTE FUNCTION platform.guard_classes()', t);
+    END IF;
+  END LOOP;
+END $$;
+SELECT platform.place_guards();
