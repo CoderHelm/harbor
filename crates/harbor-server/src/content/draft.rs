@@ -254,7 +254,7 @@ pub async fn drop_draft(State(app): State<App>, caller: Caller, Path(id): Path<U
         None,
     )
     .await?;
-    let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(Dropped { published: draft.newest.is_some() })? };
+    let answer = Answer::unversioned(StatusCode::OK, &Dropped { published: draft.newest.is_some() })?;
     change.finish(&app, answer).await
 }
 
