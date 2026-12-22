@@ -20,7 +20,7 @@ use super::provider::{About, Notice, StorePage, What, sign_demo_notice};
 use super::settings::{self, Club};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -512,7 +512,7 @@ pub struct StoreSetup {
     /// `asked`, `ready` once there is a page to open, `done` or `failed`.
     pub state: String,
     /// The provider's own page, where the card is typed in. Harbor never sees it.
-    pub url: Option<String>,
+    pub url: Option<Secret>,
     pub failure: Option<String>,
 }
 
@@ -801,7 +801,7 @@ pub struct GiftCard {
     pub id: Uuid,
     /// The whole code, once, when it is made. After that only its end is known.
     #[sqlx(default)]
-    pub code: Option<String>,
+    pub code: Option<Secret>,
     pub ends_with: String,
     pub left_minor: i64,
     pub currency: String,
@@ -889,7 +889,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     audit(tx, &actor, "gift_card.sold", ("gift_card", id), payer.person_id, None, Some(json!({ "amount_minor": body.amount_minor, "how": body.how }))).await?;
     event(tx, &actor, "gift_card.sold", ("gift_card", id), 1, json!({ "account_id": payer.id })).await?;
     let mut card: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    card.code = Some(code);
+    card.code = Some(Secret(code));
     let answer = Answer::new(StatusCode::CREATED, 1, &card)?;
     change.finish(&app, answer).await
 }

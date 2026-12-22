@@ -17,7 +17,9 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{billing, blocks, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web};
+use crate::{
+    billing, blocks, change, companies, events, export, family, imports, mapping, memberships, merge, overview, people, plans, schedule, updates, web,
+};
 
 #[derive(Clone)]
 pub struct App {
@@ -177,7 +179,7 @@ async fn tidy(app: &App) -> Result<()> {
 #[derive(OpenApi)]
 #[openapi(info(
     title = "Harbor",
-    description = "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice.",
+    description = "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice. What moves money or changes what is owed is refused without one.",
     license(name = "Apache-2.0", identifier = "Apache-2.0")
 ))]
 struct Api;
@@ -291,7 +293,24 @@ fn api() -> OpenApiRouter<App> {
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    api().split_for_parts().1
+    described().1
+}
+
+/// The routes and their description, which says where a key is needed.
+fn described() -> (Router<App>, utoipa::openapi::OpenApi) {
+    let (routes, mut spec) = api().split_for_parts();
+    for (method, path) in change::NEEDS_KEY {
+        let Some(item) = spec.paths.paths.get_mut(*path) else { continue };
+        let of = match *method {
+            "PATCH" => &mut item.patch,
+            "PUT" => &mut item.put,
+            _ => &mut item.post,
+        };
+        if let Some(of) = of {
+            of.description = Some("Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.".into());
+        }
+    }
+    (routes, spec)
 }
 
 /// Whether Harbor and its database answer.
@@ -307,7 +326,7 @@ struct Health {
 }
 
 pub fn router(app: App) -> Router {
-    let (routes, spec) = api().split_for_parts();
+    let (routes, spec) = described();
     let calls = app.may_call.iter().map(|a| format!(" {a}")).collect::<String>();
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'{calls}; \
@@ -316,6 +335,7 @@ pub fn router(app: App) -> Router {
     let policy = HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static("default-src 'self'"));
     let fixed = |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
     routes
+        .route_layer(axum::middleware::from_fn_with_state(app.clone(), change::needs_key))
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
         // Called by payment providers, who sign what they send.

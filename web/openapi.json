@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Harbor",
-    "description": "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice.",
+    "description": "The Harbor API. Every change takes an Idempotency-Key header, so a repeat never does it twice. What moves money or changes what is owed is refused without one.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -605,6 +605,7 @@
           "Billing"
         ],
         "summary": "Change how an account is collected. Needs `If-Match` with the version you read.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeAccount",
         "parameters": [
           {
@@ -672,6 +673,7 @@
           "Billing"
         ],
         "summary": "Give somebody account credit. It pays what they owe first, and then the next bills.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "giveCredit",
         "parameters": [
           {
@@ -731,6 +733,7 @@
           "Billing"
         ],
         "summary": "Pay with a gift card.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "useGiftCard",
         "parameters": [
           {
@@ -863,6 +866,7 @@
           "Billing"
         ],
         "summary": "Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.\nA credit for billed days counts when those days are corrected, so nobody gets the money twice.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sayWhatCreditWasFor",
         "parameters": [
           {
@@ -997,6 +1001,7 @@
           "Billing"
         ],
         "summary": "Charge what is due now, on the usual way to pay.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "chargeDebt",
         "parameters": [
           {
@@ -1096,6 +1101,7 @@
           "Billing"
         ],
         "summary": "Ask to give up on a debt. Somebody else has to approve it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "askToWriteOff",
         "parameters": [
           {
@@ -1155,6 +1161,7 @@
           "Billing"
         ],
         "summary": "Record money that reached the bank by hand, and the payments it is made of.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "recordDeposit",
         "requestBody": {
           "content": {
@@ -1203,6 +1210,7 @@
           "Billing"
         ],
         "summary": "Say whose money a waiting deposit was. It pays what they owe.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "matchDeposit",
         "parameters": [
           {
@@ -1262,6 +1270,7 @@
           "Billing"
         ],
         "summary": "Sell or give a gift card. Its code is shown once.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "sellGiftCard",
         "requestBody": {
           "content": {
@@ -1615,6 +1624,7 @@
           "Billing"
         ],
         "summary": "Settle a line of a payout that does not match, by saying what it was.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "settlePayoutLine",
         "parameters": [
           {
@@ -1844,6 +1854,7 @@
           "Billing"
         ],
         "summary": "Approve, start, pause, resume or drop a run. Needs `If-Match`, so nobody starts a run they have not seen.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeBillingRun",
         "parameters": [
           {
@@ -2243,6 +2254,7 @@
           "Billing"
         ],
         "summary": "Let somebody else pay a part of a membership. The rest stays with its own payer.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "splitBill",
         "requestBody": {
           "content": {
@@ -2291,6 +2303,7 @@
           "Billing"
         ],
         "summary": "End a shared bill. From the next bill after that day its own payer pays all of it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "endSplit",
         "parameters": [
           {
@@ -2350,6 +2363,7 @@
           "Billing"
         ],
         "summary": "Approve or refuse a write off that somebody else asked for.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "decideWriteOff",
         "parameters": [
           {
@@ -2879,6 +2893,7 @@
           "Billing"
         ],
         "summary": "Add or replace one part of a club's billing settings.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "setBillingPart",
         "parameters": [
           {
@@ -2927,6 +2942,7 @@
           "Billing"
         ],
         "summary": "Change a club's billing settings. Needs `If-Match` with the version you read.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeBillingSettings",
         "parameters": [
           {
@@ -3227,6 +3243,7 @@
           "Billing"
         ],
         "summary": "Change what a company's bills say and where they go. Needs `If-Match` with the company's version.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeCompanyBilling",
         "parameters": [
           {
@@ -3344,6 +3361,7 @@
           "Companies"
         ],
         "summary": "Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:\nfor another one, end this and add a new one. Memberships under it lose the company's part on the\nday after a new, sooner last day.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeAgreement",
         "parameters": [
           {
@@ -3411,6 +3429,7 @@
           "Companies"
         ],
         "summary": "Take someone off a company's list. The company stops paying its part tomorrow, for them and for\nfamily who only qualified through them.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "removeEmployee",
         "parameters": [
           {
@@ -5308,6 +5327,7 @@
           "Billing"
         ],
         "summary": "Bill somebody for something that is not a membership.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "createInvoice",
         "requestBody": {
           "content": {
@@ -5387,6 +5407,7 @@
           "Billing"
         ],
         "summary": "Take an amount off an invoice with a credit note. What was already paid for it becomes account credit.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "creditInvoice",
         "parameters": [
           {
@@ -5437,6 +5458,7 @@
           "Billing"
         ],
         "summary": "Let what is left on an invoice be paid in parts. Each part is charged on its day.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "payInInstallments",
         "parameters": [
           {
@@ -5601,6 +5623,7 @@
           "Memberships"
         ],
         "summary": "Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "undoMembershipChange",
         "parameters": [
           {
@@ -5686,6 +5709,7 @@
           "Memberships"
         ],
         "summary": "Sell a membership.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "joinMembership",
         "requestBody": {
           "content": {
@@ -5822,6 +5846,7 @@
           "Memberships"
         ],
         "summary": "Make or schedule a change. Needs `If-Match` with the version its preview gave.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMembership",
         "parameters": [
           {
@@ -6092,6 +6117,7 @@
           "Billing"
         ],
         "summary": "Take a payment. One on file is charged, and the answer says how that went. On a hosted\ninstall the answer can take a few seconds: read the payment again while it is `sent`.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "takePayment",
         "requestBody": {
           "content": {
@@ -6260,6 +6286,7 @@
           "Billing"
         ],
         "summary": "Give back a payment or part of it, the way it was paid.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "refundPayment",
         "parameters": [
           {
@@ -6819,6 +6846,7 @@
           "People"
         ],
         "summary": "Make two records one. Everything of the other record moves to this one, and its id goes on working.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "mergePeople",
         "parameters": [
           {
@@ -7163,6 +7191,7 @@
           "Memberships"
         ],
         "summary": "Schedule a drafted increase for everyone in it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "commitPriceIncrease",
         "parameters": [
           {
@@ -7220,6 +7249,7 @@
           "Memberships"
         ],
         "summary": "Drop a drafted increase. Nothing changes for anyone.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "dropPriceIncrease",
         "parameters": [
           {
@@ -7355,6 +7385,7 @@
           "Memberships"
         ],
         "summary": "Leave one member out of a drafted increase, or put them back.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "leaveOutOfPriceIncrease",
         "parameters": [
           {
@@ -12706,11 +12737,15 @@
         ],
         "properties": {
           "code": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The whole code, once, when it is made. After that only its end is known."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "The whole code, once, when it is made. After that only its end is known."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",
@@ -20875,19 +20910,29 @@
           }
         ]
       },
+      "Secret": {
+        "type": "string",
+        "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
+      },
       "SendTo": {
         "type": "object",
         "required": [
-          "name",
-          "url"
+          "name"
         ],
         "properties": {
           "name": {
             "type": "string"
           },
           "url": {
-            "type": "string",
-            "description": "Send the file here with PUT within 15 minutes."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "Send the file here with PUT within 15 minutes. None when the request is repeated: start another import then."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -22045,11 +22090,15 @@
             "description": "`asked`, `ready` once there is a page to open, `done` or `failed`."
           },
           "url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The provider's own page, where the card is typed in. Harbor never sees it."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "The provider's own page, where the card is typed in. Harbor never sees it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

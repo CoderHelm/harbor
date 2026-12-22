@@ -54,6 +54,14 @@ impl Error {
     pub fn needs_version() -> Self {
         told(StatusCode::PRECONDITION_REQUIRED, "version_needed", "Send the version you read in If-Match.", None)
     }
+    pub fn needs_key() -> Self {
+        told(
+            StatusCode::BAD_REQUEST,
+            "key_needed",
+            "Send an Idempotency-Key of up to 200 characters. Use a new one for each thing you want done, and the same one when you repeat a request.",
+            None,
+        )
+    }
     pub fn key_reused() -> Self {
         told(StatusCode::UNPROCESSABLE_ENTITY, "key_reused", "This Idempotency-Key was used for a different request.", None)
     }
