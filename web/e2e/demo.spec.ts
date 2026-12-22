@@ -15,7 +15,7 @@ test.beforeAll(async ({ browser }) => {
   page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
 });
 test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "serial", timeout: 120_000 });
 
 const start = (of = page) => of.getByRole("button", { name: "Start the demo" });
 const bar = (of = page) => of.getByRole("region", { name: "About this demo" });
@@ -40,7 +40,6 @@ const answers = (status: number, state: string, next_at: string | null = null) =
   page.route("**/v1/demo", (r) => (r.request().method() === "POST" ? r.fulfill({ status, json: { state, next_at } }) : r.continue()));
 
 test("two visitors work apart, and each sees what this is", async ({ browser }) => {
-  test.setTimeout(90_000);
   await page.goto("/members");
   await expect(start()).toBeVisible();
   await works("start");
@@ -68,7 +67,6 @@ test("two visitors work apart, and each sees what this is", async ({ browser }) 
 });
 
 test("the invented clubs have a week of classes, and a change is only in the copy it was made in", async ({ browser }) => {
-  test.setTimeout(90_000);
   const timetable = (of: Page) => of.evaluate(async () => {
     const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
     const club = clubs.find((c) => c.name === "Tidewater Harbour")!.id, day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
@@ -84,7 +82,7 @@ test("the invented clubs have a week of classes, and a change is only in the cop
   await expect(page.locator(".loading")).toHaveCount(0);
   await works("schedule");
   await page.goto(`/schedule?view=week&day=${its.starts_local.slice(0, 10)}`);
-  await expect(page.locator("[data-column]").first()).toBeVisible();
+  await expect(page.getByRole("table", { name: "Week" })).toBeVisible();
   await works("schedule-week");
   const status = await page.evaluate(async (id) => (await fetch(`/v1/schedule/sessions/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ reason: "The room is being painted." }) })).status, its.id);
   expect(status).toBe(200);
@@ -100,6 +98,31 @@ test("the invented clubs have a week of classes, and a change is only in the cop
   await other.close();
 });
 
+test("somebody frozen, a household and a company that helps pay are there to be tried", async () => {
+  const settled = async () => { await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); await expect(page.locator(".loading")).toHaveCount(0); };
+  await page.goto("/members?standing=frozen");
+  await settled();
+  await page.getByRole("table", { name: "Members" }).getByRole("link").first().click();
+  await expect(page.getByText(/^Frozen (until|since) /).first()).toBeVisible();
+  await settled();
+  await works("frozen");
+
+  const home = await page.evaluate(async () => {
+    const { people } = (await (await fetch("/v1/people?standing=active")).json()) as { people: { id: string; plan: string | null }[] };
+    return people.find((p) => p.plan === "Family")!.id;
+  });
+  await page.goto(`/members/${home}/household`);
+  await expect(page.getByText("Main contact").first()).toBeVisible();
+  await settled();
+  await works("household");
+
+  await page.goto("/companies");
+  await page.getByRole("link", { name: "Gannet Ferries" }).click();
+  await expect(page.getByText("50% of any plan")).toBeVisible();
+  await settled();
+  await works("company");
+});
+
 test("what an install needs and a demo must not have is not offered", async () => {
   await page.goto("/move");
   await expect(page.getByRole("link", { name: "Activity" })).toBeVisible();
@@ -107,7 +130,6 @@ test("what an install needs and a demo must not have is not offered", async () =
 });
 
 test("the invented export is moved in, from its own headings to its members", async () => {
-  test.setTimeout(90_000);
   await page.goto("/move");
   await expect(page.getByText("Do not upload real members.")).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);

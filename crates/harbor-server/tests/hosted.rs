@@ -200,12 +200,19 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 204);
     assert_eq!(a.get(&photo).await.bytes, b"\x89PNG mine");
     assert_eq!(b.get(&photo).await.status, 404);
+    // Companies, whose people have memberships that they help pay.
+    let companies = b.get("/v1/companies").await.body.clone();
+    assert_eq!(companies.as_array().unwrap().len(), 3);
+    assert_eq!(a.send("POST", "/v1/companies", json!({ "name": "Zebedee and Sons" })).await.status, 201);
+    assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 4);
+    assert_eq!(b.get("/v1/companies").await.body, companies);
     // Whoever comes next finds everything as it was.
     keep(&main, &limits(), false).await.unwrap();
     let mut next = Visitor::new(&demo, "192.0.2.5");
     next.enter().await;
     assert_eq!(next.get(&week).await.body["sessions"], before);
     assert_eq!(next.get(&photo).await.status, 404);
+    assert_eq!(next.get("/v1/companies").await.body, companies);
 
     // Copies of everything.
     let export = id(&a.send("POST", "/v1/exports", json!({})).await);

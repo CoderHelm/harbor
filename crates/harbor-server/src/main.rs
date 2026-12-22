@@ -165,6 +165,22 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            // Changes to memberships take effect soon after midnight in each club. A day that was missed is caught up.
+            let clock = app.clone();
+            tokio::spawn(async move {
+                let mut every = tokio::time::interval(std::time::Duration::from_secs(600));
+                loop {
+                    every.tick().await;
+                    if let Err(e) = clock.run(Job::Memberships, None).await {
+                        tracing::error!(error = %e, "changes to memberships could not take effect");
+                    }
+                }
+            });
+            let increases: Vec<(uuid::Uuid,)> =
+                sqlx::query_as("SELECT id FROM memberships.price_increase WHERE state = 'scheduling'").fetch_all(&app.pool).await?;
+            for (id,) in increases {
+                app.start(Job::PriceIncrease(id)).await?;
+            }
             // Weekly patterns keep making their sessions for as long as Harbor runs.
             let keep = app.clone();
             tokio::spawn(async move {

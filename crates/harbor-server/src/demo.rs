@@ -10,10 +10,12 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
-use crate::schedule;
+use crate::{demo_memberships, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
+/// The same for an invented person who was added at the desk and is in no file.
+pub const DESK: &str = "tidewater-desk";
 const CLUBS: &[(&str, &str)] = &[
     ("Tidewater Harbour", "America/New_York"),
     ("Tidewater North Shore", "America/New_York"),
@@ -88,6 +90,9 @@ const NOTES: &[&str] = &[
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
     let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
+    if !mistakes {
+        demo_memberships::more(app).await?;
+    }
     schedule::demo::seed(app).await?;
     Ok(import)
 }
@@ -99,10 +104,11 @@ pub async fn only_invented(pool: &PgPool) -> Result<()> {
         "SELECT EXISTS (SELECT 1 FROM platform.club t WHERE t.name <> ALL($2) OR NOT EXISTS
              (SELECT 1 FROM platform.import_record r WHERE r.source = $1 AND r.file = 'clubs' AND r.target_id = t.id))
            OR EXISTS (SELECT 1 FROM people.person t WHERE NOT EXISTS
-             (SELECT 1 FROM platform.import_record r WHERE r.source = $1 AND r.file = 'people' AND r.target_id = t.id))",
+             (SELECT 1 FROM platform.import_record r WHERE r.source IN ($1, $3) AND r.file = 'people' AND r.target_id = t.id))",
     )
     .bind(SOURCE)
     .bind(CLUBS.iter().map(|c| c.0).collect::<Vec<_>>())
+    .bind(DESK)
     .fetch_one(pool)
     .await?;
     if real {
