@@ -97,6 +97,8 @@ struct Stretch {
     first_day: NaiveDate,
     last_day: NaiveDate,
     billed_by: String,
+    /// Harbor may still correct these days.
+    settles: bool,
     amount_minor: Option<i64>,
     /// What corrections changed that by.
     corrected_minor: i64,
@@ -291,12 +293,12 @@ async fn changed_since(db: &mut PgConnection, memberships: &[Uuid], from: NaiveD
 
 async fn stretches(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Vec<Stretch>> {
     Ok(sqlx::query_as(
-        "SELECT d.membership_id, NULL::text AS once_key, d.addon_id, d.first_day, d.last_day, d.billed_by, d.amount_minor,
+        "SELECT d.membership_id, NULL::text AS once_key, d.addon_id, d.first_day, d.last_day, d.billed_by, EXISTS (SELECT 1 FROM billing.days_to_settle t WHERE t.id = d.id) AS settles, d.amount_minor,
            (SELECT coalesce(sum(c.net_minor + CASE WHEN d.prices_include_tax THEN c.tax_minor ELSE 0 END), 0)::bigint FROM billing.correction c WHERE c.billed_days_id = d.id) AS corrected_minor,
            ARRAY(SELECT DISTINCT l.invoice_id FROM billing.invoice_line l WHERE l.billed_days_id = d.id) AS invoices
          FROM billing.billed_days d WHERE d.membership_id = ANY($1)
          UNION ALL
-         SELECT l.membership_id, l.once_key, NULL, i.issued_on, i.issued_on, 'harbor', NULL, 0, ARRAY[i.id]
+         SELECT l.membership_id, l.once_key, NULL, i.issued_on, i.issued_on, 'harbor', false, NULL, 0, ARRAY[i.id]
          FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = ANY($1) AND l.once_key LIKE 'once:%'
          ORDER BY 1, 4",
     )
@@ -358,9 +360,9 @@ fn cost(life: &Life, s: &Stretch) -> i64 {
     due(life, s.first_day, s.last_day, 1).iter().filter(|l| ours(&l.item)).map(|l| l.amount_minor + l.company_minor).sum()
 }
 
-/// How much more all the days that Harbor billed cost now than what they were billed and corrected to.
+/// How much more the days that Harbor billed and may still correct cost now than what they were billed and corrected to.
 fn off(life: &Life, known: &[Stretch]) -> i64 {
-    let ours = known.iter().filter(|s| s.billed_by == "harbor" && s.once_key.is_none());
+    let ours = known.iter().filter(|s| s.settles);
     ours.map(|s| cost(life, s) - s.amount_minor.unwrap_or(0) - s.corrected_minor).sum()
 }
 

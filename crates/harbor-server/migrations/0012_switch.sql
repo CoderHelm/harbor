@@ -260,9 +260,15 @@ CREATE TRIGGER membership_start_only_added_to BEFORE UPDATE OR TRUNCATE ON membe
 CREATE TRIGGER membership_start_stays BEFORE DELETE ON memberships.membership_start
   FOR EACH STATEMENT WHEN (current_setting('harbor.gives_back', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION platform.only_added_to();
 
--- The club's day on which it was last given back to another system. What it cost before that day can
--- no longer be worked out from its rows, so nothing may settle those days again.
-ALTER TABLE memberships.membership ADD COLUMN given_back_on date;
+-- When it was last given back to another system. Its rows follow that system from then on, so they no
+-- longer say what the days cost, or who paid for them, that Harbor had billed until then.
+ALTER TABLE memberships.membership ADD COLUMN given_back_at timestamptz;
+
+-- The days Harbor billed and may still correct. What was billed before a membership was given back stays
+-- as it is, with whoever was billed for it, also when Harbor runs it again.
+CREATE VIEW billing.days_to_settle AS
+  SELECT d.* FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id
+  WHERE d.billed_by = 'harbor' AND (m.given_back_at IS NULL OR d.created_at > m.given_back_at);
 
 -- What is left reads as if it had just been moved in, at the price it has now. One that was called off
 -- stays called off.
@@ -288,8 +294,8 @@ BEGIN
     (SELECT x.id FROM memberships.membership_price_line x WHERE x.membership_id = l.membership_id ORDER BY x.for_a_while, x.starts_on DESC LIMIT 1);
   UPDATE memberships.membership_price_line l SET reason = 'imported', note = NULL, approved_by = NULL, for_a_while = false, starts_on = m.starts_on, ends_on = NULL
     FROM memberships.membership m WHERE m.id = l.membership_id AND m.id = ANY(changed);
-  UPDATE memberships.membership m SET given_back_on = (now() AT TIME ZONE c.time_zone)::date, next_on = CASE WHEN m.id = ANY(changed) THEN NULL ELSE m.next_on END,
-    version = m.version + 1, updated_at = now() FROM platform.club c WHERE c.id = m.club_id AND m.id = ANY(ids);
+  UPDATE memberships.membership m SET given_back_at = clock_timestamp(), next_on = CASE WHEN m.id = ANY(changed) THEN NULL ELSE m.next_on END,
+    version = m.version + 1, updated_at = now() WHERE m.id = ANY(ids);
 END $$;
 
 CREATE TABLE platform.move_day (

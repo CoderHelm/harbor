@@ -61,7 +61,8 @@ For a new member or a new membership, press **Write its number there** and enter
 
 - **No change may be open.** Harbor does not start a second switch before each one is dealt with.
 - **Extras, company shares and planned changes** marked "Only in Harbor" are not on the membership any more. After the next switch, Harbor lists them under **After** as **To make again**. Do it before the first bills go out, because nobody pays for them until then.
-- **What Harbor billed the first time stays billed.** The bills are never worked out again.
+- **What Harbor billed the first time stays billed**, with the same payer, price and parts. What your old system changes counts from the next switch on.
+- **Corrections stop when you go back.** If the last billing run lists somebody under **Corrected with the next run**, for example for a freeze in a month that was paid, settle it by hand first.
 - A fee for leaving early says whether Harbor has billed it. If nobody has, bill it in your old system.
 
 **As long as a change is open, no export writes over it.** That is how nothing is lost, also when the typing takes a week.

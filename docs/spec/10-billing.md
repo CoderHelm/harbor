@@ -87,7 +87,7 @@ A person decides, and Harbor corrects nothing, when:
 | `payment_open` | The payment for the days is disputed, was taken back, or has no answer yet. They are corrected once that is settled |
 | `other_club` | The membership has moved to another club since |
 
-Harbor corrects only days it has billed itself. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
+Harbor corrects only days it has billed itself. When a club goes back to its old system, all that Harbor billed until then keeps the payer, the price and the parts it was billed with, also when the club switches again. The view `billing.days_to_settle` leaves those days out. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
 
 ## The billing run
 
