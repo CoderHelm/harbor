@@ -7,6 +7,7 @@ pub mod beside;
 pub mod checks;
 pub mod old;
 pub mod plain;
+pub mod random;
 pub mod reader;
 pub mod relay;
 pub mod world;

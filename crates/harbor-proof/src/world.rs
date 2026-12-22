@@ -220,6 +220,11 @@ impl World {
         let server = setting("PROOF_DATABASE")?;
         let name = format!("proof_{}", uuid::Uuid::new_v4().simple());
         let admin = PgPool::connect(&format!("{server}/postgres")).await.context("the database cannot be reached")?;
+        // Whatever ended before this has no use for its own any more, and a night makes hundreds.
+        let left: Vec<(String,)> = sqlx::query_as("SELECT datname::text FROM pg_database WHERE datname LIKE 'proof%'").fetch_all(&admin).await?;
+        for (gone,) in left {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {gone} WITH (FORCE)"))).execute(&admin).await.context("dropping a database")?;
+        }
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}"))).execute(&admin).await.context("making a database")?;
         admin.close().await;
         let database = format!("{server}/{name}");
@@ -553,7 +558,7 @@ impl World {
         Ok(went)
     }
 
-    async fn change_method(&self, n: usize, label: &str, action: &str) -> Result<bool> {
+    pub(crate) async fn change_method(&self, n: usize, label: &str, action: &str) -> Result<bool> {
         let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
         let id = list(&account["methods"]).iter().find(|m| m["label"] == label).map(|m| string(m, "/id")).with_context(|| format!("Ada{n} has no {label}"))?;
         self.post(&format!("/v1/billing/methods/{id}"), json!({ "action": action })).await?.went()
@@ -768,7 +773,11 @@ impl World {
 
     /// From now on nobody may ask for this member's method.
     pub fn bar(&mut self, n: usize, why: &str) -> Result<()> {
-        self.bars.push(Bar { shopper: shopper(n), token: Some(token(n)), from: self.clock.now()?, until: None, asked_by: None, why: why.into() });
+        self.bar_token(n, token(n), why)
+    }
+
+    pub(crate) fn bar_token(&mut self, n: usize, token: String, why: &str) -> Result<()> {
+        self.bars.push(Bar { shopper: shopper(n), token: Some(token), from: self.clock.now()?, until: None, asked_by: None, why: why.into() });
         Ok(())
     }
 

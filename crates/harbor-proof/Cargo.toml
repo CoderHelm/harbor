@@ -43,5 +43,9 @@ name = "readers"
 required-features = ["stories"]
 
 [[test]]
+name = "worlds"
+required-features = ["stories"]
+
+[[test]]
 name = "beside"
 required-features = ["beside"]

@@ -1,0 +1,429 @@
+//! Worlds in which things happen in an order nobody thought of. A seed gives the same world every
+//! time, and one that breaks a rule is made shorter until only what matters is left.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+
+use crate::bank::{Back, Book, Charge, Event, Next, State};
+use crate::reader::{AtReader, READER};
+use crate::relay::Cut;
+use crate::world::{Member, PRICE, World, list, number, shopper, string, token};
+
+const DESK: &str = "V400m-100000001";
+/// Whom the steps are about: a card, a card and a spare one, a bank account, a card.
+const MEMBERS: usize = 4;
+/// The one with the bank account. What the bank takes back there cannot be won.
+const DEBITS: usize = 2;
+
+/// One thing that happens. One that makes no sense at its moment is left out, so that a shorter
+/// list of steps is a story as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Days(u32),
+    NightsWithoutNotices(u32),
+    /// This month's bills, with a power cut at one of the statements when there is a number.
+    Bill(Option<u64>),
+    CardRefuses(usize),
+    AnswersGetLost(usize),
+    RequestGetsLost(usize),
+    KeysRefusedForANight,
+    DebitArrives(usize),
+    StaffCharge(usize),
+    StaffChargeTwice(usize),
+    Cash(usize),
+    Reader(usize),
+    ReaderUnheard(usize),
+    Refund(usize, bool),
+    CreditNote(usize),
+    PaysByInvoice(usize),
+    RemovesCard(usize),
+    UsesSpare,
+    Dispute(usize),
+    DisputeWon(usize),
+    DisputeLost(usize),
+    DisputedAgain(usize),
+    CaptureFails(usize),
+    RefundComesBack,
+    Payout,
+    NoticesTwice,
+    NoticesBackwards,
+    PowerCut,
+}
+
+/// A small generator of its own, so that a seed means the same with every version of everything.
+pub struct Dice(u64);
+
+impl Dice {
+    pub fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) % n
+    }
+}
+
+/// What happens in the world of a seed.
+pub fn steps(seed: u64) -> Vec<Step> {
+    let mut dice = Dice::new(seed);
+    let many = 8 + dice.below(10);
+    (0..many)
+        .map(|_| {
+            let n = dice.below(MEMBERS as u64) as usize;
+            match dice.below(36) {
+                0..=4 => Step::Days(1 + dice.below(9) as u32),
+                5 => Step::Days(28),
+                6 => Step::NightsWithoutNotices(1 + dice.below(4) as u32),
+                7 | 8 => Step::Bill((dice.below(3) == 0).then(|| 1 + dice.below(200))),
+                9 | 10 => Step::CardRefuses(n),
+                11 | 12 => Step::AnswersGetLost(n),
+                13 => Step::RequestGetsLost(n),
+                14 => Step::KeysRefusedForANight,
+                15 | 16 => Step::DebitArrives(DEBITS),
+                17 => Step::StaffCharge(n),
+                18 => Step::StaffChargeTwice(n),
+                19 => Step::Cash(n),
+                20 => Step::Reader(n),
+                21 => Step::ReaderUnheard(n),
+                22 | 23 => Step::Refund(n, dice.below(2) == 0),
+                24 => Step::CreditNote(n),
+                25 => Step::PaysByInvoice(n),
+                26 => Step::RemovesCard(n),
+                27 => Step::UsesSpare,
+                28 => Step::Dispute(n),
+                29 => Step::DisputeWon(n),
+                30 => Step::DisputeLost(n),
+                31 => Step::DisputedAgain(n),
+                32 => Step::CaptureFails(n),
+                33 => Step::RefundComesBack,
+                34 => Step::Payout,
+                _ => match dice.below(3) {
+                    0 => Step::NoticesTwice,
+                    1 => Step::NoticesBackwards,
+                    _ => Step::PowerCut,
+                },
+            }
+        })
+        .collect()
+}
+
+/// What the story itself remembers while the steps go by.
+struct Memory {
+    reader: String,
+    /// Bills of which staff said that they are not owed any more.
+    forgiven: HashSet<String>,
+    by_invoice: HashSet<usize>,
+    removed: HashSet<usize>,
+    /// Refunds that came back, and payments whose dispute was lost or came twice.
+    done: HashSet<String>,
+}
+
+fn untouched(book: &Book, c: &Charge) -> bool {
+    !book.refunds.iter().any(|r| r.payment == c.psp && r.state != Back::Refused) && !book.disputes.iter().any(|d| d.payment == c.psp)
+}
+
+impl World {
+    /// Lives through some steps and holds the books against each other at the end.
+    pub async fn live(steps: &[Step]) -> Result<()> {
+        let mut w = Self::open(vec![Member::card(), Member::with_a_spare_card(), Member::debit(), Member::card()]).await?;
+        let mut m =
+            Memory { reader: w.add_reader(DESK).await?, forgiven: HashSet::new(), by_invoice: HashSet::new(), removed: HashSet::new(), done: HashSet::new() };
+        for (at, step) in steps.iter().enumerate() {
+            w.step(&mut m, *step).await.with_context(|| format!("step {at}, {step:?}"))?;
+        }
+        if w.month_is_open()? {
+            w.bill().await?;
+        }
+        w.deliver().await?;
+        w.proven().await
+    }
+
+    fn month_is_open(&self) -> Result<bool> {
+        let today = self.today()?;
+        Ok(self.billed.is_none_or(|through| through < today))
+    }
+
+    async fn owes(&self, n: usize) -> Result<i64> {
+        Ok(number(&self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?, "/owes_minor"))
+    }
+
+    fn barred(&self, n: usize) -> bool {
+        self.bars.iter().any(|b| b.shopper == shopper(n) && b.until.is_none())
+    }
+
+    /// The latest charge of a member that arrived and of which no money went back.
+    async fn plain_charge(&self, n: usize) -> Result<Option<Charge>> {
+        let book = self.book().await?;
+        Ok(book.charges.iter().rev().find(|c| c.shopper == shopper(n) && c.state == State::Taken && untouched(&book, c)).cloned())
+    }
+
+    /// A charge of a member whose dispute has come to nothing yet.
+    async fn disputed(&self, m: &Memory, n: usize, withdrawn: bool) -> Result<Option<String>> {
+        let book = self.book().await?;
+        let theirs = |psp: &str| book.charges.iter().any(|c| c.psp == psp && c.shopper == shopper(n));
+        Ok(book.disputes.iter().find(|d| d.withdrawn == withdrawn && theirs(&d.payment) && !m.done.contains(&d.payment)).map(|d| d.payment.clone()))
+    }
+
+    /// A payment that covers one whole month, and the bill of it.
+    async fn paid_month(&self, n: usize) -> Result<Option<(String, String)>> {
+        for p in self.payments(n).await?.iter().rev().filter(|p| p["state"] == "paid" && p["amount_minor"] == PRICE && p["cause"] != "history") {
+            let id = string(p, "/id");
+            let paid: Value = self.get(&format!("/v1/payments/{id}")).await?["paid"].clone();
+            if let [one] = list(&paid)
+                && one["amount_minor"] == PRICE
+            {
+                return Ok(Some((id, string(one, "/invoice_id"))));
+            }
+        }
+        Ok(None)
+    }
+
+    fn not_owed(&mut self, m: &mut Memory, n: usize, bill: String) {
+        if m.forgiven.insert(bill) {
+            self.told[n].forgiven += PRICE;
+        }
+    }
+
+    /// From one day to the next, and no month goes by without its bills.
+    async fn live_on(&mut self, days: u32, notices: bool) -> Result<()> {
+        for _ in 0..days {
+            if self.month_is_open()? {
+                self.bill().await?;
+            }
+            if notices {
+                self.days(1).await?;
+            } else {
+                self.nights_without_word(1).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn step(&mut self, m: &mut Memory, step: Step) -> Result<()> {
+        match step {
+            Step::Days(days) => self.live_on(days, true).await?,
+            Step::NightsWithoutNotices(nights) => self.live_on(nights, false).await?,
+            Step::Bill(_) if !self.month_is_open()? => {}
+            Step::Bill(None) => drop(self.bill().await?),
+            Step::Bill(Some(at)) => {
+                let cut = if at % 2 == 0 { Cut::Before(at) } else { Cut::After(at) };
+                self.bill_through_a_power_cut(cut).await?;
+            }
+            Step::CardRefuses(n) => self.next(n, vec![Next::Refuse("12".into())]).await?,
+            Step::AnswersGetLost(n) => self.next(n, vec![Next::LoseAnswer; 3]).await?,
+            Step::RequestGetsLost(n) => self.next(n, vec![Next::LoseRequest]).await?,
+            Step::KeysRefusedForANight => {
+                self.bank(Event::KeysRefused(true)).await?;
+                self.live_on(1, true).await?;
+                self.bank(Event::KeysRefused(false)).await?;
+            }
+            Step::DebitArrives(n) => {
+                let book = self.book().await?;
+                if let Some(c) = book.charges.iter().find(|c| c.shopper == shopper(n) && c.state == State::Pending) {
+                    self.bank(Event::Settle { payment: c.psp.clone() }).await?;
+                }
+            }
+            Step::StaffCharge(n) | Step::StaffChargeTwice(n) => {
+                let owes = self.owes(n).await?;
+                if owes > 0 && !self.barred(n) {
+                    if matches!(step, Step::StaffCharge(_)) {
+                        self.charge(n, owes, None).await?.went()?;
+                    } else {
+                        self.charge_twice_without_a_key(n, owes).await?;
+                    }
+                }
+            }
+            Step::Cash(n) => {
+                let owes = self.owes(n).await?;
+                if owes > 0 {
+                    self.cash(n, owes).await?;
+                }
+            }
+            Step::Reader(n) | Step::ReaderUnheard(n) => {
+                let owes = self.owes(n).await?;
+                if owes > 0 {
+                    let shopper = shopper(n);
+                    let what = if matches!(step, Step::Reader(_)) { AtReader::Pays { shopper } } else { AtReader::PaysUnheard { shopper } };
+                    self.at_reader(DESK, vec![what]).await?;
+                    if !self.pay_at_reader(&m.reader, n, owes).await?.went()? {
+                        // Harbor did not ask, so nobody holds a card to it.
+                        self.bank(Event::NobodyAtReader { device: DESK.into() }).await?;
+                    }
+                }
+            }
+            Step::Refund(n, still_owed) => {
+                if let Some((payment, bill)) = self.paid_month(n).await? {
+                    let body = json!({ "reason": "Asked at the desk", "owes_less": !still_owed });
+                    if self.post(&format!("/v1/payments/{payment}/refunds"), body).await?.went()? && !still_owed {
+                        self.not_owed(m, n, bill);
+                    }
+                }
+            }
+            Step::CreditNote(n) => {
+                if let Some((_, bill)) = self.paid_month(n).await?
+                    && self.post(&format!("/v1/invoices/{bill}/credit"), json!({ "reason": "Agreed with the manager" })).await?.went()?
+                {
+                    self.not_owed(m, n, bill);
+                }
+            }
+            Step::PaysByInvoice(n) => {
+                if m.by_invoice.insert(n) {
+                    self.pays_by_invoice(n).await?;
+                    if n == 1 {
+                        self.bar_token(n, crate::world::spare(n), "they pay by invoice from now on")?;
+                    }
+                }
+            }
+            Step::RemovesCard(n) => {
+                if m.removed.insert(n) && self.change_method(n, &format!("Ending 100{n}"), "remove").await? {
+                    self.bar(n, "the card was removed")?;
+                }
+            }
+            Step::UsesSpare => drop(self.use_spare_card(1).await?),
+            Step::Dispute(n) => {
+                if let Some(c) = self.plain_charge(n).await? {
+                    let reason = if n == DEBITS { "R10 Customer advises not authorized" } else { "10.4 Other fraud" };
+                    self.bank(Event::Chargeback { payment: c.psp, reason: reason.into() }).await?;
+                    self.deliver().await?;
+                    if c.token != READER {
+                        self.bar_token(n, c.token, DISPUTED)?;
+                    }
+                }
+            }
+            Step::DisputeWon(n) => {
+                if n != DEBITS
+                    && let Some(payment) = self.disputed(m, n, true).await?
+                {
+                    self.bank(Event::DisputeWon { payment }).await?;
+                    let now = self.clock.now()?;
+                    for b in self.bars.iter_mut().filter(|b| b.shopper == shopper(n) && b.why == DISPUTED && b.until.is_none()) {
+                        b.until = Some(now);
+                    }
+                }
+            }
+            Step::DisputeLost(n) => {
+                if let Some(payment) = self.disputed(m, n, true).await? {
+                    self.bank(Event::DisputeLost { payment: payment.clone() }).await?;
+                    m.done.insert(payment);
+                }
+            }
+            Step::DisputedAgain(n) => {
+                if let Some(payment) = self.disputed(m, n, false).await? {
+                    self.bank(Event::SecondChargeback { payment: payment.clone() }).await?;
+                    self.deliver().await?;
+                    let token = self.book().await?.charges.iter().find(|c| c.psp == payment).map_or_else(|| token(n), |c| c.token.clone());
+                    if token != READER {
+                        self.bar_token(n, token, DISPUTED)?;
+                    }
+                    m.done.insert(payment);
+                }
+            }
+            Step::CaptureFails(n) => {
+                if let Some(c) = self.plain_charge(n).await?
+                    && !self.book().await?.moves.iter().any(|v| v.psp == c.psp && v.batch.is_some())
+                {
+                    self.bank(Event::CaptureFailed { payment: c.psp }).await?;
+                }
+            }
+            Step::RefundComesBack => {
+                let book = self.book().await?;
+                if let Some(r) = book.refunds.iter().find(|r| r.state == Back::Given && !m.done.contains(&r.psp)) {
+                    self.bank(Event::RefundReturned { refund: r.psp.clone() }).await?;
+                    m.done.insert(r.psp.clone());
+                }
+            }
+            Step::Payout => {
+                if self.book().await?.moves.iter().any(|v| v.batch.is_none()) {
+                    self.payout().await?;
+                }
+            }
+            Step::NoticesTwice => self.notices_come(2),
+            Step::NoticesBackwards => drop(self.deliver_backwards().await?),
+            Step::PowerCut => {
+                self.power_cut().await?;
+                self.start().await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+const DISPUTED: &str = "a charge on it was disputed";
+
+/// The rules a world broke, as in "rule 1", or what else went wrong.
+fn broke(e: &anyhow::Error) -> Vec<String> {
+    let said = format!("{e:#}");
+    let rules: Vec<String> = said.lines().filter(|l| l.starts_with("rule ")).filter_map(|l| l.split(':').next()).map(Into::into).collect();
+    if rules.is_empty() { vec!["the story could not go on".into()] } else { rules }
+}
+
+/// Leaves out steps as long as the same rule still breaks, and no longer than this.
+pub async fn shorten(steps: Vec<Step>, first: anyhow::Error, within: Duration) -> (Vec<Step>, anyhow::Error) {
+    let (begun, rule) = (Instant::now(), broke(&first).remove(0));
+    let (mut best, mut why) = (steps, first);
+    let mut size = best.len().div_ceil(2);
+    loop {
+        let (mut at, mut shorter) = (0, false);
+        while at < best.len() {
+            if begun.elapsed() > within {
+                return (best, why);
+            }
+            let less: Vec<Step> = best.iter().enumerate().filter(|(i, _)| *i < at || *i >= at + size).map(|(_, s)| *s).collect();
+            match World::live(&less).await {
+                Err(e) if broke(&e).contains(&rule) => (best, why, shorter) = (less, e, true),
+                _ => at += size,
+            }
+        }
+        if size == 1 && !shorter {
+            return (best, why);
+        }
+        size = size.div_ceil(2).max(1);
+    }
+}
+
+/// Lives through the worlds of some seeds and says of each that breaks a rule what is left of it.
+pub async fn worlds(seeds: impl IntoIterator<Item = u64>, shorten_for: Duration) -> Result<()> {
+    let (mut lived, mut wrong) = (0, Vec::new());
+    for seed in seeds {
+        lived += 1;
+        let all = steps(seed);
+        if let Err(e) = World::live(&all).await {
+            let (left, why) = shorten(all, e, shorten_for).await;
+            eprintln!("PROOF_SEED={seed}: {left:?}\n{why:#}");
+            wrong.push(seed);
+        }
+    }
+    ensure!(wrong.is_empty(), "{} of {lived} worlds broke a rule, from the seeds {wrong:?}", wrong.len());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_seed_gives_the_same_world_every_time() {
+        assert_eq!(steps(7), steps(7));
+        assert_ne!(steps(7), steps(8));
+        assert!((0..100).all(|s| (8..18).contains(&steps(s).len())));
+    }
+
+    #[test]
+    fn every_kind_of_step_happens() {
+        let kinds: HashSet<String> = (0..300).flat_map(steps).map(|s| format!("{s:?}").chars().take_while(|c| c.is_alphabetic()).collect()).collect();
+        assert_eq!(kinds.len(), 28, "{kinds:?}");
+    }
+
+    #[test]
+    fn a_broken_rule_is_told_from_a_story_that_stopped() {
+        assert_eq!(broke(&anyhow::anyhow!("\nrule 1: a\nrule 4: b")), ["rule 1", "rule 4"]);
+        assert_eq!(broke(&anyhow::anyhow!("no database")), ["the story could not go on"]);
+    }
+}

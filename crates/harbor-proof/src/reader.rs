@@ -88,6 +88,10 @@ impl Bank {
         self.readers.next.entry(device).or_default().extend(what);
     }
 
+    pub(crate) fn nobody_at_reader(&mut self, device: &str) {
+        self.readers.next.remove(device);
+    }
+
     /// The member who took so long holds the card to the reader at last.
     pub(crate) fn finish_at_reader(&mut self, device: &str, shopper: &str, now: DateTime<Utc>) -> Result<(), String> {
         let waits = self.readers.asked.iter().find(|((d, _), a)| d == device && a.said.is_none()).map(|(k, _)| k.clone());

@@ -59,6 +59,7 @@ case ",$features," in
   *,stories,*)
     prove stories --test stories -- "$story"
     prove readers --test readers -- "$story"
+    prove worlds --test worlds -- "$story"
     ;;
 esac
 case ",$features," in *,beside,*) prove beside --test beside -- "$story" ;; esac

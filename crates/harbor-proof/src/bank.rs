@@ -163,6 +163,10 @@ pub enum Event {
         device: String,
         what: Vec<AtReader>,
     },
+    /// Whoever was about to use a reader has left.
+    NobodyAtReader {
+        device: String,
+    },
     /// The member a reader waits for holds the card to it.
     FinishAtReader {
         device: String,
@@ -542,6 +546,7 @@ impl Bank {
             Event::NameOriginals(named) => self.name_originals = named,
             Event::Payout => self.pay_out(now)?,
             Event::AtReader { device, what } => self.at_reader(device, what),
+            Event::NobodyAtReader { device } => self.nobody_at_reader(&device),
             Event::FinishAtReader { device, shopper } => self.finish_at_reader(&device, &shopper, now)?,
             Event::Settle { payment } => {
                 let n = self.charge_at(&payment)?;
