@@ -29,6 +29,7 @@ pub fn app(pool: PgPool) -> App {
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
         may_call: Arc::default(),
+        place: None,
     }
 }
 
