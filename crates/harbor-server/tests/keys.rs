@@ -59,6 +59,7 @@ const FREE: &[&str] = &[
     "POST /v1/moves/{id}/turns/{turn}/stop",
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
     "PUT /v1/feeds/{source}",
+    "POST /v1/feeds/{source}/key",
     "POST /v1/imports/{id}/nobody-shares",
     // Nothing is written.
     "POST /v1/imports/{id}/mapping/try",
@@ -99,6 +100,8 @@ const FREE: &[&str] = &[
     "PUT /v1/instructors/{id}/photo",
     "POST /v1/instructors/{id}/qualifications",
     "POST /v1/instructors/{id}/rates",
+    "POST /v1/keys",
+    "DELETE /v1/keys/{id}",
     "POST /v1/levels",
     "POST /v1/people",
     "PATCH /v1/people/{id}",
@@ -116,6 +119,9 @@ const FREE: &[&str] = &[
     "POST /v1/relationships/{id}/end",
     "POST /v1/rentals",
     "POST /v1/rentals/{id}/answer",
+    "POST /v1/roles",
+    "DELETE /v1/roles/{id}",
+    "PUT /v1/roles/{id}",
     "POST /v1/schedule/holds",
     "POST /v1/schedule/holds/{id}/remove",
     "POST /v1/schedule/patterns",
@@ -129,11 +135,26 @@ const FREE: &[&str] = &[
     "POST /v1/seasons",
     "PUT /v1/seasons/{id}",
     "POST /v1/seasons/{id}/roll",
-    "POST /v1/session",
     "DELETE /v1/session",
-    "POST /v1/session/directory",
+    "POST /v1/session",
+    "POST /v1/session/begin",
+    "POST /v1/session/lock",
+    "DELETE /v1/session/open/{id}",
+    "POST /v1/session/return",
+    "POST /v1/sign-in/providers",
+    "DELETE /v1/sign-in/providers/{id}",
+    "PATCH /v1/sign-in/providers/{id}",
+    "POST /v1/sign-in/providers/{id}/groups",
+    "DELETE /v1/sign-in/providers/{id}/groups/{rule}",
+    "POST /v1/sign-in/providers/{id}/off",
+    "POST /v1/sign-in/providers/{id}/on",
+    "PUT /v1/sign-in/settings",
     "POST /v1/spaces",
     "PUT /v1/spaces/{id}",
+    "POST /v1/staff",
+    "PATCH /v1/staff/{id}",
+    "POST /v1/staff/{id}/second-step",
+    "DELETE /v1/staff/{id}/sessions",
     "POST /v1/team-members/{id}/answer",
     "POST /v1/teams/{id}/invites",
     "POST /v1/updates",
@@ -265,5 +286,5 @@ fn a_secret_in_an_answer_is_marked() {
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 3);
+    assert_eq!(marked, 4);
 }

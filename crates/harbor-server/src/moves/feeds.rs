@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::choose::Chosen;
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin, audit, event, expected_version};
+use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event, expected_version};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result};
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
@@ -456,29 +456,26 @@ pub async fn next(State(app): State<App>, caller: Caller, Path(source): Path<Str
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct DeliveryKey {
-    /// Shown once. It can hand over files for this system and do nothing else.
-    pub key: String,
+    /// Only in the first answer. It can hand over files for this system and do nothing else.
+    pub key: Option<Secret>,
 }
 
 /// Make a key for the program that hands over this system's files. The key made before stops working.
 #[utoipa::path(post, path = "/v1/feeds/{source}/key", operation_id = "makeDeliveryKey", tag = "Moving data", params(("source" = String, Path)),
-    responses((status = 201, body = DeliveryKey), (status = 404, body = Problem)))]
-pub async fn new_key(State(app): State<App>, caller: Caller, Path(source): Path<String>) -> Result<(StatusCode, Json<DeliveryKey>)> {
+    responses((status = 201, body = DeliveryKey), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn new_key(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap) -> Result<Answer> {
     caller.need("imports.run")?;
-    let feed = fetch(&mut *app.pool.acquire().await?, &source).await?.ok_or_else(|| Error::not_found("source"))?;
-    let key = crate::auth::create_key(&app.pool, &format!("Files from {source}"), &["imports.deliver".into()]).await?;
-    let mut tx = app.pool.begin().await?;
+    caller.just_proved()?;
+    let mut change = begin_change!(app, caller, headers, source, &format!("POST /v1/feeds/{source}/key"));
+    let tx = &mut change.tx;
+    let feed = fetch(&mut *tx, &source).await?.ok_or_else(|| Error::not_found("source"))?;
     sqlx::query("UPDATE platform.api_key SET revoked_at = now() WHERE revoked_at IS NULL AND id = (SELECT key_id FROM platform.feed WHERE id = $1 FOR UPDATE)")
         .bind(feed.id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    sqlx::query("UPDATE platform.feed SET key_id = (SELECT id FROM platform.api_key WHERE key_hash = $2) WHERE id = $1")
-        .bind(feed.id)
-        .bind(crate::auth::hash(&key))
-        .execute(&mut *tx)
-        .await?;
-    audit(&mut tx, &caller.actor(), "feed.key_made", ("feed", feed.id), None, None, None).await?;
-    tx.commit().await?;
-    app.publish().await;
-    Ok((StatusCode::CREATED, Json(DeliveryKey { key })))
+    let (id, key) = crate::auth::make_key(tx, &format!("Files from {source}"), &["imports.deliver".into()], None, None, &caller.actor()).await?;
+    sqlx::query("UPDATE platform.feed SET key_id = $2 WHERE id = $1").bind(feed.id).bind(id).execute(&mut **tx).await?;
+    audit(tx, &caller.actor(), "feed.key_made", ("feed", feed.id), None, None, None).await?;
+    let answer = Answer::unversioned(StatusCode::CREATED, &DeliveryKey { key: Some(Secret(key)) })?;
+    change.finish(&app, answer).await
 }

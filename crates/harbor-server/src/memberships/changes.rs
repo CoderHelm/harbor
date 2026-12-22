@@ -21,6 +21,7 @@ use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result};
+use crate::people;
 
 /// What to change. Days are days at the club.
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -172,6 +173,11 @@ pub(super) async fn account(db: &mut PgConnection, person: Uuid, club: Uuid, cur
         .await?;
     let (id,): (Uuid,) = sqlx::query_as(find).bind(person).bind(club).bind(currency).fetch_one(db).await?;
     Ok(id)
+}
+
+/// Someone a form names has to be someone the caller may see.
+pub(super) async fn named(db: &mut PgConnection, caller: &Caller, field: &str, id: Uuid) -> Result<()> {
+    people::seen(db, caller, "memberships.write", id).await.map(|_| ()).map_err(people::no_such(field))
 }
 
 pub(super) async fn person_name(db: &mut PgConnection, id: Uuid, field: &str) -> Result<String> {
@@ -572,13 +578,22 @@ pub(super) fn may_touch(r: &Record) -> Result<()> {
 /// Everything up to saving. The same steps make the preview and the change, so they cannot differ.
 pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, id: Uuid, ask: &NewChange) -> Result<Prepared> {
     let record = store::open(db, id).await?;
-    caller.need_at("memberships.write", record.row.club_id)?;
+    caller.need_of("memberships.write", record.row.club_id, "membership")?;
+    match &ask.change {
+        Wanted::TransferClub { club_id, .. } => caller.need_at("memberships.write", *club_id)?,
+        Wanted::AddPerson { person_id } => named(db, caller, "person_id", *person_id).await?,
+        Wanted::ChangePayer { payer_id } => named(db, caller, "payer_id", *payer_id).await?,
+        Wanted::TransferPerson { person_id, payer_id } => {
+            named(db, caller, "person_id", *person_id).await?;
+            if let Some(payer) = payer_id {
+                named(db, caller, "payer_id", *payer).await?;
+            }
+        }
+        _ => {}
+    }
     may_touch(&record)?;
     let before = record.built()?;
     let worked = work_out(db, &record, &before.life, ask).await?;
-    if let What::TransferClub { club_id, .. } = &worked.what {
-        caller.need_at("memberships.write", *club_id)?;
-    }
     place(db, record, before, worked, &ask.reason, &caller.actor()).await
 }
 
@@ -617,7 +632,7 @@ pub async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewCh
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes/preview", operation_id = "previewMembershipChange", tag = "Memberships", params(("id" = Uuid, Path)), request_body = NewChange,
     responses((status = 200, body = Effect), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<NewChange>) -> Result<Json<Effect>> {
-    caller.need("memberships.write")?;
+    caller.need_any(&["memberships.write"])?;
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
     let p = prepare(&mut tx, &caller, id, &body).await?;
@@ -629,7 +644,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
     responses((status = 201, body = Made), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewChange>) -> Result<Answer> {
-    caller.need("memberships.write")?;
+    caller.need_any(&["memberships.write"])?;
     let expected = change::expected_version(&headers)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}")).await? {
@@ -749,7 +764,7 @@ pub(super) fn can_undo(r: &Record, c: &store::Stored) -> bool {
 #[utoipa::path(post, path = "/v1/membership-changes/{id}/undo", operation_id = "undoMembershipChange", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Made), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("memberships.write")?;
+    caller.need_any(&["memberships.write"])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/membership-changes/{id}/undo {expected}")).await? {
         Begin::New(change) => change,
@@ -760,7 +775,7 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
     let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
     let mut r = store::open(tx, membership).await?;
-    caller.need_at("memberships.write", r.row.club_id)?;
+    caller.need_of("memberships.write", r.row.club_id, "change")?;
     if r.row.version != expected {
         return Err(Error::stale());
     }

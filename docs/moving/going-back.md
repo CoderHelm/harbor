@@ -12,7 +12,7 @@ Decide on the first evening. After a week the list of changes is long, and after
 
 ## What happens
 
-1. You press **Go back** and write why. If several people pay one bill together, Harbor first shows [who pays what](#bills-that-several-people-pay).
+1. You press **Go back** and write why. If you signed in more than ten minutes ago, Harbor asks you to do it again. If several people pay one bill together, Harbor first shows [who pays what](#bills-that-several-people-pay).
 2. At once, staff can no longer change these members in Harbor, and Harbor charges nobody.
 3. Harbor compares everything with how it was at the switch. That is the list of changes.
 4. Your old system is in charge again, and Harbor follows it as before.

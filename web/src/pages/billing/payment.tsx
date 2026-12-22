@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
 import { how, paymentWord, useDo, wrong, Wrong } from "./shared";
@@ -107,7 +107,7 @@ function Refund({ payment: p, left, first, onClose }: { payment: Payment; left: 
   const [minor, setMinor] = useState<number | null>(Math.min(first ?? left, left));
   const [less, setLess] = useState(true);
   const [reason, setReason] = useState("");
-  const give = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/refunds", { params: { path: { id: p.id } }, headers: key, body: { amount_minor: minor, reason, owes_less: less } })), () => { toast(`Refund of ${money(minor ?? 0, p.currency)} sent.`); onClose(); });
+  const give = useDo((_: void, key) => sure(() => api.POST("/v1/payments/{id}/refunds", { params: { path: { id: p.id } }, headers: key, body: { amount_minor: minor, reason, owes_less: less } })), () => { toast(`Refund of ${money(minor ?? 0, p.currency)} sent.`); onClose(); });
   const over = (minor ?? 0) > left;
   return (
     <Dialog title={`Refund ${p.payer ?? ""}`.trim()} onClose={onClose}>

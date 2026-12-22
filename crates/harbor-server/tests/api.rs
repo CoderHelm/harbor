@@ -17,9 +17,14 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
     for (path, methods) in spec["paths"].as_object().unwrap() {
-        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
+        let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000").replace("{rule}", "0190a000-0000-7000-8000-000000000000");
         for method in methods.as_object().unwrap().keys() {
-            let open = matches!((method.as_str(), path.as_str()), ("get", "/v1/health" | "/v1/session/options") | ("post", "/v1/session"));
+            let open = matches!(
+                (method.as_str(), path.as_str()),
+                ("get", "/v1/health" | "/v1/session/options")
+                    | ("post", "/v1/session" | "/v1/session/begin" | "/v1/session/return")
+                    | ("delete", "/v1/session")
+            );
             if open {
                 continue;
             }
@@ -35,9 +40,11 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
 async fn a_link_signs_in_once_and_the_session_ends(pool: PgPool) {
     let app = app(pool);
     let (token, _) = auth::sign_in_link(&app.pool, "ada@example.com", "Ada").await.unwrap();
-    let guest = Client::new(&app);
+    // Another site cannot sign someone in as somebody else.
+    assert_eq!(Client::new(&app).send("POST", "/v1/session", Some(json!({ "token": token }))).await.status, 403);
+    let guest = Client::new(&app).with("x-harbor-request", "1");
     let reply = guest.send("POST", "/v1/session", Some(json!({ "token": token }))).await;
-    assert_eq!(reply.status, 200);
+    assert_eq!(reply.status, 204);
     let cookie = reply.headers["set-cookie"].to_str().unwrap().to_string();
     assert!(cookie.contains("HttpOnly; SameSite=Strict"));
     assert_eq!(guest.send("POST", "/v1/session", Some(json!({ "token": token }))).await.status, 401);
@@ -50,10 +57,8 @@ async fn a_link_signs_in_once_and_the_session_ends(pool: PgPool) {
     assert_eq!(staff.send("POST", "/v1/people", Some(new.clone())).await.status, 403);
     let staff = staff.with("x-harbor-request", "1");
     assert_eq!(staff.send("POST", "/v1/people", Some(new)).await.status, 201);
-    assert_eq!(staff.send("DELETE", "/v1/session", None).await.status, 204);
+    assert_eq!(staff.send("DELETE", "/v1/session", None).await.status, 200);
     assert_eq!(staff.get("/v1/session").await.status, 401);
-    // A header cannot stand in for a checked token from the directory.
-    assert_eq!(guest.send("POST", "/v1/session/directory", None).await.status, 401);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -2328,7 +2328,8 @@ pub fn zip_up(folder: &Folder) -> anyhow::Result<Vec<u8>> {
 
 /// Blank files to fill in, as a zip.
 #[utoipa::path(get, path = "/v1/imports/template", operation_id = "importTemplate", tag = "Moving data", responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
-pub async fn template(_caller: Caller) -> Result<Response> {
+pub async fn template(caller: Caller) -> Result<Response> {
+    caller.need("imports.run")?;
     Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"harbor-blank-files.zip\"")], zip_up(&blank())?)
         .into_response())
 }

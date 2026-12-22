@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { ago, count, date, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
@@ -49,7 +49,7 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
   const q = useQuery({ queryKey: ["move", m.id, "shares", t.id], enabled: bills, queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/shares", { params })) });
   const [told, setTold] = useState<string>();
   const list = q.data?.shares ?? [], mark = q.data?.mark;
-  const give = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/back", { params, headers: key, body: { reason, shares: told ?? null } })), onClose);
+  const give = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/back", { params, headers: key, body: { reason, shares: told ?? null } })), onClose);
   return (
     <Why title="Go back" does="Go back" blue wide={list.length > 0} busy={give.isPending} error={give.error} hint={t.rehearsal ? "For a rehearsal, say so." : undefined}
       ready={!bills || (!!q.data && (!list.length || told === mark))} onClose={onClose} onSay={(reason) => give.mutate(reason, { onError: () => { q.refetch(); } })}>
@@ -74,7 +74,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params: { path: { id: m.id, turn: t.id } } })) });
   const [most, setMost] = useState(20);
   const [asking, setAsking] = useState(false);
-  const off = useDo((payers: number, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
+  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
   if (t.confirmed_at) return null;
   return (
     <Section title="Take them off the old billing" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>

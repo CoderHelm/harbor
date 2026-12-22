@@ -12,7 +12,7 @@ body:has(.days):has(.drawer) .top { flex-wrap: wrap; gap: 16px; } body:has(.days
 .plain-rows > li { display: flex; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); } .plain-rows span { color: var(--mute); }
 
 /* The days of the week, one of them chosen */
-.days { position: relative; margin-bottom: 12px; } .days ol { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
+.days { position: relative; margin-bottom: 12px; } .days + .section { margin-top: 28px; } .days:not(:has(.icon-button)) { padding-inline: 0; } .days ol { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; }
 .days :is(li > a, li > button) { display: grid; justify-items: center; gap: 2px; width: 100%; padding: 14px 4px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .days li span span { font-size: .875rem; line-height: 1.25rem; color: var(--mute); } .days li b { font-size: 1.875rem; line-height: 2.25rem; letter-spacing: -.01em; }
 .days :is(li > a, li > button):hover { border-color: var(--edge); } .days :is(li > a, li > button):focus-visible { border-radius: 10px; }

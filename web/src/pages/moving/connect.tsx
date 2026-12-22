@@ -1,5 +1,5 @@
 import { useState } from "react";
-import api, { ask } from "../../api";
+import api, { sure } from "../../api";
 import { Button, Dialog, Failed, Section, TextButton } from "../../ui";
 import { useDo } from "./use";
 
@@ -16,7 +16,7 @@ export function Connect({ source, minutes }: { source: string; minutes: number }
 
 function Reader({ source, minutes, onClose }: { source: string; minutes: number; onClose: () => void }) {
   const [key, setKey] = useState<string>();
-  const make = useDo((_: void, once) => ask(api.POST("/v1/feeds/{source}/key", { params: { path: { source } }, headers: once })), (made) => setKey(made.key));
+  const make = useDo((_: void, once) => sure(() => api.POST("/v1/feeds/{source}/key", { params: { path: { source } }, headers: once })), (made) => setKey(made.key ?? undefined));
   const every = minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
   return (
     <Dialog title="Set up the reader" onClose={onClose} wide>

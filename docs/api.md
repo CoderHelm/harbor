@@ -6,7 +6,7 @@ The page below is generated from the description in the repository. The rules th
 
 ## Calling it
 
-Send a key in the `X-Api-Key` header. [Make one](commands.md#harbor-api-key) with `harbor api-key`.
+Send a key in the `X-Api-Key` header. Make one under **Settings, API keys**, or with [`harbor api-key`](commands.md#harbor-api-key).
 
 ```sh tab="curl"
 curl -H "X-Api-Key: $HARBOR_KEY" \

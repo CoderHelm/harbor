@@ -5,7 +5,7 @@ mod common;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike, Utc};
-use common::{A_NEW_KEY, Client, actor, app, day};
+use common::{A_NEW_KEY, Browser, Client, actor, app, day};
 use harbor::app::{App, Job};
 use harbor::imports::{Import, run_folder};
 use harbor_core::check::Folder;
@@ -2611,4 +2611,31 @@ async fn a_payer_who_came_early_is_charged_with_a_card_that_can_be_charged(pool:
     back(&app, &boss, &north, &moved).await;
     load(&app, &two).await;
     assert_eq!(charged().await, ["tok_new"]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn giving_a_club_to_another_system_wants_a_sign_in_from_a_moment_ago(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let grace = Browser::staff(&app, "grace@example.com", &[("Administrator", None)]).await;
+    let (turns, none) = (format!("/v1/moves/{north}/turns"), Uuid::now_v7());
+    let serious = [
+        (turns.clone(), json!({ "what": "club" })),
+        (turns.clone(), json!({ "what": "people", "who": { "people": [none] } })),
+        (format!("{turns}/{none}/back"), json!({ "reason": "The desk cannot work" })),
+        (format!("{turns}/{none}/confirm"), json!({ "payers": 0 })),
+    ];
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&pool).await.unwrap();
+    for (path, body) in &serious {
+        let no = grace.post(path, body.clone()).await;
+        assert_eq!((no.status, &no.body["type"]), (StatusCode::FORBIDDEN, &json!("prove_again")), "{path} {body}");
+    }
+    let rehearsal = grace.post(&turns, json!({ "what": "club", "rehearsal": true })).await;
+    assert_ne!(rehearsal.body["type"], "prove_again", "a rehearsal changes nothing for good");
+    grace.link("grace@example.com").await;
+    for (path, body) in &serious {
+        let past = grace.post(path, body.clone()).await;
+        assert_ne!(past.status, StatusCode::FORBIDDEN, "{path} {body}: {}", past.body);
+    }
 }

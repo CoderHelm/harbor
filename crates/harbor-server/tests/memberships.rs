@@ -5,7 +5,7 @@ mod common;
 
 use chrono::Datelike;
 use common::club::*;
-use common::with_key;
+use common::{Browser, with_key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -412,6 +412,141 @@ async fn only_those_who_may_and_only_their_clubs(pool: PgPool) {
     ] {
         assert_eq!(other.get(&path).await.status, 403, "{path}");
     }
+}
+
+#[sqlx::test]
+async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
+    let c = open(pool).await;
+    let [north, south]: [uuid::Uuid; 2] = [NORTH, SOUTH].map(|id| id.parse().unwrap());
+    sqlx::query("UPDATE people.person SET home_club_id = CASE WHEN first_name IN ('Ben', 'Dot') THEN $1 ELSE $2 END")
+        .bind(south)
+        .bind(north)
+        .execute(&c.pool)
+        .await
+        .unwrap();
+    Browser::staff(&c.app, "ada@example.com", &[]).await;
+    let desk = Browser::staff(&c.app, "grace@example.com", &[("Member services", Some(vec![north]))]).await;
+    let made = async |path: &str, body: Value| {
+        let r = c.post(path, None, body).await;
+        assert!(r.status.is_success(), "{path}: {}", r.body);
+        r.body
+    };
+    let id = |v: &Value| v["id"].as_str().unwrap().to_string();
+    let price = json!({ "price_minor": 12900, "price_reason": "staff_override" });
+    let sell = |club: &str, holder: &str, payer: &str| {
+        let mut ask = json!({ "plan_id": FAMILY, "club_id": club, "holder_id": holder, "payer_id": payer, "starts_on": day(0), "reason": "Walked in" });
+        ask.as_object_mut().unwrap().extend(price.as_object().unwrap().clone());
+        ask
+    };
+
+    // At the other club: a member, what is planned for them, their household, a tie, a block and two price increases.
+    let away = id(&made("/v1/memberships", sell(SOUTH, BEN, BEN)).await);
+    let planned = id(&c.made(&away, json!({ "kind": "cancel", "last_day": day(40) })).await);
+    let home = made("/v1/households", json!({ "name": "Moss", "person_id": BEN })).await;
+    let place = id(&home["people"][0]);
+    let tie = id(&made("/v1/relationships", json!({ "from_person_id": BEN, "to_person_id": DOT, "kind": "guardian", "rights": ["book_for"] })).await);
+    let block = |club: Option<&str>| json!({ "scope": ["enter"], "reason": "Unpaid", "club_id": club });
+    let blocked = id(&made(&format!("/v1/people/{BEN}/blocks"), block(Some(SOUTH))).await);
+    let rise = |club: Option<&str>| json!({ "plan_id": FAMILY, "club_id": club, "effective_on": day(60), "how": "to", "amount": 14900, "reason": "Costs" });
+    let rises = [id(&made("/v1/price-increases", rise(Some(SOUTH))).await), id(&made("/v1/price-increases", rise(None)).await)];
+
+    // Whatever is asked, the answer is the very one for an id that nothing has.
+    let nobody = "0190a000-0000-7000-8000-000000000000";
+    let cancel = json!({ "kind": "cancel", "reason": "Moving" });
+    let mut asks = vec![
+        ("GET", "/v1/memberships/{}", &away, Value::Null),
+        ("POST", "/v1/memberships/{}/changes/preview", &away, cancel.clone()),
+        ("POST", "/v1/memberships/{}/changes", &away, cancel),
+        ("POST", "/v1/membership-changes/{}/undo", &planned, json!({})),
+        ("POST", "/v1/blocks/{}/lift", &blocked, json!({})),
+        ("PATCH", "/v1/household-people/{}", &place, json!({ "role": "other" })),
+        ("POST", "/v1/household-people/{}/leave", &place, json!({})),
+        ("PATCH", "/v1/relationships/{}", &tie, json!({ "rights": ["pay_for"] })),
+        ("POST", "/v1/relationships/{}/end", &tie, json!({})),
+    ];
+    let (ben, home) = (BEN.to_string(), id(&home));
+    asks.extend([
+        ("PATCH", "/v1/households/{}", &home, json!({ "name": "Reed" })),
+        ("POST", "/v1/households/{}/people", &home, json!({ "person_id": ADA, "role": "other" })),
+        ("GET", "/v1/people/{}", &ben, Value::Null),
+        ("GET", "/v1/people/{}/memberships", &ben, Value::Null),
+        ("GET", "/v1/people/{}/timeline", &ben, Value::Null),
+        ("GET", "/v1/people/{}/family", &ben, Value::Null),
+        ("GET", "/v1/companies?person_id={}", &ben, Value::Null),
+        ("POST", "/v1/people/{}/blocks", &ben, block(Some(NORTH))),
+    ]);
+    for rise in &rises {
+        asks.extend([
+            ("GET", "/v1/price-increases/{}", rise, Value::Null),
+            ("GET", "/v1/price-increases/{}/members", rise, Value::Null),
+            ("POST", "/v1/price-increases/{}/members", rise, json!({ "membership_id": away, "left_out": true })),
+            ("POST", "/v1/price-increases/{}/commit", rise, json!({})),
+            ("POST", "/v1/price-increases/{}/drop", rise, json!({})),
+        ]);
+    }
+    for (method, path, id, body) in asks {
+        let ask = async |id: &str| desk.send(method, &path.replace("{}", id), Some(1), (method != "GET").then(|| body.clone())).await;
+        let (theirs, missing) = (ask(id).await, ask(nobody).await);
+        assert_eq!((theirs.status.as_u16(), &theirs.body), (404, &missing.body), "{method} {path}");
+    }
+    // The same for someone a form names.
+    let eves = "/v1/memberships/60000000-0000-7000-8000-000000000001/changes/preview";
+    type Ask<'a> = &'a dyn Fn(&str) -> Value;
+    let named: [(&str, Ask); 7] = [
+        ("/v1/memberships", &|p| sell(NORTH, p, ADA)),
+        ("/v1/memberships", &|p| sell(NORTH, ADA, p)),
+        (eves, &|p| json!({ "kind": "add_person", "person_id": p })),
+        (eves, &|p| json!({ "kind": "change_payer", "payer_id": p })),
+        ("/v1/households", &|p| json!({ "name": "Moss", "person_id": p })),
+        ("/v1/relationships", &|p| json!({ "from_person_id": ADA, "to_person_id": p, "kind": "guardian" })),
+        ("/v1/relationships", &|p| json!({ "from_person_id": p, "to_person_id": ADA, "kind": "guardian" })),
+    ];
+    for (path, body) in named {
+        let (theirs, missing) = (desk.post(path, body(BEN)).await, desk.post(path, body(nobody)).await);
+        assert_eq!((theirs.status.as_u16(), &theirs.body), (422, &missing.body), "{path} {}", body(BEN));
+        assert!(theirs.body["detail"].as_str().unwrap().contains("no such person"), "{path}: {}", theirs.body);
+    }
+    // A club that is named is refused as such, and so is what reaches every club.
+    for (path, body) in [
+        ("/v1/memberships".to_string(), sell(SOUTH, ADA, ADA)),
+        (eves.to_string(), json!({ "kind": "transfer_club", "club_id": SOUTH })),
+        (format!("/v1/people/{EVE}/blocks"), block(Some(SOUTH))),
+        (format!("/v1/people/{EVE}/blocks"), block(None)),
+        ("/v1/price-increases".to_string(), rise(Some(SOUTH))),
+        ("/v1/price-increases".to_string(), rise(None)),
+        ("/v1/companies".to_string(), json!({ "name": "Harbour Works" })),
+    ] {
+        assert_eq!(desk.post(&path, body.clone()).await.status, 403, "{path} {body}");
+    }
+
+    // A company is for every club. What is counted and listed is not.
+    let company = id(&made("/v1/companies", json!({ "name": "Harbour Works" })).await);
+    let list = json!({ "people": [{ "person_id": BEN }, { "person_id": EVE }, { "name": "Dana Whitlock", "email": "dana@example.com" }] });
+    made(&format!("/v1/companies/{company}/people"), list).await;
+    let seen = desk.get(&format!("/v1/companies/{company}")).await.body;
+    assert_eq!((&seen["employees"], &seen["members"], seen["people"].as_array().unwrap().len()), (&json!(1), &json!(1), 1), "{seen}");
+    assert_eq!(seen["people"][0]["person_id"], json!(EVE));
+    assert_eq!(desk.get("/v1/companies").await.body[0]["employees"], 1);
+    let coming = desk.get("/v1/membership-changes").await.body;
+    assert_eq!((&coming["changes"], &coming["kinds"]), (&json!([]), &json!([])));
+    assert_eq!(desk.get("/v1/price-increases").await.body, json!([]));
+
+    // At their own club the same person does all of it.
+    let sold = desk.post("/v1/memberships", sell(NORTH, ADA, CAM)).await;
+    assert_eq!(sold.status, 201, "{}", sold.body);
+    assert_eq!(desk.get(&format!("/v1/memberships/{}", id(&sold.body))).await.status, 200);
+    assert_eq!(desk.post("/v1/households", json!({ "name": "Moss", "person_id": ADA })).await.status, 201);
+    assert_eq!(desk.post("/v1/price-increases", rise(Some(NORTH))).await.status, 201);
+    let stop = desk.post(&format!("/v1/people/{ADA}/blocks"), block(Some(NORTH))).await;
+    assert_eq!(stop.status, 201, "{}", stop.body);
+    assert_eq!(desk.send("POST", &format!("/v1/blocks/{}/lift", id(&stop.body)), Some(1), Some(json!({}))).await.status, 200);
+
+    // Someone with a membership at each club is seen at each, with what they have there.
+    made("/v1/memberships", sell(NORTH, BEN, BEN)).await;
+    assert_eq!(desk.get(&format!("/v1/people/{BEN}")).await.status, 200);
+    let held = desk.get(&format!("/v1/people/{BEN}/memberships")).await.body;
+    let at: Vec<&str> = held.as_array().unwrap().iter().map(|m| m["club"].as_str().unwrap()).collect();
+    assert_eq!(at, ["Tidewater North"]);
 }
 
 #[sqlx::test]

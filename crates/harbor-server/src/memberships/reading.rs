@@ -440,7 +440,7 @@ async fn of_person(db: &mut PgConnection, person: Uuid, clubs: Option<Vec<Uuid>>
 pub async fn person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<HeldMembership>>> {
     let clubs = caller.clubs("memberships.read")?;
     let mut db = app.pool.acquire().await?;
-    let id = people::now(&mut db, id).await?;
+    let id = people::seen(&mut db, &caller, "memberships.read", id).await?;
     let records = of_person(&mut db, id, clubs).await?;
     Ok(Json(held(&mut db, &records).await?))
 }
@@ -449,11 +449,11 @@ pub async fn person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 #[utoipa::path(get, path = "/v1/memberships/{id}", operation_id = "readMembership", tag = "Memberships", params(("id" = Uuid, Path)),
     responses((status = 200, body = HeldMembership), (status = 404, body = Problem)))]
 pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<HeldMembership>> {
-    caller.need("memberships.read")?;
+    caller.need_any(&["memberships.read"])?;
     let mut db = app.pool.acquire().await?;
     let records = store::load(&mut db, &[id], Utc::now()).await?;
     let r = records.first().ok_or_else(|| Error::not_found("membership"))?;
-    caller.need_at("memberships.read", r.row.club_id)?;
+    caller.need_of("memberships.read", r.row.club_id, "membership")?;
     held(&mut db, &records).await?.pop().map(Json).ok_or_else(|| Error::not_found("membership"))
 }
 
@@ -470,9 +470,9 @@ pub struct Timeline {
     responses((status = 200, body = Timeline), (status = 404, body = Problem)))]
 pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Timeline>> {
     let clubs = caller.clubs("memberships.read")?;
-    caller.need("people.read")?;
+    let sees = caller.clubs("people.read")?;
     let mut db = app.pool.acquire().await?;
-    let id = people::now(&mut db, id).await?;
+    let id = people::known_at(&mut db, id, &sees).await?;
     let records = of_person(&mut db, id, clubs).await?;
     let names = Names::load(&mut db, &records).await?;
     let (mut ahead, mut past) = (Vec::new(), Vec::new());
@@ -682,7 +682,7 @@ pub struct Choices {
 
 #[utoipa::path(get, path = "/v1/membership-choices", operation_id = "readMembershipChoices", tag = "Memberships", responses((status = 200, body = Choices)))]
 pub async fn choices(State(app): State<App>, caller: Caller) -> Result<Json<Choices>> {
-    caller.need("memberships.read")?;
+    caller.need_any(&["memberships.read"])?;
     Ok(Json(Choices {
         freeze_kinds: sqlx::query_as("SELECT code, name, has_fee, counts, backdate_days FROM memberships.freeze_kind ORDER BY position, code")
             .fetch_all(&app.pool)
