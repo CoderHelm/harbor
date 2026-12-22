@@ -8,16 +8,18 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::matching::MatchFind;
+use super::ledger::OWING;
+use super::matching::{LATE, MatchFind, USUAL};
 use super::runs::{RunFind, RunRow};
 use super::{owed, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::db::fixed;
 use crate::error::{Error, Result};
 
 #[derive(FromRow, Serialize, ToSchema)]
 pub struct Waits {
-    /// Debts that are open, and what is due on them.
+    /// Accounts with something that is not paid, and all of it, with what is not due yet.
     pub debts: i64,
     pub debts_minor: i64,
     /// Debts whose steps have come to one that needs a person.
@@ -55,7 +57,7 @@ pub struct ClubBilling {
     #[serde(flatten)]
     #[sqlx(flatten)]
     pub waits: Waits,
-    /// Card and bank payments that no payout has held after a week.
+    /// Card and bank payments that no payout has named, though the provider usually needs less time.
     pub late: i64,
     /// Cash, checks and wires that are in no deposit, and what they come to.
     pub to_deposit: i64,
@@ -70,8 +72,9 @@ pub struct ClubBilling {
 
 /// All clubs in one go, or those that are named.
 async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<ClubBilling>> {
-    Ok(sqlx::query_as(
-        "SELECT c.id AS club_id, c.name AS club, c.currency::text AS currency, d.debts, d.debts_minor, d.needs_person,
+    let sql = format!(
+        "WITH {USUAL}, owing AS MATERIALIZED (SELECT a.club_id, count(*) AS debts, sum(o.open_minor)::bigint AS debts_minor FROM billing.account a JOIN ({OWING}) o ON o.account_id = a.id GROUP BY a.club_id)
+         SELECT c.id AS club_id, c.name AS club, c.currency::text AS currency, coalesce(o.debts, 0) AS debts, coalesce(o.debts_minor, 0) AS debts_minor, d.needs_person,
            (SELECT count(*) FROM billing.write_off w JOIN billing.debt_case x ON x.id = w.case_id WHERE x.club_id = c.id AND w.state = 'asked') AS write_offs,
            (SELECT count(*) FROM billing.payment WHERE club_id = c.id AND state IN ('sent', 'unknown'))
              + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = c.id AND r.state IN ('sent', 'unknown')) AS unanswered,
@@ -86,22 +89,19 @@ async fn glances(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<
            array_remove(ARRAY[
              CASE WHEN NOT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on') THEN 'provider' END,
              CASE WHEN s.address IS NULL THEN 'address' END], NULL) AS missing
-         FROM platform.club c LEFT JOIN billing.club_settings s ON s.club_id = c.id
+         FROM platform.club c LEFT JOIN billing.club_settings s ON s.club_id = c.id LEFT JOIN owing o ON o.club_id = c.id
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
-         CROSS JOIN LATERAL (SELECT count(*) AS debts, coalesce(sum(billing.overdue(account_id, t.today + 1)), 0)::bigint AS debts_minor,
-             count(*) FILTER (WHERE promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step e ON e.id = x.step_id WHERE x.case_id = debt_case.id AND e.action = 'person')) AS needs_person
+         CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step e ON e.id = x.step_id WHERE x.case_id = debt_case.id AND e.action = 'person')) AS needs_person
            FROM billing.debt_case WHERE club_id = c.id AND state = 'open') d
          CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE by_card) AS late, count(*) FILTER (WHERE NOT by_card) AS to_deposit, coalesce(sum(kept) FILTER (WHERE NOT by_card), 0)::bigint AS to_deposit_minor
            FROM (SELECT p.how IN ('card', 'bank') AS by_card, p.taken_minor - (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state = 'done') AS kept
-             FROM billing.payment p WHERE p.club_id = c.id AND p.state = 'paid' AND CASE WHEN p.how IN ('card', 'bank')
-               THEN p.settled_at < now() - interval '7 days' AND NOT EXISTS (SELECT 1 FROM billing.payout_line WHERE payment_id = p.id)
-                 AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state <> 'won')
+             FROM billing.payment p LEFT JOIN usual u ON u.provider_account_id = p.provider_account_id
+             CROSS JOIN LATERAL (SELECT coalesce(p.received_on, (p.settled_at AT TIME ZONE c.time_zone)::date) AS on, (now() AT TIME ZONE c.time_zone)::date AS today) t
+             WHERE p.club_id = c.id AND p.state = 'paid' AND CASE WHEN p.how IN ('card', 'bank') THEN {LATE}
                ELSE p.cause <> 'deposit' AND NOT EXISTS (SELECT 1 FROM billing.deposit_payment WHERE payment_id = p.id) END) w WHERE kept > 0) m
-         WHERE $1::uuid[] IS NULL OR c.id = ANY($1) ORDER BY c.name, c.id",
-    )
-    .bind(clubs)
-    .fetch_all(db)
-    .await?)
+         WHERE $1::uuid[] IS NULL OR c.id = ANY($1) ORDER BY c.name, c.id"
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(db).await?)
 }
 
 /// The billing of every club, each with its newest run and what waits there.

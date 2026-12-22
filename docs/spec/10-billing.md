@@ -185,6 +185,9 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.
+- **Who owes is one number.** Today, Members and Owed count the same people: everybody with an account that has something unpaid, at the club it is owed to. What is not due yet counts too, and account credit does not, because it pays what is owed as soon as it is given. Somebody who owes at two clubs is one person with two lines. Companies are counted beside the people.
+- Owed also lists whoever is not being collected from yet, and says why: the day it is due, a payment on its way, a billing run that is not finished, the day the steps begin, or that Harbor may not charge them. The other views, such as Refused, hold only what is being collected.
+- An unpaid bill is not added to the next billing run. The steps collect it.
 - Harbor does not send the messages yet. It writes the event `debt.message_due`, for a rule on the event bus to act on.
 
 ## Refunds
@@ -194,6 +197,8 @@ One action, for all or a part of a payment, with a reason. The person also owes 
 ## Matching with the bank
 
 Each night Harbor asks the provider for its payouts and matches every line with a payment, a refund or a dispute. Whatever it cannot place is listed with the reason and held apart in the ledger until somebody says what it was. Cash, checks and wires are matched by hand: a deposit is made of payments, or waits until it is known whose money it is.
+
+A card or bank payment that no payout has named is listed once it has waited longer than usual at this club. Usual is what nineteen of twenty payments took, in the ninety days up to the provider's last payout, and never less than a day. Before a payout report has named a payment, Harbor cannot know, and the page says so. Payments from before the first report are left out. The list only shows: nobody owes anything because of it.
 
 ## Permissions
 

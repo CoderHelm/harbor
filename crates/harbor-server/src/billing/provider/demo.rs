@@ -6,6 +6,7 @@
 //! | --- | --- |
 //! | `declined` | declined, and trying later may work |
 //! | `stolen` | declined for good |
+//! | `expired` | declined for good, because the card has expired |
 //! | `timeout` | charged, and the answer is lost on the way back |
 //! | `lost` | the request is lost on the way there, and nothing is charged |
 //! | `silent` | charged, and it will not say so until it sends its notice |
@@ -64,7 +65,7 @@ impl Demo<'_> {
         if has("lost") {
             return Ok(silence());
         }
-        let state = if has("declined") || has("stolen") {
+        let state = if has("declined") || has("stolen") || has("expired") {
             "declined"
         } else if has("pending") {
             "pending"
@@ -152,10 +153,14 @@ fn said(kept: &Kept) -> Answer {
         "paid" => Outcome::Paid { provider_ref, amount_minor: kept.amount_minor, currency: kept.currency.clone() },
         "pending" => Outcome::Pending { provider_ref },
         _ => {
-            let stolen = kept.token.contains("stolen");
-            let (code, text) =
-                if stolen { ("stolen_card", "The card was reported stolen.") } else { ("insufficient_funds", "There was not enough money in the account.") };
-            Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: text.into(), try_again: !stolen }
+            let (code, text, try_again) = if kept.token.contains("stolen") {
+                ("stolen_card", "The card was reported stolen.", false)
+            } else if kept.token.contains("expired") {
+                ("expired_card", "The card has expired.", false)
+            } else {
+                ("insufficient_funds", "There was not enough money in the account.", true)
+            };
+            Outcome::Declined { provider_ref: Some(provider_ref), code: code.into(), text: text.into(), try_again }
         }
     })
 }

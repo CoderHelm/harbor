@@ -315,7 +315,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Everyone who owes something that is due. */
+        /** Everyone with something that is not paid. The filters find only what is being collected. */
         get: operations["findDebts"];
         put?: never;
         post?: never;
@@ -3982,7 +3982,7 @@ export interface components {
             last_payout_on?: string | null;
             /**
              * Format: int64
-             * @description Card and bank payments that no payout has held after a week.
+             * @description Card and bank payments that no payout has named, though the provider usually needs less time.
              */
             late: number;
             /** @description What the club has not set up yet: `provider` or `address`. */
@@ -4210,25 +4210,33 @@ export interface components {
         Debt: {
             /** Format: uuid */
             account_id: string;
+            /** @description Whether a new way to pay has to be asked for: there is none, or the bank said the card is no good. Not for who pays by invoice, or while a promise or a payment is open. */
+            ask_for_card: boolean;
             /** Format: date */
             blocked_since?: string | null;
+            /** @description The club sends invoices, and does not charge a card or a bank account. */
+            by_invoice: boolean;
             club: string;
             /** Format: uuid */
             club_id: string;
             currency: string;
             /** Format: int32 */
-            days: number;
+            days?: number | null;
             /**
              * Format: int64
              * @description What should have been paid by now.
              */
             due_minor: number;
-            /** Format: uuid */
-            id: string;
+            /**
+             * Format: uuid
+             * @description The debt, once Harbor collects it. Empty while it does not, and `waits` says why.
+             */
+            id?: string | null;
             /** @description A payment has no answer yet, so another one cannot be asked for. */
             in_flight: boolean;
             /** Format: date-time */
             last_at?: string | null;
+            /** @description What became of the last card or bank payment. `returned` when it was paid and the money was taken back. */
             last_state?: string | null;
             last_text?: string | null;
             /** @description The usual way to pay, when there is one. */
@@ -4236,14 +4244,20 @@ export interface components {
             method_expired: boolean;
             /** @description Whether the steps have come to one that needs a person. */
             needs_person: boolean;
-            /** @description Whether a new way to pay has to be asked for: there is none, or the bank said the card is no good. Not for who pays by invoice, or while a promise or a payment is open. */
-            ask_for_card: boolean;
             /** @description The next step that will be taken. Trying again is left out when it could not take any money. */
             next_action?: string | null;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description The day of the next step. While it `waits`, the day it is due or the day the steps begin. Empty when that is not known.
+             */
             next_on?: string | null;
+            /**
+             * Format: int64
+             * @description All that is not paid, with what is not due yet.
+             */
+            open_minor: number;
             /** Format: date */
-            opened_on: string;
+            opened_on?: string | null;
             payer?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -4258,6 +4272,11 @@ export interface components {
             tries: number;
             /** Format: int32 */
             version: number;
+            /**
+             * @description Why nothing is done about it yet: `payment` is on its way, `run` for a billing run that is not finished, `not_ours` when Harbor
+             *     may not charge them, `not_due`, or `grace` for the days a club waits after the day it was due. Empty once it is collected.
+             */
+            waits?: string | null;
             write_off?: Record<string, never> | null;
         };
         DebtDecision: {
@@ -4269,9 +4288,19 @@ export interface components {
         };
         DebtPage: {
             /** Format: int64 */
+            companies: number;
+            /**
+             * Format: int64
+             * @description How many accounts. Somebody can have one at each club.
+             */
             count: number;
             debts: components["schemas"]["Debt"][];
-            /** @description All of them together, by currency. */
+            /**
+             * Format: int64
+             * @description How many people and how many companies those accounts belong to.
+             */
+            people: number;
+            /** @description All that is not paid, by currency. */
             total: components["schemas"]["Sum"][];
         };
         DebtStep: {
@@ -5338,10 +5367,12 @@ export interface components {
             /** @description Cash, checks and wires that are in no deposit. */
             by_hand: components["schemas"]["Waiting"][];
             deposits: components["schemas"]["DepositRow"][];
-            /** @description Card and bank payments that no payout has held after a week. */
+            /** @description Card and bank payments that no payout has named, though the provider usually needs less time. */
             late: components["schemas"]["Waiting"][];
             payouts: components["schemas"]["PayoutRow"][];
             problems: components["schemas"]["PayoutLine"][];
+            /** @description Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`. */
+            reports: boolean;
         };
         /** @description When an offering meets each week. */
         Meets: {
@@ -8290,6 +8321,11 @@ export interface components {
             reference?: string | null;
             /** Format: date */
             taken_on: string;
+            /**
+             * Format: int32
+             * @description How long the provider usually takes to pay out at this club. Empty for money that does not go through one.
+             */
+            usual_days?: number | null;
         };
         Waits: {
             /**
@@ -8299,7 +8335,7 @@ export interface components {
             collected_minor: number;
             /**
              * Format: int64
-             * @description Debts that are open, and what is due on them.
+             * @description Accounts with something that is not paid, and all of it, with what is not due yet.
              */
             debts: number;
             /** Format: int64 */

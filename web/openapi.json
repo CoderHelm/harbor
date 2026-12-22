@@ -948,7 +948,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Everyone who owes something that is due.",
+        "summary": "Everyone with something that is not paid. The filters find only what is being collected.",
         "operationId": "findDebts",
         "parameters": [
           {
@@ -12733,7 +12733,7 @@
               "late": {
                 "type": "integer",
                 "format": "int64",
-                "description": "Card and bank payments that no payout has held after a week."
+                "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
               },
               "missing": {
                 "type": "array",
@@ -13375,14 +13375,13 @@
       "Debt": {
         "type": "object",
         "required": [
-          "id",
           "club_id",
           "club",
           "account_id",
+          "open_minor",
           "due_minor",
           "currency",
-          "opened_on",
-          "days",
+          "by_invoice",
           "promises_broken",
           "method_expired",
           "in_flight",
@@ -13396,12 +13395,20 @@
             "type": "string",
             "format": "uuid"
           },
+          "ask_for_card": {
+            "type": "boolean",
+            "description": "Whether a new way to pay has to be asked for: there is none, or the bank said the card is no good. Not for who pays by invoice, or while a promise or a payment is open."
+          },
           "blocked_since": {
             "type": [
               "string",
               "null"
             ],
             "format": "date"
+          },
+          "by_invoice": {
+            "type": "boolean",
+            "description": "The club sends invoices, and does not charge a card or a bank account."
           },
           "club": {
             "type": "string"
@@ -13414,7 +13421,10 @@
             "type": "string"
           },
           "days": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int32"
           },
           "due_minor": {
@@ -13423,8 +13433,12 @@
             "description": "What should have been paid by now."
           },
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The debt, once Harbor collects it. Empty while it does not, and `waits` says why."
           },
           "in_flight": {
             "type": "boolean",
@@ -13441,7 +13455,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "What became of the last card or bank payment. `returned` when it was paid and the money was taken back."
           },
           "last_text": {
             "type": [
@@ -13463,10 +13478,6 @@
             "type": "boolean",
             "description": "Whether the steps have come to one that needs a person."
           },
-          "ask_for_card": {
-            "type": "boolean",
-            "description": "Whether a new way to pay has to be asked for: there is none, or the bank said the card is no good. Not for who pays by invoice, or while a promise or a payment is open."
-          },
           "next_action": {
             "type": [
               "string",
@@ -13479,10 +13490,19 @@
               "string",
               "null"
             ],
-            "format": "date"
+            "format": "date",
+            "description": "The day of the next step. While it `waits`, the day it is due or the day the steps begin. Empty when that is not known."
+          },
+          "open_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All that is not paid, with what is not due yet."
           },
           "opened_on": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date"
           },
           "payer": {
@@ -13530,6 +13550,13 @@
             "type": "integer",
             "format": "int32"
           },
+          "waits": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why nothing is done about it yet: `payment` is on its way, `run` for a billing run that is not finished, `not_ours` when Harbor\nmay not charge them, `not_due`, or `grace` for the days a club waits after the day it was due. Empty once it is collected."
+          },
           "write_off": {
             "type": [
               "object",
@@ -13570,12 +13597,19 @@
         "required": [
           "debts",
           "count",
+          "people",
+          "companies",
           "total"
         ],
         "properties": {
-          "count": {
+          "companies": {
             "type": "integer",
             "format": "int64"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts. Somebody can have one at each club."
           },
           "debts": {
             "type": "array",
@@ -13583,12 +13617,17 @@
               "$ref": "#/components/schemas/Debt"
             }
           },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people and how many companies those accounts belong to."
+          },
           "total": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Sum"
             },
-            "description": "All of them together, by currency."
+            "description": "All that is not paid, by currency."
           }
         }
       },
@@ -16787,6 +16826,7 @@
         "required": [
           "payouts",
           "problems",
+          "reports",
           "late",
           "by_hand",
           "deposits"
@@ -16810,7 +16850,7 @@
             "items": {
               "$ref": "#/components/schemas/Waiting"
             },
-            "description": "Card and bank payments that no payout has held after a week."
+            "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
           },
           "payouts": {
             "type": "array",
@@ -16823,6 +16863,10 @@
             "items": {
               "$ref": "#/components/schemas/PayoutLine"
             }
+          },
+          "reports": {
+            "type": "boolean",
+            "description": "Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`."
           }
         }
       },
@@ -26100,6 +26144,14 @@
           "taken_on": {
             "type": "string",
             "format": "date"
+          },
+          "usual_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the provider usually takes to pay out at this club. Empty for money that does not go through one."
           }
         }
       },
@@ -26125,7 +26177,7 @@
           "debts": {
             "type": "integer",
             "format": "int64",
-            "description": "Debts that are open, and what is due on them."
+            "description": "Accounts with something that is not paid, and all of it, with what is not due yet."
           },
           "debts_minor": {
             "type": "integer",

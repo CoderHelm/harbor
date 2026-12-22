@@ -356,7 +356,9 @@ async fn installments_are_charged_when_they_are_due(pool: PgPool) {
         debts::daily(&app, w.club).await.unwrap();
     }
     assert_eq!((w.owes(0).await, w.provider_took().await), (6_000, 4_000));
-    assert_eq!(w.get("/v1/billing/debts").await["count"], 0, "the rest is not due yet");
+    let rest = w.get("/v1/billing/debts").await["debts"][0].clone();
+    assert_eq!((rest["id"].is_null(), rest["waits"].as_str(), rest["due_minor"].as_i64()), (true, Some("not_due"), Some(0)), "{rest}");
+    assert_eq!(rest["next_on"], json!(today + chrono::Days::new(30)));
     w.sound().await;
 }
 

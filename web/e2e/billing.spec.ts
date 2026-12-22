@@ -81,6 +81,20 @@ test("somebody who owes pays at the desk, and it can be given back", async ({ pa
   await expect(page.getByText(/^Owes /).first()).toBeVisible();
 });
 
+test("who owes is one number on every page", async ({ page }) => {
+  // Again when somebody pays in another test between two answers.
+  await expect(async () => {
+    const { attention } = await get<{ attention: { code: string; count: number }[] }>(page, "/v1/overview");
+    const people = attention.find((a) => a.code === "owes")!.count;
+    const owed = await get<{ people: number }>(page, "/v1/billing/debts");
+    const members = await get<{ count: number }>(page, "/v1/people?standing=owes");
+    expect([owed.people, members.count]).toEqual([people, people]);
+    await page.goto("/owed");
+    await expect(page.getByText(new RegExp(`^${people} people`))).toBeVisible({ timeout: 3000 });
+  }).toPass();
+  await expect(page.getByText(/^Pays by invoice, due /).first()).toBeVisible();
+});
+
 test("a total opens to what it is made of", async ({ page }) => {
   await page.goto(`/billing/${(await billed(page)).id}`);
   await page.locator("table a, table button.opens").first().click();
