@@ -48,6 +48,8 @@ Each action is a command: one row, saved before anything is sent.
 
 Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. `request.done` and `request.refused` are [events](04-api-and-events.md).
 
+**The activity log names whoever asked,** a member of staff or a member, with a line when it is asked and one for how it ended: `cancel_membership.asked`, then `cancel_membership.done`, `.refused` with the words, or `.not_known`. The same goes for every action but a visit, which has the entry log.
+
 Staff have a list of everything whose end nobody knows, and of every refusal that whoever asked has not heard yet. It stays there until somebody has told them. So nothing waits quietly.
 
 ## Area by area
@@ -153,9 +155,13 @@ When it is built, the other system takes the payments by its own payment call, b
 
 ## Rehearsal
 
-While connected, Harbor also works out what it would have answered itself, at the same moment and on the same facts. It never acts on it, and nobody waits for it. GitHub did the same with [reads only](https://blog.github.com/developer-skills/application-development/scientist/), for the same reason: a trial may not change anything.
+While connected, Harbor also works out what it would have said to a booking itself, at the same moment and on the same facts. It never acts on it. When it cannot be worked out, the booking goes on without it. GitHub did the same with [reads only](https://blog.github.com/developer-skills/application-development/scientist/), for the same reason: a trial may not change anything.
 
-Each difference has a reason in words, and stays open until somebody has looked at it. The page shows for each kind of data how many were compared, how many agreed and what is open.
+`GET /v1/clubs/{id}/front/compared` says how many were compared, how many agreed, and where they did not. A difference stays open until somebody says why, and an open one stops the switch.
+
+**Not compared yet:** doors, and what a membership costs. Amounts are compared by the [billing check](12-side-by-side.md) before every switch.
+
+A rehearsal of the whole switch is refused while something is passed on, because Harbor would decide for a moment. Do it before.
 
 ## The switch
 
@@ -163,9 +169,10 @@ One page for each club, one button. Nothing can be switched while
 
 - an action is still being checked,
 - a payment, a bank debit or anything else about money has no certain end, there or here. The page names the payer,
-- a difference about money is open, or others were not looked at,
-- the copy is older than the club allows,
+- a difference is open that nobody has looked at,
 - Harbor cannot do that part itself yet, such as a waitlist whose order the other system did not say.
+
+`GET /v1/clubs/{id}/front` lists all of it, and warns of a copy that is older than the club allows. **Harbor cannot see a bank debit or a payment on its way in the other system yet.** Somebody has to look there first.
 
 Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on with the copy. Then one transaction checks everything again and changes who decides. An action is either before it or after it, never both: each saves who decided while the switch cannot happen.
 
@@ -173,7 +180,7 @@ Pressing it first holds new actions for up to a minute, until the last answers a
 - **What was held goes on by itself**, once, in the system that then decides.
 - **If the quiet minute does not come, nothing has changed.** The page says what was still open, and what was held goes on where it would have gone.
 
-Going back is the same button until Harbor has billed or taken any money. A sale at the desk and a booking fee count. After that it is the [careful handover](12-side-by-side.md).
+Going back is one press until Harbor has billed or taken any money. `money_since` says it. A sale at the desk and a booking fee count. After that it is the [careful handover](12-side-by-side.md).
 
 ## What could go wrong
 
@@ -197,6 +204,9 @@ The last column is the test that proves it. A row without one is not proven yet.
 | A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |
 | A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
 | A booking in the middle of a switch? | It is made once: there before it, or in Harbor after it | `a_booking_in_the_middle_of_a_switch_is_made_once_in_harbor` |
+| A difference nobody noticed? | It is listed and stops the switch until somebody says why | `what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch` |
+| An answer on its way when the button is pressed? | The switch waits for it, up to a minute | `a_switch_waits_for_the_last_answer_and_then_harbor_decides` |
+| Who asked for it? | The activity log names whoever asked, and says how it ended | `the_log_says_who_asked_and_how_it_ended` |
 | A switch while something is open? | The database refuses it. What is held goes on once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
 | Something held and forgotten? | It ends as done or refused, and staff see it until whoever asked was told | `what_was_held_ends_where_somebody_sees_it`, `what_was_held_and_sent_is_never_called_refused_while_nobody_knows` |
 
@@ -229,4 +239,6 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving somebody up, choosing a spot, letting somebody in against the rules and waiving a late cancel are done in the other system, and Harbor says so |
 | Memberships and people | Adding and changing a person, a freeze and its end, a last day and a sale at the usual price, for staff. Contacts, notes and everything else about a person are changed in the other system |
 | Payments | Not built, and off |
-| Rehearsal, the page and the switch | Not built. The database already refuses a change of who decides while a request is open |
+| Rehearsal | Built for bookings. Doors and prices are not compared |
+| The switch | Built as part of the switch of a [move](05-moving-your-data.md), with the quiet minute, what is in the way and the way back. It does not ask the other system about debits |
+| The page for it | Not built. The routes are there |

@@ -1121,7 +1121,8 @@ async fn with_code(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<Pro
     }
     let mut tx = pool.begin().await?;
     // Used up by the first try, whatever comes of it.
-    let row: Option<(Uuid, String, String, Vec<String>, Option<String>)> = sqlx::query_as(
+    type Code = (Uuid, String, String, Vec<String>, Option<String>);
+    let row: Option<Code> = sqlx::query_as(
         "UPDATE members.session s SET code_used_at = now(), last_used_at = now(), key_print = $3, key_point = $4 FROM members.session b
          WHERE s.code_hash = $1 AND s.app_id = $2 AND s.code_used_at IS NULL AND s.code_expires_at > now() AND s.ended_at IS NULL AND b.id = s.id
          RETURNING s.id, s.redirect, s.challenge, s.scopes, b.key_print",

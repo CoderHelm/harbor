@@ -20,6 +20,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::connected::command::SentRequest;
+use crate::connected::rehearsal::Would;
 use crate::connected::{self, About, Way, classes, reply};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -303,6 +304,23 @@ async fn seat(tx: &mut PgConnection, booking: Uuid, s: &Session, cover: Option<C
 
 fn about(s: &Session, person: Uuid) -> About {
     About { club: s.club_id, area: "classes", person: Some(person), activity: Some(s.activity_id) }
+}
+
+/// What Harbor would say to this if it decided. It changes nothing.
+pub(crate) async fn would(db: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<Would> {
+    let no = |words: String| Would { says: "refused", words: Some(words) };
+    let asked = ask(db, s, b.person_id, true).await?;
+    if !asked.refusals.is_empty() {
+        return Ok(no(asked.refusals.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ")));
+    }
+    if s.taken < s.capacity {
+        return Ok(Would { says: "booked", words: None });
+    }
+    let open = Utc::now() <= rules::terms(db, s.activity_id, s.club_id).await?.waitlist_until(s.starts_at);
+    if b.or_wait && s.waiting < s.waitlist_size && open {
+        return Ok(Would { says: "waiting", words: None });
+    }
+    Ok(no(format!("{} is full.", s.name)))
 }
 
 /// Books a place under this id, or joins the waitlist. The caller holds the session.

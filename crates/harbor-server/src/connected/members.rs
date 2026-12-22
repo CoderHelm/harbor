@@ -2,13 +2,12 @@
 //! what can be said to it exactly, and refuses the rest in words. All of it is about money.
 
 use harbor_core::acting::Act;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::command::{Command, New, open};
 use super::{About, Link, Way, link, not_there, their_id, way};
-use crate::change::audit;
 use crate::error::{Error, Result};
 use crate::imports;
 use crate::memberships::changes::{NewChange, Wanted};
@@ -27,13 +26,6 @@ pub async fn passed_on(tx: &mut PgConnection, club: Uuid, payer: Option<Uuid>) -
 /// The person who pays, when it is a person and not a company.
 pub async fn payer(tx: &mut PgConnection, account: Uuid) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(account).fetch_one(tx).await?)
-}
-
-async fn ask(tx: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Command> {
-    let (what, payer, actor) = (new.act.kind().text(), new.payer, new.actor);
-    let made = open(tx, link, new).await?;
-    audit(tx, actor, "request.asked", ("request", made.id), payer, None, Some(json!({ "what": what }))).await?;
-    Ok(made)
 }
 
 fn about(link: &Link, payer: Uuid) -> About {
@@ -74,7 +66,7 @@ pub async fn change(tx: &mut PgConnection, link: &Link, m: &Row, payer: Option<U
         payer: Some(payer),
         member: None,
     };
-    ask(tx, link, new).await
+    open(tx, link, new).await
 }
 
 /// Asks for a new membership at the price that was shown. Another price there is a refusal.
@@ -111,7 +103,7 @@ pub async fn join(
         payer: Some(n.payer_id),
         member: None,
     };
-    ask(tx, link, new).await
+    open(tx, link, new).await
 }
 
 /// Writes a last day into the copy. A new membership and a freeze have rows of their own there, whose ids nobody said,

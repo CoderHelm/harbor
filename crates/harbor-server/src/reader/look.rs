@@ -33,9 +33,10 @@ impl Reader {
         for row in listed.0 {
             let [schema, table, name, kind] = <[String; 4]>::try_from(row).map_err(|_| Failure::Broke { at: "The list of tables".into() })?;
             let column = FoundColumn { name, kind };
+            let full = found.len() == MOST_TABLES;
             match found.last_mut() {
                 Some(last) if last.schema == schema && last.table == table => last.columns.push(column),
-                _ if found.len() == MOST_TABLES => break,
+                _ if full => break,
                 _ => found.push(Found { schema, table, columns: vec![column], rows: Vec::new() }),
             }
         }

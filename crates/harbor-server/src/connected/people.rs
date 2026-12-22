@@ -2,13 +2,12 @@
 
 use chrono::NaiveDate;
 use harbor_core::acting::{Act, Details, Made};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::command::{Command, New, open};
 use super::{About, Link, Way, link, not_there, their_id, way};
-use crate::change::audit;
 use crate::error::{Error, Result};
 use crate::imports;
 use crate::people::{self, NewPerson, PersonChange, Profile};
@@ -60,9 +59,7 @@ pub async fn add(tx: &mut PgConnection, link: &Link, n: &NewPerson, actor: &Valu
         payer: None,
         member: None,
     };
-    let made = open(tx, link, new).await?;
-    audit(tx, actor, "request.asked", ("request", made.id), None, None, Some(json!({ "what": "add_person" }))).await?;
-    Ok(made)
+    open(tx, link, new).await
 }
 
 /// Asks for a change of what both systems know about somebody. None when nothing is different.
@@ -102,9 +99,7 @@ pub async fn change(tx: &mut PgConnection, link: &Link, before: &Profile, c: &Pe
         payer: None,
         member: None,
     };
-    let made = open(tx, link, new).await?;
-    audit(tx, actor, "request.asked", ("request", made.id), Some(before.id), None, Some(json!({ "what": "change_person" }))).await?;
-    Ok(Some(made))
+    open(tx, link, new).await.map(Some)
 }
 
 /// Writes what was done there into the copy.

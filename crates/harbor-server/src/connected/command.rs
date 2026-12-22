@@ -155,6 +155,7 @@ pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Co
         .fetch_optional(&mut *db)
         .await?;
         if let Some(made) = made {
+            noted(db, &made, "asked", None).await?;
             return Ok(made);
         }
         let there: Option<Command> =
@@ -246,12 +247,19 @@ async fn not_known(app: &App, link: &Link, command: &Command) -> Result<()> {
         Some(Find::ByHand(what)) => (LOOKS[5], Some(what)),
         None => (LOOKS[5], Some(LOOK_THERE)),
     };
-    sqlx::query("UPDATE platform.command SET state = 'not_known', look_at = now() + make_interval(secs => $2), by_hand = $3 WHERE id = $1 AND state = 'sent'")
-        .bind(command.id)
-        .bind(wait as f64)
-        .bind(by_hand)
-        .execute(&app.pool)
-        .await?;
+    let mut tx = app.pool.begin().await?;
+    let now = sqlx::query(
+        "UPDATE platform.command SET state = 'not_known', look_at = now() + make_interval(secs => $2), by_hand = $3 WHERE id = $1 AND state = 'sent'",
+    )
+    .bind(command.id)
+    .bind(wait as f64)
+    .bind(by_hand)
+    .execute(&mut *tx)
+    .await?;
+    if now.rows_affected() == 1 {
+        noted(&mut tx, command, "not_known", None).await?;
+    }
+    tx.commit().await?;
     app.wake(Utc::now() + TimeDelta::seconds(wait)).await
 }
 
@@ -275,6 +283,31 @@ async fn decide(app: &App, id: Uuid, end: End) -> Result<()> {
     tx.commit().await?;
     app.publish().await;
     Ok(())
+}
+
+/// Writes into the activity log what was asked and how it ended, always with the name of whoever asked. The action is
+/// such as `cancel_membership.asked` and then `cancel_membership.done`, `.refused` or `.not_known`. A visit has the entry log.
+async fn noted(tx: &mut PgConnection, command: &Command, how: &str, words: Option<&str>) -> Result<()> {
+    let subject = match command.act.kind() {
+        Kind::WriteVisit => return Ok(()),
+        Kind::Book | Kind::CancelBooking | Kind::ShowUp => "booking",
+        Kind::AddPerson | Kind::ChangePerson => "person",
+        Kind::Join | Kind::Freeze | Kind::EndFreeze | Kind::CancelMembership => "membership",
+    };
+    let mut after = json!({ "club_id": command.club_id, "request_id": command.id });
+    for (name, value) in [("reason", &command.asked["reason"]), ("with_id", &command.asked["session_id"])] {
+        if !value.is_null() {
+            after[name] = value.clone();
+        }
+    }
+    if let Act::Join { price_minor, currency, .. } = &command.act.0 {
+        after["amount_minor"] = json!(price_minor);
+        after["currency"] = json!(currency);
+    }
+    if let Some(words) = words {
+        after["words"] = json!(words);
+    }
+    audit(tx, &command.actor, &format!("{}.{how}", command.kind), (subject, command.subject_id), command.person_id, None, Some(after)).await
 }
 
 /// Tells everybody who waits for it. Ids only, as in every event.
@@ -315,12 +348,13 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
     .bind(state)
     .bind(made)
     .bind(&reason)
-    .bind(words)
+    .bind(&words)
     .bind(copy_problem)
     .bind(by.map(|b| b.0))
     .bind(by.map(|b| b.1))
     .execute(&mut *tx)
     .await?;
+    noted(tx, &command, state, words.as_deref()).await?;
     if reason.as_deref() == Some("not_reachable") && command.kind == "write_visit" && command.tries < MOST_TRIES {
         return again(tx, &command).await;
     }
@@ -391,15 +425,22 @@ async fn go_on(app: &App, id: Uuid, state: &str) -> Result<()> {
 
 /// Looks for it there. Only one at a time does.
 async fn look(app: &App, id: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let stopped: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.command WHERE id = $1 AND state = 'sent' FOR UPDATE)").bind(id).fetch_one(&mut *tx).await?;
     let mine: Option<Command> = sqlx::query_as(fixed(format!(
         "UPDATE platform.command SET state = 'not_known', look_at = now() + make_interval(secs => $2)
          WHERE id = $1 AND state IN ('sent', 'not_known') AND look_at <= now() RETURNING {COLUMNS}"
     )))
     .bind(id)
     .bind(STOPPED_AFTER as f64)
-    .fetch_optional(&app.pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(command) = mine else { return Ok(()) };
+    if stopped {
+        noted(&mut tx, &command, "not_known", None).await?;
+    }
+    tx.commit().await?;
     let Some(sent_at) = command.sent_at else { return Ok(()) };
     let Some(link) = link(&mut *app.pool.acquire().await?, command.club_id).await? else { return Ok(()) };
     let late = match link.connector.about().can(command.act.kind()) {
@@ -476,9 +517,13 @@ async fn release(app: &App, id: Uuid) -> Result<()> {
                 .bind(id)
                 .bind(state)
                 .bind(&reason)
-                .bind(words)
+                .bind(&words)
                 .execute(&mut *tx)
                 .await?;
+            // Harbor's own code has written down what it did.
+            if state == "refused" {
+                noted(&mut tx, &command, state, words.as_deref()).await?;
+            }
             tell(&mut tx, &command, &command.actor, state, reason.as_deref()).await?;
             tx.commit().await?;
             app.publish().await;
@@ -586,7 +631,7 @@ pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         return Err(Error::conflict("Nobody knows yet how this ended."));
     }
     seen(tx, id).await?;
-    audit(tx, &caller.actor(), "request.told", ("request", id), command.person_id, None, None).await?;
+    audit(tx, &caller.actor(), "request.told", ("request", id), command.person_id, None, Some(json!({ "club_id": command.club_id }))).await?;
     let answer = Answer::unversioned(StatusCode::OK, &shown(tx, id).await?)?;
     change.finish(&app, answer).await
 }
@@ -628,7 +673,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let end =
         if body.done { End::Done(Made::default()) } else { End::Refused("refused_there".into(), "The club looked, and it was not done. Ask again.".into()) };
     decided(tx, id, end, Some((&actor, note))).await?;
-    audit(tx, &actor, "request.settled", ("request", id), command.person_id, None, Some(json!({ "done": body.done, "note": note }))).await?;
+    audit(tx, &actor, "request.settled", ("request", id), command.person_id, None, Some(json!({ "club_id": club, "done": body.done, "reason": note }))).await?;
     let answer = Answer::unversioned(StatusCode::OK, &shown(tx, id).await?)?;
     change.finish(&app, answer).await
 }

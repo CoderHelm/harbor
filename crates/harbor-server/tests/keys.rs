@@ -37,6 +37,7 @@ const FREE: &[&str] = &[
     "POST /v1/schedule/sessions/{id}/attendance",
     // The version stands in If-Match, and a request ends once.
     "PUT /v1/clubs/{id}/front",
+    "POST /v1/clubs/{id}/front/compared/{request}/look",
     "POST /v1/requests/{id}/settle",
     "POST /v1/requests/{id}/told",
     // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.

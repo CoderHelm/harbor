@@ -19,7 +19,7 @@ use super::{CLUB_RULE, ClubRule, club_rule, prepare};
 use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
-use crate::change::{Answer, audit, begun, event, expected_version};
+use crate::change::{Answer, audit, begun, event};
 use crate::error::{Error, Problem, Result};
 use crate::outside::{check_url, signed_by};
 use crate::people;
@@ -233,7 +233,7 @@ pub struct AddressStop {
 }
 
 /// Why nothing goes to this address, when that is so. Phones are the same when their last ten digits are.
-pub(super) async fn stopped(db: &mut PgConnection, channel: &str, address: &str) -> Result<Option<String>> {
+pub(crate) async fn stopped(db: &mut PgConnection, channel: &str, address: &str) -> Result<Option<String>> {
     let why: Option<(String,)> = sqlx::query_as(
         "SELECT why FROM messages.address_stop WHERE channel = $1 AND lifted_at IS NULL
            AND (lower(address) = lower($2) OR ($1 = 'sms' AND right(regexp_replace(address, '\\D', '', 'g'), 10) = right(regexp_replace($2, '\\D', '', 'g'), 10))) LIMIT 1",

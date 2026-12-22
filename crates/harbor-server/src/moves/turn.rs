@@ -20,6 +20,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
+use crate::connected::{quiet, rehearsal};
 use crate::error::{Error, Problem, Result};
 use crate::imports::zip_up;
 use crate::schedule::lock_schedule;
@@ -201,6 +202,15 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     about.preparing()?;
     let club = about.club()?;
     no_load(tx, about.source()?).await?;
+    if body.rehearsal {
+        let passes: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.connected WHERE club_id = $1 AND areas <> '{}')").bind(club).fetch_one(&mut **tx).await?;
+        if passes {
+            return Err(Error::conflict(
+                "Harbor passes on what this club does to your current system. A rehearsal would keep it from there. Stop passing it on, rehearse, and then begin again.",
+            ));
+        }
+    }
     let new = Uuid::now_v7();
     let mut people = Vec::new();
     let name = match body.what.as_str() {
@@ -218,6 +228,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                     // Named first, because it is what somebody has to do now.
                     left_open(tx, &about, "club", &[]).await?;
                     Box::pin(closed_gates(tx, &about)).await?;
+                    rehearsal::no_open(tx, club).await?;
                     payers::settled(tx, &about, None).await?;
                 }
                 None => {}
@@ -386,6 +397,22 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
 }
 
 async fn run_now(app: &App, id: Uuid) -> Result<()> {
+    let club: Option<Uuid> = sqlx::query_scalar(
+        "SELECT m.club_id FROM platform.move_turn t JOIN platform.move m ON m.id = t.move_id WHERE t.id = $1 AND t.state = 'switching' AND m.club_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let Some(club) = club else { return Box::pin(change_hands(app, id)).await };
+    let held = quiet::begin(app, club).await?;
+    let ended = Box::pin(change_hands(app, id)).await;
+    if held {
+        quiet::end(app, club).await?;
+    }
+    ended
+}
+
+async fn change_hands(app: &App, id: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     alone(&mut tx, false).await?;
     let work: Option<Work> = sqlx::query_as(
@@ -412,6 +439,7 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             changing_hands(&mut tx).await?;
             if work.what == "club" && !work.rehearsal {
                 Box::pin(closed_gates(&mut tx, &about)).await?;
+                rehearsal::no_open(&mut tx, club).await?;
                 left_open(&mut tx, &about, "club", &[]).await?;
             }
             if work.what != "classes" && !work.rehearsal {

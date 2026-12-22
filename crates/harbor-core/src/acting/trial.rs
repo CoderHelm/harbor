@@ -99,7 +99,7 @@ pub fn passes(connector: &dyn Connector, stand: &dyn Stand) {
     }
     for (ask, word) in stand.asks() {
         let name = format!("{ask:?}");
-        let mut asked = |faults: &[Fault]| Try::new(connector, stand, faults).run(&name, false, |c, place, heard| c.ask(place, &ask, heard));
+        let asked = |faults: &[Fault]| Try::new(connector, stand, faults).run(&name, false, |c, place, heard| c.ask(place, &ask, heard));
         assert_eq!(asked(&[]), Ended::Said(word));
         for fault in [Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
             let said = asked(&[fault]);

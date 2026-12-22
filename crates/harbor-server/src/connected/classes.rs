@@ -9,8 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::command::{Command, New, open};
-use super::{About, Link, link, not_there, their_id};
-use crate::change::audit;
+use super::{About, Link, link, not_there, rehearsal, their_id};
 use crate::error::{Error, Result};
 use crate::imports;
 use crate::schedule::bookings::{self, CancelBooking, Mark, NewBooking, Place};
@@ -43,19 +42,6 @@ fn about(s: &Session, person: Uuid) -> About {
     About { club: s.club_id, area: "classes", person: Some(person), activity: Some(s.activity_id) }
 }
 
-/// Writes down who asked, once for each request.
-async fn noted(tx: &mut PgConnection, actor: &Value, what: &str, s: &Session, command: &Command) -> Result<()> {
-    let before: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.audit_log WHERE subject_type = 'request' AND subject_id = $1)")
-        .bind(command.id)
-        .fetch_one(&mut *tx)
-        .await?;
-    if before {
-        return Ok(());
-    }
-    let about = json!({ "name": s.name, "starts_local": s.starts_local, "what": what });
-    audit(tx, actor, "request.asked", ("request", command.id), command.person_id, None, Some(about)).await
-}
-
 /// Asks for a place. The other system's rules and prices count, not Harbor's.
 pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBooking, actor: &Value, member: Option<Uuid>) -> Result<Command> {
     if let Some(holder) = b.booked_by_id
@@ -82,7 +68,15 @@ pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBookin
         member,
     };
     let made = open(tx, link, new).await?;
-    noted(tx, actor, "book", s, &made).await?;
+    // Worked out now, on the facts of now. Should it fail, the booking goes on without it.
+    sqlx::query("SAVEPOINT would").execute(&mut *tx).await?;
+    match bookings::would(tx, s, b).await {
+        Ok(would) => rehearsal::keep(tx, made.id, &would).await?,
+        Err(e) => {
+            tracing::warn!(command = %made.id, error = %e, "what Harbor would say could not be worked out");
+            sqlx::query("ROLLBACK TO SAVEPOINT would").execute(&mut *tx).await?;
+        }
+    }
     Ok(made)
 }
 
@@ -110,7 +104,6 @@ pub async fn cancel(tx: &mut PgConnection, link: &Link, s: &Session, b: &Place, 
     let act = Act::CancelBooking { booking, person, session };
     let asked = json!(AskedOf { session_id: s.id, booking_id: b.id, waive: None, state: None });
     let made = open(tx, link, New { about: about(s, b.person_id), key: key(s, b.person_id), subject: b.id, act, asked, actor, payer: None, member }).await?;
-    noted(tx, actor, "cancel_booking", s, &made).await?;
     Ok(made)
 }
 
@@ -133,7 +126,6 @@ pub async fn came(tx: &mut PgConnection, link: &Link, s: &Session, b: &Place, m:
     let asked = json!(AskedOf { session_id: s.id, booking_id: b.id, waive: None, state: Some(m.state.clone()) });
     let made =
         open(tx, link, New { about: about(s, b.person_id), key: key(s, b.person_id), subject: b.id, act, asked, actor, payer: None, member: None }).await?;
-    noted(tx, actor, "show_up", s, &made).await?;
     Ok(made)
 }
 

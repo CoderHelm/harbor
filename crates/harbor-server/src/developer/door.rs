@@ -268,7 +268,8 @@ impl FromRequestParts<App> for Member {
         if !tied && !scheme.eq_ignore_ascii_case("bearer") {
             return Err(Error::signed_out());
         }
-        let row: Option<(Uuid, String, Uuid, Vec<String>, Uuid, DateTime<Utc>, Option<String>)> = sqlx::query_as(
+        type Token = (Uuid, String, Uuid, Vec<String>, Uuid, DateTime<Utc>, Option<String>);
+        let row: Option<Token> = sqlx::query_as(
             "SELECT p.id, p.first_name || ' ' || p.last_name, s.id, s.scopes, s.app_id, s.proved_at, s.key_print
              FROM members.token t JOIN members.session s ON s.id = t.session_id JOIN people.person p ON p.id = s.person_id
              WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND s.ended_at IS NULL AND s.expires_at > now() AND people.may_sign_in(p)",

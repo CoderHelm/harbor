@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use harbor_core::acting::{About, Kind, find};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,14 +12,21 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::door::copy_as_of;
+use super::rehearsal;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
+use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::moves::owner::AREAS;
+use crate::moves::{MOVE, MoveRow, steps};
 
 /// What Harbor can pass on. Payments are not among them until a double charge is ruled out.
 const PASSED_ON: [&str; 4] = ["access", "classes", "memberships", "people"];
+
+/// No connector can say this yet, so a person has to look.
+const UNSEEN: &str = "Harbor cannot see whether a payment or a bank debit is still on its way in your current system. Look there before you switch.";
 
 /// Harbor in front of the system a club has today.
 #[derive(Debug, Serialize, ToSchema)]
@@ -36,6 +43,19 @@ pub struct ClubFront {
     pub checking: i64,
     /// New requests wait until then, because a switch is under way.
     pub holding_until: Option<DateTime<Utc>>,
+    /// The move this belongs to. Its `turns` switch the club and go back.
+    pub move_id: Uuid,
+    /// What a switch would be refused for now, in sentences. Empty when it can happen.
+    pub in_the_way: Vec<String>,
+    /// When what Harbor has from the current system was true.
+    pub copy_as_of: Option<DateTime<Utc>>,
+    /// It is older than the club allows. This is no reason for a refusal, and worth a look before a switch.
+    pub copy_old: bool,
+    /// The switch that Harbor runs this club by, once there was one.
+    pub turn_id: Option<Uuid>,
+    pub switched_at: Option<DateTime<Utc>>,
+    /// Harbor has billed or taken money since the switch. Going back is then a handover with a list, and no longer one press.
+    pub money_since: bool,
     /// Send it in `If-Match` to change this. 0 before the first time.
     pub version: i32,
 }
@@ -84,6 +104,8 @@ pub struct ClubFrontChoice {
 #[derive(FromRow)]
 struct Row {
     club: String,
+    source: String,
+    move_id: Uuid,
     connection_id: Uuid,
     connector: String,
     areas: Option<Vec<String>>,
@@ -97,7 +119,7 @@ struct Row {
 
 async fn row(db: &mut PgConnection, club: Uuid) -> Result<Row> {
     let found: Option<Row> = sqlx::query_as(
-        "SELECT b.name AS club, a.id AS connection_id, a.connector, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until, c.version
+        "SELECT b.name AS club, m.source, m.id AS move_id, a.id AS connection_id, a.connector, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until, c.version
          FROM platform.club b JOIN platform.move m ON m.club_id = b.id AND m.state IN ('preparing', 'switched') JOIN platform.feed f ON f.source = m.source
          JOIN platform.app_connection a ON a.feed_id = f.id LEFT JOIN platform.connected c ON c.club_id = b.id WHERE b.id = $1",
     )
@@ -131,6 +153,45 @@ fn why_not(area: &str, about: &About) -> Option<&'static str> {
     (!can).then_some("Harbor does not know how to do this in your current system.")
 }
 
+/// Whether Harbor has billed or taken any money at this club since then. A sale at the desk and a booking fee count.
+async fn money(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.invoice WHERE club_id = $1 AND created_at >= $2) OR EXISTS (SELECT 1 FROM billing.payment WHERE club_id = $1 AND created_at >= $2)
+           OR EXISTS (SELECT 1 FROM desk.sale WHERE club_id = $1 AND created_at >= $2)",
+    )
+    .bind(club)
+    .bind(since)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Everything a switch of the whole club is refused for, as far as it is known now. The switch looks again itself.
+async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<Vec<String>> {
+    let about: MoveRow = sqlx::query_as(fixed(format!("{MOVE} WHERE id = $1"))).bind(move_id).fetch_one(&mut *db).await?;
+    let (_, gates) = steps::now(&mut *db, &about).await?;
+    let mut all: Vec<String> = gates.iter().filter(|g| !g.passed && g.passed_over.is_none()).map(|g| format!("{}: {}", g.title, g.evidence)).collect();
+    let payers: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.first_name || ' ' || p.last_name FROM platform.command c JOIN people.person p ON p.id = c.payer_id
+         WHERE c.club_id = $1 AND c.state IN ('saved', 'sent', 'not_known') ORDER BY 1 LIMIT 20",
+    )
+    .bind(club)
+    .fetch_all(&mut *db)
+    .await?;
+    all.extend(payers.iter().map(|name| format!("Something about money for {name} has no certain end yet.")));
+    let checking: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE club_id = $1 AND payer_id IS NULL AND state IN ('saved', 'sent', 'not_known')")
+            .bind(club)
+            .fetch_one(&mut *db)
+            .await?;
+    if checking > 0 {
+        all.push("Harbor is still finding out how some requests ended.".into());
+    }
+    if let Err(Error::Told(no)) = rehearsal::no_open(&mut *db, club).await {
+        all.push(no.detail);
+    }
+    Ok(all)
+}
+
 pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
     let row = row(&mut *db, club).await?;
     let connector = find(&row.connector).ok_or_else(|| Error::because(404, "not_found", "Harbor can read this system, and cannot act in it."))?;
@@ -158,9 +219,28 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
     let set = FrontDoors::default();
     let checking = sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE club_id = $1 AND state IN ('held', 'saved', 'sent', 'not_known')")
         .bind(club)
-        .fetch_one(db)
+        .fetch_one(&mut *db)
         .await?;
+    let turn: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, switched_at FROM platform.move_turn WHERE move_id = $1 AND what = 'club' AND state = 'switched' AND NOT rehearsal ORDER BY switched_at DESC LIMIT 1",
+    )
+    .bind(row.move_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let money_since = match turn {
+        None => false,
+        Some((_, since)) => money(&mut *db, club, since).await?,
+    };
+    let copy_as_of = copy_as_of(&mut *db, &row.source).await?;
+    let in_the_way = if turn.is_some() { Vec::new() } else { Box::pin(in_the_way(&mut *db, club, row.move_id)).await? };
     Ok(ClubFront {
+        move_id: row.move_id,
+        in_the_way,
+        copy_as_of,
+        copy_old: copy_as_of.is_none_or(|t| Utc::now() - t > TimeDelta::hours(row.copy_hours.unwrap_or(set.copy_hours).into())),
+        turn_id: turn.map(|t| t.0),
+        switched_at: turn.map(|t| t.1),
+        money_since,
         club_id: club,
         club: row.club,
         system: about.name.into(),
@@ -171,7 +251,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
             copy_hours: row.copy_hours.unwrap_or(set.copy_hours),
             without_answer: row.without_answer.unwrap_or(set.without_answer),
         },
-        unknown: about.unknown.iter().map(|u| (*u).into()).collect(),
+        unknown: about.unknown.iter().copied().chain([UNSEEN]).map(Into::into).collect(),
         checking,
         holding_until: row.holding_until.filter(|t| *t > Utc::now()),
         version: row.version.unwrap_or(0),

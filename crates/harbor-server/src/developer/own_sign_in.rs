@@ -158,7 +158,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let before = before.map(serde_json::to_value).transpose()?;
     audit(tx, &caller.actor(), "app.own_sign_in_saved", ("app", id), None, before, Some(serde_json::to_value(&after)?)).await?;
     touched(tx, &caller, id).await?;
-    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&after)? }).await
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &after)?).await
 }
 
 /// Stop taking tokens of the club's own sign-in, and sign out everybody who came in with one.
@@ -183,7 +183,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     audit(tx, &caller.actor(), "app.own_sign_in_removed", ("app", id), None, None, None).await?;
     touched(tx, &caller, id).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await
 }
 
 async fn touched(tx: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<()> {
@@ -311,7 +311,7 @@ pub async fn link(State(app): State<App>, me: Member, headers: HeaderMap, Json(b
     } else {
         oauth::note_way(tx, Some(me.site.id), me.id, "member.account_linked").await?;
     }
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::command::{self, New};
-use super::{About, Link, Way, link, their_id, way, way_now, wire};
+use super::{About, Link, Way, their_id, way, way_now, wire};
 use crate::access::{Club, Found, blocked, who};
 use crate::app::App;
 use crate::error::Result;

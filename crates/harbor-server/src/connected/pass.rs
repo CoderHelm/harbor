@@ -2,7 +2,7 @@
 //! time, so that a sign-in that ended opens no door.
 
 use chrono::{DateTime, Utc};
-use harbor_core::access::{EntryDecision, Phone};
+use harbor_core::access::Phone;
 use harbor_core::phone_code::{self, PhoneCode, still_held};
 use serde_json::{Value, json};
 use sqlx::PgConnection;

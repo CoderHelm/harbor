@@ -68,6 +68,11 @@ CREATE TABLE platform.command (
   seen_at      timestamptz,
   -- it is done there, and could not be written here
   copy_problem text,
+  -- what Harbor would have said itself, and who looked at it when the other system said something else
+  would        text CHECK (would IN ('booked', 'waiting', 'refused')),
+  would_words  text,
+  would_note   text,
+  would_looked_by jsonb,
   CHECK ((state IN ('done', 'refused')) = (decided_at IS NOT NULL)),
   CHECK (state NOT IN ('sent', 'not_known') OR (sent_at IS NOT NULL AND look_at IS NOT NULL)),
   CHECK (state <> 'refused' OR (reason IS NOT NULL AND words IS NOT NULL)),
@@ -115,6 +120,14 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER command_goes_forward BEFORE INSERT OR UPDATE ON platform.command FOR EACH ROW EXECUTE FUNCTION platform.command_goes_forward();
+
+-- What Harbor would have said next to what the other system said. Only a real answer counts.
+CREATE VIEW platform.compared AS
+  SELECT c.*, c.would = c.there AS agreed, c.would_looked_by IS NOT NULL AS looked
+  FROM (SELECT id, club_id, kind, person_id, asked_at, words, would, would_words, would_looked_by,
+      CASE WHEN state = 'refused' THEN 'refused' WHEN (made ->> 'waiting')::boolean THEN 'waiting' ELSE 'booked' END AS there
+    FROM platform.command
+    WHERE would IS NOT NULL AND NOT here AND settled_by IS NULL AND (state = 'done' OR (state = 'refused' AND reason <> 'not_reachable'))) c;
 CREATE TRIGGER command_stays BEFORE DELETE OR TRUNCATE ON platform.command FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
 
 -- Harbor does not take over what the other system may still be working on. What is held was not sent, and goes on after.

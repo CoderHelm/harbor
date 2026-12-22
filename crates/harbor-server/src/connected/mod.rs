@@ -8,6 +8,8 @@ pub mod door;
 pub mod members;
 pub mod pass;
 pub mod people;
+pub mod quiet;
+pub mod rehearsal;
 pub mod reply;
 pub mod setting;
 pub mod wire;

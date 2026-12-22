@@ -411,6 +411,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(connected::command::one))
         .routes(routes!(connected::command::told))
         .routes(routes!(connected::command::settle))
+        .routes(routes!(connected::rehearsal::list))
+        .routes(routes!(connected::rehearsal::look))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))

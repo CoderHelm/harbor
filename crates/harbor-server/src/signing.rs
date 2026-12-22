@@ -15,10 +15,10 @@ use uuid::Uuid;
 
 use crate::access::{self, AtClub, Club};
 use crate::address::Address;
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
-use crate::developer::door::Address;
 use crate::developer::limits::{self, Limit};
 use crate::documents::{FILES, Question, club_for, download, fill, locked_file, needed, print_of, values};
 use crate::error::{Error, Problem, Result};
@@ -48,7 +48,7 @@ pub struct SignLink {
 impl FromRequestParts<App> for SignLink {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let Address(from) = Address::from_request_parts(parts, app).await?;
+        let Address(from) = Address::of(parts);
         let read = |name: &str| parts.headers.get(name).and_then(|v| v.to_str().ok()).map(auth::hash);
         Ok(Self { token: read("x-harbor-link").ok_or_else(no_link)?, pass: read("x-harbor-pass"), from })
     }

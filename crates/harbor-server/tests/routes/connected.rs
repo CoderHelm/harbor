@@ -9,6 +9,8 @@ pub fn routes() -> Vec<Route> {
     vec![
         ("readClubFront", May("imports.run", Its), none()),
         ("saveClubFront", May("imports.run", Its), json!({ "areas": [], "doors": doors })),
+        ("listCompared", May("imports.run", Its), none()),
+        ("lookAtDifference", May("imports.run", Its), json!({ "note": "x" })),
         ("listRequests", May("desk.use", Its), none()),
         ("readRequest", May("desk.use", Its), none()),
         ("toldAboutRequest", May("desk.use", Its), none()),

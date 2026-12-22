@@ -57,7 +57,7 @@ pub struct MoveRow {
     pub version: i32,
 }
 
-const MOVE: &str = "SELECT id, name, club_id, source, size, switch_on, billing_day, lead, state, frozen_at, last_import_id, sample, switched_at, keep_files, closed_at, version FROM platform.move";
+pub(crate) const MOVE: &str = "SELECT id, name, club_id, source, size, switch_on, billing_day, lead, state, frozen_at, last_import_id, sample, switched_at, keep_files, closed_at, version FROM platform.move";
 
 /// A move the caller may work on. It brings what every club shares, such as people and plans, so the permission has
 /// to be there for all of them.
