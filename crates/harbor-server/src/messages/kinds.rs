@@ -79,7 +79,7 @@ impl Kind {
     /// Whether this Harbor makes the event, and knows the facts that go with it.
     pub fn missing(&self) -> Option<&'static str> {
         if self.about == About::Payment {
-            return Some("Payments through a provider are not part of this Harbor yet.");
+            return Some("Harbor does not write about payments yet.");
         }
         if !self.event.is_empty() && !events::MADE.contains(&self.event) {
             return Some("Nothing in this Harbor sets it off yet.");
