@@ -406,7 +406,7 @@ async fn mark_gone(db: &mut PgConnection, checked: &Checked, file: &str, rows: &
 
 /// The statements that write a chunk of one file. Each takes the rows as JSON.
 /// The last one returns the id and version of every row written.
-fn statements(file: &str) -> &'static [&'static str] {
+pub(crate) fn statements(file: &str) -> &'static [&'static str] {
     match file {
         "clubs" => &["INSERT INTO platform.club AS t (id, name, time_zone, currency, country)
             SELECT id, name, time_zone, currency, country FROM jsonb_to_recordset($1) r(id uuid, name text, time_zone text, currency text, country text)
@@ -465,7 +465,7 @@ fn statements(file: &str) -> &'static [&'static str] {
              FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date, payment_method_id text)
              JOIN billing.account a ON a.person_id = r.payer_person_id AND a.club_id = r.club_id AND a.currency = r.currency
              ON CONFLICT (id) DO UPDATE SET account_id = excluded.account_id, plan_id = excluded.plan_id, club_id = excluded.club_id, state = excluded.state, starts_on = excluded.starts_on,
-               ends_on = excluded.ends_on, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, payment_method_was = excluded.payment_method_was, next_on = NULL, version = t.version + 1, updated_at = now()",
+               ends_on = excluded.ends_on, void_from = CASE WHEN excluded.state = 'ended' THEN t.void_from END, commitment_ends_on = excluded.commitment_ends_on, billed_through = excluded.billed_through, payment_method_was = excluded.payment_method_was, next_on = NULL, version = t.version + 1, updated_at = now()",
             "DELETE FROM memberships.membership_price_line l USING jsonb_to_recordset($1) r(id uuid) WHERE l.membership_id = r.id AND l.reason <> 'imported'",
             "INSERT INTO memberships.membership_price_line AS t (id, membership_id, amount_minor, currency, reason, starts_on)
              SELECT gen_random_uuid(), id, amount, currency, 'imported', starts_on FROM jsonb_to_recordset($1) r(id uuid, amount bigint, currency text, starts_on date)
@@ -789,6 +789,17 @@ async fn load_chunk(
             Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
         }
     }
+    ready.retain(|(what, r)| {
+        let ask = matches!(what, Fate::New) && around.open.may_be(w.spec.name, &r.values);
+        if ask {
+            let what = if w.spec.name == "freezes" { "freeze of this membership" } else { "membership of this payer on the same plan" };
+            let message = format!(
+                "A {what} was added in Harbor and may be this one. Under Changed in Harbor, write this number beside it, or say that it is only in Harbor."
+            );
+            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("id"), message });
+        }
+        !ask
+    });
     if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());

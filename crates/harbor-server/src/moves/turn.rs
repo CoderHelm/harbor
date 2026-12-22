@@ -162,6 +162,24 @@ pub struct NewTurn {
     pub activities: Vec<Uuid>,
 }
 
+/// What was changed in Harbor before it was given back, and is dealt with by nobody. The next switch would build on it.
+async fn left_open(db: &mut PgConnection, about: &MoveRow, what: &str, people: &[Uuid]) -> Result<()> {
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id WHERE c.move_id = $1 AND c.state = 'open' AND NOT t.rehearsal
+           AND CASE $2 WHEN 'classes' THEN starts_with(c.file, 'class_') WHEN 'people' THEN c.person_id = ANY($3) ELSE true END",
+    )
+    .bind(about.id)
+    .bind(what)
+    .bind(people)
+    .fetch_one(db)
+    .await?;
+    match open {
+        0 => Ok(()),
+        1 => Err(Error::conflict("One change from the last time Harbor ran this is still open. Deal with it under Changed in Harbor first.")),
+        n => Err(Error::conflict(format!("{n} changes from the last time Harbor ran this are still open. Deal with them under Changed in Harbor first."))),
+    }
+}
+
 async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
     let (_, gates) = steps::now(db, about).await?;
     let shut: Vec<String> = gates.iter().filter(|g| !g.passed && g.passed_over.is_none()).map(|g| format!("{}: {}", g.title, g.evidence)).collect();
@@ -240,6 +258,9 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         }
         _ => return Err(Error::invalid("what", "Say club, people or classes.")),
     };
+    if !body.rehearsal {
+        left_open(tx, &about, &body.what, &people.iter().map(|p| p.person_id).collect::<Vec<_>>()).await?;
+    }
     sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, rehearsal, activities, started_by) VALUES ($1, $2, $3, $4, $5, $6, $7)")
         .bind(new)
         .bind(id)
@@ -368,6 +389,7 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
             changing_hands(&mut tx).await?;
             if work.what == "club" && !work.rehearsal {
                 closed_gates(&mut tx, &about).await?;
+                left_open(&mut tx, &about, "club", &[]).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = handback::snapshot(&mut tx, &scope, &source, None).await?;
@@ -855,6 +877,8 @@ pub struct ChangeLine {
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct ChangeBack {
     pub id: Uuid,
+    #[serde(skip)]
+    pub turn_id: Uuid,
     pub file: String,
     pub harbor_id: Uuid,
     /// Its number in the current system. Empty while only Harbor has it.
@@ -875,7 +899,7 @@ pub struct ChangeBack {
     pub lines: Vec<ChangeLine>,
 }
 
-const CHANGES: &str = "SELECT c.id, c.file, c.harbor_id, c.source_key, c.kind, c.person_id, p.first_name || ' ' || p.last_name AS person, c.before, c.after, c.state, c.actor ->> 'name' AS settled_by, c.version
+const CHANGES: &str = "SELECT c.id, c.turn_id, c.file, c.harbor_id, c.source_key, c.kind, c.person_id, p.first_name || ' ' || p.last_name AS person, c.before, c.after, c.state, c.actor ->> 'name' AS settled_by, c.version
     FROM platform.move_change c LEFT JOIN people.person p ON p.id = c.person_id WHERE c.move_id = $1";
 
 async fn changes_of(db: &mut PgConnection, move_id: Uuid, at: Uuid) -> Result<Vec<ChangeBack>> {
@@ -922,7 +946,7 @@ fn lines(c: &ChangeBack, names: &HashMap<String, String>) -> Vec<ChangeLine> {
     }
     let say = |text: String| names.get(&text).cloned().unwrap_or(text);
     let mut out = Vec::new();
-    for name in fields.into_iter().flat_map(|m| m.keys()).filter(|k| *k != "id") {
+    for name in fields.into_iter().flat_map(|m| m.keys()).filter(|k| !matches!(k.as_str(), "id" | "again")) {
         let was = if c.kind == "added" { String::new() } else { say(shown(&was, name)) };
         let now = if c.kind == "removed" { String::new() } else { say(shown(&c.after, name)) };
         if was != now {
@@ -996,8 +1020,9 @@ pub async fn settle(
     if expected_version(&headers)? != before.version {
         return Err(Error::stale());
     }
+    let no_row = before.file == handback::MEMBERSHIP_CHANGES;
     // No export has a file for these.
-    let by_hand = before.file.starts_with("class_") || before.file == handback::MEMBERSHIP_CHANGES;
+    let by_hand = before.file.starts_with("class_") || no_row;
     match body.state.as_str() {
         "open" | "harbor" | "theirs" => {}
         "entered" if by_hand => {}
@@ -1006,7 +1031,7 @@ pub async fn settle(
     }
     let key = body.source_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
     if let Some(key) = key.filter(|k| before.source_key.as_deref() != Some(k)) {
-        if before.source_key.is_some() || before.kind != "added" || before.file == handback::MEMBERSHIP_CHANGES {
+        if before.source_key.is_some() || before.kind != "added" || no_row {
             return Err(Error::invalid("source_key", "Only something that was added in Harbor needs its number."));
         }
         let batch: Option<Uuid> =
@@ -1016,6 +1041,14 @@ pub async fn settle(
                 .await?;
         let batch = batch.ok_or_else(|| Error::conflict("Nothing was imported from this system yet."))?;
         handback::pair(tx, source, &before.file, key, before.harbor_id, batch).await?;
+    }
+    let only_here = before.kind == "added" && before.source_key.is_none() && !no_row;
+    if only_here && before.state == "theirs" && (key.is_some() || body.state != "theirs") {
+        return Err(Error::conflict("This was taken out of Harbor. Add it in your current system, and the next export brings it."));
+    }
+    if only_here && before.state != "theirs" && body.state == "theirs" && key.is_none() {
+        about.preparing()?;
+        handback::take_out(tx, before.turn_id, about.club()?, &before.file, before.harbor_id, &caller.actor()).await?;
     }
     sqlx::query("UPDATE platform.move_change SET state = $2, source_key = coalesce($3, source_key), actor = $4, settled_at = CASE WHEN $2 <> 'open' THEN now() END, version = version + 1 WHERE id = $1")
         .bind(at)

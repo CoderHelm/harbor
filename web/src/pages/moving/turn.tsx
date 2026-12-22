@@ -191,3 +191,22 @@ function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
     </Section>
   );
 }
+
+/** What only Harbor had when a club was given back. It is not part of the memberships any more, so somebody makes it once more. */
+export function Again({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const q = useQuery({ queryKey: ["move", m.id, "changes", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/changes", { params: { path: { id: m.id, turn: t.id } } })) });
+  const done = useDo((c: Change, key) => ask(api.PUT("/v1/moves/{id}/changes/{change}", { params: { path: { id: m.id, change: c.id } }, headers: { ...key, ...match(c.version) }, body: { state: "entered" } })));
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  const rows = (q.data ?? []).filter((c) => c.file === "membership_changes" && c.state === "harbor" && (c.after as { again?: boolean }).again);
+  if (!rows.length) return null;
+  return (
+    <Section title="To make again">
+      <p>Harbor had these when it ran this club before, and your old system has no place for them. Make each again on its membership, before the first bills go out.</p>
+      <List label="To make again" first="Member" rows={rows} id={(c) => c.id} name={(c) => c.person ?? "A member"} to={(c) => `/members/${c.person_id}`} columns={[
+        { name: "What", cell: (c) => c.lines.filter((l) => l.field !== "person").map((l) => <span className="line" key={l.field}>{l.now}</span>) },
+        { name: "Done", phone: true, right: true, cell: (c) => <TextButton onClick={() => done.mutate(c)}>I made it again<span className="hidden">, {c.person}</span></TextButton> },
+      ]} />
+      {done.error && <Failed error={done.error} />}
+    </Section>
+  );
+}

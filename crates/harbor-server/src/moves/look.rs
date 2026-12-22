@@ -111,7 +111,7 @@ async fn sample(db: &mut PgConnection, move_id: Uuid, only: Option<Uuid>) -> Res
              jsonb_build_array('Owes', (SELECT string_agg('[' || sum || ' ' || currency || ']', '; ') FROM (SELECT a.currency, sum(e.amount_minor) AS sum FROM billing.ledger_entry e
                JOIN billing.account a ON a.id = e.account_id WHERE a.person_id = p.id AND a.club_id = m.club_id AND e.ledger_code = 'receivable' GROUP BY 1 HAVING sum(e.amount_minor) <> 0) o)),
              jsonb_build_array('Pays with', (SELECT string_agg(coalesce(t.label, t.kind), '; ' ORDER BY t.is_default DESC, t.id) FROM billing.payment_method t JOIN billing.account a ON a.id = t.account_id
-               WHERE a.person_id = p.id AND a.club_id = m.club_id))
+               WHERE a.person_id = p.id AND a.club_id = m.club_id AND t.ended_at IS NULL))
            ) AS facts
          FROM platform.move_look l JOIN platform.move m ON m.id = l.move_id JOIN people.person p ON p.id = l.person_id
          WHERE l.move_id = $1 AND ($2::uuid IS NULL OR l.person_id = $2) ORDER BY l.position",

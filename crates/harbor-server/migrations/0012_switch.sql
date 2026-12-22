@@ -214,6 +214,7 @@ CREATE TABLE platform.move_membership (
   start          jsonb NOT NULL,
   changes        jsonb NOT NULL,
   prices         jsonb NOT NULL,
+  brought        jsonb NOT NULL,
   at             timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (turn_id, membership_id)
 );
@@ -234,26 +235,36 @@ CREATE TRIGGER membership_start_only_added_to BEFORE UPDATE OR TRUNCATE ON membe
 CREATE TRIGGER membership_start_stays BEFORE DELETE ON memberships.membership_start
   FOR EACH STATEMENT WHEN (current_setting('harbor.gives_back', true) IS DISTINCT FROM 'on') EXECUTE FUNCTION platform.only_added_to();
 
--- What is left reads as if it had just been moved in, at the price it has now.
+-- The club's day on which it was last given back to another system. What it cost before that day can
+-- no longer be worked out from its rows, so nothing may settle those days again.
+ALTER TABLE memberships.membership ADD COLUMN given_back_on date;
+
+-- What is left reads as if it had just been moved in, at the price it has now. One that was called off
+-- stays called off.
 CREATE FUNCTION memberships.give_back(turn uuid, ids uuid[]) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE changed uuid[] := ARRAY(SELECT s.membership_id FROM memberships.membership_start s WHERE s.membership_id = ANY(ids));
 BEGIN
-  ids := ARRAY(SELECT s.membership_id FROM memberships.membership_start s WHERE s.membership_id = ANY(ids));
-  INSERT INTO platform.move_membership (turn_id, membership_id, start, changes, prices)
+  INSERT INTO platform.move_membership (turn_id, membership_id, start, changes, prices, brought)
   SELECT turn, s.membership_id, to_jsonb(s),
     coalesce((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.number) FROM memberships.membership_change c WHERE c.membership_id = s.membership_id), '[]'),
-    coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.starts_on) FROM memberships.membership_price_line l WHERE l.membership_id = s.membership_id), '[]')
-  FROM memberships.membership_start s WHERE s.membership_id = ANY(ids);
+    coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY l.starts_on) FROM memberships.membership_price_line l WHERE l.membership_id = s.membership_id), '[]'),
+    coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY b.starts_on) FROM memberships.brought_price b WHERE b.membership_id = s.membership_id), '[]')
+  FROM memberships.membership_start s WHERE s.membership_id = ANY(changed);
   PERFORM set_config('harbor.gives_back', 'on', true);
-  DELETE FROM memberships.membership_change WHERE membership_id = ANY(ids);
-  DELETE FROM memberships.membership_start WHERE membership_id = ANY(ids);
+  DELETE FROM memberships.membership_change WHERE membership_id = ANY(changed);
+  DELETE FROM memberships.membership_start WHERE membership_id = ANY(changed);
   PERFORM set_config('harbor.gives_back', 'off', true);
-  DELETE FROM memberships.membership_addon WHERE membership_id = ANY(ids);
-  DELETE FROM memberships.membership_share WHERE membership_id = ANY(ids);
-  DELETE FROM memberships.membership_price_line l WHERE l.membership_id = ANY(ids) AND l.id <>
+  DELETE FROM memberships.membership_addon WHERE membership_id = ANY(changed);
+  DELETE FROM memberships.membership_share WHERE membership_id = ANY(changed);
+  -- These are in the price it has now. One that begins later still has to.
+  DELETE FROM memberships.brought_price b USING memberships.membership m, platform.club c
+    WHERE m.id = b.membership_id AND c.id = m.club_id AND m.id = ANY(changed) AND b.ends_on IS NULL AND b.starts_on <= (now() AT TIME ZONE c.time_zone)::date;
+  DELETE FROM memberships.membership_price_line l WHERE l.membership_id = ANY(changed) AND l.id <>
     (SELECT x.id FROM memberships.membership_price_line x WHERE x.membership_id = l.membership_id ORDER BY x.for_a_while, x.starts_on DESC LIMIT 1);
   UPDATE memberships.membership_price_line l SET reason = 'imported', note = NULL, approved_by = NULL, for_a_while = false, starts_on = m.starts_on, ends_on = NULL
-    FROM memberships.membership m WHERE m.id = l.membership_id AND m.id = ANY(ids);
-  UPDATE memberships.membership SET void_from = NULL, next_on = NULL, version = version + 1, updated_at = now() WHERE id = ANY(ids);
+    FROM memberships.membership m WHERE m.id = l.membership_id AND m.id = ANY(changed);
+  UPDATE memberships.membership m SET given_back_on = (now() AT TIME ZONE c.time_zone)::date, next_on = CASE WHEN m.id = ANY(changed) THEN NULL ELSE m.next_on END,
+    version = m.version + 1, updated_at = now() FROM platform.club c WHERE c.id = m.club_id AND m.id = ANY(ids);
 END $$;
 
 CREATE TABLE platform.move_day (
