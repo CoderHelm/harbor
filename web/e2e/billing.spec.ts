@@ -221,6 +221,8 @@ for (const width of [1440, 390]) {
     await expect(dialog.locator(".sum").first()).toContainText(other);
     await expect(dialog.locator(".sum").first()).toContainText("Together");
     if (width === 1440) {
+      const together = (await dialog.locator(".sum > :last-child").first().boundingBox())!, foot = (await dialog.locator("footer").boundingBox())!;
+      expect(together.y + together.height, "the total can be seen without scrolling").toBeLessThanOrEqual(foot.y);
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
         for (const across of [1440, 768, 390]) {
@@ -248,7 +250,10 @@ for (const width of [1440, 390]) {
     await dialog.getByLabel("How much").selectOption("rest");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText(`What ${other} does not pay`)).toBeVisible();
+    const row = (name: string) => page.locator(".payers .facts > div").filter({ has: page.getByRole("term").filter({ hasText: name }) }).first();
+    await expect(row(before.payer)).toContainText("Nothing");
+    await expect(row(other)).toContainText(/All of it|What is left after/);
+    await expect(row(other)).toContainText(/\$\d.* of the bill of/);
     await page.screenshot({ path: `shots/billing-shared-${width}.png`, fullPage: true });
 
     await page.getByRole("button", { name: `Remove the part of ${other}` }).click();

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
-use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What, sign_demo_notice};
+use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
 use super::{harbor, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
@@ -555,9 +555,6 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let name = if body.paid { "paid".to_string() } else { Uuid::now_v7().to_string() };
     let about = About::Charge { reference: Some(id), provider_ref, outcome };
     let notice = Notice { id: format!("page_{}_{name}", id.simple()), kind: "page".into(), about, seen: Default::default() };
-    let bytes = serde_json::to_vec(&notice)?;
-    let mut headers = HeaderMap::new();
-    headers.insert("x-demo-signature", sign_demo_notice(&bytes).parse().map_err(|_| Error::Broken(anyhow::anyhow!("a signature is not a header")))?);
-    payments::notice(State(app.clone()), Path(account), headers, bytes.into()).await?;
+    payments::pretend_notice(&app, account, &notice).await?;
     Ok(Json(payments::one(&mut *app.pool.acquire().await?, id).await?))
 }

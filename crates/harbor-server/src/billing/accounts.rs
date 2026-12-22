@@ -17,7 +17,7 @@ use super::fees::{self, BookingFee, Which};
 use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
-use super::provider::{About, Ask, Notice, StorePage, What, sign_demo_notice};
+use super::provider::{About, Ask, Notice, StorePage, What};
 use super::{agreements, settings};
 use crate::app::App;
 use crate::auth::Caller;
@@ -569,10 +569,7 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         },
         seen: Default::default(),
     };
-    let bytes = serde_json::to_vec(&notice)?;
-    let mut headers = HeaderMap::new();
-    headers.insert("x-demo-signature", sign_demo_notice(&bytes).parse().map_err(|_| Error::Broken(anyhow::anyhow!("a signature is not a header")))?);
-    payments::notice(State(app.clone()), Path(provider_account), headers, bytes.into()).await?;
+    payments::pretend_notice(&app, provider_account, &notice).await?;
     let mut db = app.pool.acquire().await?;
     Ok(Json(setup_row(&mut db, id).await?))
 }
