@@ -4,7 +4,7 @@ import { join, posix } from "node:path";
 import MarkdownIt from "markdown-it";
 import { renderMermaidSVG } from "beautiful-mermaid";
 import { REPO, SITE } from "../config.mjs";
-import { esc, plain, slug } from "./html.mjs";
+import { esc, noComments, plain, slug } from "./html.mjs";
 import { PAGES, ROOT } from "./pages.mjs";
 
 const byFile = new Map(PAGES.map((p) => [p.file, p]));
@@ -154,11 +154,13 @@ export function page(source, file, { picture }) {
 /** The same page as Markdown, with addresses that work from anywhere. */
 export function twin({ file, body }, { file: keep }) {
   const at = (p) => `${SITE}${p.path.slice(0, -1)}.md`;
-  return body.replace(/(`+)[\s\S]*?[^`]\1(?!`)|(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (all, code, bang, text, href) => {
+  const text = body.replace(/(`+)[\s\S]*?[^`]\1(?!`)|(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (all, code, bang, text, href) => {
     if (code) return all;
     if (bang) return `![${text}](${SITE}${keep(join(ROOT, posix.dirname(file), href)).url})`;
     return `[${text}](${address(file, href, at)})`;
-  }).replace(/<!--(?! api)[\s\S]*?-->\n?/g, "").trim() + "\n";
+  });
+  // The build puts the routes at this one marker, so it stays.
+  return text.split("<!-- api -->").map(noComments).join("<!-- api -->").trim() + "\n";
 }
 
 /** The part of a page between two markers, such as the short status that other pages show. */

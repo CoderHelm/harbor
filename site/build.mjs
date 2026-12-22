@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { SITE } from "./config.mjs";
 import { api, routes } from "./lib/api.mjs";
 import { store } from "./lib/files.mjs";
-import { esc, plain } from "./lib/html.mjs";
+import { esc, noComments, plain } from "./lib/html.mjs";
 import { codeBlock, page as render, part, twin } from "./lib/markdown.mjs";
 import { PAGES, SECTIONS, WAITING } from "./lib/pages.mjs";
 import { home } from "./pages/home.mjs";
@@ -51,7 +51,7 @@ export function build(dist = join(HERE, "dist")) {
       out.headings.push(...list.headings);
       markdown = markdown.replace("<!-- api -->", () => routes(spec));
     }
-    out.html = out.html.replace(/<!--[\s\S]*?-->\n?/g, "");
+    out.html = noComments(out.html);
     write(`${p.path.slice(0, -1)}.md`, markdown);
     whole.push(markdown);
     add(p.path, { title: p.name, about: p.about, kind: "docs-page", markdown: `${p.path.slice(0, -1)}.md`, body: docs({ page: p, ...out }) });
