@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ask } from "../../api";
-import { moment } from "../../format";
 import { Button, Facts, Failed, List, Loading, Page, Section, TextButton, toast } from "../../ui";
 import { openTrip, useArrival } from "./door";
 import { useClubs, useOptions, when } from "./parts";
@@ -32,10 +31,8 @@ export function Profile() {
           )}
         </Section>
         <Section title="Where you are signed in">
-          <div className="tidy under">
-            <List label="Where you are signed in" first="Device" rows={p.sessions} id={(s) => s.id} name={(s) => s.device} sub={(s) => `Since ${moment(s.started_at)}${s.locked ? ", locked" : ""}`}
-              columns={[{ name: "Last used", cell: (s) => when(s.last_seen_at) }, { name: "Sign out", quiet: true, right: true, phone: true, cell: (s) => s.here ? <span className="quiet">This one</span> : <TextButton disabled={end.isPending} aria-label={`Sign out ${s.device}`} onClick={() => end.mutate(s.id)}>Sign out</TextButton> }]} />
-          </div>
+          <List label="Where you are signed in" first="Device" rows={p.sessions} id={(s) => s.id} name={(s) => s.device} sub={(s) => `Last used: ${when(s.last_seen_at)}${s.locked ? ", locked now" : ""}`}
+            columns={[{ name: "Signed in", cell: (s) => <span className="quiet">Signed in: {when(s.started_at)}</span> }, { name: "Sign out", quiet: true, right: true, phone: true, cell: (s) => s.here ? <span className="quiet">This one</span> : <TextButton disabled={end.isPending} aria-label={`Sign out ${s.device}`} onClick={() => end.mutate(s.id)}>Sign out</TextButton> }]} />
           {end.error && <Failed error={end.error} />}
         </Section>
       </div>

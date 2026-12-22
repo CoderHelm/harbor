@@ -88,9 +88,9 @@ export function SignIn() {
     return (
       <>
         {ways.length > 0 && <div className="ways">{ways.map((w, n) => <Button key={w.id} kind={n === 0 ? "main" : "plain"} onClick={() => start(w.id)}>{w.kind === "password" ? "Use your email and password" : `Continue with ${w.name}`}</Button>)}</div>}
-        {options.data.links && (
+        {!ways.length && options.data.links && (
           <>
-            <p>{ways.length ? "Or open a one time link. " : "Sign in with a one time link. "}Make one where Harbor is running:</p>
+            <p>Sign in with a one time link. Make one where Harbor is running:</p>
             <pre tabIndex={0}><code>harbor sign-in-link you@example.com</code></pre>
           </>
         )}
