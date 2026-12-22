@@ -4,7 +4,7 @@ Changing a member system is frightening because it touches money and doors on th
 
 ## Principles
 
-- **Plain files.** A move is a folder of CSV files with [documented columns](../import-format-v1.md). If your old system can export a spreadsheet, you can move.
+- **Your files, as they are.** Send whatever your old system exports, Excel or CSV. Harbor works out what each column is and asks about the rest. Files already in [Harbor's own format](../import-format-v1.md) skip that step.
 - **Your old ids stay.** Every row carries its key from the old system. Harbor makes its own id and remembers the pair, so an old card number or a saved link can still be resolved.
 - **Check before writing.** A check reads the whole folder and lists every problem in plain words, with the file and the line. It touches nothing.
 - **Preview before loading.** The preview compares the folder with Harbor and says how many rows are new, changed, the same, edited here since, or refused.
@@ -14,6 +14,19 @@ Changing a member system is frightening because it touches money and doors on th
 - **Nothing is deleted.** A row that disappears from a newer folder is reported.
 - **Every row is accounted for.** After a load, reconcile proves that rows in the files equal rows loaded plus rows refused, and that money agrees by club and currency.
 - **No card numbers.** Payment methods move as the payment provider's references. A value that looks like a card number is refused, and never written to the database or a log.
+
+## Files from another system
+
+Send the exports without touching them: Excel, OpenDocument, CSV or a zip of them. Titles above the headings, totals and empty rows are fine.
+
+1. **Match.** Harbor shows each file, what it thinks the rows are (people, memberships, plans, clubs, balances, notes) and what each column is, next to real values from it. It understands common short forms, such as "Acct Bal" or "Client #". You put right what is wrong.
+2. **Answer.** What the files do not say is asked once: your time zone, whether a balance is owed or in credit, what their word "On Hold" means. Nothing is guessed silently, and a word nobody has settled refuses the row with a reason.
+3. **Look.** A few people from your file are shown the way they will look in Harbor, and change as you answer.
+4. **Check, load and prove**, as below. A problem names the line in the file you sent, not one of Harbor's.
+
+Harbor remembers the answers, so the next export of the same shape needs no questions. The answers can be downloaded as `mapping.json`. Put that file in the folder and the command line and a scheduled import use them too.
+
+Values that look like a password or a card number are hidden on this page and never stored. The first rows shown while matching are deleted with the files, after seven days.
 
 ## The format
 
@@ -41,7 +54,7 @@ Bookings, documents, entries, packs and gift cards join the format as those modu
 
 | Step | What you do | You are done when |
 | --- | --- | --- |
-| 1. Map | Download the blank files. Match your old system's columns to them. Decide what to leave behind, such as old leads | Every file you need has a source |
+| 1. Map | Send your exports and match their columns on screen. Decide what to leave behind, such as old leads | Every file you need has a source |
 | 2. Check | Run the check and fix the export, not the files by hand | No refusals you cannot explain |
 | 3. Trial load | Load into a test install | Reconcile passes |
 | 4. Look | Staff open twenty members they know well, on both systems | They agree on every one |

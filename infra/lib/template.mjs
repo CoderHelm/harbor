@@ -60,8 +60,8 @@ export function template({ version, files, source, helper, updater }) {
         Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } },
       })),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
-  add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
+  add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain" });
 
   // ------------------------------------------------------------------- queues
   const queue = (id, name, visible, tries) => {

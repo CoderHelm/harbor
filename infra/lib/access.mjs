@@ -68,11 +68,11 @@ export function access() {
 
   return {
     Boundary: {
-      Type: "AWS::IAM::ManagedPolicy", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain",
+      Type: "AWS::IAM::ManagedPolicy", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
       Properties: { Path: sub("/harbor-update/${Stage}/"), Description: "The most any role of this Harbor install can do.", PolicyDocument: boundary },
     },
     DeployRole: {
-      Type: "AWS::IAM::Role", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain",
+      Type: "AWS::IAM::Role", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
       Properties: {
         Path: sub("/harbor-update/${Stage}/"), Description: "CloudFormation uses this to apply an update started from Harbor.",
         AssumeRolePolicyDocument: assumedBy("cloudformation.amazonaws.com"), Policies: [{ PolicyName: "deploy", PolicyDocument: deploy }], Tags: tags,

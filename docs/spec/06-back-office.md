@@ -4,44 +4,49 @@ Staff use this all day, often with someone standing in front of them. It should 
 
 ## What it must feel like
 
-- **Answer first.** A member's page says in the first line whether everything is in order, and if not, what needs doing.
+- **Answer first.** A member's page says first what needs doing, if anything does.
 - **Keyboard first.** `Ctrl K` or `Cmd K` finds a member or a page from anywhere. Every action can be reached without a mouse.
 - **Fast.** A page shows its frame at once and its content without a jump in layout.
 - **Honest.** Empty, loading, failed and partial states are designed. A number that is not known is never shown as zero.
-- **Quiet.** Color means something: one accent for what you can act on, and a small set for state. State is never shown by color alone.
+- **Quiet.** Plain rows, one accent, and no decoration.
 
 ## Design system
 
-- **Name and mark.** Harbor, with a mark of two breakwaters around a light.
-- **Type.** One family with one ramp of sizes, and tabular figures for money, dates and counts.
-- **Color.** Tokens only, defined once for light and once for dark. Text meets WCAG AA contrast in both.
-- **Space.** Steps of four pixels.
-- **Motion.** Under 200 milliseconds, only to show where something came from, and off when the reader asks for less motion.
-- **Words.** Plain sentences in sentence case. A button says what happens. An error says what to do next.
+- **Frame.** A black bar with the areas, and a white one below it with the pages of the open area and the club somebody works in. On a phone the areas are behind a menu button. Every page is one line in `web/src/areas.tsx`; the bars, the menu, the search and the addresses all read it.
+- **Type.** One family, Figtree. A page title is 36 pixels, a section title 21, text 15 and small text 14. Nothing is smaller. Digits have equal widths, so money, dates and counts line up.
+- **Color.** Neutral greys, defined once for light and once for dark in `web/src/styles.css`. Blue is for links and for the button that moves money or finishes a job. Red is for a problem, in words. There is no other color, and a status is always a word.
+- **Rows.** A list is plain rows: a bold first line, a quiet second one, a thin line between. Facts are a label and a value. A box with a border is only for one thing that needs doing now.
+- **Space.** 1280 pixels wide at most. Space and a black line separate sections, not boxes.
+- **Buttons.** One black button on a page, for its main action.
+- **Motion.** Almost none, and none when the reader asks for less.
+- **Words.** Short and plain, in sentence case. A button says what happens. An error says what to do next.
 
-A club can set its name and accent color in settings. Contrast is checked when it does.
+The shared parts are in `web/src/ui`: page, sections, facts, lists, views, fields, dates, people, dialogs, menus, the panel beside a list, and messages with undo. A new screen is made of these.
 
 ## Screens
 
 | Screen | Purpose | |
 | --- | --- | --- |
 | Sign in | A link that works once, then the staff directory | built, directory sign-in next |
-| Overview | How the clubs stand today and what needs attention | built |
-| Members | Find anyone by name, email, phone or old id | built |
-| Member | One page for the person: standing, household, memberships, balance, contacts, notes, history | built |
+| Today | Who needs attention, how the clubs stand, what changed last | built |
+| Members | Find anyone by name, email, phone or card number | built |
+| Member | One page for the person: membership, household, balance, contacts, notes, history | built |
 | Plans | What is sold and how many hold it | built |
-| Move data | Bring files, check, preview, load, reconcile, take data out | built |
-| Activity | The audit log in words | built |
+| Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
+| Settings, Activity | The audit log in words | built |
+| Settings, Updates | The running version and the next one | built |
 | Front desk | Scan, see, let in or turn away, sell, count the drawer | built |
+| Entries | Who came in, and who was not let in | built |
+| Desk sales | Receipts, returns and cash drawers | built |
 | Stock | What is sold, counts, deliveries and what is running low | built |
-| Access | Entry rules, desks, doors, machines and the entry log | built |
-| Documents | Who still has to sign, templates and what must be signed | built |
+| Documents | Who still has to sign, the texts, letters and what must be signed | built |
 | Signing | What a member or a parent signs, on their own phone or at the desk | built |
-| Messages | What was sent, which event sends what, and quiet hours | built |
-| Webhooks | Addresses, their deliveries and each try | built |
+| Settings, Access | Entry rules, desks, doors and machines | built |
+| Settings, Messages | What was sent, which event sends what, and quiet hours | built |
+| Settings, Webhooks | Addresses, their deliveries and each try | built |
 | Schedule | Build and publish timetables, cover, rosters | |
 | Billing | Runs, failures, unpaid balances, matching | |
-| Settings | Clubs, staff, roles, keys | |
+| Settings, the rest | Clubs, staff, roles, keys | |
 
 ## The bar for a screen
 
