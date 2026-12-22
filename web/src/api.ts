@@ -22,8 +22,11 @@ type Reply<T> = { data?: T; error?: unknown; response: Response };
 /** A club may still work in another system, which was asked and has not answered. Then nobody knows yet, and it is not a no. */
 function stillOpen(data: unknown) {
   const all = [data].flat() as { about_id?: string; state?: string; detail?: string | null }[];
-  const open = all.find((r) => r?.about_id && r.state !== "done");
-  if (open) throw new Failure(open.detail ?? "We are checking whether this went through. Please do not do it again yet.", 202, null, open.state === "refused" ? "refused" : "still_checking");
+  const said = all.find((r) => r?.about_id && r.state !== "done") ?? all.find((r) => r?.about_id);
+  if (!said) return;
+  // Done there is no failure either, but there is nothing here to show for it yet.
+  const kind = said.state === "done" ? "done_there" : said.state === "refused" ? "refused" : "still_checking";
+  throw new Failure(said.detail ?? "We are checking whether this went through. Please do not do it again yet.", 202, null, kind);
 }
 
 /** The answer, or a Failure. */

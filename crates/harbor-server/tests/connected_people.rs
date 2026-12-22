@@ -1,0 +1,186 @@
+//! People and memberships at a club that works in Harbor while another system still keeps them.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::front::{Front, followed_with};
+use common::{Client, Reply, actor, folder, with_key};
+use harbor::connected::command::due;
+use harbor::imports::run_folder;
+use harbor_core::acting::faults::Fault;
+use harbor_core::acting::pretend::{Membership, Person, System};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const PEOPLE: &str = "id,first_name,last_name,birth_date,home_club_id\nP1,Ada,Moss,1980-02-03,C1\nP2,Ben,Moss,2016-05-06,C1\n";
+
+struct Club {
+    f: Front,
+    staff: Client,
+    membership: Uuid,
+    plan: Uuid,
+}
+
+/// Ada has a membership there and pays for it herself.
+async fn club(pool: PgPool) -> Club {
+    let f = followed_with(
+        pool,
+        &[
+            ("people", PEOPLE),
+            ("plans", "id,name,billing_cadence\nmonthly,One Club,monthly\n"),
+            ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,monthly,active,2024-01-01,80.00,USD\n"),
+            ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
+        ],
+    )
+    .await;
+    let saved = f.save(0, &["memberships", "people"]).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let mut system = System::default();
+    for id in ["P1", "P2"] {
+        system.people.insert(id.into(), Person::default());
+    }
+    let starts_on = "2024-01-01".parse().unwrap();
+    let one = Membership { person: "P1".into(), plan: "monthly".into(), starts_on, ends_on: None, frozen: None, mark: None };
+    system.memberships.insert("M1".into(), one);
+    system.prices.insert("monthly".into(), 8000);
+    f.faults(system, &[]).await;
+    let membership = sqlx::query_scalar("SELECT id FROM memberships.membership").fetch_one(&f.pool).await.unwrap();
+    let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&f.pool).await.unwrap();
+    let staff = with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.write", "desk.use"]).await;
+    Club { f, staff, membership, plan }
+}
+
+impl Club {
+    async fn with_version(&self, table: &str, id: Uuid) -> Client {
+        let sql = format!("SELECT version FROM {table} WHERE id = $1");
+        let version: i32 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql)).bind(id).fetch_one(&self.f.pool).await.unwrap();
+        Client { app: self.f.app.clone(), headers: self.staff.headers.clone() }.with("if-match", &format!("\"{version}\""))
+    }
+    async fn change(&self, what: Value) -> Reply {
+        let mut body = json!({ "reason": "They asked at the desk" });
+        body.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+        let path = format!("/v1/memberships/{}/changes", self.membership);
+        self.with_version("memberships.membership", self.membership).await.send("POST", &path, Some(body)).await
+    }
+    async fn rename(&self, what: Value) -> Reply {
+        self.with_version("people.person", self.f.ada).await.send("PATCH", &format!("/v1/people/{}", self.f.ada), Some(what)).await
+    }
+    fn sale(&self, person: Uuid) -> Value {
+        json!({ "plan_id": self.plan, "club_id": self.f.club, "holder_id": person, "payer_id": person, "reason": "A friend is a member" })
+    }
+    async fn count(&self, table: &str) -> i64 {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"))).fetch_one(&self.f.pool).await.unwrap()
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_person_is_one_person_in_both_systems(pool: PgPool) {
+    let c = club(pool).await;
+    let ask = json!({ "first_name": " Cleo ", "last_name": "Hart", "birth_date": "1991-04-05", "email": "cleo@example.com", "home_club_id": c.f.club });
+    let made = c.staff.send("POST", "/v1/people", Some(ask)).await;
+    assert_eq!((made.status.as_u16(), &made.body["first_name"]), (201, &json!("Cleo")), "{}", made.body);
+    let there = c.f.system().await.other.people;
+    let (key, cleo) = there.iter().find(|(_, p)| p.details.first_name.as_deref() == Some("Cleo")).unwrap();
+    assert_eq!(cleo.details.email.as_deref(), Some("cleo@example.com"));
+    // The next update brings the same person.
+    let people = format!("{PEOPLE}{key},Cleo,Hart,1991-04-05,C1\n");
+    let done = run_folder(&c.f.app, &folder(&[("people", &people)]), "export", true, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    assert_eq!(c.count("people.person").await, 3);
+    let read = c.staff.get(&format!("/v1/people/{}", made.body["id"].as_str().unwrap())).await;
+    assert_eq!(read.body["last_name"], "Hart");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_person_whose_answer_is_lost_is_found_and_not_made_again(pool: PgPool) {
+    let c = club(pool).await;
+    c.f.next(&[Fault::AnswerLost]).await;
+    let ask = json!({ "first_name": "Cleo", "last_name": "Hart", "home_club_id": c.f.club });
+    let open = c.staff.send("POST", "/v1/people", Some(ask)).await;
+    assert_eq!((open.status.as_u16(), &open.body["state"]), (202, &json!("checking")), "{}", open.body);
+    assert_eq!(c.count("people.person").await, 2, "nobody is here before it is known");
+    c.f.pass(6).await;
+    due(&c.f.app).await.unwrap();
+    assert_eq!((c.count("people.person").await, c.f.system().await.other.people.len()), (3, 3));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_name_is_changed_there_and_then_here(pool: PgPool) {
+    let c = club(pool).await;
+    let changed = c.rename(json!({ "last_name": "Reed" })).await;
+    assert_eq!((changed.status.as_u16(), &changed.body["last_name"]), (200, &json!("Reed")), "{}", changed.body);
+    assert_eq!(c.f.system().await.other.people["P1"].details.last_name.as_deref(), Some("Reed"));
+    let same = c.rename(json!({ "last_name": "Reed" })).await;
+    assert_eq!((same.status, c.count("platform.command").await), (axum::http::StatusCode::OK, 1), "nothing different is not asked for");
+    let no = c.rename(json!({ "last_name": "Lund", "preferred_name": "Addie" })).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "never half of it: {}", no.body);
+
+    // Another name while the first one is being checked is not the same request.
+    c.f.next(&[Fault::LostOnTheWay]).await;
+    assert_eq!(c.rename(json!({ "last_name": "Lund" })).await.status, 202);
+    let other = c.rename(json!({ "last_name": "Hale" })).await;
+    assert_eq!((other.status.as_u16(), &other.body["type"]), (409, &json!("still_checking")), "{}", other.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_freeze_and_a_last_day_are_asked_for_there(pool: PgPool) {
+    let c = club(pool).await;
+    let (from, until) = (common::day(), common::day() + chrono::Days::new(20));
+    let frozen = c.change(json!({ "kind": "freeze", "freeze_kind": "medical", "on": from, "until": until })).await;
+    assert_eq!((frozen.status.as_u16(), &frozen.body["state"]), (202, &json!("done")), "{}", frozen.body);
+    assert_eq!(frozen.body["detail"], "It is done in the other system, and shows here after the next update.");
+    assert_eq!(c.f.system().await.other.memberships["M1"].frozen, Some((from, until)));
+    assert_eq!(c.count("memberships.membership_freeze").await, 0, "the update brings it, so there is never a second one");
+
+    let last = common::day() + chrono::Days::new(40);
+    let left = c.change(json!({ "kind": "cancel", "last_day": last })).await;
+    assert_eq!((left.status.as_u16(), &left.body["state"]), (202, &json!("done")), "{}", left.body);
+    assert_eq!(c.f.system().await.other.memberships["M1"].ends_on, Some(last));
+    let here: Option<chrono::NaiveDate> =
+        sqlx::query_scalar("SELECT ends_on FROM memberships.membership WHERE id = $1").bind(c.membership).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(here, Some(last));
+    assert_eq!(c.count("memberships.membership_change").await, 0, "Harbor made no change of its own");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_other_system_cannot_be_told_is_refused_before_it_is_saved(pool: PgPool) {
+    let c = club(pool).await;
+    let path = format!("/v1/memberships/{}/changes/preview", c.membership);
+    for (what, status, kind) in [
+        (json!({ "kind": "price", "price_minor": 100, "price_reason": "staff_override" }), 409, "not_possible_there"),
+        (json!({ "kind": "freeze", "freeze_kind": "medical", "fee_minor": 0, "until": common::day() + chrono::Days::new(20) }), 409, "not_possible_there"),
+        (json!({ "kind": "cancel" }), 422, "invalid"),
+    ] {
+        let mut ask = what.clone();
+        ask["reason"] = json!("They asked");
+        let shown = c.staff.send("POST", &path, Some(ask)).await;
+        let made = c.change(what).await;
+        assert_eq!((shown.status.as_u16(), made.status.as_u16()), (status, status), "{} {}", shown.body, made.body);
+        assert_eq!((&shown.body["type"], &made.body["type"]), (&json!(kind), &json!(kind)));
+    }
+    let shown = c.staff.send("POST", &path, Some(json!({ "kind": "cancel", "last_day": common::day() + chrono::Days::new(40) }))).await;
+    assert_eq!(shown.status, 200, "{}", shown.body);
+    assert_eq!((c.count("platform.command").await, c.f.system().await.other.changes), (0, 0), "looking asks for nothing");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_is_sold_there_at_the_price_that_was_shown(pool: PgPool) {
+    let c = club(pool).await;
+    let sold = c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await;
+    assert_eq!((sold.status.as_u16(), &sold.body["state"]), (202, &json!("done")), "{}", sold.body);
+    assert_eq!((c.f.system().await.other.memberships.len(), c.count("memberships.membership").await), (2, 1), "it comes with the next update");
+
+    let mut dearer = c.f.system().await.other;
+    dearer.prices.insert("monthly".into(), 9000);
+    c.f.faults(dearer, &[]).await;
+    let no = c.staff.send("POST", "/v1/memberships", Some(c.sale(c.f.ada))).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("changed_meanwhile")), "nobody pays what nobody was shown: {}", no.body);
+
+    let mut cheaper = c.sale(c.f.ada);
+    cheaper["price_minor"] = json!(100);
+    cheaper["price_reason"] = json!("staff_override");
+    let no = c.staff.send("POST", "/v1/memberships", Some(cheaper)).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
+    assert_eq!(c.f.system().await.other.memberships.len(), 2);
+}

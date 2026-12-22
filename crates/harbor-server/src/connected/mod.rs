@@ -5,7 +5,9 @@ pub mod apply;
 pub mod classes;
 pub mod command;
 pub mod door;
+pub mod members;
 pub mod pass;
+pub mod people;
 pub mod reply;
 pub mod setting;
 pub mod wire;
@@ -18,7 +20,7 @@ use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::moves::owner;
 
 /// How Harbor reaches the current system of one club, and what the club set for it.
@@ -108,6 +110,11 @@ pub async fn way_now(db: &mut PgConnection, about: About) -> Result<Way> {
         Some(link) if link.areas.iter().any(|a| a == about.area) => Ok(Way::There(Box::new(link))),
         _ => Err(followed),
     }
+}
+
+/// Something that Harbor cannot say to the current system. It is refused in words, and never left out quietly.
+fn not_there(words: &str) -> Error {
+    Error::because(409, "not_possible_there", words)
 }
 
 /// The id a row has in the other system. Without one Harbor cannot name it there.

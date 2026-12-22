@@ -20,6 +20,8 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::connected::command::SentRequest;
+use crate::connected::{self, Link, reply};
 use crate::error::{Error, Problem, Result};
 use crate::people;
 
@@ -628,6 +630,14 @@ pub async fn make_at(tx: &mut PgConnection, actor: &Value, id: Uuid, ask: &NewCh
     save(tx, actor, &p, None).await
 }
 
+/// The link, when the club's current system decides about this membership and Harbor passes it on.
+async fn passed_on(tx: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Option<(Box<Link>, store::Row, Option<Uuid>)>> {
+    let row = store::open(tx, id).await?.row;
+    caller.need_of("memberships.write", row.club_id, "membership")?;
+    let payer = connected::members::payer(tx, row.account_id).await?;
+    Ok(connected::members::passed_on(tx, row.club_id, payer).await?.map(|link| (link, row, payer)))
+}
+
 /// See exactly what a change would do. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes/preview", operation_id = "previewMembershipChange", tag = "Memberships", params(("id" = Uuid, Path)), request_body = NewChange,
     responses((status = 200, body = Effect), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -635,23 +645,34 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     caller.need_any(&["memberships.write"])?;
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
-    let p = prepare(&mut tx, &caller, id, &body).await?;
+    let mut p = prepare(&mut tx, &caller, id, &body).await?;
+    if let Some((link, row, payer)) = passed_on(&mut tx, &caller, id).await? {
+        // What cannot be asked for there is said now. Its terms count, and nobody here knows them for certain.
+        connected::members::change(&mut tx, &link, &row, payer, &body, &caller.actor()).await?;
+        let text = "Your current system decides about this and what it costs. What you see here is worked out from Harbor's copy.";
+        p.worked.says = vec![Says { ok: true, text: text.into() }];
+    }
     let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
     Ok(Json(effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead)))
 }
 
 /// Make or schedule a change. Needs `If-Match` with the version its preview gave.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
-    responses((status = 201, body = Made), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Made), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest),
+        (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewChange>) -> Result<Answer> {
     caller.need_any(&["memberships.write"])?;
     let expected = change::expected_version(&headers)?;
     body.reason = reason(&body.reason)?;
-    let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}")).await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    let mut change = reply::begin!(&app, &caller, &headers, &body, &format!("POST /v1/memberships/{id}/changes {expected}"));
     let tx = &mut change.tx;
+    if let Some((link, row, payer)) = passed_on(tx, &caller, id).await? {
+        if row.version != expected {
+            return Err(Error::stale());
+        }
+        let asked = connected::members::change(tx, &link, &row, payer, &body, &caller.actor()).await?;
+        return reply::finish(&app, change, &[asked]).await;
+    }
     let p = prepare(tx, &caller, id, &body).await?;
     if p.record.row.version != expected {
         return Err(Error::stale());

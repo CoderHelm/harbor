@@ -78,7 +78,7 @@ export const Empty = ({ title, children, action }: { title: string; children?: R
 export function Failed({ error, again }: { error: unknown; again?: () => void }) {
   const refused = error instanceof Failure && error.status === 403;
   // Nobody knows yet is not a failure, and doing it again may do it twice.
-  const calm = refused || (error instanceof Failure && error.kind === "still_checking");
+  const calm = refused || (error instanceof Failure && ["still_checking", "done_there"].includes(error.kind ?? ""));
   return (
     <div className="failed" role="alert">
       <p className={calm ? undefined : "problem"}>{error instanceof Failure ? error.message : "Something went wrong. Try again."}</p>

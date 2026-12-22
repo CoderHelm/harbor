@@ -5,6 +5,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::acting::Details;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -14,6 +15,8 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
+use crate::connected::command::SentRequest;
+use crate::connected::{self, reply};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -337,7 +340,7 @@ pub async fn now(db: &mut PgConnection, id: Uuid) -> Result<Uuid> {
     row.map(|r| r.0).ok_or_else(|| Error::not_found("person"))
 }
 
-async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
+pub(crate) async fn profile(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Profile> {
     let sql = format!(
         "SELECT p.id, p.first_name, p.last_name, p.preferred_name, p.birth_date, p.adult_said, people.is_adult(p) AS adult, p.category, p.home_club_id,
            (SELECT name FROM platform.club WHERE id = p.home_club_id) AS home_club, p.status, p.joined_on, p.version
@@ -531,6 +534,25 @@ pub struct NewPerson {
     pub phone: Option<String>,
 }
 
+impl NewPerson {
+    /// Takes the spaces off and refuses what is no name, date, address or number.
+    fn tidy(&mut self) -> Result<()> {
+        self.first_name = name("first_name", &self.first_name)?;
+        self.last_name = name("last_name", &self.last_name)?;
+        birth(self.birth_date)?;
+        for field in [&mut self.preferred_name, &mut self.email, &mut self.phone] {
+            *field = field.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+        }
+        if let Some(v) = &self.email {
+            self.email = Some(harbor_core::check::email(v).ok_or_else(|| Error::invalid("email", "This is not an email address."))?);
+        }
+        if let Some(v) = &self.phone {
+            self.phone = Some(harbor_core::check::phone(v).ok_or_else(|| Error::invalid("phone", "This is not a phone number."))?);
+        }
+        Ok(())
+    }
+}
+
 fn name(field: &str, value: &str) -> Result<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -560,57 +582,70 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
 
 /// Add a person.
 #[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
-    responses((status = 201, body = Profile), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
+    responses((status = 201, body = Profile), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewPerson>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
     match body.home_club_id {
         Some(club) => caller.need_at("people.write", club)?,
         None if mine.is_some() => return Err(Error::invalid("home_club_id", "Choose their home club.")),
         None => {}
     }
-    let first = name("first_name", &body.first_name)?;
-    let last = name("last_name", &body.last_name)?;
-    birth(body.birth_date)?;
-    let clean = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
-    let email =
-        clean(&body.email).map(|v| harbor_core::check::email(&v).ok_or_else(|| Error::invalid("email", "This is not an email address."))).transpose()?;
-    let phone = clean(&body.phone).map(|v| harbor_core::check::phone(&v).ok_or_else(|| Error::invalid("phone", "This is not a phone number."))).transpose()?;
-    let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/people").await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    body.tidy()?;
+    let mut change = reply::begin!(&app, &caller, &headers, &body, "POST /v1/people");
     let tx = &mut change.tx;
     club_exists(tx, body.home_club_id).await?;
-    let id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO people.person (id, first_name, last_name, preferred_name, birth_date, home_club_id, joined_on)
-         VALUES ($1, $2, $3, $4, $5, $6, current_date)",
-    )
-    .bind(id)
-    .bind(&first)
-    .bind(&last)
-    .bind(clean(&body.preferred_name))
-    .bind(body.birth_date)
-    .bind(body.home_club_id)
-    .execute(&mut **tx)
-    .await?;
-    for (kind, value) in [("email", &email), ("phone", &phone)] {
+    if let Some(club) = body.home_club_id
+        && let Some(link) = connected::people::at(tx, club, None).await?
+    {
+        let asked = connected::people::add(tx, &link, &body, &caller.actor()).await?;
+        return reply::finish(&app, change, &[asked]).await;
+    }
+    let made = add(tx, &caller.actor(), Uuid::now_v7(), &body).await?;
+    let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
+    change.finish(&app, answer).await
+}
+
+/// The rows of a new person. The names and contacts are clean already.
+pub(crate) async fn write_new(tx: &mut PgConnection, id: Uuid, d: &Details, home: Option<Uuid>) -> Result<()> {
+    sqlx::query("INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id, joined_on) VALUES ($1, $2, $3, $4, $5, current_date)")
+        .bind(id)
+        .bind(&d.first_name)
+        .bind(&d.last_name)
+        .bind(d.birth_date)
+        .bind(home)
+        .execute(&mut *tx)
+        .await?;
+    for (kind, value) in [("email", &d.email), ("phone", &d.phone)] {
         if let Some(value) = value {
             sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) VALUES ($1, $2, $3, $4, true)")
                 .bind(Uuid::now_v7())
                 .bind(id)
                 .bind(kind)
                 .bind(value)
-                .execute(&mut **tx)
+                .execute(&mut *tx)
                 .await?;
         }
     }
+    Ok(())
+}
+
+/// Adds a person under this id.
+pub(crate) async fn add(tx: &mut PgConnection, actor: &Value, id: Uuid, n: &NewPerson) -> Result<Profile> {
+    let details = Details {
+        first_name: Some(n.first_name.clone()),
+        last_name: Some(n.last_name.clone()),
+        birth_date: n.birth_date,
+        email: n.email.clone(),
+        phone: n.phone.clone(),
+    };
+    write_new(tx, id, &details, n.home_club_id).await?;
+    if n.preferred_name.is_some() {
+        sqlx::query("UPDATE people.person SET preferred_name = $2 WHERE id = $1").bind(id).bind(&n.preferred_name).execute(&mut *tx).await?;
+    }
     let made = profile(tx, id, false).await?;
-    let actor = caller.actor();
-    audit(tx, &actor, "person.created", ("person", id), Some(id), None, Some(serde_json::to_value(&made)?)).await?;
-    event(tx, &actor, "person.created", ("person", id), made.version, json!({})).await?;
-    let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
-    change.finish(&app, answer).await
+    audit(tx, actor, "person.created", ("person", id), Some(id), None, Some(serde_json::to_value(&made)?)).await?;
+    event(tx, actor, "person.created", ("person", id), made.version, json!({})).await?;
+    Ok(made)
 }
 
 /// Only the fields you send are changed. Send an empty text to clear one.
@@ -627,15 +662,12 @@ pub struct PersonChange {
 
 /// Change a person. Needs `If-Match` with the version you read.
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
-    responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 200, body = Profile), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
     let expected = change::expected_version(&headers)?;
     let route = format!("PATCH /v1/people/{id} {expected}");
-    let mut change = match change::begin(&app, &caller, &headers, &body, &route).await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    let mut change = reply::begin!(&app, &caller, &headers, &body, &route);
     let tx = &mut change.tx;
     let id = known_at(tx, id, &mine).await?;
     let before = profile(tx, id, true).await?;
@@ -648,6 +680,20 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if before.version != expected {
         return Err(Error::stale());
     }
+    if let Some(link) = connected::people::passed_on(tx, id).await? {
+        return match connected::people::change(tx, &link, &before, &body, &caller.actor()).await? {
+            Some(asked) => reply::finish(&app, change, &[asked]).await,
+            None => change.finish(&app, Answer::new(StatusCode::OK, before.version, &before)?).await,
+        };
+    }
+    let after = alter(tx, &caller.actor(), before, &body).await?;
+    let answer = Answer::new(StatusCode::OK, after.version, &after)?;
+    change.finish(&app, answer).await
+}
+
+/// Changes a person. The caller holds the record.
+pub(crate) async fn alter(tx: &mut PgConnection, actor: &Value, before: Profile, body: &PersonChange) -> Result<Profile> {
+    let id = before.id;
     let text = |new: &Option<String>, old: &Option<String>| match new.as_deref().map(str::trim) {
         None => old.clone(),
         Some("") => None,
@@ -673,22 +719,19 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(birth_date)
     .bind(text(&body.category, &before.category))
     .bind(body.home_club_id.or(before.home_club_id))
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
     let after = profile(tx, id, false).await?;
     let (old, new) = differences(&before, &after)?;
     if new.is_empty() {
         // Nothing was different, so the version stays as it was.
-        sqlx::query("UPDATE people.person SET version = $2 WHERE id = $1").bind(id).bind(before.version).execute(&mut **tx).await?;
-        let answer = Answer::new(StatusCode::OK, before.version, &before)?;
-        return change.finish(&app, answer).await;
+        sqlx::query("UPDATE people.person SET version = $2 WHERE id = $1").bind(id).bind(before.version).execute(&mut *tx).await?;
+        return Ok(before);
     }
-    let actor = caller.actor();
     let changed: Vec<&String> = new.keys().collect();
-    event(tx, &actor, "person.updated", ("person", id), after.version, json!({ "changed": changed })).await?;
-    audit(tx, &actor, "person.updated", ("person", id), Some(id), Some(old.into()), Some(new.into())).await?;
-    let answer = Answer::new(StatusCode::OK, after.version, &after)?;
-    change.finish(&app, answer).await
+    event(tx, actor, "person.updated", ("person", id), after.version, json!({ "changed": changed })).await?;
+    audit(tx, actor, "person.updated", ("person", id), Some(id), Some(old.into()), Some(new.into())).await?;
+    Ok(after)
 }
 
 type Fields = serde_json::Map<String, Value>;

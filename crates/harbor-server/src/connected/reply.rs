@@ -1,5 +1,5 @@
 //! Tells whoever asked what came of a request to the other system, and says the same when they ask again with the same
-//! key. An answer that is not here yet is 202 with the request itself.
+//! key. An answer that is not here yet is 202 with the request itself, and so is one that Harbor's copy cannot show yet.
 
 use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
@@ -12,6 +12,7 @@ use super::command::{self, Command};
 use crate::app::App;
 use crate::change::{Answer, Change};
 use crate::error::{Error, Result};
+use crate::people;
 use crate::schedule::{bookings, full};
 
 /// Begins a change that may be passed on. A repeat hears how the first one stands now.
@@ -85,8 +86,26 @@ async fn shown(db: &mut PgConnection, done: &[Command]) -> Result<Option<Answer>
             let (version, roster) = bookings::roster(db, session).await?;
             Answer::new(StatusCode::OK, version, &roster)?
         }
+        "add_person" | "change_person" => {
+            let id = person(db, first).await?;
+            let person = people::profile(db, id, false).await?;
+            Answer::new(if first.kind == "add_person" { StatusCode::CREATED } else { StatusCode::OK }, person.version, &person)?
+        }
         _ => return Ok(None),
     }))
+}
+
+/// The same for a new person.
+async fn person(db: &mut PgConnection, command: &Command) -> Result<Uuid> {
+    let brought: Option<Uuid> = sqlx::query_scalar(
+        "SELECT r.target_id FROM platform.command c JOIN platform.connected x ON x.club_id = c.club_id JOIN platform.app_connection a ON a.id = x.connection_id
+           JOIN platform.feed f ON f.id = a.feed_id JOIN platform.import_record r ON r.source = f.source AND r.file = 'people' AND r.source_key = c.made ->> 'id'
+         WHERE c.id = $1 AND c.kind = 'add_person'",
+    )
+    .bind(command.id)
+    .fetch_optional(db)
+    .await?;
+    Ok(brought.unwrap_or(command.subject_id))
 }
 
 /// An update may have brought the booking in before Harbor heard that it was made. Then it is here under another id.

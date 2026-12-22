@@ -75,6 +75,23 @@ Staff have a list of everything whose end nobody knows, and of every refusal tha
 - **Who moves up from the waitlist is decided there,** and shows here with the next update.
 - **An update older than a booking leaves it alone.** This goes by the time the files were taken. A system that sends old data under a new time can still undo a booking here until its next update.
 
+## Memberships and people
+
+The same routes as before again. A 202 whose request is `done` means done there, and shown here after the next update.
+
+| Action | Connected |
+| --- | --- |
+| Add a person, change a name or birth date | Done there, then written here under one id |
+| Preferred name, category, home club, clearing a birth date | Refused with the reason. Do it there |
+| Freeze until a day, end a freeze, leave on a day | Asked for there. The last day shows here at once, a freeze after the next update |
+| Sell a membership at the usual price to somebody who pays it themselves | Asked for there with the price that was shown. Another price there is a refusal |
+| Another price, plan, payer, club or person, add ons, a fee or terms set aside | Refused with the reason. Do it there |
+
+- **The other system's terms count.** The preview is worked out from the copy and says so. It also refuses what could not be asked for.
+- **Harbor sends all of a change or none of it.** What cannot be said there is never left out quietly.
+- **These requests are about money,** except those about a person. A payer has one at a time, none waits for a switch, and only a person says that one was not done.
+- **A request keeps the name and contacts it was asked with.** There is no time yet after which they are removed.
+
 ## At the door
 
 Somebody is standing there, so a door never waits for the other system longer than the club allows, 1.2 seconds at first.
@@ -169,6 +186,9 @@ The last column is the test that proves it. A row without one is not proven yet.
 | Money carried over a switch? | It is never held, and a switch waits until its end is known | `nothing_about_money_waits_for_a_switch`, `a_switch_waits_for_money_and_names_the_payer` |
 | A payment missed? | Whoever is charged by neither side is listed with the days and the amount | |
 | A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | `a_booking_whose_answer_is_lost_is_one_booking`, `the_other_system_gives_the_last_place` |
+| A person or a membership made twice? | One request, one id in both systems. What the other system named without telling Harbor comes only with its update | `a_new_person_is_one_person_in_both_systems`, `a_new_person_whose_answer_is_lost_is_found_and_not_made_again`, `a_freeze_and_a_last_day_are_asked_for_there` |
+| A price nobody was shown? | The price goes along with the request, and another one there is a refusal | `a_membership_is_sold_there_at_the_price_that_was_shown` |
+| Half of a change made? | It is refused as a whole, already in the preview | `what_the_other_system_cannot_be_told_is_refused_before_it_is_saved`, `a_name_is_changed_there_and_then_here` |
 | A booking lost? | An older delivery from the other system never removes what was done after it was taken | `an_older_update_never_undoes_a_booking` |
 | The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
 | An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
@@ -207,6 +227,6 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Entry with cards and with the codes of either system | Built |
 | Codes made by the phone | Doors take them, with and without a network. The route that gives a phone its pass is not built yet |
 | Classes | Booking, cancelling, the waitlist and who came, for staff. Members get it with the member routes. Moving somebody up, choosing a spot, letting somebody in against the rules and waiving a late cancel are done in the other system, and Harbor says so |
-| Memberships and people | Not built |
+| Memberships and people | Adding and changing a person, a freeze and its end, a last day and a sale at the usual price, for staff. Contacts, notes and everything else about a person are changed in the other system |
 | Payments | Not built, and off |
 | Rehearsal, the page and the switch | Not built. The database already refuses a change of who decides while a request is open |

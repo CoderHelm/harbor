@@ -9,7 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::command::{Command, New, open};
-use super::{About, Link, link, their_id};
+use super::{About, Link, link, not_there, their_id};
 use crate::change::audit;
 use crate::error::{Error, Result};
 use crate::imports;
@@ -17,10 +17,6 @@ use crate::schedule::bookings::{self, CancelBooking, Mark, NewBooking, Place};
 use crate::schedule::outside::{self, OutsideBooking, Ref};
 use crate::schedule::sessions::{self, Session};
 use crate::schedule::{By, rules};
-
-fn not_there(words: &str) -> Error {
-    Error::because(409, "not_possible_there", words)
-}
 
 /// The ids of a class and a person there.
 async fn both(db: &mut PgConnection, link: &Link, s: &Session, person: Uuid) -> Result<(String, String)> {

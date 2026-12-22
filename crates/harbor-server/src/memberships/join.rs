@@ -18,7 +18,9 @@ use super::{Known, store, terms};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
-use crate::change::{self, Answer, Begin, audit, event};
+use crate::change::{Answer, audit, event};
+use crate::connected::command::{Command, SentRequest};
+use crate::connected::{self, reply};
 use crate::error::{Error, Problem, Result};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -215,13 +217,21 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
     Ok(Ready { life, account_id, today, quote })
 }
 
+/// Asks the club's current system for it, when that one still decides.
+async fn pass_on(tx: &mut PgConnection, caller: &Caller, ask: &NewMembership, q: &Quote) -> Result<Option<Command>> {
+    let Some(link) = connected::members::passed_on(tx, ask.club_id, Some(ask.payer_id)).await? else { return Ok(None) };
+    connected::members::join(tx, &link, ask, q.price_minor, q.starts_on, &q.currency, &caller.actor()).await.map(Some)
+}
+
 /// See what a membership would cost and mean. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/preview", operation_id = "previewMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 200, body = Quote), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<NewMembership>) -> Result<Json<Quote>> {
     caller.need_at("memberships.write", body.club_id)?;
     let mut tx = app.pool.begin().await?;
-    Ok(Json(prepare(&mut tx, &caller, &body).await?.quote))
+    let ready = prepare(&mut tx, &caller, &body).await?;
+    pass_on(&mut tx, &caller, &body, &ready.quote).await?;
+    Ok(Json(ready.quote))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -234,16 +244,17 @@ pub struct Joined {
 
 /// Sell a membership.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
-    responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
+    responses((status = 201, body = Joined), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest),
+        (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewMembership>) -> Result<Answer> {
     caller.need_at("memberships.write", body.club_id)?;
     body.reason = reason(&body.reason)?;
-    let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {
-        Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
-    };
+    let mut change = reply::begin!(&app, &caller, &headers, &body, "POST /v1/memberships");
     let tx = &mut change.tx;
     let ready = prepare(tx, &caller, &body).await?;
+    if let Some(asked) = pass_on(tx, &caller, &body, &ready.quote).await? {
+        return reply::finish(&app, change, &[asked]).await;
+    }
     let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")

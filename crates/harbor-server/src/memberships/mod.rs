@@ -15,7 +15,7 @@ pub mod increases;
 pub mod join;
 pub mod reading;
 pub mod settle;
-mod store;
+pub(crate) mod store;
 mod terms;
 mod words;
 

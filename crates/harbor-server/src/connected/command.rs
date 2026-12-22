@@ -130,8 +130,8 @@ pub async fn open(db: &mut PgConnection, link: &Link, new: New<'_>) -> Result<Co
             return Err(Error::because(503, "not_reachable", NOT_DONE));
         }
     }
-    // Came and did not come are two requests, and so are two about money that differ.
-    let strict = kind.is_money() || kind == Kind::ShowUp;
+    // Came and did not come are two requests, and so are two about money or about somebody's name that differ.
+    let strict = kind.is_money() || matches!(kind, Kind::ShowUp | Kind::ChangePerson);
     for _ in 0..3 {
         let made: Option<Command> = sqlx::query_as(fixed(format!(
             "INSERT INTO platform.command (id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, actor, member_id, payer_id)
@@ -525,6 +525,7 @@ const SENT: &str = "SELECT c.id, c.club_id, c.kind AS what, CASE WHEN c.state IN
     p.first_name || ' ' || p.last_name AS person, c.subject_id AS about_id, c.asked_at, c.decided_at, c.actor ->> 'name' AS asked_by, c.reason,
     CASE c.state WHEN 'held' THEN 'One moment. This goes on by itself.' WHEN 'saved' THEN 'One moment. This goes on by itself.'
       WHEN 'sent' THEN 'We are checking whether this went through. Please do not do it again yet.'
+      WHEN 'done' THEN CASE WHEN c.copy_problem IS NULL THEN 'It is done in the other system.' ELSE 'It is done in the other system, and shows here after the next update.' END
       WHEN 'not_known' THEN 'We are checking whether this went through. Please do not do it again yet.' ELSE c.words END AS detail, c.by_hand,
     c.copy_problem, c.decided_at IS NOT NULL AND c.seen_at IS NULL AS not_told
   FROM platform.command c LEFT JOIN people.person p ON p.id = c.person_id";
