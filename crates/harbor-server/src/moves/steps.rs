@@ -192,6 +192,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
     }
+    for s in payers::skipped(db, about.source.as_deref()).await?.iter().take(5) {
+        check.evidence += &format!(" {}", s.in_words());
+    }
     let check_done = check.done;
     steps.push(check);
 
@@ -322,6 +325,8 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
             way(&mut switch, "switch", format!("{}: {}", g.title, g.evidence));
         }
         if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
+            way(&mut switch, "check", why);
+        } else if let Some(why) = payers::changes_since(db, about.source.as_deref(), true).await? {
             way(&mut switch, "check", why);
         } else if let Some(why) = payers::in_words(&apart) {
             way(&mut switch, "who_pays", why);

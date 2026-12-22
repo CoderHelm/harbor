@@ -14378,7 +14378,8 @@
         "description": "Where Harbor and the last complete import do not agree.",
         "required": [
           "newer",
-          "memberships"
+          "memberships",
+          "skipped"
         ],
         "properties": {
           "compared_with": {
@@ -14404,6 +14405,12 @@
               "$ref": "#/components/schemas/NewerImport"
             },
             "description": "The newest of each kind."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedRows"
+            }
           }
         }
       },
@@ -24873,7 +24880,8 @@
           "currency",
           "import",
           "harbor",
-          "rows"
+          "rows",
+          "prices"
         ],
         "properties": {
           "cause": {
@@ -24958,6 +24966,14 @@
           },
           "plan": {
             "type": "string"
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Every price those rows name. Empty when none can be read."
           },
           "reason": {
             "type": [
@@ -29751,6 +29767,60 @@
             "minimum": 0
           },
           "heading": {
+            "type": "string"
+          }
+        }
+      },
+      "SkippedRows": {
+        "type": "object",
+        "description": "Rows of the last complete import that were left out because of a word somebody said to leave out, at all clubs.",
+        "required": [
+          "what",
+          "value",
+          "rows",
+          "priced",
+          "sums"
+        ],
+        "properties": {
+          "priced": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them have a price."
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedSum"
+            },
+            "description": "Those prices together."
+          },
+          "value": {
+            "type": "string",
+            "description": "Their word in it."
+          },
+          "what": {
+            "type": "string",
+            "description": "What the column is, such as `membership status`."
+          }
+        }
+      },
+      "SkippedSum": {
+        "type": "object",
+        "description": "A sum in one currency.",
+        "required": [
+          "amount_minor",
+          "currency"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
             "type": "string"
           }
         }

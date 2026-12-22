@@ -40,12 +40,13 @@ export function WhoPays({ move: m, turn }: { move: Move; turn?: string }) {
       ))}
       {nobody.length > 0 && <p><Problem>{many(nobody.length, "membership")} of these would be billed by nobody.</Problem> Your current system is paid for {nobody.length === 1 ? "it, and its rows were" : "them, and their rows were"} refused, so Harbor does not have {nobody.length === 1 ? "it" : "them"}. Correct the files and load them again. What should stay out needs a reason for each membership.</p>}
       {shared.slice(0, 5).map(([what, of]) => <p key={what}><Problem>{of.length} have one cause: {what}</Problem> That is most likely one thing to correct in your current system or in the files, and not {of.length}.</p>)}
+      {q.data.skipped.map((s) => <p key={`${s.what} ${s.value}`}>{many(s.rows, "row")} {s.rows === 1 ? "was" : "were"} left out because {s.what} is "{s.value}"{s.priced > 0 && <Problem>, and {s.priced} of them {s.priced === 1 ? "has" : "have"} a price, {s.sums.map((x) => money(x.amount_minor, x.currency)).join(" and ")}{s.priced > 1 && " together"}</Problem>}.</p>)}
       <List label="Who pays how much is not the same" first="Membership" rows={rows.slice(0, most)} id={(a) => a.key} name={(a) => (a.person_id ? <Link to={`/members/${a.person_id}`}>{a.payer}</Link> : a.payer)} sub={(a) => [a.plan, a.old_id && `number ${a.old_id}`, a.from && `from ${date(a.from)}`].filter(Boolean).join(", ")} columns={[
         { name: "What differs", cell: (a) => causes[a.says] ?? a.says },
         { name: "Who pays how much", phone: true, wraps: true, cell: (a) => (
           <>
             <span className="line">In the import: {there(a)}</span>
-            {a.says === "nobody" && a.import_minor != null && <span className="line">Its price: {money(a.import_minor, a.currency)}</span>}
+            {a.says === "nobody" && a.prices.length > 0 && <span className="line">Its price: {a.prices.map((n) => money(n, a.currency)).join(" or ")}</span>}
             <span className="line">In Harbor: {here(a)}</span>
             {a.why && <span className="line">{rowsOf(a)}: {a.why}</span>}
             {a.reason ? <small>{a.says === "nobody" ? "Nobody pays." : "Harbor is right."} {a.reason}, {a.reason_by}</small> : (

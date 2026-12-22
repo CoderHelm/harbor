@@ -4480,6 +4480,7 @@ export interface components {
             memberships: components["schemas"]["PayersApart"][];
             /** @description The newest of each kind. */
             newer: components["schemas"]["NewerImport"][];
+            skipped: components["schemas"]["SkippedRows"][];
         };
         ApiKey: {
             /** @description Null is every club. */
@@ -8015,6 +8016,8 @@ export interface components {
              */
             person_id?: string | null;
             plan: string;
+            /** @description Every price those rows name. Empty when none can be read. */
+            prices: number[];
             /** @description Why Harbor is right, once somebody has said so. */
             reason?: string | null;
             reason_by?: string | null;
@@ -9503,6 +9506,28 @@ export interface components {
             ][];
             filled: number;
             heading: string;
+        };
+        /** @description Rows of the last complete import that were left out because of a word somebody said to leave out, at all clubs. */
+        SkippedRows: {
+            /**
+             * Format: int64
+             * @description How many of them have a price.
+             */
+            priced: number;
+            /** Format: int64 */
+            rows: number;
+            /** @description Those prices together. */
+            sums: components["schemas"]["SkippedSum"][];
+            /** @description Their word in it. */
+            value: string;
+            /** @description What the column is, such as `membership status`. */
+            what: string;
+        };
+        /** @description A sum in one currency. */
+        SkippedSum: {
+            /** Format: int64 */
+            amount_minor: number;
+            currency: string;
         };
         SourceConnection: {
             /** @description It has certificates of its own to trust. */

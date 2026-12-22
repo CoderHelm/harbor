@@ -37,12 +37,16 @@ For each membership, do one of these:
 - **Change the price** on the membership, from the first day that is not billed.
 - Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
 
-**Nobody would be billed** stands beside a membership that is not in Harbor, because its rows were refused: a price that cannot be read, a plan that is not there, no payer, or two payers. Your current system is paid for it, and after the switch nobody would be. The list has the name, the plan, the price and the line in your file.
+**Nobody would be billed** stands beside a membership that is not in Harbor, because its rows were refused: a price that cannot be read, a plan that is not there, no payer, two payers or two prices. A row you left out in the matching, by a word such as "Former", is on the list too when it has a price and no last day that has passed. Your current system is paid for it, and after the switch nobody would be. The list has the name, the plan, the price and the line in your file.
 
 - **Correct the file and load it again.** When many have one cause, the list says so above. That is most likely one thing to correct.
 - **Say why nobody pays**, for what should stay out. That is one membership at a time.
 
 Until each is corrected or has a reason, the club cannot switch, and Harbor charges nobody. A membership that is free or has ended is not on the list. One whose row is too broken to tell counts as paid.
+
+Above the list Harbor counts what each word left out, such as "214 rows were left out because membership status is Former, and 80 of them have a price". If 80 former members still pay, look again at the matching.
+
+**The last import has to be a complete one.** When a delivery with only changes came after it, the switch waits until you send a complete export.
 
 A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
 

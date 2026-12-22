@@ -84,7 +84,7 @@ fn a_missing_cent_refuses_the_membership_with_its_money_on_top() {
         club: "C1".into(),
         plan: "L1".into(),
         currency: "USD".into(),
-        amount_minor: Some(12_900),
+        prices: vec![12_900],
         payers: vec![who("people", "ada"), who("companies", "quayside")],
         covers: vec![],
         from: Some(d("2030-04-01")),
@@ -231,7 +231,7 @@ fn every_paid_membership_that_is_refused_is_one_that_nobody_bills() {
         ((",129.00,", ",129,00,"), None, 0),
     ] {
         let all = left(&[change]);
-        assert_eq!((all.len(), all[0].id.as_str(), all[0].amount_minor, all[0].payers.len()), (1, "M1", amount, payers), "{change:?}");
+        assert_eq!((all.len(), all[0].id.as_str(), all[0].prices.first().copied(), all[0].payers.len()), (1, "M1", amount, payers), "{change:?}");
         assert_eq!((all[0].lines.as_slice(), all[0].covers.as_slice()), ([2].as_slice(), ["cleo".to_string()].as_slice()), "{change:?}");
     }
     // Free or over, and a state that cannot be read does not make it either.
@@ -249,12 +249,24 @@ fn a_file_whose_columns_cannot_be_read_holds_only_paid_memberships() {
 }
 
 #[test]
-fn a_second_row_that_is_refused_counts_only_when_the_first_is_not_billed() {
-    let again = |first: &str| format!("{first}M1,ada,C1,L1,active,99.00,USD,2030-01-01,2030-03-31\n");
-    assert!(with(&[("memberships", &again(MEMBERSHIPS))], &Known::new()).unbilled.is_empty());
-    let free = again(&MEMBERSHIPS.replace(",129.00,", ",0.00,"));
-    let c = with(&[("memberships", &free)], &Known::new());
-    assert_eq!((rows(&c.files, "memberships").len(), c.unbilled[0].lines.as_slice()), (1, [3].as_slice()));
+fn harbor_never_chooses_between_two_prices_for_one_membership() {
+    let again = |first: &str, price: &str| with(&[("memberships", &format!("{first}M1,ada,C1,L1,active,{price},USD,2030-01-01,2030-03-31\n"))], &Known::new());
+    let taken = |c: &Checked| rows(&c.files, "memberships").len();
+    let c = again(MEMBERSHIPS, "99.00");
+    let mut said: Vec<_> = c.problems.iter().filter(|p| p.file == "memberships").map(|p| (p.line, p.message.as_str())).collect();
+    said.sort_unstable();
+    assert_eq!((taken(&c), said.len(), said[0].0, said[1].0), (0, 2, Some(2), Some(3)));
+    assert_eq!(said[0].1, said[1].1);
+    assert!(said[0].1.contains("they do not have the same price: 129.00 USD or 99.00 USD."), "{}", said[0].1);
+    assert_eq!((c.unbilled.len(), c.unbilled[0].prices.as_slice(), c.unbilled[0].lines.as_slice()), (1, [12_900, 9_900].as_slice(), [2, 3].as_slice()));
+    // One that is free here and not there is a question too, and so is a price that cannot be read.
+    let c = again(&MEMBERSHIPS.replace(",129.00,", ",0.00,"), "99.00");
+    assert_eq!((taken(&c), c.unbilled[0].prices.as_slice()), (0, [0, 9_900].as_slice()));
+    let c = again(MEMBERSHIPS, "eighty");
+    assert_eq!((taken(&c), c.unbilled[0].prices.as_slice()), (0, [12_900].as_slice()));
+    // The same price written in another way is the same, and Harbor bills the first row.
+    let c = again(MEMBERSHIPS, "129");
+    assert_eq!((taken(&c), c.unbilled.len()), (1, 0));
 }
 
 #[test]

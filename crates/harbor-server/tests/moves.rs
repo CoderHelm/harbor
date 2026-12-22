@@ -2063,6 +2063,103 @@ async fn every_paid_membership_that_was_refused_holds_the_switch_until_each_is_d
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_prices_are_one_question_and_a_club_switches_from_a_complete_import(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &with_rows(&[row_of("m5", "fay"), row_of("m5", "fay").replace(",80.00,", ",95.00,")])).await;
+    pass(&boss, &north).await;
+    let open = who_pays(&boss, &north).await;
+    assert_eq!((open.len(), &open[0]["prices"], &open[0]["import_minor"]), (1, &json!([8_000, 9_500]), &json!(null)), "{open:?}");
+    assert!(open[0]["why"].as_str().unwrap().contains("they do not have the same price: 80.00 USD or 95.00 USD."), "{open:?}");
+    harbor_is_right(&boss, &north, &open[0]).await;
+
+    // Changes that came later can hold a membership that was refused.
+    let changes: Uuid = sqlx::query_scalar(
+        "INSERT INTO platform.import_batch (id, source, name, state, whole, started_by, finished_at) VALUES (gen_random_uuid(), 'old', 'changes', 'done', false, '{}', now()) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let path = format!("/v1/moves/{north}/turns");
+    let fay = id(&pool, "people", "fay").await;
+    let says = "Changes came in after the last complete import";
+    let told = async |body: Value| {
+        let r = boss.send("POST", &path, Some(body)).await;
+        if r.status == 202 {
+            let stop = boss.send("POST", &format!("{path}/{}/stop", r.body["id"].as_str().unwrap()), None).await;
+            assert_eq!(stop.status, 200, "{}", stop.body);
+            return String::new();
+        }
+        r.body["detail"].as_str().unwrap().to_string()
+    };
+    let (club, some) = (json!({ "what": "club" }), json!({ "what": "people", "who": { "people": [fay] } }));
+    assert!(told(club.clone()).await.contains(says));
+    let way = step(&boss, &north, "switch").await["in_the_way"].clone();
+    assert!(way.as_array().unwrap().iter().any(|w| w["message"].as_str().unwrap().contains(says)), "{way}");
+    assert!(!told(some.clone()).await.contains(says), "the changes held nothing that was refused");
+    sqlx::query("INSERT INTO platform.import_problem (batch_id, severity, file, line, source_key, message) VALUES ($1, 'refused', 'memberships', 2, 'm9', 'The plan is not there.')")
+        .bind(changes)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(told(some).await.contains(says));
+
+    load(&app, &with_rows(&[row_of("m5", "fay")])).await;
+    nobody_shares(&boss, &north).await;
+    assert_eq!(turn(&app, &boss, &north, club).await["state"], "switched");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn rows_left_out_by_a_word_are_counted_and_a_paid_one_holds_the_switch(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let recipe = json!({
+        "source": "old",
+        "defaults": { "club": "", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" },
+        "tables": [
+            { "name": "clubs.csv", "subject": "clubs", "columns": { "No": "club_id", "Name": "name" } },
+            { "name": "members.csv", "subject": "people", "columns": { "No": "person_id", "First": "first_name", "Last": "last_name" } },
+            { "name": "agreements.csv", "subject": "memberships", "columns": { "No": "membership_id", "Member": "person_id", "Club": "club", "Plan": "plan", "Status": "state", "Start": "starts_on", "Paid to": "billed_through", "Price": "price" } },
+        ],
+        "values": { "state": { "former": "skip", "active": "active" } },
+    });
+    let through = month(0) - chrono::Days::new(1);
+    let rows: String = [("a1", "1", "Active", "80.00"), ("a2", "2", "Former", "60.00"), ("a3", "2", "Former", "0")]
+        .iter()
+        .map(|(no, who, status, price)| format!("{no},{who},N,Solo,{status},2020-01-01,{through},{price}\n"))
+        .collect();
+    let files = Folder::from([
+        ("mapping.json".to_string(), recipe.to_string().into_bytes()),
+        ("clubs.csv".into(), b"No,Name\nN,Tidewater North\n".to_vec()),
+        ("members.csv".into(), b"No,First,Last\n1,Ada,Moss\n2,Fay,Lund\n".to_vec()),
+        ("agreements.csv".into(), format!("No,Member,Club,Plan,Status,Start,Paid to,Price\n{rows}").into_bytes()),
+    ]);
+    load(&app, &files).await;
+    pass(&boss, &north).await;
+    let all = boss.get(&format!("/v1/moves/{north}/who-pays")).await.body;
+    let open = all["memberships"].as_array().unwrap();
+    assert_eq!((open.len(), &open[0]["old_id"], &open[0]["payer"], &open[0]["prices"]), (1, &json!("a2"), &json!("Fay Lund"), &json!([6_000])), "{all}");
+    assert_eq!(open[0]["rows"], json!([{ "file": "agreements.csv", "line": 3 }]));
+    let left = &all["skipped"][0];
+    assert_eq!(
+        (&left["value"], &left["rows"], &left["priced"], &left["sums"]),
+        (&json!("Former"), &json!(2), &json!(1), &json!([{ "amount_minor": 6_000, "currency": "USD" }])),
+        "{all}"
+    );
+    let evidence = step(&boss, &north, "check").await["evidence"].clone();
+    assert!(
+        evidence.as_str().unwrap().contains("2 rows were left out because") && evidence.as_str().unwrap().contains("1 of them has a price, 60.00 USD"),
+        "{evidence}"
+    );
+    let no = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "club" }))).await;
+    assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("(a2), agreements.csv line 3"), "{}", no.body);
+    harbor_is_right(&boss, &north, &open[0]).await;
+    assert_eq!(turn(&app, &boss, &north, json!({ "what": "club" })).await["state"], "switched");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nobody_is_charged_while_a_later_file_has_a_member_with_two_payers(pool: PgPool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;

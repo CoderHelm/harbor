@@ -40,6 +40,69 @@ pub struct SentRow {
     pub line: u64,
 }
 
+/// A sum in one currency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SkippedSum {
+    pub amount_minor: i64,
+    pub currency: String,
+}
+
+/// Rows of the last complete import that were left out because of a word somebody said to leave out, at all clubs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SkippedRows {
+    /// What the column is, such as `membership status`.
+    pub what: String,
+    /// Their word in it.
+    pub value: String,
+    pub rows: i64,
+    /// How many of them have a price.
+    pub priced: i64,
+    /// Those prices together.
+    pub sums: Vec<SkippedSum>,
+}
+
+impl SkippedRows {
+    pub(super) fn in_words(&self) -> String {
+        let rows = if self.rows == 1 { "1 row was".into() } else { format!("{} rows were", self.rows) };
+        let all: Vec<String> = self.sums.iter().map(|s| format!("{} {}", money::format(s.amount_minor, &s.currency), s.currency)).collect();
+        let paid = match self.priced {
+            0 => String::new(),
+            1 => format!(", and 1 of them has a price, {}", all.join(" and ")),
+            n => format!(", and {n} of them have a price, {} together", all.join(" and ")),
+        };
+        format!("{rows} left out because {} is \"{}\"{paid}.", self.what, self.value)
+    }
+}
+
+/// What the last complete import left out by a word.
+pub(super) async fn skipped(db: &mut PgConnection, source: Option<&str>) -> Result<Vec<SkippedRows>> {
+    let all: Option<Option<Held<Vec<SkippedRows>>>> = sqlx::query_scalar(
+        "SELECT shares -> 'skipped' FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1",
+    )
+    .bind(source)
+    .fetch_optional(db)
+    .await?;
+    Ok(all.flatten().map(|a| a.0).unwrap_or_default())
+}
+
+/// Refuses a switch when changes came in after the last complete import. A paid membership that was refused among them is on no list.
+/// Some members first wait only for changes with such a one, because the regular updates go on for everybody else.
+pub(super) async fn changes_since(db: &mut PgConnection, source: Option<&str>, club: bool) -> Result<Option<String>> {
+    let since: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM platform.import_batch c WHERE c.source = $1 AND c.state = 'done' AND NOT c.whole
+           AND coalesce(c.taken_at, c.created_at) > (SELECT coalesce(w.taken_at, w.created_at) FROM platform.import_batch w
+             WHERE w.source = $1 AND w.state = 'done' AND w.whole ORDER BY w.finished_at DESC, w.id DESC LIMIT 1)
+           AND ($2 OR c.shares -> 'unbilled' <> '[]' OR EXISTS (SELECT 1 FROM platform.import_problem p WHERE p.batch_id = c.id AND p.severity = 'refused' AND p.file = 'memberships')))",
+    )
+    .bind(source)
+    .bind(club)
+    .fetch_one(db)
+    .await?;
+    Ok(since.then(|| {
+        "Changes came in after the last complete import, so Harbor cannot tell whether every paid membership is in. Send a complete export and load it.".into()
+    }))
+}
+
 /// A membership for which Harbor would ask others, or for another amount, than the last complete import says, or nobody.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PayersApart {
@@ -79,6 +142,8 @@ pub struct PayersApart {
     pub why: Option<String>,
     /// Its rows that were refused.
     pub rows: Vec<SentRow>,
+    /// Every price those rows name. Empty when none can be read.
+    pub prices: Vec<i64>,
     /// Why Harbor is right, once somebody has said so.
     pub reason: Option<String>,
     pub reason_by: Option<String>,
@@ -112,6 +177,7 @@ pub struct Apart {
     /// The newest of each kind.
     pub newer: Vec<NewerImport>,
     pub memberships: Vec<PayersApart>,
+    pub skipped: Vec<SkippedRows>,
 }
 
 #[derive(FromRow)]
@@ -217,7 +283,7 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
             person_id: None,
             says: "nobody".into(),
             from: u.from,
-            import_minor: u.amount_minor,
+            import_minor: if let [one] = u.prices[..] { Some(one) } else { None },
             import_currency: Some(u.currency.clone()).filter(|c| !c.is_empty()),
             harbor_minor: 0,
             currency: u.currency,
@@ -226,6 +292,7 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
             cause: u.cause,
             why: Some(why),
             rows,
+            prices: u.prices,
             reason: None,
             reason_by: None,
         };
@@ -243,7 +310,7 @@ pub(super) async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&
         let at: HashMap<String, usize> = out.iter().enumerate().map(|(n, a)| (a.old_id.clone(), n)).collect();
         for (mut a, billed) in left {
             if let Some(n) = at.get(&a.old_id) {
-                (out[*n].cause, out[*n].why, out[*n].rows) = (a.cause, a.why, a.rows);
+                (out[*n].cause, out[*n].why, out[*n].rows, out[*n].prices) = (a.cause, a.why, a.rows, a.prices);
             } else if !billed {
                 (a.reason, a.reason_by) = said.remove(&a.key).unzip();
                 out.push(a);
@@ -368,6 +435,7 @@ async fn in_harbor(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid
             cause: None,
             why: None,
             rows: Vec::new(),
+            prices: Vec::new(),
             reason: None,
             reason_by: None,
         };
@@ -480,6 +548,9 @@ pub(super) async fn agree(db: &mut PgConnection, about: &MoveRow, people: Option
 /// Refuses a switch as long as something is open about who pays, for a club or for these people there.
 pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) -> Result<()> {
     shares::settled(db, about).await?;
+    if let Some(why) = changes_since(db, about.source.as_deref(), people.is_none()).await? {
+        return Err(Error::conflict(why));
+    }
     agree(db, about, people).await
 }
 
@@ -527,7 +598,8 @@ async fn compared(db: &mut PgConnection, about: &MoveRow, whom: Option<Option<Ve
         Some(people) => all(db, about, people.as_deref()).await?,
         None => Vec::new(),
     };
-    Ok(Apart { compared_with, newer, memberships })
+    let skipped = skipped(db, about.source.as_deref()).await?;
+    Ok(Apart { compared_with, newer, memberships, skipped })
 }
 
 /// Memberships on which Harbor and the last complete import do not agree who pays or how much, to set right in Harbor or to explain.

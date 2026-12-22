@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
-use crate::shares::{self, Listed, Seen, Told, Unbilled, Unsettled};
+use crate::shares::{self, Again, Listed, Seen, Told, Unbilled, Unsettled};
 
 /// The files of a folder or a zip, by file name.
 pub type Folder = BTreeMap<String, Vec<u8>>;
@@ -324,7 +324,13 @@ impl FileCheck<'_> {
         if !id.is_empty() && !seen.insert(id.clone()) {
             if self.spec.name == "memberships" {
                 let payer = raw.get("payer_person_id").copied().unwrap_or_default();
-                self.seen.twice.push((id.clone(), line, payer.into()));
+                let currency = raw.get("currency").copied().unwrap_or_default().to_uppercase();
+                let price = match raw.get("amount").copied().unwrap_or_default() {
+                    "" => String::new(),
+                    text => money::parse(text, &currency)
+                        .map_or_else(|_| shares::priced(&clip(text), &currency), |n| shares::priced(&money::format(n, &currency), &currency)),
+                };
+                self.seen.twice.push(Again { id: id.clone(), line, payer: payer.into(), price });
             }
             wrong.push(("id", "is used by an earlier row in this file".into()));
         }
@@ -386,7 +392,7 @@ impl FileCheck<'_> {
             club: get("club_id").into(),
             plan: get("plan_id").into(),
             currency,
-            amount_minor: price,
+            prices: price.into_iter().collect(),
             payers: Some(get("payer_person_id")).filter(|p| !p.is_empty()).map(|p| Listed { file: "people".into(), key: p.into() }).into_iter().collect(),
             covers: Vec::new(),
             from,
