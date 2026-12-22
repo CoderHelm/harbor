@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::{Browser, actor, app, folder, with_key};
+use harbor::address::Address;
 use harbor::app::{App, Job, router_with};
 use harbor::developer::parts::{NotYet, Shared};
 use harbor::developer::sample::Sample;
@@ -419,6 +420,37 @@ async fn too_many_requests_are_told_when_to_come_back(pool: PgPool) {
         .unwrap();
     assert_eq!(w.me(&ada, "GET", "/v1/me", None).await.status, 429);
     assert_eq!(w.me(&eve, "GET", "/v1/me", None).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_made_up_address_is_no_way_around_a_limit(pool: PgPool) {
+    let w = World::new(pool).await;
+    // What the edge and the gateway in front of Harbor add stands at the end.
+    let ask = async |forwarded: &[&str]| {
+        let mut r = Request::get("/v1/public/clubs").header("x-harbor-key", &w.key);
+        for line in forwarded {
+            r = r.header("x-forwarded-for", *line);
+        }
+        // Not read, wherever it says it comes from.
+        let mut r = r.header("x-harbor-address", "192.0.2.77").body(Body::empty()).unwrap();
+        let from = Address::behind_the_edge(r.headers());
+        r.extensions_mut().insert(from);
+        router_with(w.app.clone(), w.parts.clone()).oneshot(r).await.unwrap().status().as_u16()
+    };
+    assert_eq!(ask(&["203.0.113.9, 198.51.100.7"]).await, 200);
+    sqlx::query("UPDATE members.rate SET n = 120, starts_at = to_timestamp(floor(extract(epoch FROM now()) / 60) * 60) WHERE bucket LIKE 'site:%'")
+        .execute(&w.app.pool)
+        .await
+        .unwrap();
+    for made_up in
+        [&["10.0.0.1, 203.0.113.9, 198.51.100.8"][..], &["203.0.113.10, 10.0.0.2, 203.0.113.9, 198.51.100.7"], &["10.0.0.3", "203.0.113.9, 198.51.100.7"]]
+    {
+        assert_eq!(ask(made_up).await, 429, "{made_up:?}");
+    }
+    assert_eq!(ask(&["203.0.113.9, 203.0.113.10, 198.51.100.7"]).await, 200);
+    // With nothing there, everybody counts as one.
+    assert_eq!(ask(&[]).await, 200);
+    assert_eq!(Address::behind_the_edge(&HeaderMap::new()).0, "unknown");
 }
 
 // -------------------------------------------------------------------- signing in

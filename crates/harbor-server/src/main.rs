@@ -7,7 +7,7 @@ use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
 use harbor::signin::Install;
@@ -294,15 +294,7 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
     tracing::info!("The demo is running at http://{}", listener.local_addr()?);
-    let routes = front::router(demo).layer(axum::middleware::from_fn(
-        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
-         mut request: axum::extract::Request,
-         next: axum::middleware::Next| async move {
-            request.extensions_mut().insert(Address(from.ip().to_string()));
-            next.run(request).await
-        },
-    ));
-    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let service = front::router(demo).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
     Ok(())
 }

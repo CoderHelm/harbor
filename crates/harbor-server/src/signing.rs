@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::access::{self, AtClub, Club};
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
@@ -824,10 +825,10 @@ fn read_answer(q: &Question, value: &Value) -> Option<String> {
     }
 }
 
-/// Where the signature came from, as the network told it. Kept short, since anyone can write a header.
-fn came_from(headers: &HeaderMap) -> Value {
-    let read = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());
-    json!({ "address": read("x-forwarded-for"), "device": read("user-agent") })
+/// Where the signature came from. The device is what the browser says of itself, and kept short.
+fn came_from(address: &Address, headers: &HeaderMap) -> Value {
+    let device = headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());
+    json!({ "address": Some(&address.0).filter(|a| *a != "unknown"), "device": device })
 }
 
 /// Until when the storage itself refuses to give a signed file up: as long as the kind is kept, from today.
@@ -844,7 +845,7 @@ async fn locked_until(db: &mut PgConnection, version: Uuid, now: DateTime<Utc>) 
 /// Sign one paper of a link. The same paper is signed once, however often this is sent.
 #[utoipa::path(post, path = "/v1/sign", operation_id = "signPaper", tag = "Signing", params(("X-Harbor-Link" = String, Header), ("X-Harbor-Pass" = Option<String>, Header, description = "Where the club asks for a code")), request_body = Signature,
     responses((status = 200, body = SignPage), (status = 401, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Json(body): Json<Signature>) -> Result<Json<SignPage>> {
+pub async fn sign(State(app): State<App>, link: SignLink, address: Address, headers: HeaderMap, Json(body): Json<Signature>) -> Result<Json<SignPage>> {
     let name = body.name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.chars().count() < 2 || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Write your full name."));
@@ -927,7 +928,7 @@ pub async fn sign(State(app): State<App>, link: SignLink, headers: HeaderMap, Js
     }
 
     let (id, now) = (Uuid::now_v7(), Utc::now());
-    let from = came_from(&headers);
+    let from = came_from(&address, &headers);
     let there = club.as_ref().map_or_else(String::new, |c| format!("{} at the club, ", c.clock(now).format("%B %-d, %Y %H:%M")));
     let relation = match item.signed_as.as_str() {
         "guardian" => format!("{}. They said that they are the parent or guardian", paper.person),

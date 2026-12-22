@@ -6,6 +6,7 @@ pub fn version() -> String {
 }
 
 pub mod access;
+pub mod address;
 pub mod adults;
 pub mod app;
 pub mod auth;

@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::door::{Site, refuse};
 use super::limits::{self, count};
 use super::{mail, page};
+use crate::address::Address;
 use crate::app::{App, Job};
 use crate::auth::{hash, secret};
 use crate::change::{audit, event};

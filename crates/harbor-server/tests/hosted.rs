@@ -13,10 +13,11 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, header};
 use common::{Client, Reply, actor, app, folder, with_key};
+use harbor::address::Address;
 use harbor::app::{App, Job};
 use harbor::demo;
 use harbor::demo_memberships::WAITING;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::keeper::keep;
 use harbor::hosted::{Limits, Places};
 use harbor::imports::run_folder;
@@ -407,6 +408,31 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     }
     assert_eq!(nobody.get("/v1/health").await.status, 200);
     assert_eq!(&nobody.get("/v1/demo/old-system.zip").await.bytes[..2], b"PK");
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 3, from_one_address: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut states = Vec::new();
+    // The last two are what the edge and the gateway add.
+    for sent in
+        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.8", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
+    {
+        let mut r = Request::post("/v1/demo")
+            .header("x-harbor-request", "1")
+            .header("x-forwarded-for", sent)
+            .header("x-harbor-address", "10.0.0.9")
+            .body(Body::empty())
+            .unwrap();
+        let from = Address::behind_the_edge(r.headers());
+        r.extensions_mut().insert(from);
+        states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
+    }
+    assert_eq!(states, [200, 429, 429, 200]);
     end(&main).await;
 }
 

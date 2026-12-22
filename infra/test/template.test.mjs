@@ -126,7 +126,7 @@ test("the sign-in settings are JSON, and hold no secret", () => {
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {
   assert.equal(t.Parameters.Demo.Default, "off");
   const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsDemo").map(([id]) => id).toSorted();
-  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
+  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFeed", "KeeperLog", "KeeperRole"]);
   // Whatever names one of them stands behind the same condition, or the stack would not be made.
   const loose = (value) => {
     if (Array.isArray(value)) return value.flatMap(loose);
@@ -149,12 +149,6 @@ test("a zone in the account is enough for an address, and an own certificate sti
   assert.deepEqual(arn, { "Fn::If": ["MakesCertificate", { Ref: "Certificate" }, { Ref: "DomainCertificateArn" }] });
   const may = statements(t.Resources.DeployRole).find((s) => s.Action === "route53:ChangeResourceRecordSets");
   assert.ok(may.Condition["ForAllValues:StringLike"]);
-});
-
-test("the demo is told the address the edge saw, never one a visitor sent", () => {
-  const handler = new Function(`${t.Resources.SayAddress.Properties.FunctionCode}; return handler;`)();
-  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
-  assert.deepEqual(handler(sent).headers["x-harbor-address"], { value: "192.0.2.7" });
 });
 
 test("a version that is not a release is refused", () => {

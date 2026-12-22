@@ -26,7 +26,10 @@ async fn link(p: &Place, person: Uuid, more: Value) -> Reply {
 
 fn holder(p: &Place, made: &Value) -> Client {
     let url = made["url"].as_str().unwrap();
-    Client::new(&p.app).with("x-harbor-link", url.split_once("/sign#").unwrap().1).with("user-agent", "Test phone").with("x-forwarded-for", "203.0.113.9")
+    Client::new(&p.app)
+        .with("x-harbor-link", url.split_once("/sign#").unwrap().1)
+        .with("user-agent", "Test phone")
+        .with("x-forwarded-for", "10.0.0.1, 203.0.113.9, 198.51.100.7")
 }
 
 fn signature(paper: &Value, more: Value) -> Value {
@@ -85,6 +88,7 @@ async fn a_parent_signs_for_a_child_and_the_door_opens(pool: PgPool) {
     let file = p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await;
     assert!(file.bytes.starts_with(b"%PDF"));
     assert_eq!(phone.get(&format!("/v1/sign/copies/{}", id(doc))).await.bytes, file.bytes);
+    // Not the one the caller wrote in front.
     assert_eq!(p.one::<Value>("SELECT signed_from FROM documents.document").await["address"], "203.0.113.9");
     let r = p.staff.get(&format!("/v1/documents/{}/health-answers", id(doc))).await;
     assert_eq!(r.status, 403, "a key for documents does not read health");

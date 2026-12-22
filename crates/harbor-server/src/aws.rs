@@ -17,12 +17,13 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::sync::Mutex;
 
+use crate::address::Address;
 use crate::app::{App, Job, Work, router};
 use crate::db;
 use crate::directory::{Accounts, Directory, Keep, Kept};
 use crate::error::Error;
 use crate::files::Files;
-use crate::hosted::front::{self, Address, Demo};
+use crate::hosted::front::{self, Demo};
 use crate::hosted::{Limits, keeper};
 use crate::messages::setup::{MessageWord, look_up};
 use crate::outside::{End, Outcome, Parcel, Way};
@@ -129,18 +130,10 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
     })
 }
 
-/// Where the caller is. The edge writes the caller's address after anything the caller wrote, and
-/// the gateway writes the edge's after that, so it is the last but one and cannot be made up.
-fn viewer(headers: &axum::http::HeaderMap) -> String {
-    let all: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).collect();
-    all.iter().rev().nth(1).map_or_else(|| "unknown".into(), |a| a.to_string())
-}
-
 async fn api() -> Result<(), lambda_http::Error> {
     let (database, app) = open(2).await?;
     let edge = var("HARBOR_EDGE_KEY")?;
-    let demo = is_demo();
-    let routes = if demo { front::router(Demo::new(app, Limits::default(), 2, 2)) } else { router(app) };
+    let routes = if is_demo() { front::router(Demo::new(app, Limits::default(), 2, 2)) } else { router(app) };
     let service = routes.layer(axum::middleware::from_fn(move |mut request: Request, next: Next| {
         let database = database.clone();
         let through_the_edge = request.headers().get("x-harbor-edge").is_some_and(|key| key.as_bytes() == edge.as_bytes());
@@ -151,13 +144,8 @@ async fn api() -> Result<(), lambda_http::Error> {
             if let Err(e) = database.renew().await {
                 tracing::error!(error = %format!("{e:#}"), "the database pass could not be renewed");
             }
-            // Only the edge of a demo writes this header over whatever the caller sent. Elsewhere anyone may have sent it.
-            let from = if demo {
-                request.headers().get("x-harbor-address").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
-            } else {
-                viewer(request.headers())
-            };
-            request.extensions_mut().insert(Address(from));
+            let from = Address::behind_the_edge(request.headers());
+            request.extensions_mut().insert(from);
             next.run(request).await
         }
     }));
@@ -446,14 +434,6 @@ async fn email(ses: &aws_sdk_sesv2::Client, set: &str, parcel: &Parcel) -> Outco
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_caller_cannot_make_up_where_they_are() {
-        let mut headers = axum::http::HeaderMap::new();
-        assert_eq!(viewer(&headers), "unknown");
-        headers.insert("x-forwarded-for", "10.0.0.1, 203.0.113.9, 198.51.100.7".parse().unwrap());
-        assert_eq!(viewer(&headers), "203.0.113.9");
-    }
 
     #[test]
     fn only_what_came_back_for_good_stops_an_address() {

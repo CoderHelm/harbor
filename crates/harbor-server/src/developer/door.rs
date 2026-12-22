@@ -1,9 +1,7 @@
 //! Who comes in from another website: which origins are answered, which app a publishable key
 //! belongs to, and which member a token belongs to. Staff never come through here.
 
-use std::net::SocketAddr;
-
-use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::extract::{FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
@@ -13,23 +11,10 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use super::limits::{self, Slot};
+use crate::address::Address;
 use crate::app::App;
 use crate::auth;
 use crate::error::{Error, Problem, Result};
-use crate::hosted::front::Address;
-
-fn address(parts: &Parts) -> String {
-    let known = parts.extensions.get::<Address>().map(|a| a.0.clone());
-    let direct = || parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|a| a.0.ip().to_string());
-    known.or_else(direct).unwrap_or_else(|| "unknown".into())
-}
-
-impl FromRequestParts<App> for Address {
-    type Rejection = Error;
-    async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
-        Ok(Address(address(parts)))
-    }
-}
 
 pub fn refuse(status: u16, kind: &str, detail: impl Into<String>) -> Error {
     Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None }))
@@ -160,7 +145,7 @@ impl FromRequestParts<App> for Site {
         site.check_origin(&parts.headers)?;
         let slot = parts.extensions.get::<Slot>();
         limits::count(&app.pool, slot, &limits::KEY, &site.key).await?;
-        limits::count(&app.pool, slot, &limits::SITE, &format!("{} {}", site.key, address(parts))).await?;
+        limits::count(&app.pool, slot, &limits::SITE, &format!("{} {}", site.key, Address::of(parts).0)).await?;
         Ok(site)
     }
 }

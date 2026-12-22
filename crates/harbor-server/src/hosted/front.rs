@@ -11,7 +11,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -20,6 +20,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 use super::{Limits, Place, Places, Staff, ask_keeper};
+use crate::address::Address;
 use crate::app::{App, dress, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
@@ -27,10 +28,6 @@ use crate::{db, demo, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
-
-/// Where a visitor calls from. Only the code in front of this may put it on a request.
-#[derive(Clone, Debug)]
-pub struct Address(pub String);
 
 pub struct Demo {
     main: App,
@@ -149,7 +146,7 @@ fn standing(status: StatusCode, state: &str, next: Option<DateTime<Utc>>) -> Res
 }
 
 /// Lets a visitor in. Asked again every few seconds until it says `ready`.
-async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>>, headers: HeaderMap) -> Result<Response> {
+async fn start(State(demo): State<Arc<Demo>>, address: Address, headers: HeaderMap) -> Result<Response> {
     same_site(&headers)?;
     let main = &demo.main;
     match tokio::time::timeout(PATIENCE, main.pool.acquire()).await {
@@ -165,7 +162,7 @@ async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>
         return enter(&demo, &headers, place, who, None).await;
     }
 
-    let from = from(address.as_ref().map_or("", |a| &a.0.0));
+    let from = from(&address.0);
     let secret = auth::secret();
     let ends_at = Utc::now() + demo.limits.lasts;
     let mut tx = main.pool.begin().await?;
