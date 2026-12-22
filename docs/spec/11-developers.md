@@ -81,7 +81,7 @@ When a family shares one address, the page asks which adult it is, after the cod
 
 `people.is_adult` in the database decides, for signing in, for keeping a sign-in, for joining and for acting for a child. No route has a rule of its own.
 
-- With a birth date, the date decides: 18 years old today.
+- With a birth date, the date decides: 18 years old today. The day begins at midnight at the home club. Without a home club it has to have begun at every club.
 - Without one, what staff said decides. They say it on the member's page, with how they know, and it is kept in the audit log. The export and the import format carry it as `adult_said`.
 - Without either, somebody is an adult unless anything on record says child: a guardian or caregiver, now or before, the place of a child in a household, or a category such as "junior". Records from another system often have no birth dates, and a child there often has a parent's email. Somebody turned away by mistake can sign in once staff add their birth date or say they are an adult.
 

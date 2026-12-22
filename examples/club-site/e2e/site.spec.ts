@@ -67,6 +67,30 @@ test("anybody sees the classes and the prices", async ({ page }) => {
   await look(page, "plans");
 });
 
+test("the page from the first five minutes of the docs shows the classes, in its colors", async ({ page }) => {
+  const docs = readFileSync("../../docs/developers/README.md", "utf8");
+  const block = (start: string) => docs.split(`\`\`\`${start}\n`)[1]!.split("\n```")[0]!;
+  const html = block('html title="index.html"').replaceAll("http://127.0.0.1:4600", harbor);
+  const css = block('css title="Your colors"');
+  let body = html;
+  // The address the docs name, since the key works only there.
+  await page.route("http://127.0.0.1:4620/", (route) => route.fulfill({ contentType: "text/html", body }));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
+  const book = page.getByRole("button", { name: /^Book / }).first();
+  await expect(book).toBeVisible();
+  await look(page, "five-minutes");
+  body = html.replace("</style>", `${css}\n</style>`);
+  await page.reload();
+  await page.getByRole("button", { name: "Later" }).click();
+  await expect(book).toHaveCSS("border-radius", "6px");
+  await look(page, "five-minutes-colors");
+  // Members come back to the same page, as the docs say.
+  await book.click();
+  await expect(page.getByLabel("Email")).toBeVisible();
+});
+
 test("the whole way by keyboard, from a class to a new member's booking", async ({ page }) => {
   await page.goto("/classes.html");
   await page.getByRole("button", { name: "Later" }).focus();
