@@ -2,14 +2,20 @@
 
 ## Signing in
 
-- **Staff, on AWS.** An Amazon Cognito user pool made by the install, with an authenticator app as a required second step. The gateway checks the token before Harbor sees the request. Only people in the pool get in, and there is no open sign-up.
-- **First admin.** The email given at install gets a first password from AWS that must be changed. There is no default password.
-- **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
-- **Roles by club** and your own directory are next on the roadmap. Until then every member of staff who can sign in can do everything.
-- **Members.** A separate OpenID Connect provider. A member's login can never open the back office.
-- **Systems.** API keys with named permissions, shown once and stored as a hash.
+The guide is [Signing in](../sign-in.md). This is what holds.
 
-A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It ends after twelve hours or on sign out. Changes made with a session must also carry a header that another site cannot send.
+- **Company directories.** Microsoft Entra, Okta, Google Workspace and any OpenID Connect provider, several at once. Authorization code flow with PKCE, a state tied to the browser, and a nonce. Each trip works once and for ten minutes.
+- **Password accounts, on AWS.** An Amazon Cognito user pool made by the install, with an authenticator app or a passkey required. There is no open sign-up.
+- **First admin.** The email given at install, once. There is no default password.
+- **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
+- **Who someone is** comes from the issuer and its id for them. An email alone never opens an account, also when the provider says it is verified.
+- **Client secrets** are sealed before they leave the API and kept encrypted where only the directory function can read them. That function sends a secret only to the addresses that were checked with it, over TLS, to public addresses, and follows no redirect.
+- **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test walks every route with staff of different roles and fails when a route has no entry.
+- **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
+- **Members.** A separate OpenID Connect provider. A member's login can never open the back office.
+- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. A key can never decide who comes in.
+
+A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
 
 ## Protecting data
 

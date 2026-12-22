@@ -41,7 +41,7 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Hostname`, `DomainCertificateArn` | Your own address. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
 | `AutoUpdate` | `on` lets Harbor update itself in the hour you choose |
 
-More staff are added in the Cognito console for now, in the user pool named after the install.
+More staff are invited in Harbor, under **Settings, Users**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
 
 ## Updating
 

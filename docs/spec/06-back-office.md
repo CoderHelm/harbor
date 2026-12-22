@@ -25,7 +25,7 @@ A club can set its name and accent color in settings. Contrast is checked when i
 
 | Screen | Purpose | |
 | --- | --- | --- |
-| Sign in | A link that works once, then the staff directory | built, directory sign-in next |
+| Sign in | The ways that are on, a one time link on your own machine, a lock screen | built |
 | Overview | How the clubs stand today and what needs attention | built |
 | Members | Find anyone by name, email, phone or old id | built |
 | Member | One page for the person: standing, household, memberships, balance, contacts, notes, history | built |
@@ -35,7 +35,8 @@ A club can set its name and accent color in settings. Contrast is checked when i
 | Front desk | Scan, see, sell, let in | |
 | Schedule | Build and publish timetables, cover, rosters | |
 | Billing | Runs, failures, unpaid balances, matching | |
-| Settings | Clubs, staff, roles, keys, webhooks | |
+| Settings | Users, roles, a check of what one person can do, sign-in, API keys, and your own account | built |
+| Settings, clubs | Clubs and webhooks | |
 
 ## The bar for a screen
 

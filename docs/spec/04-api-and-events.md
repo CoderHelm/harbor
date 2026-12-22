@@ -17,7 +17,7 @@ A read only GraphQL endpoint for screens that need many related records is plann
 
 ## Permissions
 
-A key names what it may do. Staff roles use the same names.
+A key names what it may do, and for which clubs. Staff roles use the same names. The whole list is in the answer of `GET /v1/roles`. A list shows only what belongs to the clubs a caller has, and a record of another club is `404`.
 
 | Permission | Allows |
 | --- | --- |
@@ -25,6 +25,12 @@ A key names what it may do. Staff roles use the same names.
 | `imports.run` | Checking and running imports |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
+| `staff.manage` | Inviting staff and giving roles, never more than one holds |
+| `settings.manage` | Sign-in providers, keys, session times and updates |
+
+The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
+
+Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
 
 ## Events
 

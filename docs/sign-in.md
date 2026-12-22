@@ -1,0 +1,123 @@
+# Signing in
+
+Staff sign in with your company's own directory, with a password and a second step, or both. This page sets each one up, and says what Harbor checks.
+
+> **What has been tried.** The whole flow is tested against a provider made for the tests. It has not been run in a real AWS account, or against a real Microsoft, Okta or Google directory. The steps below follow the providers' own documentation as it was in December 2026. Tell us where they differ from what you see.
+
+## The first administrator
+
+**On AWS**, the email you give at install gets a first password. Whoever signs in with it and sets up a second step becomes the administrator. This works once, for that address only, and only while there is no administrator.
+
+**On your own machine**, the first person you make a link for is the administrator:
+
+```sh
+harbor sign-in-link you@example.com --name "Your name"
+```
+
+Then connect your directory under **Settings, Sign-in**, and try it before you switch it on.
+
+Keep one administrator with a password. If your directory is ever down, or its secret runs out, that is how you get back in. Harbor refuses to switch off the last way an administrator has in.
+
+## Connecting a directory
+
+The steps are the same for each one:
+
+1. Open **Settings, Sign-in** and choose the provider. Harbor shows the **return address** to copy. It is the address you open Harbor at, followed by `/sign-in`.
+2. Make an app for Harbor with the provider, as below, and give it that address.
+3. Paste the issuer, the client ID and the client secret into Harbor, and name the email domains your staff have.
+4. Press **Try it**. You sign in for real, and Harbor shows what came back.
+5. Switch it on. Until then nobody else sees it.
+
+The client secret goes to an encrypted place that only one function can read. It is never in the database, in a log or on a screen again.
+
+### Microsoft Entra
+
+1. In the Entra admin center open **App registrations** and choose **New registration**. Choose accounts in this organizational directory only. Under **Redirect URI** choose **Web** and paste the return address.
+2. Copy the **Application (client) ID** and the **Directory (tenant) ID**. The issuer is `https://login.microsoftonline.com/<tenant ID>/v2.0`.
+3. Under **Certificates & secrets** make a client secret, and copy its **Value**, not its ID. Write down when it runs out.
+4. Under **Token configuration** choose **Add optional claim**, **ID**, and add `email` and `xms_edov`. The second tells Harbor that the domain of the email is verified. Without it nobody is let in. If it is not in the list, add it in the **Manifest** under `optionalClaims`, `idToken`.
+5. To insist on a second step, add `amr` there as well, and switch on **Require two step** in Harbor.
+6. To give roles by group, choose **Add groups claim**, **Groups assigned to the application**, and assign the groups to the app under **Enterprise applications**. Microsoft sends the **Object ID** of a group and not its name. Someone in too many groups to send is refused with a message that says so.
+
+### Okta
+
+1. In the admin console open **Applications**, **Create App Integration**, **OIDC**, **Web Application**.
+2. Allow the grant types **Authorization Code** and **Refresh Token**. Without the second, Okta refuses the sign in.
+3. Paste the return address under **Sign-in redirect URIs**, and assign the people or groups who may use Harbor.
+4. The issuer is your Okta address, such as `https://example.okta.com`, or `https://example.okta.com/oauth2/default` if you use a custom authorization server.
+5. For roles by group, add a groups claim to the app with the name `groups` and a filter that matches only the groups you need. Okta refuses the sign in of someone with more than 100 matching groups.
+6. To insist on a second step, switch on **Require two step** in Harbor.
+
+### Google Workspace
+
+1. In the Google Cloud console make a project for Harbor. On the consent screen choose **Internal**, so that only your own organization can use it.
+2. Under **Credentials** make an **OAuth client ID** of the type **Web application**, and paste the return address under **Authorized redirect URIs**.
+3. Paste the client ID and secret into Harbor. The issuer is filled in.
+
+Name your Workspace domain in Harbor. A personal Google account that uses a company address is refused. Google does not send groups, so give roles to people one by one under **Users**.
+
+Google hands out the pass that Harbor needs for its hourly check only the first time someone agrees to use Harbor. If it is missing, Harbor locks after an hour and asks the person to show who they are, which gives it a new one.
+
+### Any other OpenID Connect provider
+
+SAML is not built. Microsoft, Okta and Google all speak OpenID Connect, which is what Harbor uses.
+
+Any other provider has to publish `/.well-known/openid-configuration` under its issuer, take the authorization code flow with a client secret, sign with RS, PS or ES keys, and send `email` with `email_verified` as true. If it offers `offline_access`, Harbor uses it for the hourly check.
+
+## Passwords and the second step
+
+On AWS, people without a directory have a password account in the Cognito user pool of your install. Invite them under **Settings, Users**. They get a first password by email, and must set up an authenticator app before they come in. Once in, they can add a passkey under their own name. A passkey checks the person and the device together, so it counts as both steps.
+
+Lost phone: an administrator opens the person under **Users** and chooses **Reset two step**, after making sure who is asking. The next sign in with the password sets up a new app.
+
+Cognito's Essentials plan is used because passkeys need it. Its first 10,000 people a month cost nothing. Company directories do not go through Cognito and add nothing to that count.
+
+## Who gets in
+
+Harbor lets someone in when all of this holds:
+
+- The token is signed by the provider with a key it publishes, was made for Harbor, is still good, and answers the sign in that this browser began.
+- The provider says the email is verified, and its domain is one you named.
+- Proof of a second step is there, if you require it. Harbor looks for `mfa` in the claim `amr`. Another value, or `acr`, can be set through the API.
+
+Who someone is comes from the provider's own id for them, and **never from the email alone**. If a second provider sends an address that Harbor already knows, that is refused. The person signs in the usual way and adds the second one under their own name. An invitation is good for the one way to sign in that it names, once.
+
+Someone from an allowed domain whom nobody invited can sign in and sees a page that says they have no role yet. They can do nothing until someone gives them one.
+
+## Roles
+
+A role is a list of things someone can do. It is given for every club or for the ones you name, to a person by name or to a directory group. Nine are there to begin with, and all but Administrator can be changed.
+
+- Nobody can give more than they have, to themselves or to anyone else.
+- There is always at least one administrator who was made one by name. A group does not count, because someone outside Harbor decides who is in it.
+- **Check a person** under Roles shows what someone can do at a club, and which role lets them.
+- A change to a role, a group or a person works from their next click.
+
+## Staying signed in
+
+| | |
+| --- | --- |
+| Without use | The screen locks after 30 minutes. You can choose from 5 minutes to 4 hours |
+| At most | 12 hours, or fewer if you choose so |
+| Still on the staff list | Asked of the directory from 40 minutes after its last answer. After 60 minutes without a yes, nothing works until there is one |
+| Removed from the directory | Signed out everywhere within the hour |
+| Taking a copy of everything, or changing providers, roles, staff or keys | Needs a sign in from the last 10 minutes |
+
+Everyone can see where they are signed in under their own name, and end it there.
+
+**One limit to know.** When Harbor asks someone to show who they are again, it asks the provider for a real sign in and not a remembered one. Okta and Cognito say when that happened, and Harbor checks it. Microsoft says so only if you add the optional claim `auth_time`. Google cannot be made to ask for a password again, so there it is as strong as the Google session.
+
+## Keys for other programs
+
+Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given.
+
+## If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| The provider does not accept Harbor's client ID and secret | The secret ran out or was pasted wrong. Make a new one and paste it. The provider stays on |
+| The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider |
+| Someone with this email already signs in another way | They sign in that way, and add this one under their own name |
+| After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again |
+
+Every sign in, every refusal with its reason, and every change to staff, roles, providers and keys is under **Activity**.
