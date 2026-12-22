@@ -208,9 +208,11 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(b.get(&photo).await.status, 404);
     // Companies, whose people have memberships that they help pay.
     let companies = b.get("/v1/companies").await.body.clone();
-    assert_eq!(companies.as_array().unwrap().len(), 3);
+    let mut names: Vec<&str> = companies.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Gannet Ferries", "Lantern and Sons", "Saltmarsh District School", "Tern & Quill Architects"], "what every copy begins with");
     assert_eq!(a.send("POST", "/v1/companies", json!({ "name": "Zebedee and Sons" })).await.status, 201);
-    assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 4);
+    assert_eq!(a.get("/v1/companies").await.body.as_array().unwrap().len(), 5);
     assert_eq!(b.get("/v1/companies").await.body, companies);
     // Whoever comes next finds everything as it was.
     keep(&main, &limits(), false).await.unwrap();
