@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { link } from "./sign-in";
 
@@ -36,8 +37,8 @@ test("a link signs in once, and never stays in the address", async ({ browser })
 
 test("the overview leads to the people behind a number", async () => {
   await page.goto("/");
-  await page.getByRole("link", { name: /unpaid balance/ }).click();
-  await expect(page.getByLabel("Standing")).toHaveValue("owes");
+  await page.getByRole("link", { name: /owe money/ }).click();
+  await expect(page.getByLabel("Status")).toHaveValue("owes");
   await page.locator("tbody tr").first().getByRole("link").click();
   await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
 });
@@ -55,25 +56,27 @@ test("anyone is found from the keyboard", async () => {
 
 test("a person is added, put right and written about, and it is all on record", async () => {
   await page.goto("/members");
-  await page.getByRole("button", { name: "Add a person" }).click();
+  await page.getByRole("button", { name: "Add a member" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Add person" }).click();
+  await dialog.getByRole("button", { name: "Add member" }).click();
   await expect(dialog.getByText("This is needed.")).toBeVisible();
   const last = `Test${Date.now()}`;
   await dialog.getByLabel("First name").fill("Wren");
   await dialog.getByLabel("Last name").fill(last);
-  await dialog.getByRole("button", { name: "Add person" }).click();
+  await dialog.getByRole("button", { name: "Add member" }).click();
   await expect(page.getByRole("heading", { name: `Wren ${last}` })).toBeVisible();
   await page.getByRole("button", { name: "Edit" }).click();
   await dialog.getByLabel("Goes by").fill("Wrenny");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Goes by Wrenny")).toBeVisible();
-  await page.getByPlaceholder("Write a note").fill("Prefers mornings.");
-  await page.getByRole("button", { name: "Save note" }).click();
-  await expect(page.getByText("Prefers mornings.")).toBeVisible();
-  await expect(page.getByText("preferred name:")).toBeVisible();
+  await page.getByRole("button", { name: "Add a note" }).click();
+  await dialog.getByLabel("Note", { exact: true }).fill("Prefers mornings.");
+  await dialog.getByRole("button", { name: "Save note" }).click();
+  await expect(page.locator(".notes").getByText("Prefers mornings.")).toBeVisible();
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page.getByText("preferred name:")).toContainText("Wrenny");
   await page.goto("/activity");
-  await expect(page.getByRole("listitem").filter({ hasText: "wrote a note about" }).first()).toContainText(`Wren ${last}`);
+  await expect(page.getByRole("row").filter({ hasText: "Wrote a note about" }).first()).toContainText(`Wren ${last}`);
 });
 
 test("files are checked before anything is saved, and every row is accounted for", async () => {
@@ -92,6 +95,34 @@ test("files are checked before anything is saved, and every row is accounted for
   await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
 });
 
+test("another system's files are matched, answered and loaded", async () => {
+  const n = Date.now() % 1e8;
+  const file = (name: string, text: string) => ({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles([
+    file("Client List.csv", `Client #,Client Name,Mail,DOB,Acct Bal\n${n}1,"Quill, Ada",ada${n}@example.com,02/13/1980,45.00\n${n}2,"Quill, Cy",cy${n}@example.com,07/04/1975,0.00\n`),
+    file("Active Contracts.csv", `Contract No,Client #,Package,Commenced,Contract Status,Monthly Rate\nK${n}1,${n}1,Quill Swim,01/15/2029,Active,89.00\nK${n}2,${n}2,Quill Swim,03/01/2029,Snoozed,49.00\n`),
+  ]);
+  const check = page.getByRole("button", { name: "Check every row" });
+  await expect(check).toBeDisabled({ timeout: 20_000 });
+  await expect(page.getByLabel("Client # is").first()).toHaveValue("person_id");
+  await page.getByText("1 column Harbor did not match").click();
+  await page.getByLabel("Mail is").selectOption("email");
+  await expect(page.getByRole("heading", { name: "Ada Quill" })).toBeVisible();
+  await page.getByLabel("What do you call the old system?").fill(`Old desk ${n}`);
+  await page.getByLabel("Your club's name").fill(`Quill Club ${n}`);
+  for (const [label, value] of [["Currency", "USD"], ["Country", "US"], ["Memberships are billed", "monthly"], ["A balance of 50.00 means", "owed"]] as const) {
+    const box = page.getByLabel(label, { exact: true });
+    if (await box.count()) await box.selectOption(value);
+  }
+  await page.getByLabel(/Snoozed/).selectOption("frozen");
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+  await check.click();
+  await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
+  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
+});
+
 test("everything can be taken out", async () => {
   await page.goto("/move");
   await page.getByRole("button", { name: "Make a copy" }).click();
@@ -102,7 +133,8 @@ test("everything can be taken out", async () => {
 
 test("signing out ends the session", async () => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: /^Account of/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.goto("/members");
   await expect(page).toHaveURL(/sign-in/);
