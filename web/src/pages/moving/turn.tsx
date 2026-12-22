@@ -77,6 +77,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
 }
 
 type Due = Schemas["Unbilled"];
+const shared = (d: Due) => d.parts.map((p) => `${p.payer} ${money(p.amount_minor, d.currency)}`).join(", ");
 
 function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "unbilled", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/unbilled", { params: { path: { id: m.id, turn: t.id } } })) });
@@ -94,7 +95,7 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
       {!q.data.length ? <p className="quiet">None. Every day is billed by one system.</p> : (
         <>
           <p>These days fell due, and Harbor knows of no bill for them. Look each up in your current system.</p>
-          <List label="Days nobody has billed" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => d.plan} columns={[
+          <List label="Days nobody has billed" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => (d.parts.length > 1 ? `${d.plan}. ${shared(d)}` : d.plan)} columns={[
             { name: "Days", cell: (d) => <>{date(d.from)} to {date(d.to)}{d.gap && <small><Problem>Too old for a run. Bill the older days by hand.</Problem></small>}</> },
             { name: "Amount", right: true, cell: (d) => money(d.amount_minor, d.currency) },
             { name: "Who bills it", phone: true, right: true, cell: (d) => (d.reason ? <>Harbor<small>{d.reason}, {d.reason_by}</small></> : <Menu words="Say who" look="link" label={`Say who bills ${d.payer}`} items={[{ name: "Our current system did", do: () => start([d], true) }, { name: "Harbor should", do: () => start([d], false) }]} />) },
@@ -105,6 +106,7 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <Dialog title={about.there ? "Your current system billed them" : "Harbor bills them"} onClose={() => setAbout(undefined)}>
           <form onSubmit={submit}>
             <p>{about.due.length === 1 ? about.due[0]!.payer : many(about.due.length, "membership")}</p>
+            {about.due.some((d) => d.parts.length > 1) && <p>Several people pay {about.due.length === 1 ? `this one: ${shared(about.due[0]!)}` : "some of these"}. Your answer counts for all of them. If only one was billed there, say so and bill the others by hand.</p>}
             {about.there ? <DateField label="Billed there through" value={through} onChange={setThrough} known hint={through ? `Harbor bills from ${date(addDays(through, 1))}.` : undefined} error={failure(say.error, "through")} /> : <p>The next run bills these days. Be sure that nobody else has.</p>}
             <Area label="How do you know" required maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} hint="Such as the name of the report you looked at." error={failure(say.error, "reason")} />
             {other(say.error, "through", "reason") !== undefined && <Failed error={say.error} />}

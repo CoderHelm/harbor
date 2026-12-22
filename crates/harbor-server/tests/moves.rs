@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use common::{A_NEW_KEY, Client, actor, app, day};
 use harbor::app::{App, Job};
 use harbor::imports::{Import, run_folder};
@@ -1445,6 +1445,137 @@ async fn no_list_of_payers_leaves_out_one_who_is_no_person(pool: PgPool) {
     .unwrap();
     assert_eq!(billed.rows_affected(), 3);
     assert_eq!(names(&boss.get(&format!("{path}/billed")).await.body, "payer"), everyone);
+}
+
+/// Lets others pay parts of Fay's 80.00 a month: 33 percent by Cy, and 13.33 by a company.
+async fn share_with(boss: &Client, pool: &PgPool, company: Option<Uuid>) -> Uuid {
+    let (membership, cy) = (id(pool, "memberships", "m4").await, id(pool, "people", "cy").await);
+    let part = match company {
+        Some(c) => json!({ "membership_id": membership, "company_id": c, "amount_minor": 1_333, "starts_on": "2020-01-01" }),
+        None => json!({ "membership_id": membership, "person_id": cy, "share_ppm": 330_000, "starts_on": "2020-01-01" }),
+    };
+    let r = boss.send("POST", "/v1/billing/splits", Some(part)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    membership
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn everyone_who_pays_a_part_is_on_every_list_and_billed_to_the_cent(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    // Only Fay's membership falls due: it is billed until the end of last month.
+    let first = harbor::billing::settings::today("America/New_York").with_day(1).unwrap();
+    let (ahead, before) = (first + chrono::Months::new(3), first - chrono::Days::new(1));
+    let (all, fays, fays_own) = (format!("active,2020-01-01,{ahead},"), format!("fay,active,2020-01-01,{ahead},"), format!("fay,active,2020-01-01,{before},"));
+    let files = clubs(&[
+        ("memberships", "starts_on,amount", "starts_on,billed_through,amount"),
+        ("memberships", "active,2020-01-01,", &all),
+        ("memberships", &fays, &fays_own),
+    ]);
+    load(&app, &files).await;
+    let (n, cy, foods) = (id(&pool, "clubs", "N").await, id(&pool, "people", "cy").await, company(&pool, "Tidewater Foods").await);
+    let membership = share_with(&boss, &pool, None).await;
+    share_with(&boss, &pool, Some(foods)).await;
+    let rows = |list: &Value, name: &str, field: &str| {
+        let mut all: Vec<(String, Value)> = list.as_array().unwrap().iter().map(|p| (p[name].as_str().unwrap().to_string(), p[field].clone())).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let of = |ada: Value, cy: Value, fay: Value, foods: Value| {
+        vec![("Ada Moss".to_string(), ada), ("Cy Moss".into(), cy), ("Fay Lund".into(), fay), ("Tidewater Foods".into(), foods)]
+    };
+
+    // Whether Harbor can collect every part. A company pays by invoice unless somebody says otherwise.
+    let payers = format!("/v1/moves/{north}/payers");
+    let states = async || rows(&boss.get(&payers).await.body, "name", "state");
+    assert_eq!(states().await, of(json!("unproven"), json!("missing"), json!("unproven"), json!("invoice")));
+    let gate = async || boss.get(&format!("/v1/moves/{north}")).await.body["gates"][2]["evidence"].clone();
+    assert!(gate().await.as_str().unwrap().starts_with("3 of 4 payers cannot be charged yet."), "{}", gate().await);
+    sqlx::query("UPDATE billing.account SET collect = 'charge' WHERE company_id = $1").bind(foods).execute(&pool).await.unwrap();
+    assert_eq!(states().await, of(json!("unproven"), json!("missing"), json!("unproven"), json!("missing")));
+    sqlx::query("UPDATE billing.account SET collect = 'invoice' WHERE company_id = $1").bind(foods).execute(&pool).await.unwrap();
+    let card = "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, is_default, expires_on)
+      SELECT gen_random_uuid(), id, 'demo', 'tok_cy', 'card', true, current_date - 1 FROM billing.account WHERE person_id = $1 AND club_id = $2";
+    sqlx::query(card).bind(cy).bind(n).execute(&pool).await.unwrap();
+    assert_eq!(states().await[1].1, "missing", "that card has expired");
+    sqlx::query("UPDATE billing.payment_method SET expires_on = NULL WHERE token_ref = 'tok_cy'").execute(&pool).await.unwrap();
+    assert_eq!(states().await[1].1, "unproven");
+
+    // The other system billed the same parts, so nothing differs.
+    let csv = "Payer,Amount\nada,130.00\nfay,40.27\ncy,26.40\nTidewater Foods,13.33\n";
+    let proof = boss.send("POST", &format!("/v1/moves/{north}/proofs"), Some(json!({ "month": first, "file_name": "run.csv", "csv": csv }))).await;
+    assert_eq!((&proof.body["sums"]["same"], &proof.body["sums"]["differ"]), (&json!(4), &json!(0)), "{}", proof.body);
+
+    pass(&boss, &north).await;
+    let switched = turn(&app, &boss, &north, json!({ "what": "club" })).await;
+    let path = format!("/v1/moves/{north}/turns/{}", switched["id"].as_str().unwrap());
+    // The other system has to stop every one of them, or somebody pays twice.
+    let off = boss.get(&format!("{path}/payers")).await.body;
+    assert_eq!(rows(&off, "name", "plans"), of(json!("Solo"), json!("a part of Solo"), json!("Solo"), json!("a part of Solo")));
+    let due = boss.get(&format!("{path}/unbilled")).await.body;
+    assert_eq!((due.as_array().unwrap().len(), &due[0]["payer"], &due[0]["amount_minor"]), (1, &json!("Fay Lund"), &json!(8_000)), "{due}");
+    let parts: Vec<_> = due[0]["parts"].as_array().unwrap().iter().map(|p| (p["payer"].as_str().unwrap(), p["amount_minor"].as_i64().unwrap())).collect();
+    assert_eq!(parts, [("Fay Lund", 4_027), ("Cy Moss", 2_640), ("Tidewater Foods", 1_333)]);
+    let ours = json!({ "memberships": [membership], "through": null, "reason": "Report 12 has none of them" });
+    assert_eq!(boss.send("PUT", &format!("{path}/unbilled"), Some(ours)).await.status, 200);
+    let short = boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 2 }))).await;
+    assert_eq!(short.status, 422, "the two who pay a part are missing: {}", short.body);
+    assert_eq!(boss.send("POST", &format!("{path}/confirm"), Some(json!({ "payers": 4 }))).await.status, 200);
+
+    let on = json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } });
+    let provider = boss.send("POST", &format!("/v1/clubs/{n}/billing"), Some(on)).await;
+    assert_eq!(provider.status, 200, "{}", provider.body);
+    // Billed twice over, which changes nothing the second time.
+    for _ in 0..2 {
+        let run = boss.send("POST", "/v1/billing/runs", Some(json!({ "club_id": n, "month": first }))).await;
+        assert_eq!(run.status, 202, "{}", run.body);
+        let run: Uuid = run.body["id"].as_str().unwrap().parse().unwrap();
+        harbor::billing::runs::preview(&app, run).await.unwrap();
+        sqlx::query("UPDATE billing.run SET state = 'running', started_by = '{}', started_at = now() WHERE id = $1 AND state = 'ready'")
+            .bind(run)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            assert!(harbor::billing::runs::bill(&app, run, None).await.unwrap());
+        }
+        let bills: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT coalesce(p.first_name || ' ' || p.last_name, co.name), i.total_minor FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
+             LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(bills, [("Cy Moss".to_string(), 2_640), ("Fay Lund".into(), 4_027), ("Tidewater Foods".into(), 1_333)]);
+        let taken: Vec<i64> = sqlx::query_scalar("SELECT taken_minor FROM billing.payment WHERE state = 'paid' ORDER BY 1").fetch_all(&pool).await.unwrap();
+        assert_eq!(taken, [2_640, 4_027], "the company has a bill to pay itself");
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment").fetch_one(&pool).await.unwrap(), 2);
+    }
+    // What the other system must not bill again.
+    let billed = boss.get(&format!("{path}/billed")).await.body;
+    let billed: Vec<_> =
+        billed.as_array().unwrap().iter().map(|b| (b["payer"].as_str().unwrap(), b["amount_minor"].as_i64().unwrap(), b["state"].as_str().unwrap())).collect();
+    assert_eq!(billed, [("Fay Lund", 4_027, "paid"), ("Cy Moss", 2_640, "paid"), ("Tidewater Foods", 1_333, "open")]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_pays_a_part_comes_along_and_a_company_only_with_the_club(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &clubs(&[])).await;
+    let fay = id(&pool, "people", "fay").await;
+    let who = async || boss.send("POST", &format!("/v1/moves/{north}/people"), Some(json!({ "people": [fay] }))).await.body;
+    assert_eq!(who().await.as_array().unwrap().len(), 1);
+    share_with(&boss, &pool, None).await;
+    let along = who().await;
+    let cy = along.as_array().unwrap().iter().find(|p| p["name"] == "Cy Moss").unwrap();
+    assert_eq!((&cy["why"], &cy["must"]), (&json!("Pays for Fay Lund"), &json!(true)));
+    share_with(&boss, &pool, Some(company(&pool, "Tidewater Foods").await)).await;
+    let refused = boss.send("POST", &format!("/v1/moves/{north}/turns"), Some(json!({ "what": "people", "who": { "people": [fay] } }))).await;
+    assert_eq!(refused.status, 409);
+    assert!(refused.body["detail"].as_str().unwrap().starts_with("Tidewater Foods pays for these people too"), "{}", refused.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

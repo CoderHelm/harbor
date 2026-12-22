@@ -387,6 +387,25 @@ CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happ
   END
 $$;
 
+-- Everyone who pays for a membership of a club: its own payer, whoever else pays a part of the bill, and a
+-- company by its agreement, which has no account before its first bill. Days are empty for the own payer.
+CREATE FUNCTION platform.who_pays(club uuid) RETURNS TABLE (membership_id uuid, payer uuid, account_id uuid, person_id uuid, company_id uuid, name text, sorted_by text,
+  own boolean, collect text, starts_on date, ends_on date) LANGUAGE sql STABLE AS $$
+  SELECT x.membership_id, coalesce(p.id, co.id, x.account_id), x.account_id, p.id, co.id, coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name'),
+    lower(coalesce(p.last_name || ' ' || p.first_name, co.name)), x.own, x.collect, x.starts_on, x.ends_on
+  FROM (
+    SELECT m.id AS membership_id, a.id AS account_id, a.person_id, a.company_id, true AS own, a.collect, NULL::date AS starts_on, NULL::date AS ends_on
+      FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.club_id = $1
+    UNION ALL
+    SELECT m.id, a.id, a.person_id, a.company_id, false, a.collect, s.starts_on, s.ends_on
+      FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account a ON a.id = s.account_id WHERE m.club_id = $1
+    UNION ALL
+    SELECT m.id, a.id, NULL, s.company_id, false, coalesce(a.collect, 'invoice'), s.starts_on, s.ends_on
+      FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = m.account_id
+      LEFT JOIN billing.account a ON a.company_id = s.company_id AND a.club_id = m.club_id AND a.currency = o.currency WHERE m.club_id = $1
+  ) x LEFT JOIN people.person p ON p.id = x.person_id LEFT JOIN people.company co ON co.id = x.company_id
+$$;
+
 -- An import says so in its own transaction. Everything else is a person or a program at work in Harbor.
 CREATE FUNCTION platform.guard(runner text, what text) RETURNS void LANGUAGE plpgsql STABLE AS $$
 DECLARE follows boolean := coalesce(current_setting('harbor.follows', true), '') = 'on';

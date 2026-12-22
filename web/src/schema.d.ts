@@ -4045,9 +4045,32 @@ export interface components {
             person?: string | null;
             plan: string;
         };
-        /** @description Days Harbor billed one membership for. */
-        BilledHere: {
+        BillFee: {
+            /** @description Yes, the other system has not charged this fee and will not. */
+            not_charged_elsewhere: boolean;
+        };
+        /** @description What one payer pays of a bill. */
+        BillPart: {
             /** Format: int64 */
+            amount_minor: number;
+            /**
+             * Format: uuid
+             * @description The person or the company.
+             */
+            id: string;
+            payer: string;
+            /**
+             * Format: uuid
+             * @description Nothing for a company.
+             */
+            person_id?: string | null;
+        };
+        /** @description Days of a membership Harbor billed to one payer. With several payers there is a row for each. */
+        BilledHere: {
+            /**
+             * Format: int64
+             * @description Their part, with tax.
+             */
             amount_minor: number;
             currency: string;
             /** Format: date */
@@ -4059,10 +4082,6 @@ export interface components {
             state: string;
             /** Format: date */
             to: string;
-        };
-        BillFee: {
-            /** @description Yes, the other system has not charged this fee and will not. */
-            not_charged_elsewhere: boolean;
         };
         BillingAccount: {
             /** Format: date */
@@ -7101,7 +7120,8 @@ export interface components {
             reason_by?: string | null;
             /**
              * @description `matched`: the payment provider knows this payment method. `unproven`: Harbor holds a reference
-             *     nobody has checked with the provider. `missing`: there is none.
+             *     nobody has checked with the provider. `missing`: there is none a run could charge. `invoice`: they get a
+             *     bill and pay it themselves.
              */
             state: string;
         };
@@ -8753,7 +8773,10 @@ export interface components {
         };
         /** @description A bill that has fallen due and that neither system is known to have made. */
         Unbilled: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The whole amount, whoever pays it.
+             */
             amount_minor: number;
             currency: string;
             /**
@@ -8765,6 +8788,8 @@ export interface components {
             gap: boolean;
             /** Format: uuid */
             membership_id: string;
+            /** @description Everyone who pays a part of it. The parts come to the whole. */
+            parts: components["schemas"]["BillPart"][];
             payer: string;
             /** Format: uuid */
             person_id?: string | null;
