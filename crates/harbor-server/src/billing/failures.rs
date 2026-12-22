@@ -292,7 +292,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             sqlx::query("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = $2, lifted_why = $3, updated_at = now() WHERE payment_id = $1")
                 .bind(id)
                 .bind(caller.actor())
-                .bind(&said)
+                .bind(said)
                 .execute(&mut **tx)
                 .await?;
             if next == "stop" {

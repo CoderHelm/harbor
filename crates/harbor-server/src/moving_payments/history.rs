@@ -119,7 +119,7 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
 
 /// Records a dispute about a payment another system took. While that system still charges, it
 /// also deals with the dispute, and here it is only shown.
-pub async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: &str, back: payments::TakenBack<'_>) -> Result<bool> {
+pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: &str, back: payments::TakenBack<'_>) -> Result<bool> {
     let provider = payments::provider_account(tx, account).await?;
     let old: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT id, account_id FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
         .bind(&provider.provider)
