@@ -18,7 +18,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::rustls::pki_types::PrivateKeyDer;
-use tokio_rustls::rustls::{ServerConfig, crypto::ring};
+use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs};
 
 const RECIPE: &str = include_str!("connect/desk.toml");
 const PASSWORD: &str = "seven-green-boats";
@@ -33,7 +33,7 @@ struct Desk {
 
 async fn door(to: String, names: &[&str], encrypted: bool) -> Desk {
     let CertifiedKey { cert, signing_key } = generate_simple_self_signed(names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>()).unwrap();
-    let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
