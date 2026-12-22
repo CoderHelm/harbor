@@ -751,7 +751,7 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     m.desk.headers.push(("origin".into(), "https://elsewhere.example.com".into()));
     let send = String::from_utf8(m.desk.get(&m.at("moving/to-send.csv")).await.bytes).unwrap();
     assert_eq!(send.lines().count(), 4);
-    let (one, two) = (m.account(1).await, m.account(2).await);
+    let one = m.account(1).await;
     assert!(send.contains(&format!("{one},T1,SHOP1,TOK1,card,1001,")), "{send}");
     assert!(!send.contains("Ada"), "no names go along");
     let file = format!(
@@ -807,7 +807,7 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let session = m.fake.books.lock().unwrap().sessions[0].clone();
     assert_eq!(session["returnUrl"], "https://harbor.example.com/pay");
     assert!(!session.to_string().contains(secret), "the provider never sees it");
-    assert_eq!(m.number(&format!("SELECT count(*) FROM billing.provider_ask x WHERE x::text LIKE '%{secret}%'")).await, 0);
+    assert_eq!(m.texts("SELECT x::text FROM billing.provider_ask x").await.iter().filter(|a| a.contains(secret)).count(), 0);
     let paths = m.get("/v1/openapi.json").await["paths"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert!(paths.iter().all(|p| !p.contains("{secret}")), "no address takes it");
     let details = json!({ "additionalData": { "tokenization.storedPaymentMethodId": "NEW3", "tokenization.shopperReference": session["shopperReference"], "cardSummary": "1003", "expiryDate": "12/2039" } });

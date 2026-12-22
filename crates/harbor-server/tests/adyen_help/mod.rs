@@ -314,7 +314,7 @@ pub fn into_folder(files: &[(&'static str, String)]) -> Folder {
 /// Brings the files in, switches Adyen on, and has it hold what the files say.
 pub async fn moved(app: App, files: Vec<(&'static str, String)>, holds: usize) -> Mover {
     let done = bring(&app, &files).await;
-    assert_eq!((done.state.as_str(), done.reconcile.as_ref().map(|r| r.agrees)), ("done", Some(true)), "{done:?}");
+    assert_eq!((done.state.as_str(), done.reconcile.as_ref().map(|r| r.agrees)), ("done", Some(true)), "{:?}", done.failure);
     let pool = app.pool.clone();
     let club: Uuid =
         sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE file = 'clubs' AND source_key = 'C1'").fetch_one(&pool).await.unwrap();
