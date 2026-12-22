@@ -118,6 +118,7 @@ test("a class is added, stays planned, is published, takes a booking, and is can
   await expect(form).toHaveCount(0);
   const row = page.locator(".agenda tr", { hasText: "Mat Pilates" }).filter({ hasText: "2:00 PM" });
   await expect(row).toContainText("Planned");
+  await expect(row).toContainText("No coach");
 
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByRole("region", { name: /What becomes/ })).toContainText("Mat Pilates");
@@ -197,6 +198,34 @@ test("on a phone, a request to rent says which room and when", async ({ page }) 
   const rows = page.getByRole("table", { name: "Requests to rent" }).locator("tbody tr");
   await expect(rows).toHaveCount(asked.length);
   for (const [n, r] of asked.entries()) for (const words of [said(r), starts(r), r.space]) await expect(rows.nth(n)).toContainText(words, { useInnerText: true });
+});
+
+test("a game says who plays, and never that it has no coach", async ({ page }) => {
+  const club = await harbour(page);
+  const programs = (await get<{ offerings: { id: string; team_size: number | null }[] }[]>(page, `/v1/seasons?club_id=${club}`)).flatMap((s) => s.offerings);
+  const { games } = await get<{ games: Session[] }>(page, `/v1/programs/${programs.find((o) => o.team_size)!.id}`);
+  const game = games.filter((g) => g.state === "published" && !g.staff.length).sort((a, b) => minute(a) - minute(b)).at(-1)!;
+  const day = game.starts_local.slice(0, 10);
+  const row = page.locator(".agenda tr", { hasText: game.name }), block = page.locator(`[data-session="${game.id}"]`);
+  const fine = async (its: Locator) => {
+    await expect(its).toContainText(game.name);
+    await expect(its).not.toContainText(/No coach|Find cover|Needs cover/);
+  };
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto(`/schedule?day=${day}`);
+    await fine(row);
+    await page.goto(`/schedule?view=week&day=${day}`);
+    await fine(width === 390 ? row : block);
+    await page.goto(`/schedule?day=${day}&class=${game.id}`);
+    await expect(page.locator(".drawer")).toContainText("booked");
+    await fine(page.locator(".drawer"));
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(`/schedule?view=week&day=${day}&room=${game.space_id}`);
+  await fine(block);
+  await page.goto(`/rooms?day=${day}`);
+  await fine(block);
 });
 
 test("a season is copied after a look at what is made", async ({ page }) => {

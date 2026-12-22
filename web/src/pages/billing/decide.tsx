@@ -106,8 +106,8 @@ function WhatFor({ paid: p, onClose }: { paid: PaidThere; onClose: () => void })
             {found.error ? <Failed error={found.error} again={() => found.refetch()} /> : found.data && !theirs.length ? <Problem>They have no membership that is still on.</Problem> : theirs.length > 1 && (
               <Choose label="Membership" value={membership} onChange={(e) => setChosen(e.target.value)}>{theirs.map((m) => <option key={m.membership_id} value={m.membership_id}>{m.plan}</option>)}</Choose>
             )}
-            <DateField label="First day it paid for" value={from} onChange={setFrom} known />
-            <DateField label="Last day it paid for" value={to} onChange={setTo} known hint="Harbor never bills these days." error={wrong(does.error, "to")} />
+            <DateField label="First day it paid for" value={from} onChange={(day) => setFrom(day ?? "")} known />
+            <DateField label="Last day it paid for" value={to} onChange={(day) => setTo(day ?? "")} known hint="Harbor never bills these days." error={wrong(does.error, "to")} />
           </>
         ) : <p className="quiet">Harbor goes on charging them as usual.</p>}
         <Area label="How you know" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />

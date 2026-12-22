@@ -5257,6 +5257,8 @@ export interface components {
              */
             next_month: string;
             runs: components["schemas"]["RunRow"][];
+            nobody_charges?: null | components["schemas"]["NobodyCharges"];
+            returns?: null | components["schemas"]["ReturnRate"];
         };
         BillingProof: {
             by: string;
@@ -5543,6 +5545,8 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             name: string;
+            /** @description Someone has to teach it. A game or open time needs nobody. */
+            needs_coach: boolean;
             note?: string | null;
             /** Format: uuid */
             offering_id?: string | null;
@@ -5906,6 +5910,8 @@ export interface components {
             /** Format: int32 */
             version: number;
             write_off?: Record<string, never> | null;
+            /** @description What the payer can be told about it. */
+            to_say?: string | null;
         };
         DebtDecision: {
             approve: boolean;
@@ -7508,6 +7514,14 @@ export interface components {
              */
             take?: string[];
         };
+        /** @description Something that has to be put right first, and the record where that is done. */
+        MergeStop: {
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: uuid */
+            program_id?: string | null;
+            text: string;
+        };
         Merged: {
             /** Format: uuid */
             id: string;
@@ -8740,8 +8754,10 @@ export interface components {
             /** @description The record that would be kept. */
             keep: components["schemas"]["Side"];
             other: components["schemas"]["Side"];
+            /** @description What both have, and how it becomes once. */
+            settles: string[];
             /** @description What has to be put right first. Empty when they can be made one. */
-            stops: string[];
+            stops: components["schemas"]["MergeStop"][];
         };
         PartForm: {
             /** Format: int32 */
@@ -8789,6 +8805,8 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             name: string;
+            /** @description Someone has to teach it. A game or open time needs nobody. */
+            needs_coach: boolean;
             /** Format: uuid */
             offering_id?: string | null;
             /** Format: uuid */

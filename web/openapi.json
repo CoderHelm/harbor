@@ -16618,6 +16618,28 @@
                 "items": {
                   "$ref": "#/components/schemas/RunRow"
                 }
+              },
+              "nobody_charges": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NobodyCharges",
+                    "description": "Set when nobody charges the members of this club, as far as Harbor knows."
+                  }
+                ]
+              },
+              "returns": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReturnRate",
+                    "description": "Set when bank debits come back too often, or nearly."
+                  }
+                ]
               }
             }
           }
@@ -17415,6 +17437,7 @@
           "taken",
           "waiting",
           "state",
+          "needs_coach",
           "staff",
           "version"
         ],
@@ -17486,6 +17509,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           },
           "note": {
             "type": [
@@ -18517,6 +18544,13 @@
               "object",
               "null"
             ]
+          },
+          "to_say": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the payer can be told about it."
           }
         }
       },
@@ -23324,6 +23358,32 @@
           }
         }
       },
+      "MergeStop": {
+        "type": "object",
+        "description": "Something that has to be put right first, and the record where that is done.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "program_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "Merged": {
         "type": "object",
         "required": [
@@ -26933,6 +26993,7 @@
           "keep",
           "other",
           "stops",
+          "settles",
           "doubts"
         ],
         "properties": {
@@ -26950,10 +27011,17 @@
           "other": {
             "$ref": "#/components/schemas/Side"
           },
-          "stops": {
+          "settles": {
             "type": "array",
             "items": {
               "type": "string"
+            },
+            "description": "What both have, and how it becomes once."
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergeStop"
             },
             "description": "What has to be put right first. Empty when they can be made one."
           }
@@ -27049,6 +27117,7 @@
           "weeks_ahead",
           "publishes",
           "makes",
+          "needs_coach",
           "staff",
           "gaps",
           "version"
@@ -27109,6 +27178,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           },
           "offering_id": {
             "type": [

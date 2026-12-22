@@ -195,7 +195,7 @@ function Agreed({ account: a, onClose }: { account: Account; onClose: () => void
   return (
     <Dialog title="What the payer agreed to" onClose={onClose} wide>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.agreements.length ? <p>Nothing is on record. Ask the payer to add their way to pay again, and it is kept.</p> : q.data.agreements.map((g, n) => (
-        <Section key={n} title={g.label ?? how[g.kind]}>
+        <Section key={n} title={g.label ?? how[g.kind] ?? g.kind}>
           <Facts rows={[["When", g.agreed_at ? moment(g.agreed_at) : date(g.agreed_on)], ["Where", from[g.how] ?? g.how], ["Recorded by", g.how === "desk" ? g.recorded_by : null], ["Address", g.came_from], ["Browser", g.browser]]} />
           <p>{g.words ?? "The words are with the system from before."}</p>
         </Section>
