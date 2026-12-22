@@ -610,9 +610,20 @@ async fn a_freeze_that_was_moved_in_ends_on_its_day(pool: PgPool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(freeze)).execute(&c.pool).await.unwrap();
     let frozen = format!("UPDATE memberships.membership SET state = 'frozen' WHERE id IN ('{dated}', '{undated}')");
     sqlx::raw_sql(sqlx::AssertSqlSafe(frozen)).execute(&c.pool).await.unwrap();
-    for days in [0, 6, 7] {
+    let billed = async |through: i64| {
+        let sql = format!("UPDATE memberships.membership SET billed_through = '{}' WHERE id = '{undated}'", day(through));
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.pool).await.unwrap();
+    };
+    billed(-10).await;
+    c.settle(0).await;
+    let since =
+        async || -> (String,) { sqlx::query_as("SELECT starts_on::text FROM memberships.membership_freeze WHERE undated").fetch_one(&c.pool).await.unwrap() };
+    assert_eq!(since().await.0, day(-9), "the days nobody billed there are frozen, and not owed here");
+    billed(-3).await;
+    for days in [6, 7] {
         c.settle(days).await;
     }
+    assert_eq!(since().await.0, day(-9), "it does not move");
     assert_eq!(c.row(&dated).await.0, "active", "it has a last day, so it is over");
     assert_eq!(c.row(&undated).await.0, "frozen", "nobody knows when it ends, so nobody is charged");
     // The next file says it goes on.
@@ -635,6 +646,9 @@ async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.pool).await.unwrap();
     c.made(&here, json!({ "kind": "freeze", "freeze_kind": "medical", "on": day(0) })).await;
+    // Eve pays for Ada, who holds it and is the one to be found.
+    let paid = format!("UPDATE memberships.membership SET account_id = '50000000-0000-7000-8000-000000000001' WHERE id = '{undated}'");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(paid)).execute(&c.pool).await.unwrap();
     // Before the day was worked out, and after.
     for _ in 0..2 {
         let all = c.desk.get("/v1/endless-freezes").await.body;
@@ -644,7 +658,11 @@ async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
         assert_eq!((&f["membership_id"], &f["person"], &f["since"]), (&json!(undated), &json!("Ada Moss"), &Value::Null), "{moved}");
         let made = c.desk.get("/v1/endless-freezes?moved_in=false").await.body;
         assert_eq!((&made["freezes"][0]["membership_id"], &made["freezes"][0]["since"]), (&json!(here), &json!(day(0))), "{made}");
-        assert_eq!(c.desk.get("/v1/people?standing=endless_freeze").await.body["people"].as_array().unwrap().len(), 2);
+        let found = c.desk.get("/v1/people?standing=endless_freeze").await.body;
+        let mut names: Vec<&str> = found["people"].as_array().unwrap().iter().map(|p| p["first_name"].as_str().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["Ada", "Cam"]);
+        assert!(c.desk.get("/v1/overview").await.body["attention"].as_array().unwrap().contains(&json!({ "code": "endless_freeze", "count": 2 })));
         c.settle(0).await;
     }
     c.made(&undated, json!({ "kind": "unfreeze", "on": day(0) })).await;
