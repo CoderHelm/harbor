@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Taken {
+pub enum ChargeTaken {
     Paid,
     Declined,
 }
@@ -25,7 +25,7 @@ pub struct Was<K> {
     pub from: Option<NaiveDate>,
     pub method: Option<K>,
     pub amount_minor: i64,
-    pub taken: Taken,
+    pub taken: ChargeTaken,
 }
 
 /// One charge Harbor would make for the same time.
@@ -77,7 +77,7 @@ pub enum Reason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum Kind {
+pub enum LastRunKind {
     Same,
     OtherMethod,
     OtherAmount,
@@ -91,7 +91,7 @@ pub enum Kind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compared<K> {
-    pub kind: Kind,
+    pub kind: LastRunKind,
     pub membership: Option<K>,
     pub payer: K,
     pub from: Option<NaiveDate>,
@@ -109,19 +109,19 @@ fn overlaps(from: NaiveDate, to: Option<NaiveDate>, w: (NaiveDate, NaiveDate)) -
 }
 
 /// The first known reason that fully explains a difference. One that explains only a part does not count.
-fn explain(kind: Kind, there: i64, here: i64, days: Option<(NaiveDate, NaiveDate)>, known: &[Reason]) -> Option<Reason> {
+fn explain(kind: LastRunKind, there: i64, here: i64, days: Option<(NaiveDate, NaiveDate)>, known: &[Reason]) -> Option<Reason> {
     let within = |from, to| days.is_some_and(|d| overlaps(from, to, d));
     known.iter().copied().find(|r| match (*r, kind) {
-        (Reason::MethodChanged, Kind::OtherMethod) => true,
-        (Reason::FreePeriod { from, to } | Reason::Frozen { from, to }, Kind::OtherAmount | Kind::OnlyThere) => here < there && within(from, to),
-        (Reason::FreePeriod { from, to } | Reason::Frozen { from, to }, Kind::OnlyHere) => within(from, to),
+        (Reason::MethodChanged, LastRunKind::OtherMethod) => true,
+        (Reason::FreePeriod { from, to } | Reason::Frozen { from, to }, LastRunKind::OtherAmount | LastRunKind::OnlyThere) => here < there && within(from, to),
+        (Reason::FreePeriod { from, to } | Reason::Frozen { from, to }, LastRunKind::OnlyHere) => within(from, to),
         (
             Reason::CreditUsed { amount_minor } | Reason::PaidAtDesk { amount_minor } | Reason::PaidOnJoining { amount_minor },
-            Kind::OtherAmount | Kind::OnlyHere,
+            LastRunKind::OtherAmount | LastRunKind::OnlyHere,
         ) => here - there == amount_minor,
-        (Reason::PaidAhead { through }, Kind::OnlyHere | Kind::OnlyThere) => days.is_none_or(|d| d.1 <= through),
-        (Reason::Ended { on }, Kind::OnlyThere | Kind::OtherAmount) => here < there && days.is_none_or(|d| on <= d.1),
-        (Reason::PriceChanged { on }, Kind::OtherAmount) => within(on, None),
+        (Reason::PaidAhead { through }, LastRunKind::OnlyHere | LastRunKind::OnlyThere) => days.is_none_or(|d| d.1 <= through),
+        (Reason::Ended { on }, LastRunKind::OnlyThere | LastRunKind::OtherAmount) => here < there && days.is_none_or(|d| on <= d.1),
+        (Reason::PriceChanged { on }, LastRunKind::OtherAmount) => within(on, None),
         _ => false,
     })
 }
@@ -148,7 +148,7 @@ pub fn compare<K: Clone + Eq + Hash + Ord>(was: &[Was<K>], would: &[Would<K>], k
     // Rows that name a membership choose first.
     order.sort_by_key(|k| k.0.is_none());
     let mut hold = |rows: &[&Was<K>], w: &Was<K>, twice: bool| {
-        let there = if twice { rows.iter().filter(|r| r.taken == Taken::Paid).map(|r| r.amount_minor).sum() } else { w.amount_minor };
+        let there = if twice { rows.iter().filter(|r| r.taken == ChargeTaken::Paid).map(|r| r.amount_minor).sum() } else { w.amount_minor };
         let fits = |x: &Would<K>| match &w.membership {
             Some(m) => x.membership == *m && x.payer == w.payer && w.from.is_none_or(|f| x.from <= f && f <= x.to),
             None => x.payer == w.payer && w.from.is_none_or(|f| x.from <= f && f <= x.to),
@@ -158,11 +158,11 @@ pub fn compare<K: Clone + Eq + Hash + Ord>(was: &[Was<K>], would: &[Would<K>], k
         let here = at.and_then(|n| left[n].take());
         let methods_differ = matches!((&w.method, here.and_then(|h| h.method.as_ref())), (Some(a), b) if b != Some(a));
         let kind = match here {
-            _ if twice => Kind::TwiceThere,
-            None => Kind::OnlyThere,
-            Some(h) if h.amount_minor != there => Kind::OtherAmount,
-            Some(_) if methods_differ => Kind::OtherMethod,
-            Some(_) => Kind::Same,
+            _ if twice => LastRunKind::TwiceThere,
+            None => LastRunKind::OnlyThere,
+            Some(h) if h.amount_minor != there => LastRunKind::OtherAmount,
+            Some(_) if methods_differ => LastRunKind::OtherMethod,
+            Some(_) => LastRunKind::Same,
         };
         let membership = w.membership.clone().or_else(|| here.map(|h| h.membership.clone()));
         let days = here.map(|h| (h.from, h.to)).or_else(|| w.from.map(|f| (f, f)));
@@ -187,8 +187,8 @@ pub fn compare<K: Clone + Eq + Hash + Ord>(was: &[Was<K>], would: &[Would<K>], k
             rows.iter().for_each(|w| hold(&[w], w, false));
             continue;
         }
-        let paid = rows.iter().filter(|r| r.taken == Taken::Paid).count();
-        let telling = rows.iter().rev().find(|r| r.taken == Taken::Paid).or(rows.last());
+        let paid = rows.iter().filter(|r| r.taken == ChargeTaken::Paid).count();
+        let telling = rows.iter().rev().find(|r| r.taken == ChargeTaken::Paid).or(rows.last());
         if let Some(w) = telling {
             hold(rows, w, paid > 1);
         }
@@ -196,7 +196,7 @@ pub fn compare<K: Clone + Eq + Hash + Ord>(was: &[Was<K>], would: &[Would<K>], k
     for h in left.into_iter().flatten().filter(|h| h.amount_minor != 0) {
         let reasons = known.get(&h.membership).map(Vec::as_slice).unwrap_or_default();
         out.push(Compared {
-            kind: Kind::OnlyHere,
+            kind: LastRunKind::OnlyHere,
             membership: Some(h.membership.clone()),
             payer: h.payer.clone(),
             from: Some(h.from),
@@ -205,7 +205,7 @@ pub fn compare<K: Clone + Eq + Hash + Ord>(was: &[Was<K>], would: &[Would<K>], k
             there_method: None,
             here_method: h.method.clone(),
             lines: Vec::new(),
-            reason: explain(Kind::OnlyHere, 0, h.amount_minor, Some((h.from, h.to)), reasons),
+            reason: explain(LastRunKind::OnlyHere, 0, h.amount_minor, Some((h.from, h.to)), reasons),
         });
     }
     out
@@ -219,12 +219,12 @@ mod tests {
         t.parse().unwrap()
     }
     fn was(line: u64, membership: Option<&'static str>, payer: &'static str, method: &'static str, amount_minor: i64) -> Was<&'static str> {
-        Was { line, membership, payer, from: Some(d("2030-03-01")), method: Some(method), amount_minor, taken: Taken::Paid }
+        Was { line, membership, payer, from: Some(d("2030-03-01")), method: Some(method), amount_minor, taken: ChargeTaken::Paid }
     }
     fn would(membership: &'static str, payer: &'static str, method: &'static str, amount_minor: i64) -> Would<&'static str> {
         Would { membership, payer, from: d("2030-03-01"), to: d("2030-03-31"), method: Some(method), amount_minor }
     }
-    fn kinds(out: &[Compared<&'static str>]) -> Vec<(Kind, bool)> {
+    fn kinds(out: &[Compared<&'static str>]) -> Vec<(LastRunKind, bool)> {
         out.iter().map(|c| (c.kind, c.reason.is_some())).collect()
     }
 
@@ -232,7 +232,7 @@ mod tests {
     fn several_charges_of_one_payer_are_not_doubles() {
         let there = [was(2, Some("M1"), "P1", "T1", 12_900), was(3, Some("M2"), "P1", "T1", 12_900), was(4, Some("M3"), "P1", "T2", 4_900)];
         let here = [would("M1", "P1", "T1", 12_900), would("M2", "P1", "T1", 12_900), would("M3", "P1", "T2", 4_900)];
-        assert_eq!(kinds(&compare(&there, &here, &HashMap::new())), [(Kind::Same, false); 3]);
+        assert_eq!(kinds(&compare(&there, &here, &HashMap::new())), [(LastRunKind::Same, false); 3]);
     }
 
     #[test]
@@ -240,17 +240,20 @@ mod tests {
         let there = [was(2, Some("M1"), "P1", "T1", 12_900), was(3, Some("M2"), "P2", "T2", 12_900), was(4, Some("M3"), "P3", "T3", 12_900)];
         let here = [would("M1", "P1", "T9", 12_900), would("M2", "P2", "T2", 9_900), would("M4", "P4", "T4", 5_000)];
         let out = compare(&there, &here, &HashMap::new());
-        assert_eq!(kinds(&out), [(Kind::OtherMethod, false), (Kind::OtherAmount, false), (Kind::OnlyThere, false), (Kind::OnlyHere, false)]);
+        assert_eq!(
+            kinds(&out),
+            [(LastRunKind::OtherMethod, false), (LastRunKind::OtherAmount, false), (LastRunKind::OnlyThere, false), (LastRunKind::OnlyHere, false)]
+        );
         assert_eq!((out[1].there_minor, out[1].here_minor, out[1].lines.as_slice()), (12_900, 9_900, [3].as_slice()));
     }
 
     #[test]
     fn a_period_paid_twice_there_is_said_and_a_retry_is_not_a_double() {
-        let declined = Was { taken: Taken::Declined, ..was(2, Some("M1"), "P1", "T1", 12_900) };
+        let declined = Was { taken: ChargeTaken::Declined, ..was(2, Some("M1"), "P1", "T1", 12_900) };
         let here = [would("M1", "P1", "T1", 12_900)];
-        assert_eq!(kinds(&compare(&[declined, was(3, Some("M1"), "P1", "T1", 12_900)], &here, &HashMap::new())), [(Kind::Same, false)]);
+        assert_eq!(kinds(&compare(&[declined, was(3, Some("M1"), "P1", "T1", 12_900)], &here, &HashMap::new())), [(LastRunKind::Same, false)]);
         let twice = compare(&[was(2, Some("M1"), "P1", "T1", 12_900), was(3, Some("M1"), "P1", "T1", 12_900)], &here, &HashMap::new());
-        assert_eq!((twice[0].kind, twice[0].there_minor, twice.len()), (Kind::TwiceThere, 25_800, 1));
+        assert_eq!((twice[0].kind, twice[0].there_minor, twice.len()), (LastRunKind::TwiceThere, 25_800, 1));
     }
 
     #[test]
@@ -276,7 +279,7 @@ mod tests {
         let there = [was(2, None, "P1", "T1", 4_900), was(3, None, "P1", "T1", 12_900), was(4, None, "P1", "T1", 700)];
         let here = [would("M1", "P1", "T1", 12_900), would("M2", "P1", "T1", 4_900)];
         let out = compare(&there, &here, &HashMap::new());
-        assert_eq!(kinds(&out), [(Kind::Same, false), (Kind::Same, false), (Kind::OnlyThere, false)]);
+        assert_eq!(kinds(&out), [(LastRunKind::Same, false), (LastRunKind::Same, false), (LastRunKind::OnlyThere, false)]);
         assert_eq!((out[0].membership, out[1].membership), (Some("M2"), Some("M1")));
     }
 }

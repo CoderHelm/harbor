@@ -216,7 +216,7 @@ function Which({ method: m, busy, error, onChoose, onClose }: { method: Schemas[
 const differences: Record<string, string> = { other_method: "Another card", other_amount: "Another amount", only_there: "Harbor would miss it", only_here: "Only Harbor would charge it", twice_there: "Taken twice there" };
 
 /** Why the two rightly differ, in words. */
-function why(reason: NonNullable<Schemas["Difference"]["reason"]>, currency: string): string {
+function why(reason: NonNullable<Schemas["LastRunDifference"]["reason"]>, currency: string): string {
   if (typeof reason === "string") return "The card was changed after that run";
   const [code, its] = Object.entries(reason)[0] as [string, Record<string, never>];
   const span = `${its.from ? date(its.from) : ""}${its.to ? ` to ${date(its.to)}` : ""}`;
@@ -325,7 +325,7 @@ function TakeOn({ club, chosen, onDone, onClose }: { club: Club; chosen: Open[];
 const linkWords: Record<string, ReactNode> = { made: "Not opened yet", opened: "Opened", done: "Card added", expired: <Problem>Expired</Problem> };
 
 function NewCards({ club }: { club: Club }) {
-  const [made, setMade] = useState<Schemas["MadeLink"][]>();
+  const [made, setMade] = useState<Schemas["MethodLinkMade"][]>();
   const [asking, setAsking] = useState(false);
   const links = useQuery({ queryKey: ["moving", "links", club.id], queryFn: () => ask(api.GET("/v1/clubs/{id}/method-links", { params: { path: { id: club.id } } })) });
   const make = useAct((body: Schemas["NewLinks"]) => ask(api.POST("/v1/clubs/{id}/method-links", { params: { path: { id: club.id } }, headers: once(), body })), (all) => { setAsking(false); setMade(all); });
@@ -356,7 +356,7 @@ function NewCards({ club }: { club: Club }) {
 
 const cell = (text: string) => (/[",\n]|^[=+\-@]/.test(text) ? `"${text.replace(/^(?=[=+\-@])/, "'").replaceAll('"', '""')}"` : text);
 
-function Made({ links, onClose }: { links: Schemas["MadeLink"][]; onClose: () => void }) {
+function Made({ links, onClose }: { links: Schemas["MethodLinkMade"][]; onClose: () => void }) {
   const file = () => URL.createObjectURL(new Blob([["name,email,link", ...links.map((l) => [l.payer ?? "", l.email ?? "", l.url].map(cell).join(","))].join("\n")], { type: "text/csv" }));
   const save = () => { const a = document.createElement("a"); a.href = file(); a.download = "links.csv"; a.click(); URL.revokeObjectURL(a.href); };
   return (

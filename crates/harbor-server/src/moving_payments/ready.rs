@@ -382,7 +382,7 @@ pub struct NewExceptions {
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct Exception {
+pub struct SwitchException {
     pub id: Uuid,
     pub problem: String,
     pub account_id: Option<Uuid>,
@@ -393,7 +393,7 @@ pub struct Exception {
     pub created_at: DateTime<Utc>,
 }
 
-async fn all(db: &mut PgConnection, club: Uuid) -> Result<Vec<Exception>> {
+async fn all(db: &mut PgConnection, club: Uuid) -> Result<Vec<SwitchException>> {
     let sql = format!(
         "SELECT x.id, x.problem, x.account_id, x.membership_id, (SELECT {PAYER} FROM billing.account a WHERE a.id = x.account_id) AS payer, x.note, x.accepted_by ->> 'name' AS accepted_by, x.created_at
          FROM billing.switch_exception x WHERE x.club_id = $1 ORDER BY x.created_at DESC, x.id"
@@ -402,15 +402,15 @@ async fn all(db: &mut PgConnection, club: Uuid) -> Result<Vec<Exception>> {
 }
 
 /// What somebody took on by name before the switch.
-#[utoipa::path(get, path = "/v1/clubs/{id}/moving/exceptions", operation_id = "listSwitchExceptions", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = [Exception])))]
-pub async fn exceptions(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Exception>>> {
+#[utoipa::path(get, path = "/v1/clubs/{id}/moving/exceptions", operation_id = "listSwitchExceptions", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = [SwitchException])))]
+pub async fn exceptions(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<SwitchException>>> {
     caller.need_at("billing.read", id)?;
     Ok(Json(all(&mut *app.pool.acquire().await?, id).await?))
 }
 
 /// Take on listed people by name, so that they no longer stop the switch. Needs `billing.refund`.
 #[utoipa::path(post, path = "/v1/clubs/{id}/moving/exceptions", operation_id = "acceptSwitchExceptions", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = NewExceptions,
-    responses((status = 201, body = [Exception]), (status = 422, body = Problem)))]
+    responses((status = 201, body = [SwitchException]), (status = 422, body = Problem)))]
 pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewExceptions>) -> Result<Answer> {
     caller.need_at("billing.refund", id)?;
     let note = body.note.trim();

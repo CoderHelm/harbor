@@ -32,7 +32,7 @@ pub struct NewLinks {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct MadeLink {
+pub struct MethodLinkMade {
     pub account_id: Uuid,
     pub payer: Option<String>,
     pub email: Option<String>,
@@ -42,14 +42,14 @@ pub struct MadeLink {
 
 /// Make a link for each payer. A link replaces the ones made for them before, and works for 30 days.
 #[utoipa::path(post, path = "/v1/clubs/{id}/method-links", operation_id = "makeMethodLinks", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = NewLinks,
-    responses((status = 201, body = [MadeLink]), (status = 422, body = Problem)))]
+    responses((status = 201, body = [MethodLinkMade]), (status = 422, body = Problem)))]
 pub async fn create(
     State(app): State<App>,
     caller: Caller,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
     Json(body): Json<NewLinks>,
-) -> Result<(StatusCode, Json<Vec<MadeLink>>)> {
+) -> Result<(StatusCode, Json<Vec<MethodLinkMade>>)> {
     caller.need_at("billing.write", id)?;
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
@@ -83,7 +83,7 @@ pub async fn create(
         .bind(&actor)
         .execute(&mut *tx)
         .await?;
-        out.push(MadeLink { account_id, payer, email, url: format!("{origin}/pay#{secret}") });
+        out.push(MethodLinkMade { account_id, payer, email, url: format!("{origin}/pay#{secret}") });
     }
     audit(&mut tx, &actor, "method_links.made", ("club", id), None, None, Some(json!({ "links": out.len(), "kind": body.kind }))).await?;
     event(&mut tx, &actor, "method_links.made", ("club", id), 1, json!({ "links": out.len() })).await?;

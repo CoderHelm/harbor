@@ -209,7 +209,7 @@ pub struct FindingCount {
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct Proof {
+pub struct CardProof {
     pub id: Uuid,
     /// `running`, `stopped` or `done`.
     pub state: String,
@@ -226,7 +226,7 @@ pub struct Proof {
 #[derive(Serialize, ToSchema)]
 pub struct Proving {
     /// The last time they were looked up. None when they never were.
-    pub last: Option<Proof>,
+    pub last: Option<CardProof>,
     /// Every way to pay on file at the club, by what the provider said of it.
     pub findings: Vec<FindingCount>,
 }

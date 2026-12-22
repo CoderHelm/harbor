@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{Days, Months, NaiveDate};
-use harbor_core::paying::{Compared, Kind, Reason, Taken, Was, Would, compare};
+use harbor_core::paying::{ChargeTaken, Compared, LastRunKind, Reason, Was, Would, compare};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
@@ -82,7 +82,7 @@ pub async fn hold(db: &mut PgConnection, club: Uuid, run: Option<Uuid>) -> Resul
             from: r.period_from.filter(|_| same_month),
             method: r.method_id,
             amount_minor: r.amount_minor,
-            taken: if r.result == "declined" { Taken::Declined } else { Taken::Paid },
+            taken: if r.result == "declined" { ChargeTaken::Declined } else { ChargeTaken::Paid },
         })
         .collect();
     let would = match run {
@@ -195,20 +195,20 @@ async fn known(db: &mut PgConnection, club: Uuid, first: NaiveDate, last: NaiveD
 }
 
 /// The word a difference goes by where problems are listed.
-pub fn problem(kind: Kind) -> Option<&'static str> {
+pub fn problem(kind: LastRunKind) -> Option<&'static str> {
     match kind {
-        Kind::Same => None,
-        Kind::OtherMethod => Some("other_method"),
-        Kind::OtherAmount => Some("other_amount"),
-        Kind::OnlyThere => Some("missed"),
-        Kind::OnlyHere => Some("one_too_many"),
-        Kind::TwiceThere => Some("taken_twice"),
+        LastRunKind::Same => None,
+        LastRunKind::OtherMethod => Some("other_method"),
+        LastRunKind::OtherAmount => Some("other_amount"),
+        LastRunKind::OnlyThere => Some("missed"),
+        LastRunKind::OnlyHere => Some("one_too_many"),
+        LastRunKind::TwiceThere => Some("taken_twice"),
     }
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct Difference {
-    pub kind: Kind,
+pub struct LastRunDifference {
+    pub kind: LastRunKind,
     pub membership_id: Option<Uuid>,
     pub account_id: Uuid,
     pub person_id: Option<Uuid>,
@@ -236,7 +236,7 @@ pub struct LastRunCompared {
     pub here_minor: i64,
     pub currency: String,
     /// Everything that is not the same, what nobody can explain first.
-    pub differences: Vec<Difference>,
+    pub differences: Vec<LastRunDifference>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -294,7 +294,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         out.there_minor += c.there_minor;
         out.here_minor += c.here_minor;
         match (c.kind, &c.reason) {
-            (Kind::Same, _) => {
+            (LastRunKind::Same, _) => {
                 out.same += 1;
                 continue;
             }
@@ -303,7 +303,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         }
         let (person_id, payer) = names.get(&c.payer).cloned().unwrap_or_default();
         let label = |m: Option<Uuid>| m.and_then(|m| methods.get(&m).cloned());
-        out.differences.push(Difference {
+        out.differences.push(LastRunDifference {
             kind: c.kind,
             membership_id: c.membership,
             account_id: c.payer,
