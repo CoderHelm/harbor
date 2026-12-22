@@ -2362,7 +2362,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Approve or refuse a write off that somebody else asked for.",
+        "summary": "Approve or refuse a write off that somebody else asked for. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "decideWriteOff",
         "parameters": [
@@ -3030,7 +3030,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Add or replace one part of a club's billing settings.",
+        "summary": "Add or replace one part of a club's billing settings. Only a person can change the payment provider.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "setBillingPart",
         "parameters": [
@@ -22271,7 +22271,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`."
+            "description": "`approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume."
           },
           "first": {
             "type": [

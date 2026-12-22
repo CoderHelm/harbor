@@ -764,7 +764,7 @@ pub struct GiveCredit {
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/credit", operation_id = "giveCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = GiveCredit,
     responses((status = 200, body = BillingAccount), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<GiveCredit>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    caller.need_any(&[caller.gives_back()])?;
     caller.just_proved()?;
     let why = reason(&body.reason)?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
@@ -773,7 +773,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/credit"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_of("billing.write", payer.club_id, "account")?;
+    caller.need_of(caller.gives_back(), payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
     let (source, actor) = (Uuid::now_v7(), caller.actor());
@@ -831,7 +831,8 @@ const GIFT_CARDS: &str = "SELECT g.id, g.ends_with, (SELECT coalesce(sum(amount_
 #[utoipa::path(post, path = "/v1/billing/gift-cards", operation_id = "sellGiftCard", tag = "Billing", request_body = NewGiftCard,
     responses((status = 201, body = GiftCard), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewGiftCard>) -> Result<Answer> {
-    caller.need_any(&["billing.write"])?;
+    let may = if body.how == "given" { caller.gives_back() } else { "billing.write" };
+    caller.need_any(&[may])?;
     if body.how == "given" {
         caller.just_proved()?;
     }
@@ -844,7 +845,7 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/gift-cards");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_of("billing.write", payer.club_id, "account")?;
+    caller.need_of(may, payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     let mut invoice = None;

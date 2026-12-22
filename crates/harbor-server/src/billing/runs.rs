@@ -32,7 +32,7 @@ use super::payments::{self, Began, NOT_OURS, Want, begin_charge, may_charge, sen
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
-use crate::auth::Caller;
+use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
@@ -1355,7 +1355,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct RunAction {
-    /// `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`.
+    /// `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume.
     pub action: String,
     /// With `start`: bill only about this many payers first, and then pause. Payers who share a bill stay together.
     #[serde(default)]
@@ -1371,7 +1371,7 @@ pub struct RunAction {
 pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RunAction>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     if ["approve", "start", "resume"].contains(&body.action.as_str()) {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/runs/{id} {expected}"));
@@ -1391,7 +1391,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve", "ready") if !waits => return Err(Error::conflict("This run does not need to be approved.")),
         ("approve", "ready") => {
             caller.need_at("billing.refund", club)?;
-            if created_by["id"] == caller.actor()["id"] {
+            if auth::behind(&created_by) == auth::behind(&caller.actor()) {
                 return Err(Error::forbidden("You worked this run out. Somebody else has to approve it."));
             }
             ("ready", "billing_run.approved")

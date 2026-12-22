@@ -24,6 +24,13 @@ pub enum Asks {
     Both(&'static str, &'static str),
     /// One of these is enough, at the club of the record.
     Any(&'static [&'static str]),
+    /// The same as the line inside, and never for a key, whatever it was given.
+    PersonOnly(Box<Asks>),
+}
+
+/// A person only.
+pub fn person(asks: Asks) -> Asks {
+    Asks::PersonOnly(Box::new(asks))
 }
 
 /// Which clubs the permission has to cover.

@@ -25,7 +25,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `memberships.read`, `memberships.write` | Reading memberships and what is planned, and selling, changing and undoing |
 | `billing.read`, `billing.write` | Seeing billing, and billing, charging and taking payments |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. For a key: refunds, credit and credit notes up to the limit |
 | `schedule.read` | Reading the timetable, rosters, instructors, seasons and programs of the clubs it covers |
 | `schedule.write` | Planning, publishing, moving and cancelling, instructors with their pay, seasons, programs and rentals |
 | `bookings.write` | Booking, cancelling, checking in and enrolling |
@@ -38,7 +38,9 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 
 The `type` of an error says when a session needs something: `signed_out`, `locked` after a time without use, `checking` while the directory is asked, `no_role`, and `prove_again` for the most serious actions.
 
-Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
+Inviting staff, roles, providers and keys take a person. So do approving, starting or resuming a billing run, approving a write off, changing the payment provider and giving back more than the club's limit, and those need a sign in from the last ten minutes. A key is refused there with `403`, whatever it was given.
+
+With `billing.write` a key sends bills, works out runs and takes payments, and gives nothing back. With `billing.refund` it gives back up to the club's limit, and no key goes above it. What a key does is in the audit log with its name and `made_by`, the person who made it.
 
 ## Events
 

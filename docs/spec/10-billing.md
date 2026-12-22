@@ -188,8 +188,10 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 | --- | --- |
 | `billing.read` | Seeing invoices, payments, runs, debts and the journal |
 | `billing.write` | Billing, charging, taking payments, small refunds, matching |
-| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run |
-| `settings.manage` | Changing accounts, tax, debt steps and providers |
+| `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. A key gives back only with this one, and only up to the limit |
+| `settings.manage` | Changing accounts, tax, debt steps and providers. The provider only by a person |
+
+Approving, starting or resuming a run, a write off, the provider and anything above the limit ask for a sign in from the last ten minutes. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
 
 ## Events
 

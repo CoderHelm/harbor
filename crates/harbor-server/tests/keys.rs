@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, world};
-use common::{Client, app, with_key};
+use common::{Client, app, with_person};
 use harbor::change::NEEDS_KEY;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -170,23 +170,22 @@ fn every_change_says_whether_it_needs_a_key() {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn without_a_key_no_money_moves(pool: PgPool) {
     let app = app(pool);
-    let desk = with_key(&app, harbor::auth::PERMISSIONS).await;
+    let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
     for (method, path) in NEEDS_KEY {
         let path = path.replace("{id}", "0190a000-0000-7000-8000-000000000000");
-        for sent in
-            [Client::new(&app).with("x-api-key", &desk.headers[0].1), Client::new(&app).with("x-api-key", &desk.headers[0].1).with("idempotency-key", "")]
-        {
+        let desk = || Client { app: app.clone(), headers: desk.headers.clone() };
+        for sent in [desk(), desk().with("idempotency-key", "")] {
             let r = sent.send(method, &path, Some(json!({}))).await;
             assert_eq!((r.status, r.body["type"].as_str()), (StatusCode::BAD_REQUEST, Some("key_needed")), "{method} {path}: {}", r.body);
         }
-        let r = Client::new(&app).with("x-api-key", &desk.headers[0].1).with("idempotency-key", "one").send(method, &path, Some(json!({}))).await;
+        let r = desk().with("idempotency-key", "one").send(method, &path, Some(json!({}))).await;
         assert_ne!(r.body["type"], "key_needed", "{method} {path}");
     }
 }
 
 /// The desk with one key, as a program that repeats a request has it.
 async fn again(w: &World, key: &str) -> Client {
-    with_key(&w.app, EVERYTHING).await.with("idempotency-key", key)
+    with_person(&w.app, EVERYTHING).await.with("idempotency-key", key)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
