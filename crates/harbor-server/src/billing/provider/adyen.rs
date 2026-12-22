@@ -212,16 +212,22 @@ fn seen(item: &Value) -> Seen {
         payment_ref: text(item, "/originalReference"),
         amount_minor: item.pointer("/amount/value").and_then(Value::as_i64),
         at: text(item, "/eventDate").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
-        on_file: extra(item, "shopperInteraction").as_deref() == Some("ContAuth"),
+        // When Adyen does not say, it may have been a charge of the old system.
+        on_file: extra(item, "shopperInteraction").is_none_or(|i| i == "ContAuth"),
     }
 }
 
+/// The payment a later notice is about. When Adyen leaves out its reference, there is still the
+/// one Harbor gave the payment, and the one of the notice, which may be known from an earlier one.
+fn payment_of(item: &Value, provider_ref: &str) -> String {
+    text(item, "/originalReference").or_else(|| text(item, "/merchantReference").filter(|r| r.parse::<Uuid>().is_ok())).unwrap_or_else(|| provider_ref.into())
+}
+
 fn dispute(item: &Value, second: bool, state: &str) -> About {
-    let (Some(provider_ref), Some(payment_ref), Some(amount_minor)) =
-        (text(item, "/pspReference"), text(item, "/originalReference"), item.pointer("/amount/value").and_then(Value::as_i64))
-    else {
-        return About::Other;
-    };
+    let Some(provider_ref) = text(item, "/pspReference") else { return About::Other };
+    let payment_ref = payment_of(item, &provider_ref);
+    // Without an amount nothing can be counted, and a person has to look.
+    let amount_minor = item.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0);
     // The money can leave a second time after a dispute was won, so that is a dispute of its own.
     let provider_ref = if second { format!("{provider_ref}-second") } else { provider_ref };
     About::Dispute { payment_ref, provider_ref, amount_minor, state: state.into(), reason: text(item, "/reason"), code: extra(item, "chargebackReasonCode") }
@@ -283,8 +289,8 @@ fn about(item: &Value) -> About {
         "CAPTURE_FAILED" if debit => failed(&Some(codes(item)).filter(|c| c != "refused").unwrap_or_else(|| "capture_failed".into()), original),
         "CAPTURE_FAILED" | "CAPTURE" => match amount.filter(|_| yes || kind == "CAPTURE_FAILED") {
             Some((amount_minor, _)) if !debit => About::Dispute {
-                provider_ref: format!("capture:{original}"),
-                payment_ref: original,
+                provider_ref: format!("capture:{}", payment_of(item, &provider_ref)),
+                payment_ref: payment_of(item, &provider_ref),
                 amount_minor,
                 state: if kind == "CAPTURE" { "won" } else { "open" }.into(),
                 reason: Some(reason()),
@@ -317,7 +323,7 @@ fn about(item: &Value) -> About {
                 _ => ("incoming", "chargebackReasonCode"),
             };
             About::Warned {
-                payment_ref: original,
+                payment_ref: payment_of(item, &provider_ref),
                 kind: kind.into(),
                 code: extra(item, code),
                 answer_by: extra(item, "defensePeriodEndsAt").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(Into::into),
@@ -908,6 +914,13 @@ mod tests {
         // No money has moved yet.
         assert!(matches!(notice("NOTIFICATION_OF_CHARGEBACK", "ach"), About::Warned { payment_ref, kind, .. } if payment_ref == "R1" && kind == "incoming"));
         assert!(matches!(notice("NOTIFICATION_OF_FRAUD", "visa"), About::Warned { kind, .. } if kind == "fraud_report"));
+        // Adyen may leave out which payment it is, or how much.
+        let id = Uuid::now_v7();
+        for (reference, means) in [(id.to_string(), id.to_string()), ("old-system-7".into(), "D1".into())] {
+            let bare =
+                json!({ "eventCode": "SECOND_CHARGEBACK", "pspReference": "D1", "merchantReference": reference, "paymentMethod": "visa", "success": "true" });
+            assert!(matches!(about(&bare), About::Dispute { payment_ref, amount_minor: 0, .. } if payment_ref == means));
+        }
         assert!(matches!(notice("CAPTURE_FAILED", "ach"), About::Charge { outcome: Outcome::Declined { code, .. }, .. } if code == "capture_failed"));
     }
 

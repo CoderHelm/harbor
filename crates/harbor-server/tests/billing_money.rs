@@ -861,3 +861,37 @@ async fn nobody_is_billed_charged_or_chased_who_may_not_be_charged(pool: PgPool)
     }
     w.sound().await;
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payout_heard_of_before_its_payments_is_matched_when_they_are(pool: PgPool) {
+    let w = world(app(pool), &["silent", "silent"]).await;
+    w.billed().await;
+    let ids = [w.last(0).await.0, w.last(1).await.0];
+    let line = |n: usize, gross_minor: i64| PayoutLine {
+        line_ref: n.to_string(),
+        kind: "payment".into(),
+        provider_ref: Some(format!("demo_{}", ids[n].simple())),
+        payment_ref: None,
+        gross_minor,
+        fee_minor: 0,
+    };
+    let lines = vec![line(0, PRICE), line(1, PRICE - 200)];
+    let payout = Payout { provider_ref: "po_1".into(), arrived_on: month().0, net_minor: 2 * PRICE - 200, currency: "USD".into(), lines };
+    assert_eq!(w.notice(About::Payouts(vec![payout]), "payout").await, StatusCode::OK);
+    let problems = async || -> Vec<(String, i64)> {
+        let all = w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await;
+        all["problems"].as_array().unwrap().iter().map(|p| (p["problem"].as_str().unwrap().into(), p["unmatched_minor"].as_i64().unwrap())).collect()
+    };
+    assert_eq!(problems().await.len(), 2);
+    for (n, payment) in ids.into_iter().enumerate() {
+        assert_eq!(w.notice(paid(payment, PRICE), &n.to_string()).await, StatusCode::OK);
+    }
+    assert_eq!(problems().await, [("amount".to_string(), -200)], "matched by itself, and the short one says by how much");
+    assert_eq!(w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'clearing'").await, 0);
+    // The line that is left can still be settled.
+    let all = w.get(&format!("/v1/billing/matching?club_id={}", w.club)).await;
+    let path = format!("/v1/billing/payout-lines/{}/settle", id(&all["problems"][0]));
+    w.done("POST", &path, json!({ "to": "differences", "note": "Asked the provider" })).await;
+    assert_eq!(w.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'unmatched'").await, 0);
+    w.sound().await;
+}

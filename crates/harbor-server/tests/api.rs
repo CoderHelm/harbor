@@ -21,7 +21,8 @@ async fn nothing_is_open_without_signing_in(pool: PgPool) {
         for method in methods.as_object().unwrap().keys() {
             let open = matches!(
                 (method.as_str(), path.as_str()),
-                ("get", "/v1/health" | "/v1/session/options") | ("post", "/v1/session" | "/v1/method-links/read" | "/v1/method-links/open" | "/v1/method-links/back")
+                ("get", "/v1/health" | "/v1/session/options")
+                    | ("post", "/v1/session" | "/v1/method-links/read" | "/v1/method-links/open" | "/v1/method-links/back")
             );
             if open {
                 continue;

@@ -28,7 +28,7 @@ use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::payments::{self, Began, NOT_OURS, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club, Rates};
 use super::{check, debts, harbor, stops};
 use crate::app::{App, Job};
@@ -958,13 +958,18 @@ impl Run<'_> {
         }
         let mut held = HashMap::new();
         let mut left_out = LeftOut::new();
-        let mut not_ours: HashSet<Uuid> = HashSet::new();
+        let mut not_ours: HashMap<Uuid, &'static str> = HashMap::new();
         for i in &items {
             held.insert(i.account_id, hold(&mut tx, i.account_id).await?);
-            if !may_charge(&mut tx, i.account_id).await? {
-                not_ours.insert(i.account_id);
-                left_out.extend(i.memberships.iter().map(|m| (*m, ("held", NOT_OURS))));
-            }
+            let why = if !may_charge(&mut tx, i.account_id).await? {
+                NOT_OURS
+            } else if payments::paid_there(&mut tx, i.account_id).await? {
+                PAID_THERE
+            } else {
+                continue;
+            };
+            not_ours.insert(i.account_id, why);
+            left_out.extend(i.memberships.iter().map(|m| (*m, ("held", why))));
         }
         let memberships: Vec<Uuid> = items.iter().flat_map(|i| i.memberships.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
         sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut *tx).await?;
@@ -999,7 +1004,7 @@ impl Run<'_> {
             let mut other_way: HashSet<Uuid> = HashSet::new();
             for (account, f) in fees::with_payers(&mut tx, club, open).await? {
                 let Some((key, amount)) = seen.get(&f.booking_id) else { continue };
-                if (key.0, *amount) != (account, f.amount_minor) || not_ours.contains(&account) {
+                if (key.0, *amount) != (account, f.amount_minor) || not_ours.contains_key(&account) {
                     continue;
                 }
                 if *key == ways.usual(account) {
@@ -1010,8 +1015,8 @@ impl Run<'_> {
                 }
             }
             for (booking, (key, _)) in seen.iter().filter(|(b, _)| !billed.contains(b)) {
-                let why = if not_ours.contains(&key.0) {
-                    ("held", NOT_OURS)
+                let why = if let Some(why) = not_ours.get(&key.0) {
+                    ("held", *why)
                 } else if other_way.contains(booking) {
                     ("held", CHANGED)
                 } else {
@@ -1134,6 +1139,10 @@ impl Run<'_> {
                 Began::No(ON_ITS_WAY) => {
                     held_back = true;
                     ("declined", Some("Another payment is still on its way. This one is charged once that has ended."))
+                }
+                Began::No(PAID_THERE) => {
+                    held_back = true;
+                    ("declined", Some(PAID_THERE))
                 }
                 Began::No(TRIED_TODAY) => {
                     held_back = true;

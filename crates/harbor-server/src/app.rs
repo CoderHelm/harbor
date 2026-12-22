@@ -397,6 +397,8 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::history::list))
         .routes(routes!(moving_payments::history::invoices))
         .routes(routes!(moving_payments::history::take_on))
+        .routes(routes!(moving_payments::history::paid_there))
+        .routes(routes!(moving_payments::history::what_for))
         .routes(routes!(moving_payments::links::list, moving_payments::links::create))
         .routes(routes!(moving_payments::links::read))
         .routes(routes!(moving_payments::links::open))

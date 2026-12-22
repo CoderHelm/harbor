@@ -257,7 +257,7 @@ pub struct Seen {
     pub payment_ref: Option<String>,
     pub amount_minor: Option<i64>,
     pub at: Option<DateTime<Utc>>,
-    /// Taken without the payer being there.
+    /// Taken without the payer being there, or not known to be anything else.
     pub on_file: bool,
 }
 

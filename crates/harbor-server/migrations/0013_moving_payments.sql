@@ -269,6 +269,9 @@ BEGIN
   IF asked_for IN ('run', 'retry', 'installment') AND EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = method AND f.next = 'person' AND f.lifted_at IS NULL) THEN
     RETURN 'person';
   END IF;
+  IF asked_for IN ('run', 'retry', 'installment') AND billing.paid_there(payer) THEN
+    RETURN 'there';
+  END IF;
   IF EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.method_id = method AND f.next = 'rest' AND f.created_at > now() - interval '30 days') THEN
     RETURN 'rest';
   END IF;
@@ -360,8 +363,14 @@ CREATE TABLE billing.old_payment (
   dispute           text CHECK (dispute IN ('open', 'won', 'lost')),
   -- 'file' when it was brought over, 'notice' when the provider told of it
   heard_by          text NOT NULL DEFAULT 'file' CHECK (heard_by IN ('file', 'notice')),
+  -- the moment it was taken, for one the provider told of
+  taken_at          timestamptz,
   -- set once Harbor had to give money back for it
   payment_id        uuid UNIQUE REFERENCES billing.payment (id),
+  -- what a person said it was for, when it was taken beside Harbor
+  decided_at        timestamptz,
+  decided_by        jsonb,
+  decided_why       text,
   version           int NOT NULL DEFAULT 1,
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now(),
@@ -370,6 +379,30 @@ CREATE TABLE billing.old_payment (
 );
 CREATE INDEX old_payment_account ON billing.old_payment (account_id, paid_on DESC);
 CREATE INDEX old_payment_membership ON billing.old_payment (membership_id) WHERE membership_id IS NOT NULL;
+
+-- Whether an old payment was taken since Harbor charges its payer, or shortly before and is in
+-- none of the files that were brought over, and nobody has said what it was for. Money that went
+-- back, or days that were written down for it since, settle it.
+CREATE FUNCTION billing.beside_harbor(p billing.old_payment) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT p.heard_by = 'notice' AND p.cause = 'recurring' AND p.result IN ('paid', 'pending') AND p.decided_at IS NULL AND p.dispute IS DISTINCT FROM 'lost'
+    AND p.amount_minor > p.refunded_minor + coalesce((SELECT sum(r.amount_minor) FROM billing.refund r WHERE r.payment_id = p.payment_id AND r.state <> 'failed'), 0)
+    AND EXISTS (
+      SELECT 1 FROM billing.account a CROSS JOIN LATERAL (
+          SELECT charge_from FROM (
+            SELECT h.charge_from, 1 AS first FROM platform.person_here h WHERE h.person_id = a.person_id AND h.club_id = a.club_id AND h.ended_at IS NULL AND h.since IS NOT NULL
+            UNION ALL SELECT r.charge_from, 2 FROM platform.run_by r WHERE r.club_id = a.club_id AND r.area = 'payments') x
+          ORDER BY first LIMIT 1) o
+      WHERE a.id = p.account_id AND platform.may_charge(a.club_id, a.person_id) AND p.taken_at > coalesce((
+        SELECT max(coalesce(b.taken_at, b.created_at)) FROM platform.import_batch b
+        WHERE b.state = 'done' AND coalesce(b.taken_at, b.created_at) < o.charge_from AND b.source IN (
+          SELECT r.source FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id WHERE r.file = 'memberships' AND m.account_id = a.id)), o.charge_from))
+    AND NOT EXISTS (SELECT 1 FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id
+      WHERE m.account_id = p.account_id AND d.billed_by <> 'harbor' AND d.created_at > p.taken_at)
+$$;
+
+CREATE FUNCTION billing.paid_there(payer uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM billing.old_payment p WHERE p.account_id = payer AND p.heard_by = 'notice' AND p.decided_at IS NULL AND billing.beside_harbor(p))
+$$;
 
 -- Takes back the days of rows that say something else since they were sent again. The days
 -- themselves are kept in billed_days, where no day can be twice, whoever billed it.

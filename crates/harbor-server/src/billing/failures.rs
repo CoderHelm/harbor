@@ -148,6 +148,7 @@ pub(crate) async fn why_not(db: &mut PgConnection, payer: Uuid, method: Uuid, ca
         "another" => "This way to pay cannot be used any more. Ask for another one.",
         "stop" => "The payer took back the permission to charge this way to pay. It can be used again once they agree again.",
         "person" => "Somebody has to look at the last payment first. See what needs a person.",
+        "there" => payments::PAID_THERE,
         "rest" => "This card was tried too often in the last 30 days. Ask for another way to pay.",
         "bank_limit" => "This bank debit was sent as often as the rules allow. Ask for another way to pay.",
         _ => "The bank wants the payer to confirm this. Send a link to pay.",
@@ -304,7 +305,7 @@ pub struct UnplacedNotice {
     pub kind: String,
     /// `not_ours` when nobody here is known to have made the payment, `several` when more than
     /// one payer fits, `other_club` for a payment of a club with keys of its own, or `waiting`
-    /// for a payment that was never heard of.
+    /// for a payment that was never heard of. Money that left is listed at once, anything else after a day.
     pub why: String,
     pub provider_ref: Option<String>,
     /// How the provider knows the payer.
@@ -329,7 +330,7 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
                coalesce(n.about #>> '{charge,provider_ref}', n.about #>> '{refund,provider_ref}', n.about #>> '{dispute,payment_ref}', n.about #>> '{warned,payment_ref}') AS provider_ref,
                n.seen ->> 'payer' AS payer_ref, (n.seen ->> 'amount_minor')::bigint AS amount_minor, n.received_at
              FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id
-             WHERE (n.outcome IN ('not_ours', 'several', 'other_club') OR (n.outcome = 'waiting' AND n.received_at < now() - interval '1 day'))
+             WHERE (n.outcome IN ('not_ours', 'several', 'other_club') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
                AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.received_at DESC, n.notice_id LIMIT 500",
         )
         .bind(clubs)
@@ -378,7 +379,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             sqlx::query("UPDATE billing.payment_failure SET lifted_at = now(), lifted_by = $2, lifted_why = $3, updated_at = now() WHERE payment_id = $1")
                 .bind(id)
                 .bind(caller.actor())
-                .bind(&said)
+                .bind(said)
                 .execute(&mut **tx)
                 .await?;
             if next == "stop" {

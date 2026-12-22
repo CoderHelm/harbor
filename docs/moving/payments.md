@@ -137,6 +137,13 @@ A lost connection, a restart, a second press or two people at once do not charge
 
 Open the run and look at the check. Every membership is in one of three lists: charged once, excused for a named reason, or to look at. Whoever the old system still charges is in the last one, under that reason. Work through the last one. It has to be empty, or explained, before you call the move done.
 
+**If the old system charges somebody after all**, Harbor hears of it from the provider's notice, when the notices come here and the payer's reference is known. Harbor then charges this payer nothing by itself, and lists them at once under **Billing**, **Owed**, **To decide**, as **Charged by the old system too**. The same goes for a payment made shortly before the switch that is in none of your files. For each one:
+
+- **Harbor has not charged them:** say which days it paid for, and Harbor never bills those. If it was for something else, say so, and Harbor goes on as usual.
+- **Both have charged them:** give one of the two back, here or in the old system.
+
+Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.
+
 ## Going back
 
 1. Press **Go back** in the club's move and say why. From then on Harbor charges none of them. It refuses while a charge has no answer yet, since the old system might take the same money again.

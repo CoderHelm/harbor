@@ -235,30 +235,60 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
     Ok(())
 }
 
+/// Matches the lines of earlier payouts that waited for something Harbor has just learned of.
+pub(crate) async fn learned(tx: &mut PgConnection, account: Uuid, provider_ref: &str) -> Result<()> {
+    let lines: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT l.id, v.club_id FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
+         WHERE v.id = $1 AND l.provider_ref = $2 AND l.problem = 'unknown' AND l.settled_by IS NULL ORDER BY l.id",
+    )
+    .bind(account)
+    .bind(provider_ref)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (line, club) in lines {
+        let club = settings::club(tx, club).await?;
+        place_later(tx, &club, line).await?;
+    }
+    Ok(())
+}
+
 /// Looks again at a line nothing was known about, since the payment may have been heard of since.
 async fn place_later(tx: &mut PgConnection, club: &Club, id: Uuid) -> Result<()> {
+    let open: bool = sqlx::query_scalar("SELECT coalesce(problem = 'unknown', false) AND settled_by IS NULL FROM billing.payout_line WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !open {
+        return Ok(());
+    }
     let (account, currency, kind, provider_ref, gross_minor, held, payment_ref): (Uuid, String, String, Option<String>, i64, i64, Option<String>) = sqlx::query_as(
-        "SELECT o.provider_account_id, o.currency::text, l.kind, l.provider_ref, l.gross_minor, l.unmatched_minor, l.payment_ref FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id = $1 FOR UPDATE OF l",
+        "SELECT o.provider_account_id, o.currency::text, l.kind, l.provider_ref, l.gross_minor, l.unmatched_minor, l.payment_ref FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id WHERE l.id = $1",
     )
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
     let line = SentLine { line_ref: String::new(), kind, provider_ref, payment_ref, gross_minor, fee_minor: 0 };
     let placed = place(tx, account, &line, Some(id)).await?;
-    if placed.problem.is_some() || (held != placed.clearing && !placed.before) {
+    if matches!(placed.problem, Some("unknown" | "not_paid_here")) {
         return Ok(());
     }
+    let (to, found) = if placed.before { ("opening", held) } else { ("clearing", placed.clearing) };
     let actor = harbor();
-    sqlx::query("UPDATE billing.payout_line SET payment_id = $2, refund_id = $3, settled_by = $4, settled_note = $5 WHERE id = $1")
-        .bind(id)
-        .bind(placed.payment)
-        .bind(placed.refund)
-        .bind(&actor)
-        .bind(if placed.before { OLD_NOTE } else { "Found later" })
-        .execute(&mut *tx)
-        .await?;
-    let p = Post { club: club.id, kind: "payout_line", source: id, on: club.today, currency: &currency, memo: "Matched later", actor: &actor };
-    post(tx, p, &[("unmatched", None, held), (if placed.before { "opening" } else { "clearing" }, None, -held)]).await
+    let done = placed.problem.is_none();
+    sqlx::query(
+        "UPDATE billing.payout_line SET payment_id = $2, refund_id = $3, settled_by = $4, settled_note = $5, problem = $6, unmatched_minor = $7 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(placed.payment)
+    .bind(placed.refund)
+    .bind(done.then_some(&actor))
+    .bind(done.then_some(if placed.before { OLD_NOTE } else { "Found later" }))
+    .bind(placed.problem)
+    .bind(held - found)
+    .execute(&mut *tx)
+    .await?;
+    let p = Post { club: club.id, kind: "payout_line_found", source: id, on: club.today, currency: &currency, memo: "Matched later", actor: &actor };
+    post(tx, p, &[("unmatched", None, found), (to, None, -found)]).await
 }
 
 #[derive(Deserialize, IntoParams)]

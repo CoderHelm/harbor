@@ -92,12 +92,19 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
 const SETTLED: &str = "Less is owed by now, so this payment was not sent.";
 pub const ON_ITS_WAY: &str = "Another payment is still on its way.";
 pub const TRIED_TODAY: &str = "This card or account was tried already today.";
+/// Another system took a payment since Harbor charges this payer, and nobody has said what it was for.
+pub const PAID_THERE: &str = "The old system took a payment too. Say what it was for before Harbor charges.";
 const HELD: &str = "The bank questioned an earlier payment, so this one was not sent.";
 pub const NOT_OURS: &str = "Harbor does not charge this payer yet.";
 
 /// Whether Harbor may take money from a payer at this moment.
 pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT platform.may_charge(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
+}
+
+/// Whether another system charged a payer beside Harbor and nobody has looked at that yet.
+pub async fn paid_there(db: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.paid_there($1)").bind(account).fetch_one(db).await?)
 }
 
 /// Why a charge that was saved must not leave any more. Much can have happened since then.
@@ -644,7 +651,8 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 .await?;
             event(tx, &actor, "payment.paid", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
             if let Some(account) = pay.provider_account_id {
-                waiting(tx, account, provider_ref).await?;
+                waiting(tx, account, provider_ref, id).await?;
+                matching::learned(tx, account, provider_ref).await?;
             }
             debts::look(tx, &club, payer.id).await
         }
@@ -816,6 +824,9 @@ async fn refund_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
                 .execute(&mut *tx)
                 .await?;
                 gave_back(tx, &payer, &pay, id, &back).await?;
+                if let Some(account) = pay.provider_account_id {
+                    matching::learned(tx, account, provider_ref).await?;
+                }
                 if crossed {
                     let look = if back.failure.as_deref() == Some(BANK_WAS_FIRST) {
                         "This was refunded and also taken back by the bank, so the payer may have the money twice."
@@ -1001,6 +1012,10 @@ async fn take_notice(app: &App, account: Uuid, notice: &Notice) -> Result<()> {
         outcome = history::told(&mut tx, account, notice).await?;
     }
     let kept = matches!(outcome, "waiting" | "not_ours" | "several" | "other_club");
+    if outcome == "waiting" && matches!(notice.about, About::Dispute { .. }) {
+        // Money left and nobody knows whose, which cannot wait.
+        event(&mut tx, &harbor(), "notice.needs_a_person", ("provider_account", account), 1, json!({ "notice_id": id })).await?;
+    }
     sqlx::query("UPDATE billing.provider_notice SET outcome = $3, about = $4, seen = $5 WHERE provider_account_id = $1 AND notice_id = $2")
         .bind(account)
         .bind(&id)
@@ -1027,6 +1042,26 @@ async fn same_place(tx: &mut PgConnection, account: Uuid) -> Result<Vec<Uuid>> {
     )
     .bind(account)
     .fetch_all(tx)
+    .await?)
+}
+
+/// The payment that a notice about money going back means: by the provider's reference for it, by
+/// Harbor's own, or by the dispute that it goes on with.
+async fn meant(tx: &mut PgConnection, same: &[Uuid], payment_ref: &str, dispute: Option<&str>) -> Result<Option<(Uuid, String)>> {
+    let found: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, state FROM billing.payment WHERE provider_account_id = ANY($1) AND (provider_ref = $2 OR id = $3) LIMIT 1")
+            .bind(same)
+            .bind(payment_ref)
+            .bind(payment_ref.parse::<Uuid>().ok())
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(dispute) = dispute.filter(|_| found.is_none()) else { return Ok(found) };
+    Ok(sqlx::query_as(
+        "SELECT p.id, p.state FROM billing.dispute d JOIN billing.payment p ON p.id = d.payment_id WHERE p.provider_account_id = ANY($1) AND d.provider_ref = $2 LIMIT 1",
+    )
+    .bind(same)
+    .bind(dispute.trim_end_matches("-second"))
+    .fetch_optional(tx)
     .await?)
 }
 
@@ -1060,12 +1095,10 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
         }
         About::Dispute { payment_ref, provider_ref, amount_minor, state, reason, code } => {
             let back = TakenBack { provider_ref, amount: *amount_minor, state, reason: reason.as_deref(), code: code.as_deref().unwrap_or("disputed") };
-            let ours: Option<(Uuid, String)> =
-                sqlx::query_as("SELECT id, state FROM billing.payment WHERE provider_account_id = ANY($1) AND provider_ref = $2")
-                    .bind(&same)
-                    .bind(payment_ref)
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            if *amount_minor <= 0 {
+                return Ok("waiting");
+            }
+            let ours = meant(tx, &same, payment_ref, Some(provider_ref)).await?;
             if ours.is_none() && history::disputed(tx, account, payment_ref, back).await? {
                 return Ok("history");
             }
@@ -1075,12 +1108,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
             dispute_said(tx, &payer, &pay, back).await?;
         }
         About::Warned { payment_ref, kind, code, answer_by } => {
-            let ours: Option<(Uuid, String)> =
-                sqlx::query_as("SELECT id, state FROM billing.payment WHERE provider_account_id = ANY($1) AND provider_ref = $2")
-                    .bind(&same)
-                    .bind(payment_ref)
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            let ours = meant(tx, &same, payment_ref, None).await?;
             if ours.is_none() && history::warned(tx, account, payment_ref, kind).await? {
                 return Ok("history");
             }
@@ -1109,13 +1137,14 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
 }
 
 /// Notices that came before the payment they are about.
-async fn waiting(tx: &mut PgConnection, account: Uuid, provider_ref: &str) -> Result<()> {
+async fn waiting(tx: &mut PgConnection, account: Uuid, provider_ref: &str, payment: Uuid) -> Result<()> {
     let same = same_place(tx, account).await?;
     let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(
-        "SELECT provider_account_id, notice_id, about FROM billing.provider_notice WHERE provider_account_id = ANY($1) AND outcome = 'waiting' AND $2 IN (about -> 'dispute' ->> 'payment_ref', about -> 'warned' ->> 'payment_ref') ORDER BY received_at",
+        "SELECT provider_account_id, notice_id, about FROM billing.provider_notice WHERE provider_account_id = ANY($1) AND outcome = 'waiting' AND coalesce(about -> 'dispute' ->> 'payment_ref', about -> 'warned' ->> 'payment_ref') IN ($2, $3::text) ORDER BY received_at",
     )
     .bind(&same)
     .bind(provider_ref)
+    .bind(payment)
     .fetch_all(&mut *tx)
     .await?;
     for (account, id, about) in rows {
@@ -1386,6 +1415,9 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
     sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1").bind(pay.id).bind(look).execute(&mut *tx).await?;
     audit(tx, &actor, &format!("dispute.{state}"), ("payment", pay.id), payer.person_id, None, Some(json!({ "amount_minor": amount, "reason": why }))).await?;
     event(tx, &actor, &format!("dispute.{state}"), ("payment", pay.id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+    if let Some(account) = pay.provider_account_id {
+        matching::learned(tx, account, provider_ref).await?;
+    }
     if owed_again { debts::open(tx, &club, payer.id).await } else { debts::look(tx, &club, payer.id).await }
 }
 

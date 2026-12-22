@@ -64,6 +64,8 @@ pub struct Books {
     pub down: bool,
     pub terminal: HashMap<String, Value>,
     pub terminal_silent: bool,
+    /// The reader answers nothing at all, whatever it did.
+    pub terminal_away: bool,
 }
 
 #[derive(Clone)]
@@ -232,12 +234,15 @@ async fn device(
                 "SaleData": { "SaleTransactionID": { "TransactionID": sale } },
             });
             b.terminal.insert(head["ServiceID"].as_str().unwrap().into(), said.clone());
-            if b.terminal_silent {
+            if b.terminal_silent || b.terminal_away {
                 return Err((StatusCode::GATEWAY_TIMEOUT, Json(Value::Null)));
             }
             json!({ "MessageHeader": head, "PaymentResponse": said })
         }
         "TransactionStatus" => {
+            if b.terminal_away {
+                return Err((StatusCode::GATEWAY_TIMEOUT, Json(Value::Null)));
+            }
             let of = ask["TransactionStatusRequest"]["MessageReference"]["ServiceID"].as_str().unwrap();
             match b.terminal.get(of) {
                 Some(said) => {

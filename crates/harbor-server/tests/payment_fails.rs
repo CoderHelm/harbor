@@ -201,11 +201,12 @@ async fn nothing_is_charged_by_itself_from_the_moment_a_payment_is_questioned(po
         let payment = w.last(0).await.0;
         let warned = About::Warned { payment_ref: format!("demo_{}", payment.simple()), kind: "inquiry".into(), code: Some("28".into()), answer_by: None };
         assert_eq!(w.notice(warned, "asked").await, StatusCode::OK);
-        for step in match state {
-            "warned" => &[][..],
-            "open" => &["open"][..],
-            other => &["open", other][..],
-        } {
+        let steps: Vec<&str> = match state {
+            "warned" => vec![],
+            "open" => vec!["open"],
+            other => vec!["open", other],
+        };
+        for step in steps {
             assert_eq!(w.notice(dispute(payment, PRICE, step), step).await, StatusCode::OK);
         }
         let failures = w.get(&format!("/v1/billing/failures?club_id={}&held=true", w.club)).await;

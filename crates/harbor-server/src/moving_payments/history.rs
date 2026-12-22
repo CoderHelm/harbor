@@ -15,8 +15,10 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::invoices::hold;
+use crate::billing::harbor;
+use crate::billing::invoices::{hold, reason};
 use crate::billing::ledger::PAYER;
+use crate::billing::owed::{Before, billed_before};
 use crate::billing::provider::{About, Notice, Outcome, RefundOutcome};
 use crate::billing::{failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
@@ -84,11 +86,14 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             .fetch_all(&mut *tx)
             .await?;
             let [who] = who.as_slice() else { return Ok(if who.is_empty() { "not_ours" } else { "several" }) };
+            // A charge of Harbor's that is being made waits for this, or has been made.
+            hold(tx, *who).await?;
+            let id = Uuid::now_v7();
             sqlx::query(
-                "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref, merchant_account, heard_by)
-                 SELECT $1, a.id, ($2::timestamptz AT TIME ZONE c.time_zone)::date, $3, $4, $5, $6, $7, $8, $9, 'notice' FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
+                "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref, merchant_account, heard_by, taken_at)
+                 SELECT $1, a.id, ($2::timestamptz AT TIME ZONE c.time_zone)::date, $3, $4, $5, $6, $7, $8, $9, 'notice', $2 FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
             )
-            .bind(Uuid::now_v7())
+            .bind(id)
             .bind(seen.at.unwrap_or_else(Utc::now))
             .bind(if seen.kind.as_deref() == Some("bank") { "bank" } else { "card" })
             .bind(if seen.on_file { "recurring" } else { "other" })
@@ -98,8 +103,13 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             .bind(provider_ref)
             .bind(provider.settings.get("merchant_account").and_then(|v| v.as_str()))
             .bind(who)
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
+            let beside: bool =
+                sqlx::query_scalar("SELECT billing.beside_harbor(p) FROM billing.old_payment p WHERE p.id = $1").bind(id).fetch_one(&mut *tx).await?;
+            if beside {
+                event(tx, &harbor(), "old_payment.needs_a_person", ("old_payment", id), 1, json!({ "account_id": who })).await?;
+            }
             Ok("history")
         }
         About::Refund { outcome: RefundOutcome::Done { .. }, .. } => {
@@ -119,7 +129,7 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
 
 /// Records a dispute about a payment another system took. While that system still charges, it
 /// also deals with the dispute, and here it is only shown.
-pub async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: &str, back: payments::TakenBack<'_>) -> Result<bool> {
+pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: &str, back: payments::TakenBack<'_>) -> Result<bool> {
     let provider = payments::provider_account(tx, account).await?;
     let old: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT id, account_id FROM billing.old_payment WHERE provider = $1 AND payment_ref = $2")
         .bind(&provider.provider)
@@ -163,7 +173,7 @@ pub async fn warned(tx: &mut PgConnection, account: Uuid, payment_ref: &str, kin
         .fetch_optional(&mut *tx)
         .await?;
     let Some(old) = old else { return Ok(false) };
-    event(tx, &crate::billing::harbor(), "old_payment.questioned", ("old_payment", old), 1, json!({ "kind": kind })).await?;
+    event(tx, &harbor(), "old_payment.questioned", ("old_payment", old), 1, json!({ "kind": kind })).await?;
     Ok(true)
 }
 
@@ -282,6 +292,122 @@ pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let payment_id = adopt(tx, id).await?;
     audit(tx, &caller.actor(), "old_payment.taken_on", ("account", account), person, None, Some(json!({ "payment_id": payment_id }))).await?;
     let answer = Answer::unversioned(StatusCode::OK, &TakenOn { payment_id })?;
+    change.finish(&app, answer).await
+}
+
+/// A payment the old system took although Harbor charges its payer. Until somebody says what it
+/// was for, or it is given back, Harbor charges this payer nothing by itself.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct PaidThere {
+    pub id: Uuid,
+    pub club_id: Uuid,
+    pub account_id: Uuid,
+    pub person_id: Option<Uuid>,
+    pub payer: Option<String>,
+    pub taken_at: DateTime<Utc>,
+    pub amount_minor: i64,
+    pub refunded_minor: i64,
+    pub currency: String,
+    pub provider: Option<String>,
+    pub payment_ref: Option<String>,
+    /// What Harbor took, or is about to take, from the same payer within a month of it. Empty when
+    /// Harbor held back.
+    pub harbor_payment_id: Option<Uuid>,
+    pub harbor_amount_minor: Option<i64>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ThereFind {
+    pub club_id: Option<Uuid>,
+}
+
+/// Payers the old system charged since Harbor charges them. The latest 500.
+#[utoipa::path(get, path = "/v1/billing/paid-there", operation_id = "listPaidThere", tag = "Moving payments", params(ThereFind), responses((status = 200, body = Vec<PaidThere>)))]
+pub async fn paid_there(State(app): State<App>, caller: Caller, Query(q): Query<ThereFind>) -> Result<Json<Vec<PaidThere>>> {
+    let clubs = caller.clubs("billing.read")?;
+    let sql = format!(
+        "SELECT p.id, a.club_id, a.id AS account_id, a.person_id, {PAYER} AS payer, p.taken_at, p.amount_minor, p.refunded_minor, a.currency::text AS currency, p.provider, p.payment_ref,
+           h.id AS harbor_payment_id, h.amount_minor AS harbor_amount_minor
+         FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id
+         LEFT JOIN LATERAL (SELECT x.id, x.amount_minor FROM billing.payment x WHERE x.account_id = a.id AND x.cause NOT IN ('history', 'desk') AND x.state IN ('sent', 'unknown', 'pending', 'paid')
+           AND x.created_at BETWEEN p.taken_at - interval '31 days' AND p.taken_at + interval '31 days' ORDER BY x.created_at DESC, x.id DESC LIMIT 1) h ON true
+         WHERE ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND ($2::uuid IS NULL OR a.club_id = $2) AND p.heard_by = 'notice' AND p.decided_at IS NULL AND billing.beside_harbor(p)
+         ORDER BY p.taken_at DESC, p.id LIMIT 500"
+    );
+    Ok(Json(sqlx::query_as(fixed(sql)).bind(clubs).bind(q.club_id).fetch_all(&app.pool).await?))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct PaidDays {
+    pub membership_id: Uuid,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct WhatFor {
+    /// The days it paid for, which Harbor then never bills. Empty when it was for something else,
+    /// and Harbor goes on as usual.
+    pub days: Vec<PaidDays>,
+    pub reason: String,
+}
+
+/// Say what a payment was for that the old system took beside Harbor. Days that Harbor has billed
+/// already are refused: then one of the two has to be given back.
+#[utoipa::path(post, path = "/v1/old-payments/{id}/what-for", operation_id = "sayWhatOldPaymentWasFor", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = WhatFor,
+    responses((status = 200, body = [PaidDays]), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WhatFor>) -> Result<Answer> {
+    caller.need("billing.write")?;
+    let why = reason(&body.reason)?;
+    let row: Option<(Uuid, Uuid, Option<Uuid>)> =
+        sqlx::query_as("SELECT a.club_id, a.id, a.person_id FROM billing.old_payment p JOIN billing.account a ON a.id = p.account_id WHERE p.id = $1")
+            .bind(id)
+            .fetch_optional(&app.pool)
+            .await?;
+    let (club, account, person) = row.ok_or_else(|| Error::not_found("payment"))?;
+    caller.need_at("billing.write", club)?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/old-payments/{id}/what-for"));
+    let tx = &mut change.tx;
+    hold(tx, account).await?;
+    let known: Option<Option<String>> =
+        sqlx::query_scalar("SELECT p.payment_ref FROM billing.old_payment p WHERE p.id = $1 AND billing.beside_harbor(p) FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let reference = known.ok_or_else(|| Error::conflict("Nobody has to decide about this payment any more."))?;
+    for d in &body.days {
+        let theirs: Option<String> = sqlx::query_scalar(
+            "SELECT coalesce((SELECT min(r.source) FROM platform.import_record r WHERE r.file = 'memberships' AND r.target_id = m.id AND r.source <> 'harbor'), 'another system')
+             FROM memberships.membership m WHERE m.id = $1 AND m.account_id = $2",
+        )
+        .bind(d.membership_id)
+        .bind(account)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let billed_by = theirs.ok_or_else(|| Error::invalid("days", "This membership is paid by somebody else."))?;
+        let before =
+            Before { membership_id: d.membership_id, from: d.from, to: d.to, billed_by: &billed_by, reference: reference.as_deref(), amount_minor: None };
+        billed_before(tx, before).await?;
+    }
+    sqlx::query("UPDATE billing.old_payment SET decided_at = now(), decided_by = $2, decided_why = $3, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(caller.actor())
+        .bind(why)
+        .execute(&mut **tx)
+        .await?;
+    audit(
+        tx,
+        &caller.actor(),
+        "old_payment.decided",
+        ("account", account),
+        person,
+        None,
+        Some(json!({ "old_payment_id": id, "days": body.days, "reason": why })),
+    )
+    .await?;
+    event(tx, &caller.actor(), "old_payment.decided", ("old_payment", id), 2, json!({ "account_id": account })).await?;
+    let answer = Answer::unversioned(StatusCode::OK, &body.days)?;
     change.finish(&app, answer).await
 }
 

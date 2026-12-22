@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, PAYER, Post, post};
-use super::payments::{Began, ON_ITS_WAY, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::payments::{Began, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -201,7 +201,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY) => break,
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE) => break,
                         Began::No(_) => {}
                     }
                 }

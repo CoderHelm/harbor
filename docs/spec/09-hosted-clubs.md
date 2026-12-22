@@ -1,6 +1,6 @@
 # 9. Hosted clubs
 
-**This is a plan.** Harbor today runs one club organization in its own AWS account. This page says how one install could hold many, for clubs that want Harbor without an account of their own. What exists is the piece it stands on: the [public demo](../demo.md) keeps a database for every visitor in the same way.
+**This is a plan, and Harbor does not do it yet.** Harbor today runs one club organization in its own AWS account. This page says how one install could hold many, for clubs that want Harbor without an account of their own. What exists is the piece it stands on: the [public demo](../demo.md) keeps a database for every visitor in the same way.
 
 Running Harbor yourself stays free and complete. Nothing on this page may take anything away from it.
 
