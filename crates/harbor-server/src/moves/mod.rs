@@ -377,7 +377,7 @@ impl Why {
 #[utoipa::path(post, path = "/v1/moves/{id}/drop", operation_id = "dropMove", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Why, responses((status = 200, body = Move), (status = 409, body = Problem)))]
 pub async fn drop_move(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Why>) -> Result<Answer> {
     caller.need("settings.manage")?;
-    caller.person()?;
+    caller.proved_person()?;
     let Json(body) = body?;
     let why = body.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/drop"));

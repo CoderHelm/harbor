@@ -310,7 +310,7 @@ async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
     // A key sells with a payer who is not the holder only when they pay for the holder already. Ada pays for Ben.
     let sell = |payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": BEN, "payer_id": payer, "starts_on": day(0), "reason": "Walked in" });
     refused(c.post("/v1/memberships", None, sell(EVE)).await);
-    let r = c.post("/v1/memberships", None, sell(ADA)).await;
+    let r = c.sell(sell(ADA)).await;
     assert_eq!(r.status, 201, "{}", r.body);
 }
 

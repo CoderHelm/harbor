@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, sure, type Schemas } from "../../api";
 import { count, date, local, weekdayDate } from "../../format";
 import { Area, Button, Dialog, Effect, Empty, Failed, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { Incoming } from "./classes";
@@ -16,7 +16,7 @@ export function After({ move: m }: { move: Move }) {
   const [about, setAbout] = useState<Day>();
   const [closing, setClosing] = useState(false);
   const look = useDo((note: string, key) => ask(api.PUT("/v1/moves/{id}/days/{day}", { params: { path: { id: m.id, day: about!.day } }, headers: key, body: { note } })), () => setAbout(undefined));
-  const close = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/close", { params: { path: { id: m.id } }, headers: key, body: { reason } })), () => setClosing(false));
+  const close = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/close", { params: { path: { id: m.id } }, headers: key, body: { reason } })), () => setClosing(false));
   if (!on) return <Empty title="Opens after the switch" action={<LinkButton to={`/move/club/${m.id}`}>See the steps</LinkButton>}>A look every day for a week, the first bills, and then you close the move.</Empty>;
   const step = m.steps.find((s) => s.key === "close")!;
   const text = (e: FormEvent<HTMLFormElement>, name: string) => { e.preventDefault(); return String(new FormData(e.currentTarget).get(name) ?? "").trim(); };

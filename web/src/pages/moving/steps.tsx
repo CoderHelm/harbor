@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import api, { ask } from "../../api";
+import api, { ask, sure } from "../../api";
 import { date, local, span } from "../../format";
 import { Aside, Columns, Facts, LinkButton, List, Now, Problem, Section, TextButton } from "../../ui";
 import { type Move, stateWords, useDo, viewOf } from "./use";
@@ -10,7 +10,7 @@ import { Why } from "./why";
 export function Steps({ move: m, onEdit }: { move: Move; onEdit: () => void }) {
   const go = useNavigate();
   const [dropping, setDropping] = useState(false);
-  const drop = useDo((reason: string, key) => ask(api.POST("/v1/moves/{id}/drop", { params: { path: { id: m.id } }, headers: key, body: { reason } })), () => go("/move"));
+  const drop = useDo((reason: string, key) => sure(() => api.POST("/v1/moves/{id}/drop", { params: { path: { id: m.id } }, headers: key, body: { reason } })), () => go("/move"));
   const next = m.steps.find((s) => s.key === m.next);
   const at = m.steps.findIndex((s) => s.key === m.next);
   const planned = (key: string) => m.dates.find((d) => d.key === key);

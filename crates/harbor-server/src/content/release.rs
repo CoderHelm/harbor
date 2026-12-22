@@ -384,7 +384,7 @@ pub async fn publish_release(State(app): State<App>, caller: Caller, Path(id): P
     if set.is_empty() {
         return Err(Error::conflict("There is nothing in this release yet."));
     }
-    let on = go(tx, &caller, &set, before.starts_on, Some(id)).await?;
+    let on = go(tx, &caller, &set, before.starts_on, Some(id), Some(id)).await?;
     let actor = caller.actor();
     sqlx::query("UPDATE catalog.release SET starts_on = $2, published_at = now(), published_by = $3, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
@@ -392,7 +392,16 @@ pub async fn publish_release(State(app): State<App>, caller: Caller, Path(id): P
         .bind(json!(super::who(&actor)))
         .execute(&mut **tx)
         .await?;
-    audit(tx, &actor, "release.published", ("release", id), None, None, Some(json!({ "title": before.name, "items": set.len(), "starts_on": on }))).await?;
+    audit(
+        tx,
+        &actor,
+        "release.published",
+        ("release", id),
+        None,
+        None,
+        Some(json!({ "title": before.name, "part_of": id, "count": set.len(), "starts_on": on })),
+    )
+    .await?;
     event(
         tx,
         &actor,
