@@ -237,10 +237,10 @@ export function template({ version, files, source, helper, updater }) {
 
   // ------------------------------------------------------------------ sign in
   add("People", "AWS::Cognito::UserPool", {
-    UserPoolName: sub(`${NAME}-staff`), UsernameAttributes: ["email"], AutoVerifiedAttributes: ["email"], MfaConfiguration: "OPTIONAL", EnabledMfas: ["SOFTWARE_TOKEN_MFA"],
+    UserPoolName: sub(`${NAME}-staff`), UsernameAttributes: ["email"], AutoVerifiedAttributes: ["email"], MfaConfiguration: "ON", EnabledMfas: ["SOFTWARE_TOKEN_MFA"],
     AdminCreateUserConfig: {
       AllowAdminCreateUserOnly: true,
-      InviteMessageTemplate: { EmailSubject: "Your Harbor sign in", EmailMessage: withAddress("<p>Harbor is ready at <a href=\"https://${Address}\">https://${Address}</a>.</p><p>Sign in as {username} with this first password: {####}</p><p>It works for seven days, and you choose your own when you use it.</p>") },
+      InviteMessageTemplate: { EmailSubject: "Your Harbor sign in", EmailMessage: withAddress("<p>Harbor is ready at <a href=\"https://${Address}\">https://${Address}</a>.</p><p>Sign in as {username} with this first password: {####}</p><p>It works for seven days. You then choose your own password and set up an authenticator app.</p>") },
     },
     Policies: { PasswordPolicy: { MinimumLength: 12, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false, TemporaryPasswordValidityDays: 7 } },
     AccountRecoverySetting: { RecoveryMechanisms: [{ Name: "verified_email", Priority: 1 }] }, DeletionProtection: "INACTIVE",

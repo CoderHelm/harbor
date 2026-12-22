@@ -2,7 +2,7 @@
 
 ## Signing in
 
-- **Staff, on AWS.** An Amazon Cognito user pool made by the install, with an authenticator app as a second step for those who turn it on. The gateway checks the token before Harbor sees the request. Only people in the pool get in, and there is no open sign-up.
+- **Staff, on AWS.** An Amazon Cognito user pool made by the install, with an authenticator app as a required second step. The gateway checks the token before Harbor sees the request. Only people in the pool get in, and there is no open sign-up.
 - **First admin.** The email given at install gets a first password from AWS that must be changed. There is no default password.
 - **On your own machine.** `harbor sign-in-link` prints a link that works once and expires in fifteen minutes. It needs access to the database.
 - **Roles by club** and your own directory are next on the roadmap. Until then every member of staff who can sign in can do everything.

@@ -10,7 +10,7 @@ Everything Harbor makes is in one CloudFormation stack in your own account, name
 2. Open [CloudFormation](https://console.aws.amazon.com/cloudformation/home#/stacks/create) in the region you want. `us-east-1` is the only one where the firewall can be on. Choose **Upload a template file** and pick `harbor.json`.
 3. Name the stack `harbor-prod` and type your email. Everything else has a good answer already.
 4. Agree that the stack makes named roles, and create it.
-5. When the stack says `CREATE_COMPLETE`, open **Outputs** and follow **Address**. AWS has emailed you a first password.
+5. When the stack says `CREATE_COMPLETE`, open **Outputs** and follow **Address**. AWS has emailed you a first password. You choose your own and set up an authenticator app, such as the one in your password manager or phone.
 
 ## From a terminal
 

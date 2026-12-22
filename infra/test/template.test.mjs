@@ -58,6 +58,13 @@ test("functions that reach the database have no way out, and the others cannot r
   assert.equal(t.Resources.DatabaseWriter.Properties.PubliclyAccessible, false);
 });
 
+test("staff are invited, and sign in with two steps", () => {
+  const pool = t.Resources.People.Properties;
+  assert.equal(pool.AdminCreateUserConfig.AllowAdminCreateUserOnly, true);
+  // With OPTIONAL the hosted sign-in page never offers to set the second step up.
+  assert.equal(pool.MfaConfiguration, "ON");
+});
+
 test("the database and the files outlive the stack", () => {
   assert.equal(t.Resources.Database.DeletionPolicy, "Snapshot");
   assert.equal(t.Resources.Database.UpdateReplacePolicy, "Snapshot");
