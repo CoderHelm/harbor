@@ -10,7 +10,7 @@
  * bucket. The directory, relay, helper and updater functions sit outside it and
  * cannot reach the database.
  */
-import { allow, arn, assumedBy, att, bucketName, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
+import { allow, arn, assumedBy, att, bucketName, NAME, policy, ref, s3, signInName, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { access } from "./access.mjs";
 
@@ -304,7 +304,7 @@ export function template({ version, files, source, helper, updater }) {
     AccountRecoverySetting: { RecoveryMechanisms: [{ Name: "verified_email", Priority: 1 }] }, DeletionProtection: "INACTIVE",
     UserPoolTags: { "harbor:install": sub(NAME) },
   });
-  add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: sub(`${NAME}-\${AWS::AccountId}`), ManagedLoginVersion: 2 });
+  add("SignInDomain", "AWS::Cognito::UserPoolDomain", { UserPoolId: ref("People"), Domain: signInName, ManagedLoginVersion: 2 });
   add("SignInLook", "AWS::Cognito::ManagedLoginBranding", { UserPoolId: ref("People"), ClientId: ref("SignInClient"), UseCognitoProvidedValues: true });
   add("SignInClient", "AWS::Cognito::UserPoolClient", {
     UserPoolId: ref("People"), ClientName: "back-office", GenerateSecret: false, SupportedIdentityProviders: ["COGNITO"], PreventUserExistenceErrors: "ENABLED",

@@ -15,6 +15,8 @@ Options: --name prod  --region us-east-1  --version v1.2.3  --email you@example.
 const STAGE = /^[a-z][a-z0-9]{0,14}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REGION = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
+/** A new install leaves the account's number out of its names. A release from before there was a choice does not know the question. */
+export const namesOf = (template) => (template.includes('"AccountInNames"') ? { AccountInNames: "off" } : {});
 export const missing = (error) => /does not exist/.test(error.message);
 
 export function options(args) {
@@ -137,6 +139,7 @@ async function install(io, o) {
   const release = await io.fetchRelease(o.version ?? "latest");
   io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}\n  Database   ${parameters.DatabaseMin === "0.5" ? "always awake" : "sleeps when idle"}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
   io.say("  AWS charges your account for what Harbor uses. Prices: https://aws.amazon.com/rds/aurora/pricing/");
+  Object.assign(parameters, namesOf(release.template));
   if (!await yes(io, o, "Install")) { io.say("Nothing was made."); return 1; }
   return withTemplate(io, { ...at, template: release.template }, async (url) => {
     await io.aws(["cloudformation", "create-stack", "--stack-name", at.name, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", "--parameters", JSON.stringify(Object.entries(parameters).map(([ParameterKey, ParameterValue]) => ({ ParameterKey, ParameterValue })))], { region: at.region });

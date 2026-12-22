@@ -51,6 +51,16 @@ test("an install asks, waits for a yes, and leaves no bucket behind", async () =
   cleaned(it);
 });
 
+test("a new install leaves the account's number out of its names, when the release knows how", async () => {
+  for (const [template, wanted] of [['{"Parameters":{"AccountInNames":{}}}', "off"], ["{}", undefined]]) {
+    const it = account();
+    it.io.fetchRelease = async () => ({ version: "v1.1.0", template });
+    await main(["install", "--yes", "--email", "ada@example.com"], it.io);
+    const made = it.did("create-stack")[0];
+    assert.equal(JSON.parse(made[made.indexOf("--parameters") + 1]).find((p) => p.ParameterKey === "AccountInNames")?.ParameterValue, wanted);
+  }
+});
+
 test("an install can start from the database of an earlier one", async () => {
   const it = account();
   await main(["install", "--yes", "--email", "ada@example.com", "--restore", "newest"], it.io);

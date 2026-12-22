@@ -44,6 +44,29 @@ test("photos can be stored, shown and replaced, and go with a copy of the demo",
   assert.deepEqual(may("KeeperRole"), ["s3:DeleteObject"]);
 });
 
+test("names keep the account's number in an old install and leave it out of a new one", () => {
+  const known = { "AWS::AccountId": "123456789012", "AWS::StackId": "arn:aws:cloudformation:us-east-1:123456789012:stack/harbor-prod/0a1b2c3d-1111-2222-3333-444455556666", Stage: "prod", "AWS::Region": "us-east-1", "AWS::Partition": "aws" };
+  const say = (v, on) => {
+    if (typeof v === "string") return v;
+    const [[how, x]] = Object.entries(v);
+    if (how === "Ref") return known[x];
+    if (how === "Fn::If") { assert.equal(x[0], "AccountInNames"); return say(x[on ? 1 : 2], on); }
+    if (how === "Fn::Join") return x[1].map((p) => say(p, on)).join(x[0]);
+    if (how === "Fn::Split") return say(x[1], on).split(x[0]);
+    if (how === "Fn::Select") return say(x[1], on)[x[0]];
+    assert.equal(how, "Fn::Sub");
+    const [words, its] = Array.isArray(x) ? x : [x, {}];
+    return words.replace(/\$\{([^}]+)\}/g, (_, name) => (name in its ? say(its[name], on) : known[name]));
+  };
+  const names = (on) => [t.Resources.Files.Properties.BucketName, t.Resources.ReleaseBucket.Properties.BucketName, t.Resources.SignInDomain.Properties.Domain].map((n) => say(n, on));
+  assert.deepEqual(names(true), ["harbor-prod-files-123456789012-0a1b2c3d", "harbor-prod-release-123456789012-0a1b2c3d", "harbor-prod-123456789012"]);
+  assert.deepEqual(names(false), ["harbor-prod-files-0a1b2c3d", "harbor-prod-release-0a1b2c3d", "harbor-prod-0a1b2c3d"]);
+  // An update does not ask, so without an answer the names stay.
+  assert.equal(t.Parameters.AccountInNames.Default, "on");
+  const policy = t.Resources.Api.Properties.Environment.Variables.HARBOR_MAY_CALL;
+  assert.equal(say(policy, false), "https://harbor-prod-files-0a1b2c3d.s3.us-east-1.amazonaws.com");
+});
+
 test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);

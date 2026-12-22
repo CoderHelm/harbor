@@ -48,6 +48,10 @@ export const parameters = {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "off: an admin presses Update in Harbor. on: Harbor also updates itself in the hour below.",
   },
+  AccountInNames: {
+    Type: "String", Default: "on", AllowedValues: ["on", "off"],
+    Description: "off leaves your AWS account number out of the addresses people see. Choose it when you install. Never change it on a running install: that replaces the bucket of files.",
+  },
   Demo: {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "on makes this a public demo that anyone can enter without a login, with invented members and nothing kept. Never for a club: Harbor refuses it when the database holds a real one.",
@@ -59,7 +63,7 @@ export const parameters = {
 
 const groups = [
   ["You", ["AdminEmail", "Stage"]],
-  ["Address", ["Hostname", "HostedZone", "DomainCertificateArn", "Firewall"]],
+  ["Address", ["Hostname", "HostedZone", "DomainCertificateArn", "AccountInNames", "Firewall"]],
   ["Database", ["DatabaseMin", "DatabaseMax", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone"]],
   ["Deleting", ["KeepFilesOnDelete"]],
@@ -77,6 +81,7 @@ export const conditions = {
   HasZone: { "Fn::And": [not(is("Hostname", "")), not(is("HostedZone", ""))] },
   MakesCertificate: { "Fn::And": [{ Condition: "HasZone" }, is("DomainCertificateArn", "")] },
   PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
+  AccountInNames: is("AccountInNames", "on"),
   IsDemo: is("Demo", "on"),
   IsForAClub: is("Demo", "off"),
   Sleeps: is("DatabaseMin", "0"),
