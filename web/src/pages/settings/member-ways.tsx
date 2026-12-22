@@ -1,0 +1,193 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import api, { ask, Failure, once, type Schemas, sure } from "../../api";
+import { many } from "../../format";
+import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
+import { Copy, when } from "./parts";
+
+const here = "/settings/member-sign-in";
+const useSettings = () => useQuery({ queryKey: ["member-sign-in"], queryFn: () => ask(api.GET("/v1/member-sign-in")), refetchOnMount: "always" });
+const useProviders = () => useQuery({
+  queryKey: ["member-providers"], queryFn: () => ask(api.GET("/v1/member-sign-in/providers")), refetchOnMount: "always",
+  refetchInterval: (q) => (q.state.data?.some((p) => p.state === "checking") ? 1_500 : false),
+});
+const states: Record<string, string> = { on: "On", checking: "Checking", problem: "Needs a fix" };
+
+export function MemberWays() {
+  const [settings, providers] = [useSettings(), useProviders()];
+  const error = settings.error ?? providers.error;
+  return (
+    <Page title="Members' sign-in" about="How members sign in on your website and in your apps. A code by email always works.">
+      {error ? <Failed error={error} again={() => { settings.refetch(); providers.refetch(); }} /> : !settings.data || !providers.data ? <Loading rows={5} /> : (
+        <>
+          <Settings key={settings.data.version} now={settings.data} />
+          <Section title="Accounts members have somewhere else" aside={settings.data.address && <Link className="link" to={`${here}/new`}>Add one</Link>}>
+            {providers.data.length > 0 ? (
+              <List label="Accounts members have somewhere else" rows={providers.data} id={(p) => p.id} name={(p) => p.name} sub={(p) => p.issuer} to={(p) => `${here}/${p.id}`}
+                columns={[{ name: "State", phone: true, cell: (p) => (p.state === "problem" ? <Problem>{states.problem}</Problem> : states[p.state]) }, { name: "Members", right: true, cell: (p) => p.people }]} />
+            ) : <p className="quiet">{settings.data.address ? "Let members sign in with an account they have already, such as the one for their email." : "Save the address first. The other company sends members back to it."}</p>}
+          </Section>
+        </>
+      )}
+    </Page>
+  );
+}
+
+function Settings({ now }: { now: Schemas["MemberSignInSettings"] }) {
+  const client = useQueryClient();
+  const [form, setForm] = useState({ address: now.address ?? window.location.origin, passkeys: now.passkeys, password: now.password, old_password: now.old_password });
+  const [moving, setMoving] = useState(false);
+  const save = useMutation({
+    mutationFn: () => { const key = once(); return sure(() => api.PUT("/v1/member-sign-in", { params: { header: { "If-Match": `"${now.version}"` } }, headers: key, body: form })); },
+    onSuccess: async () => { setMoving(false); await client.invalidateQueries({ queryKey: ["member-sign-in"] }); client.invalidateQueries({ queryKey: ["audit"] }); toast("Changes saved."); },
+    onError: () => setMoving(false),
+  });
+  const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
+  const elsewhere = Boolean(now.address && now.address !== form.address);
+  const changed = !now.address || elsewhere || form.passkeys !== now.passkeys || form.password !== now.password || form.old_password !== now.old_password;
+  return (
+    <>
+      <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (save.isPending) return; if (elsewhere) setMoving(true); else save.mutate(); }}>
+        <Section title="Harbor's address">
+          <Field label="Address" hint="The one this page is open at. Choose it before members make passkeys, because passkeys work at one address only." value={form.address} error={wrong("address")} spellCheck={false} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+        </Section>
+        <Section title="Ways to sign in">
+          <div className="stack">
+            <Tick label={<span>Passkeys<small>A fingerprint, a face or the lock of their phone. Offered after a member signed in another way.</small></span>} checked={form.passkeys} onChange={(e) => setForm({ ...form, passkeys: e.target.checked })} />
+            <Choose label="Passwords" value={form.password} error={wrong("password")} hint={form.password === "alone" ? "15 characters or more." : form.password === "with_code" ? "8 characters or more, and then a code by email." : "Members use a passkey or a code by email."} onChange={(e) => setForm({ ...form, password: e.target.value })}>
+              <option value="off">Not used</option><option value="alone">Enough by themselves</option><option value="with_code">Followed by a code by email</option>
+            </Choose>
+            <Tick label={<span>The password from the system before<small>Works once for each member, while that system is connected. They can look, and confirm their email before they pay.</small></span>} checked={form.old_password} onChange={(e) => setForm({ ...form, old_password: e.target.checked })} />
+          </div>
+        </Section>
+        {save.error && !wrong("address") && !wrong("password") && <Failed error={save.error} />}
+        {changed && <div className="actions end"><Button type="submit" kind="main" busy={save.isPending}>Save changes</Button></div>}
+      </form>
+      {moving && (
+        <Dialog title="Move to another address?" onClose={() => setMoving(false)}>
+          <div className="stack">
+            <p>Passkeys were made for {now.address}. At another host none of them works any more, and members sign in with a code and make a new one.</p>
+            <footer><Button onClick={() => setMoving(false)}>Cancel</Button><Button kind="main" busy={save.isPending} onClick={() => save.mutate()}>Move</Button></footer>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+export function MemberWay() {
+  const { id } = useParams();
+  const [settings, providers] = [useSettings(), useProviders()];
+  const error = settings.error ?? providers.error;
+  if (error) return <Page title="Members' sign-in"><Failed error={error} again={() => { settings.refetch(); providers.refetch(); }} /></Page>;
+  if (!settings.data || !providers.data) return <Page title="Members' sign-in"><Loading /></Page>;
+  if (id === "new") return settings.data.address ? <NewWay back={`${settings.data.address}/v1/oauth/back`} /> : <Page title="Members' sign-in"><Empty title="Save the address first" action={<LinkButton to={here}>Go to Members' sign-in</LinkButton>} /></Page>;
+  const p = providers.data.find((p) => p.id === id);
+  return p ? <OneWay p={p} /> : <Page title="Members' sign-in"><Empty title="This one is gone" action={<LinkButton to={here}>See the others</LinkButton>} /></Page>;
+}
+
+function NewWay({ back }: { back: string }) {
+  const go = useNavigate();
+  const client = useQueryClient();
+  const [form, setForm] = useState({ name: "", issuer: "", client_id: "", client_secret: "" });
+  const set = (field: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [field]: e.target.value });
+  const save = useMutation({
+    mutationFn: () => { const key = once(); return sure(() => api.POST("/v1/member-sign-in/providers", { headers: key, body: form })); },
+    onSuccess: (p) => { client.invalidateQueries({ queryKey: ["audit"] }); client.invalidateQueries({ queryKey: ["member-providers"] }).then(() => go(`${here}/${p.id}`, { replace: true })); },
+  });
+  const wrong = (field: string) => (save.error instanceof Failure && save.error.field === field ? save.error.message : undefined);
+  const placed = Object.keys(form).some(wrong);
+  return (
+    <Page title="Add an account members have" about="Any company that speaks OpenID Connect.">
+      <div className="narrow">
+        <Section title="1. Make an app for Harbor there">
+          <p>Choose a web application with a client secret, and give it this address to come back to. Harbor asks who somebody is, and not for their name or email.</p>
+          <div><Copy label="Return address" text={back} /></div>
+        </Section>
+        <Section title="2. Connect it">
+          <form noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
+            <Field label="Name on the button" value={form.name} error={wrong("name")} maxLength={50} onChange={set("name")} />
+            <Field label="Issuer" hint="The address that has /.well-known/openid-configuration under it." value={form.issuer} error={wrong("issuer")} spellCheck={false} onChange={set("issuer")} />
+            <Field label="Client ID" value={form.client_id} error={wrong("client_id")} spellCheck={false} autoComplete="off" onChange={set("client_id")} />
+            <Field label="Client secret" hint="Kept encrypted, and never shown again." type="password" autoComplete="new-password" value={form.client_secret} error={wrong("client_secret")} onChange={set("client_secret")} />
+            {save.error && !placed && <Failed error={save.error} />}
+            <div className="actions end"><LinkButton to={here}>Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>Save and check</Button></div>
+          </form>
+        </Section>
+      </div>
+    </Page>
+  );
+}
+
+function OneWay({ p }: { p: Schemas["MemberProvider"] }) {
+  const go = useNavigate();
+  const client = useQueryClient();
+  const [removing, setRemoving] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => { const key = once(); return sure(() => api.DELETE("/v1/member-sign-in/providers/{id}", { params: { path: { id: p.id } }, headers: key })); },
+    onSuccess: () => { for (const key of ["member-providers", "audit"]) client.invalidateQueries({ queryKey: [key] }); toast(`${p.name} is removed.`); go(here, { replace: true }); },
+  });
+  return (
+    <Page title={p.name} about={p.state === "on" ? `On. Used by ${many(p.people, "member")}.` : `${states[p.state]}.`}>
+      <div className="narrow">
+        {p.state === "checking" && <p role="status">Checking this with {p.name}.</p>}
+        {p.problem && <p role="alert"><Problem>{p.problem}</Problem></p>}
+        <Section title="Connection">
+          <Facts rows={[["Issuer", p.issuer], ["Client ID", p.client_id], ["Client secret", "Kept encrypted, and never shown"]]} />
+          {p.return_address && <div><Copy label="Return address" text={p.return_address} /></div>}
+          <p className="quiet">To change something, remove it and add it again.</p>
+        </Section>
+        <Section title="Remove it">
+          <p>Members who use it sign in with a code by email from then on. Nobody is signed out.</p>
+          <p><Button onClick={() => { remove.reset(); setRemoving(true); }}>Remove {p.name}</Button></p>
+        </Section>
+      </div>
+      {removing && (
+        <Dialog title={`Remove ${p.name}?`} onClose={() => setRemoving(false)}>
+          <div className="stack">
+            <p>{p.people > 0 && `${many(p.people, "member")} can no longer sign in this way. `}Its secret is deleted. This cannot be undone.</p>
+            {remove.error && <Failed error={remove.error} />}
+            <footer><Button onClick={() => setRemoving(false)}>Cancel</Button><Button kind="main" busy={remove.isPending} onClick={() => remove.mutate()}>Remove {p.name}</Button></footer>
+          </div>
+        </Dialog>
+      )}
+    </Page>
+  );
+}
+
+type Change = Schemas["EmailChange"];
+/** Emails that changed in a way somebody should look at, since that is how an account is taken over at a desk. */
+export function ChangedEmails() {
+  const client = useQueryClient();
+  const changes = useQuery({ queryKey: ["email-changes"], queryFn: () => ask(api.GET("/v1/email-changes")), refetchOnMount: "always" });
+  const [open, setOpen] = useState<Change>();
+  const [how, setHow] = useState("");
+  const settle = useMutation({
+    mutationFn: (c: Change) => { const key = once(); return sure(() => api.POST("/v1/email-changes/{id}/settle", { params: { path: { id: c.id } }, headers: key, body: { how } })); },
+    onSuccess: (_, c) => { setOpen(undefined); toast(`Settled for ${c.name}.`); for (const key of ["email-changes", "audit"]) client.invalidateQueries({ queryKey: [key] }); },
+  });
+  const wrong = settle.error instanceof Failure && settle.error.field === "how" ? settle.error.message : undefined;
+  return (
+    <Page title="Changed emails" about="Somebody said a new email was not theirs, or it changed more than once within a week.">
+      {changes.error ? <Failed error={changes.error} again={() => changes.refetch()} /> : !changes.data ? <Loading rows={4} /> : changes.data.length === 0 ? <Empty title="Nothing to look at" /> : (
+        <List label="Changed emails" rows={changes.data} id={(c) => c.id} name={(c) => c.name} sub={(c) => <>{c.before.join(", ")}, now {c.email}</>} to={(c) => `/members/${c.person_id}`}
+          columns={[
+            { name: "What happened", phone: true, cell: (c) => (c.objected_at ? <Problem>The old email said it was not them. They cannot sign in.</Problem> : `Changed ${c.changes} times in a week`) },
+            { name: "Changed", cell: (c) => when(c.made_at) },
+            { name: "Settle", quiet: true, right: true, phone: true, cell: (c) => <TextButton aria-label={`Settle ${c.name}`} onClick={() => { settle.reset(); setHow(""); setOpen(c); }}>Settle</TextButton> },
+          ]} />
+      )}
+      {open && (
+        <Dialog title={`Is ${open.email} right?`} onClose={() => setOpen(undefined)}>
+          <form noValidate onSubmit={(e) => { e.preventDefault(); if (!settle.isPending) settle.mutate(open); }}>
+            <p>Check it with {open.name} in person. If it is wrong, put the right one on their page first.</p>
+            <Field label="How you know" hint="Such as: came to the desk with a passport." maxLength={200} value={how} error={wrong} onChange={(e) => setHow(e.target.value)} />
+            {settle.error && !wrong && <Failed error={settle.error} />}
+            <footer><Button onClick={() => setOpen(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={settle.isPending}>It is right</Button></footer>
+          </form>
+        </Dialog>
+      )}
+    </Page>
+  );
+}

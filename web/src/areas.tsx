@@ -19,6 +19,7 @@ import { Rooms } from "./pages/schedule/rooms";
 import { ScheduleSetup } from "./pages/schedule/setup";
 import { Weekly } from "./pages/schedule/weekly";
 import { Keys, NewKey } from "./pages/settings/keys";
+import { ChangedEmails, MemberWay, MemberWays } from "./pages/settings/member-ways";
 import { Check, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User, Users } from "./pages/settings/users";
 import { Way, Ways } from "./pages/settings/ways";
@@ -54,12 +55,14 @@ export const places: Place[] = [
   { area: "Schedule", name: "Set up", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications" },
   { area: "Members", name: "Everyone", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find" },
   { area: "Members", name: "Coming changes", to: "/coming", page: Coming, needs: ["memberships.read"], also: "planned freezes leaving upcoming" },
+  { area: "Members", name: "Changed emails", to: "/changed-emails", page: ChangedEmails, needs: ["audit.read"], also: "account taken over not me" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["people.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, needs: ["people.read"], also: "prices memberships" },
   { area: "Plans", name: "Price increases", to: "/price-increases", page: Increases, needs: ["memberships.read"], inner: { ":id": Increase } },
   { area: "Settings", name: "Users", to: "/settings/staff", page: Users, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite" },
   { area: "Settings", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", name: "Sign-in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
+  { area: "Settings", name: "Members' sign-in", to: "/settings/member-sign-in", page: MemberWays, needs: ["settings.manage"], inner: { ":id": MemberWay }, also: "passkeys passwords address" },
   { area: "Settings", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, needs: ["imports.run", "export.read"], inner: { ":id": Import }, also: "import export files copy download" },
   { area: "Settings", name: "Developers", to: "/developers", page: Developers, needs: ["settings.manage"], inner: { ":id": DeveloperApp }, also: "api website app keys react" },

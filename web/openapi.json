@@ -10,6 +10,65 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "tags": [
+          "Member sign-in"
+        ],
+        "summary": "How members sign in here, for OAuth libraries.",
+        "operationId": "aboutMemberSignIn",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AboutSignIn"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/activities": {
       "post": {
         "tags": [
@@ -848,6 +907,471 @@
         "responses": {
           "204": {
             "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/own-sign-in": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The club's own sign-in that this app may hand over tokens of.",
+        "operationId": "readOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSignIn"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let an app hand over tokens that your own sign-in signed. The app needs a secret. Whoever can sign with these keys can be any member that is linked, so guard them well.",
+        "operationId": "saveOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnSignInFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSignIn"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Stop taking tokens of the club's own sign-in, and sign out everybody who came in with one.",
+        "operationId": "removeOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/proof": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "How an app proves itself.",
+        "operationId": "readAppProof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProof"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Say who runs an app and whether its tokens have to be tied to a key. Asking for a key signs out everybody whose tokens have none, and another company signs out everybody.",
+        "operationId": "changeAppProof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppProofFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProof"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/secret": {
+      "post": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Make a secret for an app that has a server. It is shown once. The one before works for another day, unless `stop_old` is true.",
+        "operationId": "makeAppSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSecret"
+                }
+              }
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2509,6 +3033,141 @@
           },
           "409": {
             "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/email-changes": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Changed emails that need a look: somebody objected, or it changed twice within seven days.",
+        "operationId": "listEmailChanges",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmailChange"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/email-changes/{id}/settle": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Say that the email on record now is right. If the member was kept out, they can sign in again.",
+        "operationId": "settleEmailChange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSettled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6149,6 +6808,95 @@
         ]
       }
     },
+    "/v1/me/identity": {
+      "post": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Link the member who is signed in to their account in the club's own sign-in, so that its tokens sign them in from now on. Needs a sign-in from the last ten minutes.",
+        "operationId": "linkMyAccount",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewIdentity"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "400": {
+            "description": "The request cannot be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
+          }
+        ]
+      }
+    },
     "/v1/me/memberships": {
       "get": {
         "tags": [
@@ -7076,6 +7824,324 @@
         ]
       }
     },
+    "/v1/member-sign-in": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "How members sign in here.",
+        "operationId": "readMemberSignIn",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberSignInSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Save Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.",
+        "operationId": "changeMemberSignIn",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberSignInFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberSignInSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/providers": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The other companies that members may sign in with.",
+        "operationId": "listMemberProviders",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemberProvider"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let members sign in with another company that speaks OpenID Connect. Harbor asks it only who somebody is, and never for a name or an email.",
+        "operationId": "addMemberProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMemberProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberProvider"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/providers/{id}": {
+      "delete": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Stop letting members sign in with a company. Their links to it are removed, and they sign in another way.",
+        "operationId": "removeMemberProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/membership-changes": {
       "get": {
         "tags": [
@@ -7890,6 +8956,25 @@
               "type": "string"
             },
             "example": "profile bookings"
+          },
+          {
+            "name": "prompt",
+            "in": "query",
+            "description": "`login` to have the member prove who they are once more.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "login"
+          },
+          {
+            "name": "dpop_jkt",
+            "in": "query",
+            "description": "The thumbprint of the key the tokens will be tied to (RFC 9449). A code that is caught is then of no use with another key.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7937,6 +9022,16 @@
           "200": {
             "description": "Signed out"
           },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenProblem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
@@ -7958,6 +9053,20 @@
         ],
         "summary": "Turn a code into tokens, or a refresh token into new ones.",
         "operationId": "makeMemberTokens",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A proof made with the key the tokens are tied to (RFC 9449)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -15215,6 +16324,91 @@
   },
   "components": {
     "schemas": {
+      "AboutSignIn": {
+        "type": "object",
+        "description": "What an OAuth library asks first (RFC 8414), so nobody has to type addresses.",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "revocation_endpoint",
+          "response_types_supported",
+          "response_modes_supported",
+          "grant_types_supported",
+          "code_challenge_methods_supported",
+          "token_endpoint_auth_methods_supported",
+          "revocation_endpoint_auth_methods_supported",
+          "dpop_signing_alg_values_supported",
+          "scopes_supported",
+          "authorization_response_iss_parameter_supported"
+        ],
+        "properties": {
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dpop_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string",
+            "example": "https://harbor.example.com"
+          },
+          "response_modes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revocation_endpoint": {
+            "type": "string"
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Account": {
         "type": "object",
         "required": [
@@ -15784,6 +16978,85 @@
               "profile",
               "bookings"
             ]
+          }
+        }
+      },
+      "AppProof": {
+        "type": "object",
+        "description": "How an app proves itself.",
+        "required": [
+          "needs_key",
+          "has_secret",
+          "version"
+        ],
+        "properties": {
+          "has_secret": {
+            "type": "boolean",
+            "description": "Whether it has a secret, which only a server can keep."
+          },
+          "needs_key": {
+            "type": "boolean",
+            "description": "Whether every token has to be tied to a key (RFC 9449)."
+          },
+          "old_secret_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The secret before the newest one works until then."
+          },
+          "run_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The company that runs the app, when it is not the club. Members see it.",
+            "example": "Example Fitness Ltd"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the app."
+          }
+        }
+      },
+      "AppProofFields": {
+        "type": "object",
+        "required": [
+          "needs_key"
+        ],
+        "properties": {
+          "needs_key": {
+            "type": "boolean"
+          },
+          "run_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Leave out when the club runs it."
+          }
+        }
+      },
+      "AppSecret": {
+        "type": "object",
+        "description": "An app's secret. Harbor keeps only its hash, so this is the one time it can be read.",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "old_secret_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The one before works until then. Null when there was none."
+          },
+          "secret": {
+            "type": "string",
+            "example": "hbc_..."
           }
         }
       },
@@ -17337,6 +18610,88 @@
             "type": "integer",
             "format": "int32",
             "description": "Send this in `If-Match` to save. It no longer fits if anything changed in between."
+          }
+        }
+      },
+      "EmailChange": {
+        "type": "object",
+        "description": "Somebody got another email, and it needs a look.",
+        "required": [
+          "id",
+          "person_id",
+          "name",
+          "email",
+          "before",
+          "made_at",
+          "changes"
+        ],
+        "properties": {
+          "before": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The emails that were told."
+          },
+          "changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it changed in the last seven days."
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "objected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody first signed in with the new email."
+          },
+          "told_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null when the message has not gone out."
+          }
+        }
+      },
+      "EmailSettled": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "How you know which email is right.",
+            "example": "Came to the desk with a passport"
           }
         }
       },
@@ -20027,6 +21382,60 @@
           }
         }
       },
+      "MemberProvider": {
+        "type": "object",
+        "description": "Another company that members may sign in with.",
+        "required": [
+          "id",
+          "name",
+          "issuer",
+          "client_id",
+          "state",
+          "people"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "example": "https://accounts.example.com"
+          },
+          "name": {
+            "type": "string",
+            "description": "What stands on the button.",
+            "example": "Example Mail"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Members linked to an account there."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "return_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address to give the provider, exactly.",
+            "example": "https://harbor.example.com/v1/oauth/back"
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking`, `problem` or `on`.",
+            "example": "on"
+          }
+        }
+      },
       "MemberSignIn": {
         "type": "object",
         "description": "One website or app a member is signed in on.",
@@ -20061,6 +21470,77 @@
           "signed_in_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "MemberSignInFields": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Scheme and host, with nothing after them.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "passkeys": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`off`, `alone` or `with_code`. Left as it is when this is left out."
+          }
+        }
+      },
+      "MemberSignInSettings": {
+        "type": "object",
+        "description": "How members sign in here.",
+        "required": [
+          "passkeys",
+          "password",
+          "old_password",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Harbor's own address. Members cannot use a passkey, and apps cannot tie tokens to a key, until it is saved.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": "boolean",
+            "description": "Whether a member may show the password of the system the club comes from, once."
+          },
+          "passkeys": {
+            "type": "boolean",
+            "description": "Whether members may sign in with a passkey."
+          },
+          "password": {
+            "type": "string",
+            "description": "`off`, `alone` when a password is enough by itself, or `with_code` when a code by email follows it.",
+            "example": "off"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -21181,6 +22661,9 @@
           }
         }
       },
+      "NewIdentity": {
+        "type": "object"
+      },
       "NewImport": {
         "type": "object",
         "required": [
@@ -21312,6 +22795,25 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NewMemberProvider": {
+        "type": "object",
+        "required": [
+          "name",
+          "issuer",
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -22384,6 +23886,53 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "OwnSignIn": {
+        "type": "object",
+        "description": "A club's own sign-in, for one of its apps.",
+        "required": [
+          "issuer",
+          "audience",
+          "keys"
+        ],
+        "properties": {
+          "audience": {
+            "type": "string",
+            "description": "What has to stand in `aud`: Harbor's own address, unless you choose another.",
+            "example": "https://harbor.example.com"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "What stands in `iss` of the tokens it signs.",
+            "example": "https://login.example.com"
+          },
+          "keys": {
+            "type": "object",
+            "description": "The public keys it signs with, as a JSON Web Key Set. Up to five, so that they can be changed without a gap."
+          }
+        }
+      },
+      "OwnSignInFields": {
+        "type": "object",
+        "required": [
+          "issuer",
+          "keys"
+        ],
+        "properties": {
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Leave out for Harbor's own address."
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "object"
           }
         }
       },
@@ -24851,6 +26400,13 @@
             ],
             "description": "The app's publishable key."
           },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an app with a server: its secret, unless it is sent with `Authorization: Basic`."
+          },
           "token": {
             "type": [
               "string",
@@ -25474,6 +27030,15 @@
             }
           }
         ]
+      },
+      "SecretAsk": {
+        "type": "object",
+        "properties": {
+          "stop_old": {
+            "type": "boolean",
+            "description": "True when somebody else may have the secret in use now."
+          }
+        }
       },
       "SendTo": {
         "type": "object",
@@ -26860,6 +28425,13 @@
             ],
             "description": "The app's publishable key."
           },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an app with a server: its secret, unless it is sent with `Authorization: Basic`."
+          },
           "code": {
             "type": [
               "string",
@@ -26879,7 +28451,7 @@
               "string",
               "null"
             ],
-            "description": "`authorization_code` or `refresh_token`.",
+            "description": "`authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:token-exchange`.",
             "example": "authorization_code"
           },
           "redirect_uri": {
@@ -26895,6 +28467,27 @@
               "null"
             ],
             "description": "For `refresh_token`: the newest one. It works once."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for."
+          },
+          "subject_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: the token your own sign-in signed."
+          },
+          "subject_token_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: always `urn:ietf:params:oauth:token-type:jwt`."
           }
         }
       },
@@ -26912,7 +28505,7 @@
             "properties": {
               "error": {
                 "type": "string",
-                "description": "`invalid_request`, `invalid_client`, `invalid_grant` or `unsupported_grant_type`.",
+                "description": "`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_dpop_proof` or `use_dpop_nonce`.",
                 "example": "invalid_grant"
               },
               "error_description": {
@@ -26935,13 +28528,20 @@
         "properties": {
           "access_token": {
             "type": "string",
-            "description": "Send it as `Authorization: Bearer`."
+            "description": "Send it as `Authorization`, after the `token_type` and a space."
           },
           "expires_in": {
             "type": "integer",
             "format": "int64",
             "description": "Seconds.",
             "example": 600
+          },
+          "issued_token_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only after a token exchange."
           },
           "refresh_token": {
             "type": "string",
@@ -26953,7 +28553,7 @@
           },
           "token_type": {
             "type": "string",
-            "description": "Always `Bearer`.",
+            "description": "`DPoP` when it is tied to a key, and `Bearer` when not.",
             "example": "Bearer"
           }
         }

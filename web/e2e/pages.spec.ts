@@ -28,6 +28,7 @@ const places: Record<string, string | ((get: (path: string) => Promise<unknown>)
   "a user": async (get) => `/settings/staff/${((await get("/v1/staff")) as Row[])[1]!.id}`,
   "a role": async (get) => `/settings/roles/${((await get("/v1/roles")) as { roles: Row[] }).roles[2]!.id}`,
   "what someone can do": async (get) => `/settings/roles/check?person=${((await get("/v1/staff")) as Row[])[1]!.id}`,
+  "how members sign in": "/settings/member-sign-in", "an account members have": "/settings/member-sign-in/new", "an account that needs a fix": "/settings/member-sign-in/00000000-0000-7000-8000-000000000011", "changed emails": "/changed-emails",
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
@@ -51,10 +52,24 @@ const refused = ["omar", "grace", "nadine"].map((name, n) => {
   return { id: `0000000${n}-0000-7000-8000-000000000000`, occurred_at: `2030-03-0${n + 1}T15:04:00Z`, action: "sign_in.refused", actor: { name: email }, subject_type: "session", subject_id: "00000000-0000-7000-8000-000000000009", after: { email, why: "this account is turned off" } };
 });
 
+const ways = { address: "https://harbor.tidewater.example.com", passkeys: true, password: "off", old_password: false, version: 2 };
+const accounts = ["on", "problem"].map((state, n) => ({
+  id: `00000000-0000-7000-8000-00000000001${n}`, name: n ? "Example Workplace" : "Example Mail", issuer: `https://accounts-${n}.example.com`, client_id: "tidewater-harbor", state,
+  problem: n ? "Example Workplace does not know this client ID." : null, return_address: `${ways.address}/v1/oauth/back`, people: n ? 0 : 214,
+}));
+const emails = [true, false].map((objected, n) => ({
+  id: `00000000-0000-7000-8000-00000000002${n}`, person_id: `00000000-0000-7000-8000-00000000003${n}`, name: n ? "Theo Marsh" : "Lena Ortiz", email: `${n ? "theo" : "lena"}.new@example.com`, before: [`${n ? "theo" : "lena"}@example.com`],
+  made_at: "2030-03-02T15:04:00Z", told_at: "2030-03-02T15:05:00Z", proved_at: null, objected_at: objected ? "2030-03-02T16:10:00Z" : null, changes: n + 1,
+}));
+
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
-const said: Record<string, [path: string, answer: object]> = {
-  "signing in with a company account": ["**/v1/session/options", { links: false, ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
-  "activity with long addresses": ["**/v1/audit-log*", { entries: refused, next: null }],
+const said: Record<string, Record<string, object>> = {
+  "signing in with a company account": { "**/v1/session/options": { links: false, ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] } },
+  "activity with long addresses": { "**/v1/audit-log*": { entries: refused, next: null } },
+  "how members sign in": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
+  "an account members have": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
+  "an account that needs a fix": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
+  "changed emails": { "**/v1/email-changes": emails },
 };
 
 /** Words that are split over two lines. */
@@ -77,8 +92,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       const path = typeof place === "string" ? place : await place(async (p) => (await page.request.get(p)).json());
-      const answer = said[name];
-      if (answer) await page.route(answer[0], (route) => route.fulfill({ json: answer[1] }));
+      for (const [path, json] of Object.entries(said[name] ?? {})) await page.route(path, (route) => route.fulfill({ json }));
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);

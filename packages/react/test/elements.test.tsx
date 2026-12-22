@@ -80,7 +80,7 @@ test("a refusal is said in words, where it happened", async () => {
 
 test("somebody not signed in is sent to sign in, and comes back to the same day", async () => {
   const w = world();
-  const start = vi.spyOn(w.harbor.signIn, "start").mockResolvedValue();
+  const start = vi.spyOn(w.harbor.signIn, "start").mockResolvedValue(false);
   render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
   await screen.findByRole("heading", { name: "Monday, January 7" });
   press("Tuesday January 8");

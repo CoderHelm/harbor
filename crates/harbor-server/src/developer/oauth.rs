@@ -1121,6 +1121,9 @@ pub async fn token(State(app): State<App>, from: Address, headers: HeaderMap, fo
     }
 }
 
+/// What a code opens: the sign-in, the address, the challenge, the scopes, and the key that was promised.
+type Opened = (Uuid, String, String, Vec<String>, Option<String>);
+
 async fn with_code(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<Proof>) -> Result<Option<Tokens>> {
     let Some(code) = &ask.code else { return Ok(None) };
     if site.needs_key && proof.is_none() {
@@ -1128,7 +1131,7 @@ async fn with_code(pool: &PgPool, site: &Site, ask: &TokenAsk, proof: Option<Pro
     }
     let mut tx = pool.begin().await?;
     // Used up by the first try, whatever comes of it.
-    let row: Option<(Uuid, String, String, Vec<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<Opened> = sqlx::query_as(
         "UPDATE members.session s SET code_used_at = now(), last_used_at = now(), key_print = $3, key_point = $4 FROM members.session b
          WHERE s.code_hash = $1 AND s.app_id = $2 AND s.code_used_at IS NULL AND s.code_expires_at > now() AND s.ended_at IS NULL AND b.id = s.id
          RETURNING s.id, s.redirect, s.challenge, s.scopes, b.key_print",
