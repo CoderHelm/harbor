@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
-use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
+use crate::{content, events, export, imports, mapping, overview, people, plans, updates, web};
 
 #[derive(Clone)]
 pub struct App {
@@ -53,6 +53,9 @@ pub enum Job {
 impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
+        if let Err(e) = content::arrive(self).await {
+            tracing::error!(error = %e, "versions whose day has come were not noted yet");
+        }
         if let Err(e) = events::publish(&self.pool, &self.files).await {
             tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
         }
@@ -167,6 +170,30 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .routes(routes!(content::list_kinds))
+        .routes(routes!(content::list_items, content::add))
+        .routes(routes!(content::read_item))
+        .routes(routes!(content::begin_draft, content::save_draft, content::drop_draft))
+        .routes(routes!(content::ask_review))
+        .routes(routes!(content::answer_review))
+        .routes(routes!(content::check_item))
+        .routes(routes!(content::preview))
+        .routes(routes!(content::publish_item))
+        .routes(routes!(content::call_off))
+        .routes(routes!(content::restore))
+        .routes(routes!(content::history))
+        .routes(routes!(content::reviews))
+        .routes(routes!(content::calendar))
+        .routes(routes!(content::releases, content::add_release))
+        .routes(routes!(content::read_release, content::change_release))
+        .routes(routes!(content::publish_release))
+        .routes(routes!(content::images, content::add_image))
+        .routes(routes!(content::change_image))
+        .routes(routes!(content::finish_image))
+        .routes(routes!(content::read_image))
+        .routes(routes!(content::list_published))
+        .routes(routes!(content::read_published))
+        .routes(routes!(content::published_image))
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
@@ -197,6 +224,7 @@ pub fn router(app: App) -> Router {
     routes
         // Only a local server takes files itself. With a bucket the browser sends them there.
         .route("/v1/imports/{id}/files/{n}", axum::routing::put(imports::receive).layer(DefaultBodyLimit::max(imports::MAX_BYTES)))
+        .route("/v1/content/images/{id}/file", axum::routing::put(content::receive_image).layer(DefaultBodyLimit::max(content::MAX_IMAGE)))
         .route("/v1/openapi.json", get(move || async move { axum::Json(spec) }))
         .route("/v1/{*rest}", get(|| async { crate::error::Error::not_found("page") }))
         .fallback(web::page)

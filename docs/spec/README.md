@@ -14,6 +14,7 @@ This folder says what Harbor is, how it is built and in what order. When code an
 | [6. The back office](06-back-office.md) | What staff see, and the standard every screen meets |
 | [7. Security and privacy](07-security.md) | Sign-in, permissions, personal data, reporting a problem |
 | [8. Roadmap](08-roadmap.md) | What is built, what is next, and when each part counts as done |
+| [9. Content](09-content.md) | How everything a club sells and says is written, approved, published and brought back |
 
 The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
 

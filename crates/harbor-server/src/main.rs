@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 use harbor::app::{App, Job, Work, openapi, router};
 use harbor::files::Files;
 use harbor::imports::{self, Counts};
-use harbor::{auth, db, demo, export};
+use harbor::{auth, content, db, demo, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
 use serde_json::json;
@@ -156,6 +156,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
+            let clock = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    clock.publish().await;
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                }
+            });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
@@ -174,6 +182,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            content::demo::tidewater(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

@@ -36,14 +36,18 @@ Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 | Table | One row is | |
 | --- | --- | --- |
 | `plan` | A membership plan and its terms | built |
-| `product_kind`, `product`, `product_version` | What is sold, and how it stood in one published version | |
-| `price`, `price_rule`, `promotion` | Dated amounts and what changes them | |
-| `entitlement_kind`, `product_entitlement` | What a purchase lets a person do | |
-| `policy` | A freeze, cancellation, unpaid balance or booking rule | |
-| `accounting_map` | The account and tax category for a product at a club | |
-| `document_template`, `form`, `document_requirement`, `message_trigger` | Paperwork and messages | |
+| `kind` | A kind of record, such as a plan, a price or a page, with its fields. A new kind is a row and needs no new screen | built |
+| `item` | One record of a kind, for life | built |
+| `draft` | What is being written about a record. At most one, with everybody who wrote part of it | built |
+| `approval` | A second person's answer, with a copy of exactly what they looked at | built |
+| `version` | How the record stood from a date on, with who wrote, approved and published it. Never edited | built |
+| `called_off`, `due` | A version stopped before its day, and a version whose day has not come at a club | built |
+| `release` | Drafts that go out together | built |
+| `image` | An image, what it shows, and its web sizes | built |
 
-When versioned products arrive, each existing plan becomes version one of a product and memberships keep pointing at it.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages, club details, pages and news. [Content](09-content.md) says how they are changed.
+
+A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 
 ### Memberships
 
@@ -103,5 +107,7 @@ These hold even if the program has a bug.
 - A person related to themselves.
 - A price override or a free membership without a reason.
 - The same row from the same old system loaded as two records.
+- Changing or deleting a published version or an approval.
+- Publishing a price, an offer, a policy, a plan or a legal document that nobody approved, that its writer approved, or that is not word for word what was approved.
 
-Append only and balanced ledgers are held by two small triggers. They are the only triggers in the schema: a role with fewer grants would do part of the same job, but only for clubs that set one up.
+Triggers hold what a constraint cannot: that the ledger, the audit log, versions and approvals are only added to, that a ledger transaction balances, that a version was approved, and that a plan an import wrote becomes a version. A role with fewer grants would do part of the same job, but only for clubs that set one up.

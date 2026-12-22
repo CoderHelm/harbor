@@ -30,6 +30,9 @@ A club can set its name and accent color in settings. Contrast is checked when i
 | Members | Find anyone by name, email, phone or old id | built |
 | Member | One page for the person: standing, household, memberships, balance, contacts, notes, history | built |
 | Plans | What is sold and how many hold it | built |
+| Content | Everything the clubs sell, the rules for it and what they say, in one list for each kind | the API is built, the screen is next |
+| Content editor | One form for every kind, beside what a member would see and pay at a club, on a day | the API is built, the screen is next |
+| Reviews, releases, calendar, images | What waits for a second person, what goes out together and when, and the image library | the API is built, the screen is next |
 | Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Activity | The audit log in words | built |
 | Front desk | Scan, see, sell, let in | |

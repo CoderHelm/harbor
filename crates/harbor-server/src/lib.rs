@@ -9,7 +9,9 @@ pub mod app;
 pub mod auth;
 #[cfg(feature = "aws")]
 pub mod aws;
+pub mod catalog;
 pub mod change;
+pub mod content;
 pub mod db;
 pub mod demo;
 pub mod error;

@@ -48,7 +48,7 @@ export function template({ version, files, source, helper, updater }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", 9), expire("exports", "exports/", 2), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15),
+      expire("uploads", "imports/", 9), expire("pictures", "images/incoming/", 2), expire("exports", "exports/", 2), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
     ] },
@@ -199,7 +199,7 @@ export function template({ version, files, source, helper, updater }) {
         '"sign_out_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/logout"', '"client_id":"${SignInClient}"}'].join(",")),
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*")])],
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*"), s3("files", "/images/*")]), allow("s3:DeleteObject", s3("files", "/images/incoming/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*")])],
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",

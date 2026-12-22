@@ -32,6 +32,8 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 csv = "1.4.0"
 harbor-core = { path = "../harbor-core" }
 hex = "0.4.3"
+# Only what the web shows, all of it in Rust.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 lambda_http = { version = "1.3.3", optional = true }
 lambda_runtime = { version = "1.5.1", optional = true }
 mime_guess = "2.0.5"
