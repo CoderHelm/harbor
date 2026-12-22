@@ -187,7 +187,7 @@ async fn two_people_on_one_draft_never_write_over_each_other(pool: PgPool) {
     // Only the fields that were sent change, and null clears one.
     ok(at(&c.ben, 2).send("PATCH", &path, Some(json!({ "values": { "summary": "Bring a towel." } }))).await);
     let now = ok(at(&c.ada, 3).send("PATCH", &path, Some(json!({ "values": { "title": null } }))).await);
-    assert_eq!((&now["draft"]["values"], &now["draft"]["writers"].as_array().unwrap().len()), (&json!({ "summary": "Bring a towel." }), &2));
+    assert_eq!((&now["draft"]["values"], &now["draft"]["writers"].as_array().unwrap().len()), (&json!({ "summary": "Bring a towel.", "pinned": false }), &2));
     assert_eq!(now["draft"]["problems"][0], json!({ "field": "title", "message": "This is needed." }));
     refused(&at(&c.ada, 4).send("PATCH", &path, Some(json!({ "values": { "title": 5 } }))).await, 422, "This is not text.");
     refused(&at(&c.ada, 4).send("PATCH", &path, Some(json!({ "values": { "html": "<b>" } }))).await, 422, "There is no such field.");
@@ -211,7 +211,7 @@ async fn a_draft_is_published_once_however_many_press(pool: PgPool) {
     assert_eq!(answers, [vec![200], vec![409; 9]].concat());
     assert_eq!(c.number("SELECT max(number)::bigint FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id WHERE i.kind = 'price'").await, 2);
     // Two for the first price and its account, one for this one: each said once for the one club.
-    assert_eq!(c.number("SELECT count(*) FROM platform.event WHERE type = 'content.in_effect'").await, 3);
+    assert_eq!(c.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").await, 3);
 
     // The same press sent again, with its key, gets the same answer.
     c.change(&c.price, json!({ "amount": usd(13_000) })).await;
@@ -227,6 +227,7 @@ async fn a_draft_is_published_once_however_many_press(pool: PgPool) {
 async fn the_check_names_the_record_and_what_to_do(pool: PgPool) {
     let c = Club::open(pool).await;
     let id = c.write("plan", json!({ "name": "Night Owl" })).await;
+    c.change(&id, json!({ "billing_cadence": null })).await;
     let found = ok(c.ada.send("POST", &format!("/v1/content/{id}/check"), Some(json!({}))).await);
     assert_eq!(found["ready"], false);
     let codes: Vec<(&str, &str)> = found["found"].as_array().unwrap().iter().map(|f| (f["code"].as_str().unwrap(), f["message"].as_str().unwrap())).collect();
@@ -281,7 +282,7 @@ async fn a_later_date_counts_from_that_date_and_can_be_called_off(pool: PgPool) 
     refused(&c.publish(&c.price, Some(today - Days::new(1))).await, 422, "This day is over.");
     let out = ok(c.publish(&c.price, Some(then)).await);
     assert_eq!((c.costs(today).await, c.costs(then - Days::new(1)).await, c.costs(then).await), (Some(10_000), Some(10_000), Some(15_000)));
-    let events = "SELECT count(*) FROM platform.event WHERE type = 'content.in_effect'";
+    let events = "SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'";
     let before = c.number(events).await;
     assert_eq!((content::arrive(&c.app).await.unwrap(), c.number(events).await), (0, before));
     let coming = ok(c.ada.get(&format!("/v1/content/calendar?from={today}&to={}", then + Days::new(1))).await);

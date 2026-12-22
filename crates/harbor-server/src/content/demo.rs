@@ -80,7 +80,7 @@ impl Demo<'_> {
         let body = Value::Object(values);
         if let Some(a) = approval {
             sqlx::query(
-                "INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, by, created_at) VALUES ($1, $2, 1, true, $3, $4, $5::date + time '15:10')",
+                "INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, retires, by, created_at) VALUES ($1, $2, 1, true, $3, false, $4, $5::date + time '15:10')",
             )
             .bind(a)
             .bind(id)
@@ -147,7 +147,7 @@ impl Demo<'_> {
 
     async fn answer(&mut self, word: &str, approved: bool, note: Option<&str>) -> Result<()> {
         let draft = hold(self.db, self.id(word), 1).await?;
-        sqlx::query("INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, note, by) VALUES ($1, $2, 1, $3, $4, $5, $6)")
+        sqlx::query("INSERT INTO catalog.approval (id, item_id, draft_version, approved, body, retires, note, by) VALUES ($1, $2, 1, $3, $4, false, $5, $6)")
             .bind(Uuid::now_v7())
             .bind(draft.item_id)
             .bind(approved)

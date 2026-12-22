@@ -105,11 +105,18 @@ pub async fn begin_draft(State(app): State<App>, caller: Caller, Path(id): Path<
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let from = newest(tx, id).await?;
-    covers(&caller, "content.write", &content::clubs(&from.values))?;
-    let actor = caller.actor();
-    if insert(tx, id, &from.title, &from.values, false, Some(from.newest), None, &actor).await? {
-        audit(tx, &actor, "content.draft_started", ("content", id), None, None, Some(json!({ "kind": from.kind, "title": from.title }))).await?;
+    match stored(tx, id, false).await? {
+        // It may never have been published, and then there is nothing else to begin from.
+        Some(draft) => covers(&caller, "content.write", &draft.clubs())?,
+        None => {
+            let from = newest(tx, id).await?;
+            covers(&caller, "content.write", &content::clubs(&from.values))?;
+            let actor = caller.actor();
+            // Somebody else may begin at the same moment. Then theirs is the one.
+            if insert(tx, id, &from.title, &from.values, false, Some(from.newest), None, &actor).await? {
+                audit(tx, &actor, "content.draft_started", ("content", id), None, None, Some(json!({ "kind": from.kind, "title": from.title }))).await?;
+            }
+        }
     }
     let made = item(tx, &caller, id).await?;
     let version = made.draft.as_ref().map_or(1, |d| d.version);
