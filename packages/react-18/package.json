@@ -1,0 +1,6 @@
+{
+  "name": "harbor-react-18",
+  "private": true,
+  "description": "Only here so the tests of react/ also run on React 18",
+  "dependencies": { "react": "^18.3.1", "react-dom": "^18.3.1" }
+}

@@ -1,6 +1,11 @@
 /target
 node_modules
 /web/dist
+/packages/*/dist
+/packages/react/elements
+/examples/club-site/dist
+/examples/club-site/test-results
+/examples/club-site/playwright-report
 /web/test-results
 /web/playwright-report
 .env
