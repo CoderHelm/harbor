@@ -25,8 +25,8 @@ use crate::moves::{self, after, feeds, look, owner, payers, proof, shares, sheet
 use crate::signin::{self, Install};
 use crate::{access, desk, documents, keeping, machines, messages, routing, sales, seal, signing, stock, webhooks};
 use crate::{
-    adults, billing, blocks, change, companies, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans, providers,
-    schedule, staff, updates, web,
+    adults, billing, blocks, change, companies, connected, events, export, family, imports, keys, mapping, memberships, merge, overview, people, plans,
+    providers, schedule, staff, updates, web,
 };
 
 #[derive(Clone)]
@@ -156,6 +156,9 @@ impl App {
             if let Err(e) = routing::route(&self).await {
                 tracing::error!(error = %e, "something could not be sent");
             }
+            if let Err(e) = connected::command::due(&self).await {
+                tracing::error!(error = %e, "requests to another system could not go on");
+            }
         }
     }
 
@@ -214,6 +217,7 @@ impl App {
                 seal::run(self).await?;
                 messages::remind::run(self).await?;
                 routing::route(self).await?;
+                connected::command::due(self).await?;
                 developer::tidy(&self.pool).await?;
                 if !memberships::settle::run(self, chrono::Utc::now(), deadline).await? {
                     self.queue(Job::Memberships).await?;
@@ -222,7 +226,10 @@ impl App {
                 self.keep_schedule(deadline).await?;
             }
             Job::Route => routing::route(self).await?,
-            Job::Send => routing::send(self).await?,
+            Job::Send => {
+                routing::send(self).await?;
+                connected::command::due(self).await?;
+            }
             Job::Word(id) => routing::take_word(self, id).await?,
             Job::Remind => messages::remind::run(self).await?,
             Job::Sender(id) => routing::check_sender(self, id).await?,
@@ -375,6 +382,11 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(feeds::deliveries))
         .routes(routes!(feeds::next))
         .routes(routes!(feeds::new_key))
+        .routes(routes!(connected::setting::read, connected::setting::save))
+        .routes(routes!(connected::command::list))
+        .routes(routes!(connected::command::one))
+        .routes(routes!(connected::command::told))
+        .routes(routes!(connected::command::settle))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))

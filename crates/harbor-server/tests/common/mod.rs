@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod desk;
+pub mod front;
 pub mod provider;
 
 use std::sync::Arc;

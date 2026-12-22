@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use super::faults::Other;
 use super::*;
 
+/// The invented app that the reading half knows by the same code.
+pub const CODE: &str = "harbour-cloud";
 /// How long a code it gives is good for.
 const CODE_SECONDS: i64 = 60;
 /// How long a request may still be on its way there after the caller gave up.
@@ -314,8 +316,8 @@ fn reason(why: &str) -> Reason {
 impl Connector for Pretend {
     fn about(&self) -> About {
         About {
-            code: "pretend",
-            name: "Pretend",
+            code: CODE,
+            name: "Harbour Cloud",
             key: KeyIn::Bearer,
             can: CAN,
             knows_codes: true,

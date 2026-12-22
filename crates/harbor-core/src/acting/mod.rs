@@ -10,7 +10,9 @@ pub mod faults;
 pub mod pretend;
 pub mod trial;
 
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -153,8 +155,10 @@ pub enum Ask {
 /// How the key goes along. The connector itself never sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyIn {
-    /// `Authorization: Basic`, with the name and the password as they were typed: `name:password`.
-    Basic,
+    /// `Authorization: Basic`. The name is the setting called `user`, and the key is the password.
+    Basic {
+        user: &'static str,
+    },
     /// `Authorization: Bearer`.
     Bearer,
     Header(&'static str),
@@ -201,11 +205,13 @@ impl About {
     }
 }
 
+/// What the club filled in for a system besides the key, by name.
+pub type Settings = BTreeMap<String, String>;
+
 /// What a connector knows besides the act.
 #[derive(Clone, Copy, Debug)]
 pub struct Place<'a> {
-    /// What the club filled in, such as the number of its site there. Never a key.
-    pub settings: &'a Value,
+    pub settings: &'a Settings,
     /// Harbor's own name for this command, for systems that keep a note with what is made.
     pub mark: &'a str,
 }
@@ -346,9 +352,18 @@ pub trait Connector: Send + Sync {
     fn ask(&self, place: Place<'_>, ask: &Ask, heard: &[Reply]) -> Step<Word>;
 }
 
-/// The connectors that come with Harbor. The program that runs Harbor may add others.
-pub fn ours() -> Vec<Box<dyn Connector>> {
-    vec![Box::new(pretend::Pretend)]
+static ADDED: RwLock<Vec<Arc<dyn Connector>>> = RwLock::new(Vec::new());
+
+/// Adds a connector that is not part of Harbor. The program that runs Harbor does it once, when it starts.
+pub fn add(it: Arc<dyn Connector>) {
+    ADDED.write().unwrap_or_else(PoisonError::into_inner).push(it);
+}
+
+pub fn find(code: &str) -> Option<Arc<dyn Connector>> {
+    if code == pretend::CODE {
+        return Some(Arc::new(pretend::Pretend));
+    }
+    ADDED.read().unwrap_or_else(PoisonError::into_inner).iter().find(|c| c.about().code == code).cloned()
 }
 
 /// How a talk ended.

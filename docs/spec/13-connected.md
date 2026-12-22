@@ -24,7 +24,7 @@ Each action is a command: one row, saved before anything is sent.
 
 | State | Meaning | What follows |
 | --- | --- | --- |
-| `held` | A switch is under way, and nobody was asked | It goes on once, in the system that decides after it |
+| `held` | A switch is under way, and nobody was asked | It goes on once, in the system that decides after it. After ten minutes it is refused |
 | `saved` | Nothing was sent | It is sent once |
 | `sent` | It left, and there is no answer yet | After its time is up it becomes `not_known` |
 | `not_known` | It may or may not have been done | Harbor looks it up there. It never sends it again |
@@ -37,7 +37,9 @@ Each action is a command: one row, saved before anything is sent.
 - **One open command for one thing.** Whoever books a class again while the first is being checked gets the first one's answer. The database holds this.
 - **Saved and sent are apart**, as in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html). A queue may deliver twice, so the sender first leaves a mark that only one can leave.
 
-Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended.
+Whoever asked waits up to five seconds. After that they are told that it is being checked, and can ask how it ended. `request.done` and `request.refused` are [events](04-api-and-events.md).
+
+Staff have a list of everything whose end nobody knows, and of every refusal that whoever asked has not heard yet. It stays there until somebody has told them. So nothing waits quietly.
 
 ## Area by area
 
@@ -127,15 +129,21 @@ Going back is the same button until Harbor has billed. After that it is the [car
 
 ## What could go wrong
 
-| Question | Answer |
-| --- | --- |
-| One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between |
-| A payment missed? | Whoever is charged by neither side is listed with the days and the amount |
-| A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems |
-| A booking lost? | An older delivery from the other system never removes what was done after it was taken |
-| A member locked out? | A timeout is never a no. The copy decides, then the desk |
-| A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door |
-| A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up |
+The last column is the test that proves it. A row without one is not proven yet.
+
+| Question | Answer | Test |
+| --- | --- | --- |
+| One bill charged twice? | While connected Harbor charges nothing. Dues change hands payer by payer, and nobody charges in between | |
+| A payment missed? | Whoever is charged by neither side is listed with the days and the amount | |
+| A booking doubled? | One open command for a person and a class, and one row, known by its id in both systems | |
+| A booking lost? | An older delivery from the other system never removes what was done after it was taken | |
+| The same sent twice? | Only one sender can leave the mark, and the database refuses a second | `it_is_done_there_once_however_often_it_is_sent`, `the_database_refuses_a_second_sending` |
+| An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
+| A member locked out? | A timeout is never a no. The copy decides, then the desk | |
+| A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | |
+| A stop in the middle? | Whatever was `sent` when Harbor stopped becomes `not_known` and is looked up | `what_stopped_halfway_goes_on` |
+| A switch while something is open? | The database refuses it. What is held goes on once, in the system that then decides | `harbor_takes_over_only_when_nothing_is_on_its_way`, `what_a_switch_held_goes_on_once_in_the_system_that_decides` |
+| Something held and forgotten? | It ends as done or refused, and staff see it until whoever asked was told | `what_was_held_ends_where_somebody_sees_it` |
 
 ## Writing a connector
 
@@ -148,7 +156,7 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | Part | State |
 | --- | --- |
 | The interface, the pretend system and the shared tests | Built |
-| Who decides, commands and the one path | Being built |
+| Who decides, commands and the one path | Built, with visits as the first action. The other actions come with their area |
 | Entry | Being built |
 | Classes | Not built |
 | Memberships and people | Not built |

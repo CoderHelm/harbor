@@ -2,6 +2,7 @@
 
 mod back_office;
 mod billing;
+mod connected;
 mod desk;
 mod developer;
 mod memberships;
@@ -46,10 +47,19 @@ pub enum Where {
 pub type Route = (&'static str, Asks, Value);
 
 pub fn all() -> Vec<Route> {
-    [back_office::routes(), billing::routes(), desk::routes(), developer::routes(), memberships::routes(), moves::routes(), schedule::routes()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        back_office::routes(),
+        billing::routes(),
+        connected::routes(),
+        desk::routes(),
+        developer::routes(),
+        memberships::routes(),
+        moves::routes(),
+        schedule::routes(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn none() -> Value {

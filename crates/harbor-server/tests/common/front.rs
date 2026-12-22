@@ -1,0 +1,108 @@
+//! A club that works in Harbor while an invented system still decides.
+
+use harbor::app::App;
+use harbor::connected::{Link, link, wire};
+use harbor::imports::run_folder;
+use harbor_core::acting::faults::Fault;
+use harbor_core::acting::pretend::{CODE, Person, System};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::{Client, Reply, actor, folder, with_key};
+
+pub struct Front {
+    pub app: App,
+    pub pool: PgPool,
+    pub boss: Client,
+    pub club: Uuid,
+    pub ada: Uuid,
+}
+
+pub fn choice(areas: &[&str]) -> Value {
+    json!({ "areas": areas, "doors": { "door_ms": 1200, "fresh_minutes": 10, "copy_hours": 48, "without_answer": "copy" } })
+}
+
+/// Its files are loaded, the move has begun, and nothing is passed on yet.
+pub async fn followed(pool: PgPool) -> Front {
+    let _ = tracing_subscriber::fmt().with_test_writer().with_max_level(tracing::Level::ERROR).try_init();
+    let app = super::app(pool.clone());
+    let done = run_folder(&app, &folder(&[]), "export", false, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    let boss = with_key(&app, &["imports.run", "desk.use", "people.read"]).await;
+    sqlx::query("INSERT INTO platform.feed (id, source) VALUES (gen_random_uuid(), 'old') ON CONFLICT DO NOTHING").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO platform.app_connection (id, feed_id, connector) SELECT gen_random_uuid(), id, $1 FROM platform.feed WHERE source = 'old'")
+        .bind(CODE)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let id = |file: &'static str, key: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar("SELECT target_id FROM platform.import_record WHERE source = 'old' AND file = $1 AND source_key = $2")
+                .bind(file)
+                .bind(key)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (club, ada) = (id("clubs", "C1").await, id("people", "P1").await);
+    let made = boss
+        .send("POST", "/v1/moves", Some(json!({ "name": "Tidewater North", "club_id": club, "source": "old", "size": "small", "switch_on": super::day() + chrono::Days::new(20), "billing_day": 1, "lead": "Rosa" })))
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    Front { app, pool, boss, club, ada }
+}
+
+/// The same with these areas passed on to an invented system that knows Ada as `P1`.
+pub async fn connected(pool: PgPool, areas: &[&str]) -> Front {
+    let front = followed(pool).await;
+    let saved = front.save(0, areas).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let mut system = System::default();
+    system.people.insert("P1".into(), Person::default());
+    front.faults(system, &[]).await;
+    front
+}
+
+impl Front {
+    pub async fn save(&self, version: i64, areas: &[&str]) -> Reply {
+        let boss = Client { app: self.app.clone(), headers: self.boss.headers.clone() }.with("if-match", &format!("\"{version}\""));
+        boss.send("PUT", &format!("/v1/clubs/{}/front", self.club), Some(choice(areas))).await
+    }
+    pub async fn faults(&self, system: System, faults: &[Fault]) {
+        wire::pretend(&self.pool, self.club, system, faults).await.unwrap();
+    }
+    pub async fn system(&self) -> wire::Pretend {
+        let sqlx::types::Json(system) =
+            sqlx::query_scalar("SELECT pretend FROM platform.connected WHERE club_id = $1").bind(self.club).fetch_one(&self.pool).await.unwrap();
+        system
+    }
+    pub async fn next(&self, faults: &[Fault]) {
+        let system = self.system().await;
+        self.faults(system.other, faults).await;
+    }
+    pub async fn link(&self) -> Link {
+        link(&mut self.pool.acquire().await.unwrap(), self.club).await.unwrap().unwrap()
+    }
+    /// Makes everything that waits for a time happen now, as if this many seconds had passed.
+    pub async fn pass(&self, seconds: i32) {
+        sqlx::query("UPDATE platform.connected SET holding_until = holding_until - make_interval(secs => $1)")
+            .bind(f64::from(seconds))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        // The times of a command do not change, so the test goes around the rule.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE platform.command DISABLE TRIGGER command_goes_forward;
+             UPDATE platform.command SET asked_at = asked_at - interval '{seconds} seconds', sent_at = sent_at - interval '{seconds} seconds', look_at = look_at - interval '{seconds} seconds';
+             ALTER TABLE platform.command ENABLE TRIGGER command_goes_forward;
+             UPDATE platform.connected SET pretend = jsonb_set(pretend, '{{waiting}}', (SELECT coalesce(jsonb_agg(jsonb_build_array(to_jsonb((w ->> 0)::timestamptz - interval '{seconds} seconds'), w -> 1)), '[]')
+               FROM jsonb_array_elements(pretend -> 'waiting') w)) WHERE pretend IS NOT NULL;"
+        )))
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+}

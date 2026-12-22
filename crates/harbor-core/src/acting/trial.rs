@@ -18,8 +18,8 @@ pub trait Stand {
     fn cases(&self) -> Vec<Case>;
     fn asks(&self) -> Vec<(Ask, Word)>;
     fn now(&self) -> DateTime<Utc>;
-    fn settings(&self) -> Value {
-        Value::Null
+    fn settings(&self) -> Settings {
+        Settings::new()
     }
 }
 
@@ -50,7 +50,7 @@ fn at_once<T>(future: impl Future<Output = T>) -> T {
 
 struct Try<'a> {
     connector: &'a dyn Connector,
-    settings: Value,
+    settings: Settings,
     world: Faulty<Box<dyn Other>>,
     now: DateTime<Utc>,
 }

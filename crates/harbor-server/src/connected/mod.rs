@@ -1,0 +1,112 @@
+//! Harbor in front of a club's current system. Each action goes to whoever decides: to Harbor's own code, or as a
+//! command to the other system, which answers for it.
+
+pub mod apply;
+pub mod command;
+pub mod setting;
+pub mod wire;
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use harbor_core::acting::{Connector, Settings, find};
+use sqlx::types::Json;
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use crate::error::Result;
+use crate::moves::owner;
+
+/// How Harbor reaches the current system of one club, and what the club set for it.
+#[derive(Clone)]
+pub struct Link {
+    pub club: Uuid,
+    /// The short name of the system, the same as in its imports.
+    pub source: String,
+    pub connector: Arc<dyn Connector>,
+    pub settings: Settings,
+    pub areas: Vec<String>,
+    pub door_ms: i32,
+    pub fresh_minutes: i32,
+    pub copy_hours: i32,
+    /// `copy` or `desk`.
+    pub without_answer: String,
+    /// A switch is under way, and nothing new is sent.
+    pub holding: bool,
+}
+
+#[derive(FromRow)]
+struct Row {
+    source: String,
+    connector: String,
+    settings: Json<Settings>,
+    areas: Vec<String>,
+    door_ms: i32,
+    fresh_minutes: i32,
+    copy_hours: i32,
+    without_answer: String,
+    holding_until: Option<DateTime<Utc>>,
+}
+
+/// The link of a club, when it has one and Harbor knows how to act there.
+pub async fn link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT f.source, a.connector, a.settings, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until
+         FROM platform.connected c JOIN platform.app_connection a ON a.id = c.connection_id JOIN platform.feed f ON f.id = a.feed_id WHERE c.club_id = $1",
+    )
+    .bind(club)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.and_then(|r| {
+        Some(Link {
+            club,
+            source: r.source,
+            connector: find(&r.connector)?,
+            settings: r.settings.0,
+            areas: r.areas,
+            door_ms: r.door_ms,
+            fresh_minutes: r.fresh_minutes,
+            copy_hours: r.copy_hours,
+            without_answer: r.without_answer,
+            holding: r.holding_until.is_some_and(|t| t > Utc::now()),
+        })
+    }))
+}
+
+/// What an action is about, as far as it says who decides.
+#[derive(Clone, Copy, Debug)]
+pub struct About {
+    pub club: Uuid,
+    pub area: &'static str,
+    pub person: Option<Uuid>,
+    pub activity: Option<Uuid>,
+}
+
+/// Where an action goes. This is asked in one place, so that no route decides it by itself.
+pub enum Way {
+    /// Harbor decides.
+    Here,
+    /// The current system decides, and Harbor passes it on.
+    There(Box<Link>),
+}
+
+/// Who decides about this now. It stands until the end of the transaction. Refuses what the current system decides and
+/// Harbor cannot pass on.
+pub async fn way(db: &mut PgConnection, about: About) -> Result<Way> {
+    sqlx::query("SELECT platform.steady()").execute(&mut *db).await?;
+    let Err(followed) = owner::may_write(&mut *db, about.club, about.area, about.person, about.activity).await else { return Ok(Way::Here) };
+    match link(db, about.club).await? {
+        Some(link) if link.areas.iter().any(|a| a == about.area) => Ok(Way::There(Box::new(link))),
+        _ => Err(followed),
+    }
+}
+
+/// The id a row has in the other system. Without one Harbor cannot name it there.
+pub async fn their_id(db: &mut PgConnection, source: &str, file: &str, id: Uuid) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT source_key FROM platform.import_record WHERE source = $1 AND file = $2 AND target_id = $3 ORDER BY updated_at DESC LIMIT 1")
+        .bind(source)
+        .bind(file)
+        .bind(id)
+        .fetch_optional(db)
+        .await?)
+}

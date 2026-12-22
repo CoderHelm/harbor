@@ -1,0 +1,286 @@
+//! Harbor in front of another system: what goes there, once, and what happens when an answer is lost.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use chrono::Utc;
+use common::front::{Front, choice, connected, followed};
+use harbor::connected::command::{Command, New, due, open, read, settled};
+use harbor::connected::{About, Way, way};
+use harbor_core::acting::Act;
+use harbor_core::acting::faults::Fault;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// Asks for a visit to be written there, as the desk does.
+async fn ask(f: &Front, key: &str) -> Command {
+    let mut tx = f.pool.begin().await.unwrap();
+    let about = About { club: f.club, area: "access", person: Some(f.ada), activity: None };
+    let Way::There(link) = way(&mut tx, about).await.unwrap() else { panic!("Harbor decides") };
+    let act = Act::WriteVisit { person: "P1".into(), place: "Front".into(), at: Utc::now() };
+    let actor = common::actor();
+    let new = New { about, key: key.into(), subject: Uuid::now_v7(), act, asked: json!({}), actor: &actor, member: None };
+    let made = open(&mut tx, &link, new).await.unwrap();
+    tx.commit().await.unwrap();
+    made
+}
+
+async fn visit(f: &Front) -> Command {
+    let made = ask(f, "visit 1").await;
+    settled(&f.app, made.id).await.unwrap()
+}
+
+async fn now(f: &Front, id: Uuid) -> Command {
+    read(&mut f.pool.acquire().await.unwrap(), id).await.unwrap()
+}
+
+async fn visits(f: &Front) -> usize {
+    f.system().await.other.visits.len()
+}
+
+/// Time goes by, and Harbor goes on with what is due.
+async fn later(f: &Front, seconds: i32) {
+    f.pass(seconds).await;
+    due(&f.app).await.unwrap();
+}
+
+/// Harbor takes over the doors, as a switch does.
+async fn take(f: &Front) -> Result<(), String> {
+    let mut tx = f.pool.begin().await.unwrap();
+    sqlx::query("SELECT platform.changing_hands()").execute(&mut *tx).await.unwrap();
+    sqlx::query("UPDATE platform.run_by SET runner = 'here' WHERE club_id = $1 AND area = 'access'")
+        .bind(f.club)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.as_database_error().and_then(|e| e.code()).unwrap_or_default().to_string())?;
+    tx.commit().await.unwrap();
+    Ok(())
+}
+
+async fn hold(f: &Front) {
+    sqlx::query("UPDATE platform.connected SET holding_until = now() + interval '1 minute'").execute(&f.pool).await.unwrap();
+}
+
+async fn list(f: &Front) -> Vec<Value> {
+    f.boss.get("/v1/requests?open=true").await.body.as_array().unwrap().clone()
+}
+
+#[sqlx::test]
+async fn a_club_chooses_what_is_passed_on(pool: PgPool) {
+    let f = followed(pool).await;
+    let before = f.boss.get(&format!("/v1/clubs/{}/front", f.club)).await;
+    assert_eq!(before.status, 200, "{}", before.body);
+    assert!(before.body["areas"].as_array().unwrap().iter().all(|a| a["state"] == "followed"), "{}", before.body);
+
+    let refused = f.save(0, &["payments"]).await;
+    assert_eq!(refused.status, 422);
+    assert!(refused.body["detail"].as_str().unwrap().contains("charged by both"), "{}", refused.body);
+
+    let about = |area| About { club: f.club, area, person: None, activity: None };
+    let mut db = f.pool.acquire().await.unwrap();
+    assert!(way(&mut db, about("access")).await.is_err(), "nothing is passed on that nobody chose");
+
+    let saved = f.save(0, &["access"]).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let state = |area: &str| saved.body["areas"].as_array().unwrap().iter().find(|a| a["area"] == area).unwrap()["state"].clone();
+    assert_eq!((state("access"), state("classes")), (json!("connected"), json!("followed")));
+    assert!(matches!(way(&mut db, about("access")).await.unwrap(), Way::There(_)));
+    assert!(way(&mut db, about("classes")).await.is_err());
+    assert_eq!(f.save(0, &["classes"]).await.status, 412, "somebody else changed it meanwhile");
+
+    let mut wrong = choice(&["access"]);
+    wrong["doors"]["door_ms"] = json!(60_000);
+    let headers = common::Client { app: f.app.clone(), headers: f.boss.headers.clone() }.with("if-match", "\"1\"");
+    assert_eq!(headers.send("PUT", &format!("/v1/clubs/{}/front", f.club), Some(wrong)).await.status, 422);
+}
+
+#[sqlx::test]
+async fn it_is_done_there_once_however_often_it_is_sent(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    let made = ask(&f, "visit 1").await;
+    let (a, b) = tokio::join!(settled(&f.app, made.id), settled(&f.app, made.id));
+    a.unwrap();
+    b.unwrap();
+    settled(&f.app, made.id).await.unwrap();
+    assert_eq!(now(&f, made.id).await.state, "done");
+    assert_eq!(visits(&f).await, 1);
+}
+
+#[sqlx::test]
+async fn the_same_asked_twice_is_one_request(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    let (a, b) = tokio::join!(ask(&f, "visit 1"), ask(&f, "visit 1"));
+    assert_eq!(a.id, b.id);
+    settled(&f.app, a.id).await.unwrap();
+    assert_eq!(visits(&f).await, 1);
+    assert_ne!(ask(&f, "visit 1").await.id, a.id, "once it is known how the first ended, it can be asked anew");
+}
+
+#[sqlx::test]
+async fn a_lost_answer_is_found_and_never_sent_again(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    for fault in [Fault::AnswerLost, Fault::Nonsense, Fault::BadGatewayAfter] {
+        let before = visits(&f).await;
+        f.next(&[fault]).await;
+        let made = visit(&f).await;
+        assert_eq!(made.state, "not_known", "{fault:?}");
+        assert!(made.refusal().is_none(), "nobody is told no");
+        later(&f, 6).await;
+        assert_eq!(now(&f, made.id).await.state, "done", "{fault:?}");
+        assert_eq!(visits(&f).await, before + 1, "{fault:?}");
+        // The next one looks for its own visit.
+        f.pass(3600).await;
+    }
+}
+
+#[sqlx::test]
+async fn not_there_counts_only_when_it_can_no_longer_arrive(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    f.next(&[Fault::Late(12)]).await;
+    let made = visit(&f).await;
+    later(&f, 6).await;
+    let looked = now(&f, made.id).await;
+    assert_eq!((looked.state.as_str(), looked.looked), ("not_known", 1), "it may still be on its way");
+    later(&f, 20).await;
+    assert_eq!(now(&f, made.id).await.state, "done");
+    assert_eq!(visits(&f).await, 1);
+}
+
+#[sqlx::test]
+async fn what_never_arrived_is_said_to_be_so(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    f.next(&[Fault::LostOnTheWay]).await;
+    let made = visit(&f).await;
+    later(&f, 6).await;
+    assert_eq!(now(&f, made.id).await.state, "not_known");
+    later(&f, 20).await;
+    let ended = now(&f, made.id).await;
+    assert_eq!((ended.state.as_str(), ended.reason.as_deref()), ("refused", Some("not_reachable")));
+    let open = list(&f).await;
+    assert_eq!((open.len(), &open[0]["not_told"]), (1, &json!(true)), "whoever asked has gone, so staff see it: {open:?}");
+    let told = f.boss.send("POST", &format!("/v1/requests/{}/told", made.id), None).await;
+    assert_eq!(told.status, 200, "{}", told.body);
+    assert!(list(&f).await.is_empty());
+}
+
+#[sqlx::test]
+async fn nothing_was_done_when_nothing_answers(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    for fault in [Fault::Down, Fault::WrongKey] {
+        f.next(&[fault]).await;
+        let ended = visit(&f).await;
+        assert_eq!((ended.state.as_str(), ended.reason.as_deref()), ("refused", Some("not_reachable")), "{fault:?}");
+    }
+    assert_eq!(visits(&f).await, 0);
+}
+
+#[sqlx::test]
+async fn what_stopped_halfway_goes_on(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    // Harbor stopped before it sent this one, and before it wrote down the answer of the other.
+    let (first, second) = (ask(&f, "visit 1").await, ask(&f, "visit 2").await);
+    sqlx::query("UPDATE platform.command SET state = 'sent', sent_at = now(), look_at = now() + interval '60 seconds' WHERE id = $1")
+        .bind(second.id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    due(&f.app).await.unwrap();
+    assert_eq!(now(&f, first.id).await.state, "saved", "somebody may still be about to send it");
+    later(&f, 61).await;
+    assert_eq!(now(&f, first.id).await.state, "done");
+    assert_ne!(now(&f, second.id).await.state, "sent");
+    assert_eq!(visits(&f).await, 1, "the second is looked for, and not sent again");
+
+    let old = ask(&f, "visit 3").await;
+    later(&f, 300).await;
+    let old = now(&f, old.id).await;
+    assert_eq!((old.state.as_str(), old.sent_at), ("refused", None), "nobody expects this any more");
+}
+
+#[sqlx::test]
+async fn harbor_takes_over_only_when_nothing_is_on_its_way(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    f.next(&[Fault::AnswerLost]).await;
+    let made = visit(&f).await;
+    assert_eq!(take(&f).await, Err("HB016".into()));
+    later(&f, 6).await;
+    assert_eq!(now(&f, made.id).await.state, "done");
+    assert_eq!(take(&f).await, Ok(()));
+    let mut db = f.pool.acquire().await.unwrap();
+    assert!(matches!(way(&mut db, About { club: f.club, area: "access", person: None, activity: None }).await.unwrap(), Way::Here));
+}
+
+#[sqlx::test]
+async fn what_a_switch_held_goes_on_once_in_the_system_that_decides(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    // The switch did not happen, so it goes there.
+    hold(&f).await;
+    let made = visit(&f).await;
+    assert_eq!((made.state.as_str(), visits(&f).await), ("held", 0));
+    assert_eq!(list(&f).await[0]["held"], json!(true), "staff see that it waits");
+    later(&f, 61).await;
+    let made = now(&f, made.id).await;
+    assert_eq!((made.state.as_str(), made.here, visits(&f).await), ("done", false, 1));
+
+    // The switch happened, so nothing is sent.
+    hold(&f).await;
+    let made = visit(&f).await;
+    assert_eq!(take(&f).await, Ok(()), "what is held was never sent, and blocks nothing");
+    later(&f, 61).await;
+    let made = now(&f, made.id).await;
+    assert_eq!((made.state.as_str(), made.here, visits(&f).await), ("done", true, 1));
+}
+
+#[sqlx::test]
+async fn what_was_held_ends_where_somebody_sees_it(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    hold(&f).await;
+    let made = visit(&f).await;
+    // The switch failed, and the other system does not answer either.
+    f.next(&[Fault::Down]).await;
+    later(&f, 61).await;
+    let ended = now(&f, made.id).await;
+    assert_eq!((ended.state.as_str(), ended.reason.as_deref()), ("refused", Some("not_reachable")));
+    let told: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.outbox_event WHERE type = 'request.refused' AND subject_id = $1")
+        .bind(made.id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(told, 1, "whoever asked is told by it");
+    assert_eq!(list(&f).await[0]["not_told"], json!(true));
+
+    // Nobody went on with it for a long time.
+    hold(&f).await;
+    let made = visit(&f).await;
+    later(&f, 700).await;
+    let ended = now(&f, made.id).await;
+    assert_eq!((ended.state.as_str(), ended.sent_at), ("refused", None));
+}
+
+#[sqlx::test]
+async fn a_person_settles_what_cannot_be_found_out(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    f.next(&[Fault::AnswerLost]).await;
+    let made = visit(&f).await;
+    let path = format!("/v1/requests/{}/settle", made.id);
+    let said = |done: bool, note: &str| f.boss.send("POST", &path, Some(json!({ "done": done, "note": note })));
+    assert_eq!(said(false, "It is not there").await.status, 409, "it may still arrive");
+    assert_eq!(said(true, " ").await.status, 422);
+    let settled = said(true, "The visit is there").await;
+    assert_eq!((settled.status.as_u16(), &settled.body["state"]), (200, &json!("done")), "{}", settled.body);
+    assert_eq!(said(true, "Again").await.status, 409);
+}
+
+#[sqlx::test]
+async fn the_database_refuses_a_second_sending(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    let made = visit(&f).await;
+    for sql in [
+        "UPDATE platform.command SET state = 'saved', decided_at = NULL WHERE id = $1",
+        "UPDATE platform.command SET sent_at = now() WHERE id = $1",
+        "DELETE FROM platform.command WHERE id = $1",
+    ] {
+        assert!(sqlx::query(sql).bind(made.id).execute(&f.pool).await.is_err(), "{sql}");
+    }
+}
