@@ -273,11 +273,13 @@ struct TakenOn {
     created_at: DateTime<Utc>,
 }
 
-async fn accepted(db: &mut PgConnection, club: Uuid) -> Result<Taken> {
+/// What was taken on. For people who move first, that is also what was taken on only for them.
+async fn accepted(db: &mut PgConnection, club: Uuid, people: bool) -> Result<Taken> {
     let rows: Vec<TakenOn> = sqlx::query_as(
-        "SELECT account_id, membership_id, problem, accepted_by ->> 'name' AS by_name, created_at FROM billing.switch_exception WHERE club_id = $1 AND settled_at IS NULL",
+        "SELECT account_id, membership_id, problem, accepted_by ->> 'name' AS by_name, created_at FROM billing.switch_exception WHERE club_id = $1 AND settled_at IS NULL AND (covers = 'club' OR $2)",
     )
     .bind(club)
+    .bind(people)
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(|r| ((r.account_id, r.membership_id, r.problem), (r.by_name, r.created_at))).collect())
@@ -295,7 +297,7 @@ fn taken_by<'a>(taken: &'a Taken, f: &Found) -> Option<&'a Option<String>> {
 /// still stands in the way. With a list of payers it is about those people alone.
 pub async fn payments_ready(db: &mut PgConnection, club: Uuid, payers: Option<&[Uuid]>) -> Result<PaymentsReady> {
     let (members, found) = look(db, club, payers).await?;
-    let taken = accepted(db, club).await?;
+    let taken = accepted(db, club, payers.is_some()).await?;
     let mut blockers: BTreeMap<&str, Blocker> = BTreeMap::new();
     for f in &found {
         let b = blockers.entry(f.problem).or_insert_with(|| Blocker { problem: f.problem.into(), count: 0, accepted: 0 });
@@ -373,7 +375,7 @@ pub async fn open(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut db = app.pool.acquire().await?;
     let payers = of_turn(&mut db, q.turn).await?;
     let (_, found) = look(&mut db, id, payers.as_deref()).await?;
-    let taken = accepted(&mut db, id).await?;
+    let taken = accepted(&mut db, id, payers.is_some()).await?;
     let sql = format!("SELECT a.id, a.person_id, {PAYER} FROM billing.account a WHERE a.club_id = $1");
     let rows: Vec<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
     let names: HashMap<Uuid, (Option<Uuid>, Option<String>)> = rows.into_iter().map(|(a, p, n)| (a, (p, n))).collect();
@@ -418,6 +420,9 @@ pub struct NewExceptions {
     pub accept: Vec<Accept>,
     /// The turn of the guided move whose list this is about, for people who come early.
     pub turn: Option<Uuid>,
+    /// `people` when something about the whole club is only taken on for those who move first, and
+    /// there is no turn yet. The rest of the club is asked again.
+    pub covers: Option<String>,
     /// Why it is fine, or who takes care of it.
     pub note: String,
 }
@@ -429,6 +434,8 @@ pub struct SwitchException {
     pub account_id: Option<Uuid>,
     pub membership_id: Option<Uuid>,
     pub payer: Option<String>,
+    /// `club`, or `people` when it was only taken on for those who move first.
+    pub covers: String,
     pub note: String,
     pub accepted_by: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -436,7 +443,7 @@ pub struct SwitchException {
 
 async fn all(db: &mut PgConnection, club: Uuid) -> Result<Vec<SwitchException>> {
     let sql = format!(
-        "SELECT x.id, x.problem, x.account_id, x.membership_id, (SELECT {PAYER} FROM billing.account a WHERE a.id = x.account_id) AS payer, x.note, x.accepted_by ->> 'name' AS accepted_by, x.created_at
+        "SELECT x.id, x.problem, x.account_id, x.membership_id, (SELECT {PAYER} FROM billing.account a WHERE a.id = x.account_id) AS payer, x.covers, x.note, x.accepted_by ->> 'name' AS accepted_by, x.created_at
          FROM billing.switch_exception x WHERE x.club_id = $1 ORDER BY x.created_at DESC, x.id"
     );
     Ok(sqlx::query_as(fixed(sql)).bind(club).fetch_all(db).await?)
@@ -461,15 +468,17 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/moving/exceptions"));
     let tx = &mut change.tx;
     let payers = of_turn(tx, body.turn).await?;
+    let early = payers.is_some() || body.covers.as_deref() == Some("people");
     let (_, found) = look(tx, id, payers.as_deref()).await?;
     let actor = caller.actor();
     for a in &body.accept {
         let Some(open) = found.iter().find(|f| key(f) == (a.account_id, a.membership_id, a.problem.clone())) else {
             return Err(Error::invalid("accept", "One of these is not on the list any more. Load it again."));
         };
+        let covers = if early && a.account_id.is_none() { "people" } else { "club" };
         sqlx::query(
-            "INSERT INTO billing.switch_exception (id, club_id, account_id, membership_id, problem, note, accepted_by, said) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             ON CONFLICT (club_id, account_id, membership_id, problem) DO UPDATE SET note = excluded.note, accepted_by = excluded.accepted_by, said = excluded.said, created_at = now(),
+            "INSERT INTO billing.switch_exception (id, club_id, account_id, membership_id, problem, note, accepted_by, said, covers) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (club_id, account_id, membership_id, problem, covers) DO UPDATE SET note = excluded.note, accepted_by = excluded.accepted_by, said = excluded.said, created_at = now(),
                settled_at = NULL, settled_by = NULL, settled_why = NULL",
         )
         .bind(Uuid::now_v7())
@@ -480,6 +489,7 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(note)
         .bind(&actor)
         .bind(&open.note)
+        .bind(covers)
         .execute(&mut **tx)
         .await?;
         let person: Option<Uuid> =
@@ -491,7 +501,7 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             ("club", id),
             person,
             None,
-            Some(json!({ "problem": a.problem, "membership_id": a.membership_id, "note": note, "said": open.note })),
+            Some(json!({ "problem": a.problem, "membership_id": a.membership_id, "note": note, "said": open.note, "covers": covers })),
         )
         .await?;
     }
@@ -504,14 +514,14 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
     caller.need("billing.refund")?;
     let mut tx = app.pool.begin().await?;
-    let row: Option<(Uuid, String, Option<Uuid>)> =
-        sqlx::query_as("DELETE FROM billing.switch_exception WHERE id = $1 RETURNING club_id, problem, membership_id")
+    let row: Option<(Uuid, String, Option<Uuid>, String)> =
+        sqlx::query_as("DELETE FROM billing.switch_exception WHERE id = $1 RETURNING club_id, problem, membership_id, covers")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    let (club, problem, membership) = row.ok_or_else(|| Error::not_found("exception"))?;
+    let (club, problem, membership, covers) = row.ok_or_else(|| Error::not_found("exception"))?;
     caller.need_at("billing.refund", club)?;
-    if problem == UNSEEN && charged_here(&mut tx, club).await? {
+    if problem == UNSEEN && charged_because(&mut tx, club, &covers).await? {
         return Err(Error::conflict("Harbor charges people of this club already. Say how it was settled instead."));
     }
     audit(&mut tx, &caller.actor(), "switch_exception.withdrawn", ("club", club), None, Some(json!({ "problem": problem, "membership_id": membership })), None)
@@ -520,13 +530,17 @@ pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whether Harbor charges anybody at a club who was charged by another system before.
-async fn charged_here(db: &mut PgConnection, club: Uuid) -> Result<bool> {
+/// Whether Harbor charges anybody whom an exception covers. People who moved first are covered by
+/// one of their own when there is one.
+async fn charged_because(db: &mut PgConnection, club: Uuid, covers: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = $1 AND area = 'payments' AND charge_from IS NOT NULL)
-           OR EXISTS (SELECT 1 FROM platform.person_here WHERE club_id = $1 AND ended_at IS NULL AND charge_from IS NOT NULL)",
+        "SELECT ($2 = 'club' AND EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = $1 AND area = 'payments' AND charge_from IS NOT NULL))
+           OR (EXISTS (SELECT 1 FROM platform.person_here WHERE club_id = $1 AND ended_at IS NULL AND charge_from IS NOT NULL)
+             AND ($2 = 'people' OR NOT EXISTS (SELECT 1 FROM billing.switch_exception WHERE club_id = $1 AND problem = $3 AND covers = 'people' AND settled_at IS NULL)))",
     )
     .bind(club)
+    .bind(covers)
+    .bind(UNSEEN)
     .fetch_one(db)
     .await?)
 }
@@ -538,6 +552,8 @@ pub struct Unseen {
     pub id: Uuid,
     pub club_id: Uuid,
     pub club: String,
+    /// `club`, or `people` when it was only taken on for those who moved first.
+    pub covers: String,
     /// What Harbor cannot see, and what to do meanwhile.
     pub said: String,
     pub note: String,
@@ -557,7 +573,7 @@ pub async fn unseen(State(app): State<App>, caller: Caller, Query(q): Query<Unse
     let clubs = caller.clubs("billing.read")?;
     Ok(Json(
         sqlx::query_as(
-            "SELECT e.id, e.club_id, c.name AS club, coalesce(e.said, '') AS said, e.note, e.accepted_by ->> 'name' AS accepted_by, e.created_at
+            "SELECT e.id, e.club_id, c.name AS club, e.covers, coalesce(e.said, '') AS said, e.note, e.accepted_by ->> 'name' AS accepted_by, e.created_at
              FROM billing.switch_exception e JOIN platform.club c ON c.id = e.club_id
              WHERE e.problem = $3 AND e.settled_at IS NULL AND ($1::uuid[] IS NULL OR e.club_id = ANY($1)) AND ($2::uuid IS NULL OR e.club_id = $2) ORDER BY e.created_at, e.id",
         )
@@ -580,17 +596,17 @@ pub struct Settle {
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Settle>) -> Result<Answer> {
     caller.need("billing.refund")?;
     let why = reason(&body.reason)?;
-    let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.switch_exception WHERE id = $1 AND problem = $2")
+    let row: Option<(Uuid, String)> = sqlx::query_as("SELECT club_id, covers FROM billing.switch_exception WHERE id = $1 AND problem = $2")
         .bind(id)
         .bind(UNSEEN)
         .fetch_optional(&app.pool)
         .await?;
-    let club = club.ok_or_else(|| Error::not_found("exception"))?;
+    let (club, covers) = row.ok_or_else(|| Error::not_found("exception"))?;
     caller.need_at("billing.refund", club)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/switch-exceptions/{id}/settle"));
     let tx = &mut change.tx;
-    if !charged_here(tx, club).await? {
-        return Err(Error::conflict("Harbor charges nobody of this club yet. Take the exception back instead."));
+    if !charged_because(tx, club, &covers).await? {
+        return Err(Error::conflict("Harbor charges nobody because of this yet. Take the exception back instead."));
     }
     let settled = sqlx::query("UPDATE billing.switch_exception SET settled_at = now(), settled_by = $2, settled_why = $3 WHERE id = $1 AND settled_at IS NULL")
         .bind(id)

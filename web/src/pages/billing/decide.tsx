@@ -40,7 +40,7 @@ export function ToDecide({ club }: { club?: string }) {
       )}
       {unseen.error ? <Failed error={unseen.error} again={() => unseen.refetch()} /> : unseen.data && unseen.data.length > 0 && (
         <Section title="Harbor may not see what the old system charges">
-          <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} open={setSettling} current={settling?.id} columns={[
+          <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} sub={(u) => u.covers === "people" && "Those who moved first"} open={setSettling} current={settling?.id} columns={[
             { name: "What to do", phone: true, cell: (u) => <Problem>{u.said}</Problem> },
             { name: "Taken on by", cell: (u) => <>{u.accepted_by}<small>{moment(u.created_at)}</small></> },
           ]} />

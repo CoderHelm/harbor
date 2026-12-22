@@ -305,7 +305,7 @@ function OpenOnes({ club }: { club: Club }) {
       {taken.data && taken.data.length > 0 && (
         <Section title="Taken on by name">
           {back.error && <Failed error={back.error} />}
-          <List label="Taken on by name" first="Who" rows={taken.data} id={(e) => e.id} name={(e) => e.payer ?? "The whole club"} sub={(e) => saying(e.problem)} columns={[
+          <List label="Taken on by name" first="Who" rows={taken.data} id={(e) => e.id} name={(e) => e.payer ?? (e.covers === "people" ? "Those who move first" : "The whole club")} sub={(e) => saying(e.problem)} columns={[
             { name: "Why", cell: (e) => <>{e.note}<small>{[e.accepted_by, ago(e.created_at)].filter(Boolean).join(", ")}</small></> },
             { name: "Take back", quiet: true, right: true, phone: true, cell: (e) => <Button small disabled={back.isPending} onClick={() => back.mutate(e.id)}>Take back</Button> },
           ]} />
@@ -317,13 +317,16 @@ function OpenOnes({ club }: { club: Club }) {
 }
 
 function TakeOn({ club, turn, chosen, onDone, onClose }: { club: Club; turn?: string; chosen: Open[]; onDone: () => void; onClose: () => void }) {
-  const [note, setNote] = useState("");
-  const save = useAct(() => ask(api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, turn, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
+  const [note, setNote] = useState(""), [first, setFirst] = useState(false);
+  // What is about the whole club can be taken on for those who move first alone.
+  const wide = !turn && chosen.some((o) => !o.account_id);
+  const save = useAct(() => ask(api.POST("/v1/clubs/{id}/moving/exceptions", { params: { path: { id: club.id } }, headers: once(), body: { note, turn, covers: wide && first ? "people" : undefined, accept: chosen.map((o) => ({ problem: o.problem, account_id: o.account_id, membership_id: o.membership_id })) } })), () => { toast("Taken on."); onDone(); });
   return (
     <Dialog title={`Take ${many(chosen.length, "one", "of them")} on`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(undefined); }}>
         <p>They no longer stop the switch. Your name and the reason stay in the activity log.</p>
         <ul className="links-made">{chosen.map((o) => <li key={keyOf(o)}>{o.payer ?? "The whole club"}: {saying(o.problem).toLowerCase()}{o.note && <small>{o.note}</small>}</li>)}</ul>
+        {wide && <Tick label="Only for people who move before their club" checked={first} onChange={(e) => setFirst(e.target.checked)} />}
         <Field label="Why it is fine, or who takes care of it" required value={note} onChange={(e) => setNote(e.target.value)} error={wrong(save.error, "note")} />
         {save.error && !wrong(save.error, "note") && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Take on</Button></footer>

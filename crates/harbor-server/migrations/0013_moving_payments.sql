@@ -469,6 +469,9 @@ CREATE TABLE billing.switch_exception (
   -- both are empty for something that is about the whole club
   membership_id  uuid REFERENCES memberships.membership (id),
   problem        text NOT NULL,
+  -- something about the whole club that is fine for the people who move first is asked again
+  -- when the rest of the club moves
+  covers         text NOT NULL DEFAULT 'club' CHECK (covers IN ('club', 'people')),
   note           text NOT NULL CHECK (note <> ''),
   -- what the list said about it when it was taken on
   said           text,
@@ -478,7 +481,7 @@ CREATE TABLE billing.switch_exception (
   settled_at     timestamptz,
   settled_by     jsonb,
   settled_why    text,
-  UNIQUE NULLS NOT DISTINCT (club_id, account_id, membership_id, problem)
+  UNIQUE NULLS NOT DISTINCT (club_id, account_id, membership_id, problem, covers)
 );
 
 -- Why Harbor may not see whom the old system still charges, or null when the newest notice of
@@ -502,10 +505,11 @@ CREATE FUNCTION billing.old_charges_unseen(club uuid) RETURNS text LANGUAGE sql 
   WHERE x.what <> 'nothing' ORDER BY array_position(ARRAY['payer', 'silent', 'blind', 'how'], x.what) LIMIT 1
 $$;
 
--- The same, or null once somebody took it on by name. While it says something, payments do not move.
-CREATE FUNCTION billing.unseen_open(club uuid) RETURNS text LANGUAGE sql STABLE AS $$
+-- The same, or null once somebody took it on by name for what moves: 'club', or 'people' who come
+-- first. While it says something, payments do not move.
+CREATE FUNCTION billing.unseen_open(club uuid, what text DEFAULT 'club') RETURNS text LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM billing.switch_exception e
-      WHERE e.club_id = club AND e.account_id IS NULL AND e.problem = 'old_charges_unseen' AND e.settled_at IS NULL)
+      WHERE e.club_id = club AND e.account_id IS NULL AND e.problem = 'old_charges_unseen' AND e.settled_at IS NULL AND (e.covers = 'club' OR what = 'people'))
     THEN billing.old_charges_unseen(club) END
 $$;
 
