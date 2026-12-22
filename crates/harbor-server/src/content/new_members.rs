@@ -16,11 +16,11 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::draft::{answer, cannot_answer, insert};
-use super::publish::{alone, go};
+use super::publish::{alone, costs, go};
 use super::{STORED, Status, Stored, by_code, covers, drafts, hold, ids_in, kind_of, names, reach, sees, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::change::{self, Answer, Begin};
+use crate::change::{self, Answer, Begin, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
@@ -149,9 +149,9 @@ const UNTOUCHED: &str =
     "d.asked IS NULL AND d.release_id IS NULL AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(d.writers) w WHERE w ->> 'kind' <> 'import')
    AND NOT EXISTS (SELECT 1 FROM catalog.approval a WHERE a.item_id = d.item_id)";
 
-/// Writes a draft for each plan and club with members and no published price, and gives how many are new.
-/// What somebody changed, approved or threw away since an earlier import is left as it is.
-pub(crate) async fn write_new_member_prices(tx: &mut PgConnection) -> Result<usize> {
+/// Writes a draft for each plan and club with members and no published price, and gives how many were written
+/// or got another number. What somebody changed, approved or threw away since an earlier import is left as it is.
+pub(crate) async fn write_new_member_prices(tx: &mut PgConnection, actor: &Value, import: Uuid) -> Result<usize> {
     alone(tx).await?;
     let (all, paid) = (pairs(tx, None).await?, pays(tx, None).await?);
     let kinds = by_code(tx).await?;
@@ -162,12 +162,15 @@ pub(crate) async fn write_new_member_prices(tx: &mut PgConnection) -> Result<usi
         let body = json!({ "product": pair.plan_id, "amount": { "amount_minor": found.amount_minor, "currency": pair.currency }, "clubs": [pair.club_id] });
         let values = body.as_object().cloned().unwrap_or_default();
         let title = title(kind, &values, &names(tx, &ids_in(&values)).await?);
-        match pair.item_id {
+        let item = match pair.item_id {
             Some(item) => {
                 let sql = format!(
                     "UPDATE catalog.draft d SET title = $2, body = $3, version = version + 1, updated_at = now() WHERE item_id = $1 AND (body, title) IS DISTINCT FROM ($3, $2) AND {UNTOUCHED}"
                 );
-                sqlx::query(fixed(sql)).bind(item).bind(&title).bind(&body).execute(&mut *tx).await?;
+                if sqlx::query(fixed(sql)).bind(item).bind(&title).bind(&body).execute(&mut *tx).await?.rows_affected() == 0 {
+                    continue;
+                }
+                item
             }
             None => {
                 let item = Uuid::now_v7();
@@ -179,9 +182,14 @@ pub(crate) async fn write_new_member_prices(tx: &mut PgConnection) -> Result<usi
                     .bind(item)
                     .execute(&mut *tx)
                     .await?;
-                written += 1;
+                item
             }
+        };
+        if let Some(draft) = stored(tx, item, false).await? {
+            let said = costs(&draft, json!({ "kind": "price", "title": title, "part_of": import }));
+            audit(tx, actor, "price.taken_from_members", ("content", item), None, None, Some(said)).await?;
         }
+        written += 1;
     }
     tidy(tx).await?;
     Ok(written)
@@ -483,7 +491,9 @@ pub async fn publish_new_member_prices(State(app): State<App>, caller: Caller, h
         }
         set.push(draft);
     }
-    go(tx, &caller, &set, None, None).await?;
+    let together = Uuid::now_v7();
+    go(tx, &caller, &set, None, None, Some(together)).await?;
+    audit(tx, &actor, "prices.published_together", ("prices", together), None, None, Some(json!({ "part_of": together, "count": set.len() }))).await?;
     let made = view(tx, &caller, sees(&caller).as_deref()).await?;
     let answer = Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&made)? };
     change.finish(&app, answer).await

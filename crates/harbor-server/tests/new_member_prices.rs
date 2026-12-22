@@ -233,6 +233,14 @@ async fn a_second_import_leaves_what_people_decided(pool: PgPool) {
     assert_eq!(m.page().await["step"]["published"], 1);
     let after = ok(m.publish(&m.ben, &[&both[0], &both[1]]).await);
     assert_eq!((&after["step"]["published"], &after["step"]["done"]), (&json!(3), &json!(true)));
+
+    // The log answers who set a price, to what and where, and which lines belong together.
+    let line = "SELECT count(*) FROM platform.audit_log l JOIN platform.audit_log w ON w.action = 'prices.published_together' AND w.after ->> 'part_of' = l.after ->> 'part_of'
+         WHERE l.action = 'content.published' AND l.after ->> 'amount_minor' = '5500' AND l.after ->> 'currency' = 'USD' AND l.after ->> 'club_id' IS NOT NULL
+           AND l.actor ->> 'name' = 'ben' AND w.after ->> 'count' = '2'";
+    assert_eq!(m.number(line).await, 1);
+    let drafts = "SELECT count(*) FROM platform.audit_log l JOIN platform.import_batch b ON b.id::text = l.after ->> 'part_of' WHERE l.action = 'price.taken_from_members'";
+    assert_eq!(m.number(drafts).await, 5, "four written, and one that got a new number");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

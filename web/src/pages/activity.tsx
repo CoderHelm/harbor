@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, local, moment, today } from "../format";
+import { clock, count, date, dayOf, local, many, moment, today } from "../format";
 import { useAddress } from "./content/data";
 import { Addresses } from "./settings/email";
 import { detail, done } from "./settings/words";
@@ -36,6 +36,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "release.started": return "Began the release";
     case "release.changed": return "Changed the release";
     case "release.published": return "Published the release";
+    case "price.taken_from_members": return "Wrote a draft price for";
+    case "prices.published_together": return `Published ${many(Number(after.count ?? 0), "price")} for new members`;
     case "image.added": return "Added the image";
     case "image.described": return "Changed the words for an image";
     case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;
