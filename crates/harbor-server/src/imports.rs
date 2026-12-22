@@ -212,32 +212,7 @@ async fn here(db: &mut PgConnection, source: &str, file: &str, keys: &[&str], lo
     let sql = if source == HARBOR_SOURCE && classes::kind(file).is_some() {
         format!(
             "SELECT k.key, t.id, r.fingerprint, r.target_version, t.version, r.gone_at IS NOT NULL AS gone FROM unnest($3::text[]) k(key)
-             LEFT     if ["membership_people", "freezes"].contains(&w.spec.name) {
-        // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
-        let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
-        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
-        let changed: Vec<(Uuid,)> =
-            sqlx::query_as("SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)").bind(ids).fetch_all(&mut *db).await?;
-        let changed: HashSet<Uuid> = changed.into_iter().map(|c| c.0).collect();
-        ready.retain(|(_, r)| {
-            let held = of(r).is_some_and(|m| changed.contains(&m));
-            if held {
-                let message = "This membership was changed in Harbor since. Make this change there.".into();
-                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
-            }
-            !held
-        });
-    }
-    let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
-    if classes::kind(w.spec.name).is_some() {
-        let written = write_classes(db, w, &mut ready, &mut refused).await?;
-        settle(w, links, counts, &ready, fates, written);
-        counts.refused += refused.len() as i64;
-        keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
-        entered(db, &arrived).await?;
-        return Ok((refused, told));
-    }
- platform.import_record r ON r.source = $1 AND r.file = $2 AND r.source_key = k.key
+             LEFT JOIN platform.import_record r ON r.source = $1 AND r.file = $2 AND r.source_key = k.key
              JOIN {table} t ON t.id::text = coalesce(r.target_id::text, k.key) {lock}"
         )
     } else if source == HARBOR_SOURCE {
@@ -744,7 +719,32 @@ async fn load_chunk(
             Err((column, message)) => refused.push(Refused { line: row.line, id: row.id.clone(), column: Some(column), message }),
         }
     }
-JOIN    let mut together = db.begin().await?;
+    if ["membership_people", "freezes"].contains(&w.spec.name) {
+        // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
+        let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
+        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
+        let changed: Vec<(Uuid,)> =
+            sqlx::query_as("SELECT membership_id FROM memberships.membership_start WHERE membership_id = ANY($1)").bind(ids).fetch_all(&mut *db).await?;
+        let changed: HashSet<Uuid> = changed.into_iter().map(|c| c.0).collect();
+        ready.retain(|(_, r)| {
+            let held = of(r).is_some_and(|m| changed.contains(&m));
+            if held {
+                let message = "This membership was changed in Harbor since. Make this change there.".into();
+                refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("membership_id"), message });
+            }
+            !held
+        });
+    }
+    let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
+    if classes::kind(w.spec.name).is_some() {
+        let written = write_classes(db, w, &mut ready, &mut refused).await?;
+        settle(w, links, counts, &ready, fates, written);
+        counts.refused += refused.len() as i64;
+        keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
+        entered(db, &arrived).await?;
+        return Ok((refused, told));
+    }
+    let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
             together.commit().await?;
