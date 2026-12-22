@@ -17,7 +17,7 @@ use uuid::Uuid;
 /// A class on a day, and a place in it that cost a fee.
 async fn missed(w: &World, n: usize, day: NaiveDate, fee: Option<i64>) -> Uuid {
     let (group, class, session, booking) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    sqlx::query("INSERT INTO bookings.activity_group (id, name) VALUES ($1, 'Studio')").bind(group).execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO bookings.activity_group (id, name) VALUES ($1, $1::text)").bind(group).execute(&w.pool).await.unwrap();
     sqlx::query(
         "INSERT INTO bookings.activity (id, group_id, kind, name, minutes, capacity, rule_id)
          SELECT $1, $2, (SELECT min(code) FROM bookings.activity_kind), 'Row', 45, 10, id FROM bookings.booking_rule WHERE is_default",
@@ -58,6 +58,11 @@ async fn waive(w: &World, booking: Uuid) -> Reply {
     may.push("bookings.write");
     let desk = with_key(&w.app, &may).await;
     send(&desk, "POST", &format!("/v1/bookings/{booking}/waive-fee"), json!({ "reason": "The train was late" }), None).await
+}
+
+/// Bills a fee by hand.
+async fn by_hand(w: &World, booking: Uuid, yes: bool) -> Reply {
+    send(&w.desk, "POST", &format!("/v1/bookings/{booking}/bill-fee"), json!({ "not_charged_elsewhere": yes }), None).await
 }
 
 /// How often the fee for a booking is on a bill, and how often it was given back.
@@ -203,12 +208,60 @@ async fn a_fee_from_before_harbor_took_over_is_never_billed(pool: PgPool) {
     let old = missed(&w, 0, on(1), Some(1_500)).await;
     sqlx::query("UPDATE bookings.booking SET cancelled_at = now() - interval '3 days' WHERE id = $1").bind(old).execute(&w.pool).await.unwrap();
     let new = missed(&w, 0, on(2), Some(800)).await;
-    let since = "CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT happened_at >= now() - interval '1 day' $$";
-    sqlx::query(since).execute(&w.pool).await.unwrap();
+    began(&w).await;
     let run = w.billed().await;
     w.sound().await;
     assert_eq!((lines(&w, old).await, lines(&w, new).await, w.provider_took().await), ((0, 0), (1, 0), PRICE + 800));
+    // It is not billed, and nobody has to find that out by themselves.
+    let listed = check(&w, run).await;
+    let named = |v: &Value| (v["booking_id"].as_str().unwrap().parse::<Uuid>().unwrap(), v["reason"].as_str().unwrap().to_string());
+    assert_eq!(listed["booking_fees"].as_array().unwrap().iter().map(named).collect::<Vec<_>>(), [(old, "before_harbor".to_string())], "{listed}");
+    assert_eq!(listed["booking_fees_minor"], json!(1_500));
+}
+
+/// Harbor charges since yesterday.
+async fn began(w: &World) {
+    for sql in [
+        "CREATE OR REPLACE FUNCTION platform.may_charge_for(club uuid, person uuid, happened_at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT happened_at >= now() - interval '1 day' $$",
+        "CREATE OR REPLACE FUNCTION platform.why_not_charged(club uuid, person uuid, happened_at timestamptz) RETURNS text LANGUAGE sql STABLE AS $$ SELECT CASE WHEN happened_at < now() - interval '1 day' THEN 'before_harbor' END $$",
+    ] {
+        sqlx::query(sql).execute(&w.pool).await.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_harbor_may_not_bill_is_billed_by_hand_once_or_let_go(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (billed, gone, next) = (missed(&w, 0, on(1), Some(1_500)).await, missed(&w, 1, on(1), Some(900)).await, missed(&w, 1, on(2), Some(700)).await);
+    for old in [billed, gone] {
+        sqlx::query("UPDATE bookings.booking SET cancelled_at = now() - interval '3 days' WHERE id = $1").bind(old).execute(&w.pool).await.unwrap();
+    }
+    began(&w).await;
+    assert_eq!(by_hand(&w, next, true).await.status, StatusCode::CONFLICT, "the next bill has it");
+    let r = by_hand(&w, billed, false).await;
+    assert_eq!(
+        (r.status, r.body["field"].as_str(), lines(&w, billed).await),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("not_charged_elsewhere"), (0, 0)),
+        "{}",
+        r.body
+    );
+
+    let (one, two) = tokio::join!(by_hand(&w, billed, true), by_hand(&w, billed, true));
+    let mut said = [one.status, two.status];
+    said.sort();
+    assert_eq!(said, [StatusCode::CREATED, StatusCode::CONFLICT], "{} {}", one.body, two.body);
+    assert_eq!((lines(&w, billed).await, w.owes(0).await), ((1, 0), 1_500));
+    assert_eq!(waive(&w, gone).await.status, StatusCode::OK);
+    assert_eq!(by_hand(&w, gone, true).await.status, StatusCode::CONFLICT);
+
+    let run = w.billed().await;
+    w.sound().await;
+    assert_eq!((lines(&w, billed).await, lines(&w, gone).await, lines(&w, next).await), ((1, 0), (0, 0), (1, 0)));
     assert_eq!(check(&w, run).await["booking_fees"], json!([]));
+    // One that was billed by hand is given back like any other.
+    assert_eq!(waive(&w, billed).await.status, StatusCode::OK);
+    assert_eq!(lines(&w, billed).await, (1, 1));
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

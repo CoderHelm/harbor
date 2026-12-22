@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { count, date, many, money, month } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
-import { WaiveFee } from "./account";
+import { feeWords, SettleFee } from "./account";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
 import { how, NothingHere, signed, Sure, useDo, wrong, Wrong } from "./shared";
@@ -183,12 +183,12 @@ function Check({ run: r }: { run: Run }) {
         <Section title="Booking fees to look at">
           {c.booking_fees_minor > 0 && <p className="quiet">{money(c.booking_fees_minor, r.currency)} for late cancels and no shows is on no bill.</p>}
           <List label="Booking fees to look at" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => `${f.what}, ${date(f.on)}`} open={setWaiving} columns={[
-            { name: "Why", cell: (f) => <Problem>{f.reason === "give_back" ? "Billed, and not owed any more" : "Not billed"}</Problem> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
+            { name: "Why", cell: (f) => <Problem>{feeWords[f.reason]}</Problem> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
           ]} />
           {c.booking_fees.length > 100 && <p className="quiet">The first 100 of {count(c.booking_fees.length)}.</p>}
         </Section>
       )}
-      {waiving && <WaiveFee fee={waiving} currency={r.currency} onClose={() => setWaiving(undefined)} />}
+      {waiving && <SettleFee fee={waiving} currency={r.currency} onClose={() => setWaiving(undefined)} />}
       {asking && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
     </>
   );

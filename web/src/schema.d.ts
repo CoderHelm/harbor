@@ -817,6 +817,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bookings/{id}/bill-fee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["billBookingFee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bookings/{id}/cancel": {
         parameters: {
             query?: never;
@@ -3243,6 +3263,10 @@ export interface components {
             person?: string | null;
             plan: string;
         };
+        BillFee: {
+            /** @description Yes, the other system has not charged this fee and will not. */
+            not_charged_elsewhere: boolean;
+        };
         BillingAccount: {
             /** Format: date */
             blocked_since?: string | null;
@@ -3364,7 +3388,15 @@ export interface components {
             person: string;
             /** Format: uuid */
             person_id: string;
-            /** @description `not_billed`, or `give_back` when it was billed and the booking has no fee any more. */
+            /**
+             * @description - `not_billed`: the next bill has it.
+             *     - `before_harbor`: from before Harbor began to charge this payer.
+             *     - `went_back`: another system charges the payer again since.
+             *     - `theirs`: another system runs and charges this payer.
+             *     - `give_back`: it was billed, and the booking has no fee any more.
+             *
+             *     Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
+             */
             reason: string;
             /** @description The class or court. */
             what: string;
@@ -9240,6 +9272,55 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    billBookingFee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillFee"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
