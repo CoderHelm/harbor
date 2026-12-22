@@ -225,7 +225,7 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
              WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
          FROM bills b JOIN memberships.membership m ON m.id = b.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account a ON a.id = coalesce(b.account_id, b.own)
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
-         WHERE $4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = b.holder)
+         WHERE $4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id IN (b.holder, p.id))
          ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), b.first_day",
     )
     .bind(club)
@@ -237,16 +237,38 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
     .await?)
 }
 
-/// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment.
+/// Payers with a charge that has left Harbor and is not settled. It may be taken at any moment. For some people it
+/// is everyone who pays a part of what they have, also a company or a parent who is not one of them.
 pub async fn open_charges(db: &mut PgConnection, club: Uuid, turn: Option<Uuid>) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT DISTINCT coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') FROM billing.payment y JOIN billing.account a ON a.id = y.account_id
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
-         WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $2 AND h.person_id = p.id)) ORDER BY 1",
+         WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND ($2::uuid IS NULL OR y.account_id IN (SELECT account_id FROM platform.pays_for($1, ARRAY(SELECT person_id FROM platform.person_here WHERE turn_id = $2)))) ORDER BY 1",
     )
     .bind(club)
     .bind(turn)
     .fetch_all(db)
+    .await?)
+}
+
+/// Whoever pays a part of what these people have, is not one of them, and is still charged by the current system.
+/// Harbor bills nobody for a membership while it may not charge everyone who pays for it.
+#[derive(FromRow)]
+pub struct Outside {
+    pub name: String,
+    pub company: bool,
+}
+
+pub async fn pays_from_outside(db: &mut PgConnection, club: Uuid, people: &[Uuid]) -> Result<Option<Outside>> {
+    Ok(sqlx::query_as(
+        "SELECT w.name, w.company_id IS NOT NULL AS company FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND (w.person_id = ANY($2)) IS NOT TRUE AND platform.runner($1, 'payments', w.person_id) = 'there'
+           AND (o.person_id = ANY($2) OR EXISTS (SELECT 1 FROM memberships.membership_person p WHERE p.membership_id = m.id AND p.person_id = ANY($2) AND p.ends_on IS NULL))
+         ORDER BY 1 LIMIT 1",
+    )
+    .bind(club)
+    .bind(people)
+    .fetch_optional(db)
     .await?)
 }
 
