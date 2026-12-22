@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use bank::{bank_column, bank_numbers};
-pub use convert::{Converted, Example, Need, Review, Unknown, convert, review};
+pub use convert::{Converted, Example, Need, Review, Skipped, Unknown, convert, review};
 pub use fields::{Field, FieldKind, SUBJECTS, Subject, SubjectSpec, choices, field, fields};
 pub use guess::{guess, reuse};
 pub use own::own;

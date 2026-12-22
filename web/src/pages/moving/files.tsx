@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { ago, count, many, moment } from "../../format";
+import { ago, count, local, many, moment } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton } from "../../ui";
 import { send } from "../send";
 import { Connect } from "./connect";
@@ -77,7 +77,7 @@ function Deliveries({ source, feed }: { source: string; feed?: Feed }) {
     <>
       {held[0] && (
         <Now problem title={held.length === 1 ? "A delivery waits for you" : `${count(held.length)} deliveries wait for you`} action={<LinkButton to={`/move/${held[0].id}`}>Open it</LinkButton>}>
-          {held[0].held_why.map((w) => <p key={w}>{w}</p>)}
+          {held[0].held_why.map((w) => <p key={w}>{local(w)}</p>)}
           <p>Nothing of it was loaded.</p>
         </Now>
       )}

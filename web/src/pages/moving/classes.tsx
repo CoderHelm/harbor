@@ -14,6 +14,7 @@ export function Classes({ move: m }: { move: Move }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const [asking, setAsking] = useState(false);
   const take = useDo((activities: string[], key) => sure(() => api.POST("/v1/moves/{id}/turns", { params: { path: { id: m.id } }, headers: key, body: { what: "classes", activities, rehearsal: false, who: { people: [], plans: [], leave_out: [] } } })), () => { setAsking(false); setChosen([]); });
+  const stop = useDo((turn: string, key) => ask(api.POST("/v1/moves/{id}/turns/{turn}/stop", { params: { path: { id: m.id, turn } }, headers: key })));
   if (!m.club_id) return <p className="quiet">Load the club first.</p>;
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={8} />;
@@ -21,13 +22,15 @@ export function Classes({ move: m }: { move: Move }) {
   const there = kinds.filter((k) => k.runner === "there"), picked = there.filter((k) => chosen.includes(k.activity_id));
   const turns = m.turns.filter((t) => t.what === "classes");
   const busy = turns.find((t) => ["switching", "returning"].includes(t.state));
+  const failed = !busy && turns[0]?.failure ? turns[0] : undefined;
   const all = there.length > 0 && picked.length === there.length;
   const flip = (k: Kind) => setChosen(chosen.includes(k.activity_id) ? chosen.filter((c) => c !== k.activity_id) : [...chosen, k.activity_id]);
   const total = (of: "series" | "sessions" | "booked" | "waiting" | "without_coach" | "without_room") => picked.reduce((n, k) => n + k[of], 0);
   return (
     <>
       <div className="lead"><p>{!kinds.length ? "No class with a time ahead has come in for this club." : there.length === 0 ? "Harbor runs all classes of this club." : there.length === kinds.length ? "Your current system runs all classes. Names, descriptions and photographs are yours to write in Harbor already." : `Harbor runs ${kinds.length - there.length} of ${kinds.length} types of class.`}</p></div>
-      {busy && <Now label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`}><p role="status">This takes a few seconds.</p></Now>}
+      {busy && <Now label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`} action={busy.state === "switching" && <Button busy={stop.isPending} onClick={() => stop.mutate(busy.id)}>Stop</Button>}><p role="status">This takes a few seconds.{busy.state === "switching" && " If it is still here after a minute, stop it and try again. Until it is done, nothing has changed."}</p>{busy.failure && <p><Problem>{busy.failure}</Problem></p>}{stop.error && <Failed error={stop.error} />}</Now>}
+      {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{failed.failure} Nothing changed.</Problem></p></Now>}
       {kinds.length > 0 && (
         <Section title="Types of class" aside={there.length > 0 && <TextButton onClick={() => setChosen(all ? [] : there.map((k) => k.activity_id))}>{all ? "Choose none" : "Choose all"}</TextButton>}>
           <List

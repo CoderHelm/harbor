@@ -123,6 +123,10 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::conflict("The month has not been worked out yet."));
     }
 
+    if let Some(place) = &app.place {
+        place.allow_comparison(tx, body.csv.len()).await?;
+    }
+
     let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(body.csv.as_bytes());
     let unread = |e: csv::Error| Error::invalid("csv", format!("The file could not be read. {e}"));
     let headings = reader.headers().map_err(unread)?.clone();

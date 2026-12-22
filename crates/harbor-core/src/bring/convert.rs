@@ -9,6 +9,7 @@ use super::read::{Sketch, parts};
 use super::{BalanceMeans, DateOrder, FieldKind, Recipe, SKIP, Subject, Table, TableRecipe, choices, field};
 use crate::check::Folder;
 use crate::format::{self, FILES};
+use crate::shares::{Listed, Unbilled};
 
 /// Where a row came from: the table and the line in it.
 type Place = (String, u64);
@@ -19,8 +20,24 @@ pub struct Converted {
     pub places: HashMap<(String, u64), Place>,
     /// Rows a person chose to leave behind, with the reason.
     pub left: Vec<(Place, String)>,
+    /// The same rows, to count them and to see which were paid for.
+    pub skipped: Vec<Skipped>,
     /// Rows that say something else about a person than the first one, which is the one kept.
     pub differing: Vec<(Place, String)>,
+}
+
+/// A row that was left behind, because of a word somebody said to leave out.
+#[derive(Debug, Clone)]
+pub struct Skipped {
+    pub place: Place,
+    /// What the column is, such as `membership status`.
+    pub what: String,
+    pub value: String,
+    /// What it cost, where the row says so.
+    pub price: Option<i64>,
+    pub currency: String,
+    /// When it has a price and no last day that has passed.
+    pub paid: Option<Unbilled>,
 }
 
 struct Line {
@@ -52,6 +69,7 @@ struct Making<'a> {
     /// People by email.
     emails: HashMap<String, Vec<String>>,
     left: Vec<(Place, String)>,
+    skipped: Vec<Skipped>,
     differing: Vec<(Place, String)>,
 }
 
@@ -109,6 +127,7 @@ pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted
         companies: HashMap::new(),
         emails: HashMap::new(),
         left: Vec::new(),
+        skipped: Vec::new(),
         differing: Vec::new(),
     };
     // What others point at comes first.
@@ -205,11 +224,56 @@ impl Making<'_> {
         }
         let chosen = self.recipe.values.get(name).and_then(|m| m.get(&v.to_lowercase())).map(String::as_str);
         if chosen == Some(SKIP) {
-            let label = field(r.table.subject, name).map_or(name, |f| f.label);
-            self.left.push((r.place(), format!("Left out, because {} is \"{v}\".", label.to_lowercase())));
+            let what = field(r.table.subject, name).map_or(name, |f| f.label).to_lowercase();
+            self.left.push((r.place(), format!("Left out, because {what} is \"{v}\".")));
+            let skipped = self.skip(r, what, v);
+            self.skipped.push(skipped);
             return None;
         }
         Some(chosen.or_else(|| word(name, v)).unwrap_or(v).into())
+    }
+
+    /// Whether somebody without a plan still has a price. The check refuses that as a membership, so that it is on the list
+    /// of those nobody would bill.
+    fn pays_for_nothing(&self, r: &Their) -> bool {
+        let price = r.money("price");
+        let state = r.raw("state");
+        let ours = self.recipe.values.get("state").and_then(|m| m.get(&state.to_lowercase())).map(String::as_str).or_else(|| word("state", state));
+        let over = ours.unwrap_or(state).eq_ignore_ascii_case("ended") || r.date("ends_on").parse::<NaiveDate>().is_ok_and(|last| last < self.today);
+        !price.is_empty() && price.parse::<f64>() != Ok(0.0) && !over
+    }
+
+    fn skip(&self, r: &Their, what: String, value: &str) -> Skipped {
+        let named = if r.get("club").is_empty() { self.recipe.defaults.club.trim() } else { r.get("club") };
+        let (club, currency) = match self.clubs.get(&named.to_lowercase()) {
+            Some(c) => (c.id.clone(), c.currency.clone()),
+            None => (slug(named), self.recipe.defaults.currency.to_uppercase()),
+        };
+        // The price of a plan is nobody's bill.
+        let text = if matches!(r.table.subject, Subject::Memberships | Subject::People) { r.money("price") } else { String::new() };
+        let price = crate::money::parse(&text, &currency).ok();
+        let on = |field: &str| r.date(field).parse::<NaiveDate>().ok();
+        let (starts, ends, billed) = (on("starts_on"), on("ends_on"), on("billed_through"));
+        let over = ends.is_some_and(|last| last < self.today || billed.is_some_and(|b| last <= b));
+        let paid = (!text.is_empty() && price != Some(0) && !over).then(|| {
+            let person = if r.table.subject == Subject::People { r.get("person_id").to_string() } else { self.who(r) };
+            let plan = self.plans.get(&r.get("plan").to_lowercase()).cloned().unwrap_or_else(|| r.get("plan").into());
+            let id = if r.get("membership_id").is_empty() { slug(&format!("{person} {plan} {}", r.date("starts_on"))) } else { r.get("membership_id").into() };
+            let payer = if r.get("payer_id").is_empty() { person.clone() } else { r.get("payer_id").into() };
+            Unbilled {
+                id,
+                lines: Vec::new(),
+                cause: None,
+                club,
+                plan,
+                currency: currency.clone(),
+                prices: price.into_iter().collect(),
+                payers: Some(payer).filter(|p| !p.is_empty()).map(|key| Listed { file: "people".into(), key }).into_iter().collect(),
+                covers: Some(person).filter(|p| !p.is_empty()).into_iter().collect(),
+                from: billed.and_then(|d| d.succ_opt()).max(starts),
+            }
+        });
+        Skipped { place: r.place(), value: value.into(), what, price, currency, paid }
     }
 
     fn club_row(&mut self, r: &Their) {
@@ -400,7 +464,7 @@ impl Making<'_> {
             let key = format!("{guardian}-{id}-guardian");
             self.add("relationships", &[("id", &key), ("from_person_id", guardian), ("to_person_id", &id), ("kind", "guardian")], Some(place.clone()), true);
         }
-        if r.has("plan") && !r.get("plan").is_empty() {
+        if !r.get("plan").is_empty() || self.pays_for_nothing(r) {
             self.membership(r, &id);
         }
         if !r.get("balance").is_empty() {
@@ -656,7 +720,7 @@ impl Making<'_> {
             }
             folder.insert(format!("{}.csv", spec.name), csv.into_inner().unwrap_or_default());
         }
-        Converted { folder, places, left: self.left, differing: self.differing }
+        Converted { folder, places, left: self.left, skipped: self.skipped, differing: self.differing }
     }
 }
 

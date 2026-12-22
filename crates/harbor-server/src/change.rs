@@ -2,11 +2,11 @@
 
 use std::cell::Cell;
 
-use axum::extract::{FromRequestParts, MatchedPath, Request};
+use axum::Json;
+use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, Json};
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
@@ -33,6 +33,7 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/billing/payout-lines/{id}/settle"),
     ("POST", "/v1/billing/runs/{id}"),
     ("POST", "/v1/billing/splits"),
+    ("POST", "/v1/billing/splits/{id}"),
     ("POST", "/v1/billing/splits/{id}/end"),
     ("POST", "/v1/billing/write-offs/{id}"),
     ("POST", "/v1/bookings/{id}/bill-fee"),
@@ -66,7 +67,7 @@ fn sent_key(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// Stands before every route and turns back a request that needs a key and has none.
-pub async fn needs_key(Extension(app): Extension<App>, path: MatchedPath, request: Request, next: Next) -> Response {
+pub async fn needs_key(State(app): State<App>, path: MatchedPath, request: Request, next: Next) -> Response {
     if sent_key(request.headers()).is_some() || !NEEDS_KEY.contains(&(request.method().as_str(), path.as_str())) {
         return next.run(request).await;
     }

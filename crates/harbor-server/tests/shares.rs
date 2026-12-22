@@ -9,7 +9,7 @@ use std::time::Instant;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, month, send};
 use chrono::{Days, Months};
-use common::{actor, app, folder, with_key};
+use common::{actor, app, folder, with_person};
 use harbor::app::App;
 use harbor::export;
 use harbor::imports::{self, Import, run_folder};
@@ -60,7 +60,7 @@ fn agrees(i: &Import) -> bool {
 
 async fn desk(app: &App) -> World {
     let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&app.pool).await.unwrap();
-    let w = World { app: app.clone(), pool: app.pool.clone(), desk: with_key(app, EVERYTHING).await, club, accounts: vec![] };
+    let w = World { app: app.clone(), pool: app.pool.clone(), desk: with_person(app, EVERYTHING).await, club, accounts: vec![] };
     w.set(json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })).await;
     w
 }

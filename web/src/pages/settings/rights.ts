@@ -5,7 +5,7 @@ import type { Session } from "../../session";
 export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Members", items: [["people.read", "See members and contact details"], ["people.write", "Edit members"]] },
   { group: "Memberships", items: [["memberships.read", "See memberships"], ["memberships.write", "Start, freeze, change and end memberships"]] },
-  { group: "Money", items: [["billing.read", "See bills and balances"], ["billing.write", "Take payments and send bills"], ["billing.refund", "Refund a payment"]] },
+  { group: "Money", items: [["billing.read", "See bills and balances"], ["billing.write", "Take payments and send bills"], ["billing.refund", "Give back more than the limit, and approve"]] },
   { group: "Schedule", items: [["schedule.own", "See their own classes and check people in"], ["schedule.read", "See the schedule"], ["schedule.write", "Change the schedule"], ["bookings.write", "Book and cancel for members"]] },
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors and entry"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
@@ -13,13 +13,21 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Data", items: [["imports.run", "Move data in"], ["imports.deliver", "Hand over files for one import source"], ["export.read", "Take a copy of everything"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
+/** Off unless somebody chooses them for a key, and marked wherever they show. */
+export const sensitive = ["health.read", "billing.write", "billing.refund"];
 /** Only someone who may do everything can give these to a key. */
-export const sensitive = ["health.read"];
+export const guarded = ["health.read"];
+/** What some mean for a key, which can do less with them than a person. */
+const forKeys: Record<string, string> = {
+  "billing.write": "Send bills and take payments, also from a card on file. It gives nothing back",
+  "billing.refund": "Give money back: refunds, credit and credit notes, up to the limit of the club",
+};
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;
+export const rightOfKey = (permission: string) => forKeys[permission] ?? right(permission);
 /** Only what this Harbor knows. A newer server's permission still shows, by its own name. */
-export const grouped = (known: string[]) => {
-  const all = rights.map((g) => ({ group: g.group, items: g.items.filter(([p]) => known.includes(p)) })).filter((g) => g.items.length);
+export const grouped = (known: string[], key?: boolean) => {
+  const all = rights.map((g) => ({ group: g.group, items: g.items.filter(([p]) => known.includes(p)).map(([p, said]): [string, string] => [p, (key && forKeys[p]) || said]) })).filter((g) => g.items.length);
   const other = known.filter((p) => !words.has(p)).map((p): [string, string] => [p, p]);
   return other.length ? [...all, { group: "Other", items: other }] : all;
 };

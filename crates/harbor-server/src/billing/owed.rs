@@ -137,21 +137,32 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
 
 /// The first month from this one on for which a run at the club bills this membership something, by how it would stand then.
 pub(super) async fn next(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Option<(NaiveDate, Vec<Owed>)>> {
+    Ok(coming(db, k, club, 1).await?.pop())
+}
+
+/// Up to `many` months from this one on for which a run bills this membership something, each as if the ones before it were billed.
+pub(super) async fn coming(db: &mut PgConnection, k: &Known, club: &Club, many: usize) -> Result<Vec<(NaiveDate, Vec<Owed>)>> {
     let all = std::slice::from_ref(k);
     let (billed, done) = behind(db, all).await?;
     let names = names(db, all).await?;
     let billed = billed.get(&k.membership_id).map(Vec::as_slice).unwrap_or_default();
     let mut month = month_of(club.today.max(k.life.starts_on)).0;
+    let mut found = Vec::new();
     // Two years ahead is past the next payment of anything that still has one.
     for _ in 0..25 {
+        let floor = if found.is_empty() { month - Months::new(1) } else { month };
         let mut out = Vec::new();
-        of(k, club.id, (month - Months::new(1), month_of(month).1), Since::LastBilled, billed, &done, &names, &mut out);
+        of(k, club.id, (floor, month_of(month).1), Since::LastBilled, billed, &done, &names, &mut out);
+        out.retain(|o| found.is_empty() || o.from >= month);
         if out.iter().flat_map(|o| &o.lines).any(|l| l.amount_minor != 0) {
-            return Ok(Some((month, out)));
+            found.push((month, out));
+        }
+        if found.len() == many {
+            break;
         }
         month = month + Months::new(1);
     }
-    Ok(None)
+    Ok(found)
 }
 
 pub(super) async fn names(db: &mut PgConnection, all: &[Known]) -> Result<HashMap<Uuid, String>> {

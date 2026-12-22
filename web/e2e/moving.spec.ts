@@ -187,6 +187,8 @@ test("two months of billing are compared, by cause", async () => {
   await say("Students keep the price of last year until August.", "Explain");
   await expect(page.getByText(/Explained by .*Students keep/)).toBeVisible();
   await view("Steps");
+  await expect(page.getByRole("row", { name: /Keep current/ })).toContainText(/The newest data is from [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\./);
+  await expect(page.getByRole("row", { name: /1\. Collect/ })).toContainText(/[A-Z][a-z]{2} \d{1,2}(, \d{4})? to ([A-Z][a-z]{2} )?\d{1,2}/);
   await fine("steps");
 });
 
@@ -195,9 +197,19 @@ test("classes say who runs them, and Harbor takes one type over", async () => {
   await page.getByRole("checkbox", { name: "Morning Swim" }).check();
   await fine("classes");
   await page.getByRole("button", { name: "Take these over" }).click();
+  // The first look at the classes after the press may still come before Harbor has them.
+  const classes = `**/v1/moves/${move.split("/").pop()}/classes`;
+  let asked = 0, early = "";
+  await page.route(classes, async (route) => {
+    if (asked++ > 0) return route.continue();
+    await route.fulfill({ status: 200, contentType: "application/json", body: early });
+  });
+  early = await (await page.request.get(classes.replace("**", ""))).text();
   await page.getByRole("dialog").getByRole("button", { name: "Take over now" }).click();
-  await expect(page.getByRole("row", { name: /^Morning Swim/ })).toContainText("Harbor", { timeout: 20_000 });
-  await expect(page.getByRole("row", { name: /^Yoga/ })).toContainText("Your current system");
+  const kinds = page.getByRole("table", { name: "Types of class" });
+  await expect(kinds.getByRole("row", { name: /^Morning Swim/ })).toContainText("Harbor", { timeout: 20_000 });
+  await expect(kinds.getByRole("row", { name: /^Yoga/ })).toContainText("Your current system");
+  await expect(page.getByRole("table", { name: "Taken over so far" }).getByRole("row", { name: /^Morning Swim/ })).toHaveCount(1);
 });
 
 test("moving one member shows everyone who has to come along", async () => {

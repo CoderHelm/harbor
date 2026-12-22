@@ -16,7 +16,7 @@ use super::{csv_file, hold, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Fills both sheets with Harbor's own lines. The rehearsal is two days before the switch.
 pub(crate) async fn seed(db: &mut PgConnection, move_id: Uuid, switch_on: NaiveDate) -> Result<()> {
@@ -175,9 +175,10 @@ pub async fn add(
     Path(id): Path<Uuid>,
     Query(q): Query<Which>,
     headers: HeaderMap,
-    Json(body): Json<LineChoice>,
+    body: Sent<LineChoice>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let at = body.at()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/sheet {}", q.rehearsal));
     let tx = &mut change.tx;
@@ -209,9 +210,10 @@ pub async fn update(
     caller: Caller,
     Path((id, at_line)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
-    Json(body): Json<LineChoice>,
+    body: Sent<LineChoice>,
 ) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     let at = body.at()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/moves/{id}/sheet/{at_line}"));
     let tx = &mut change.tx;

@@ -25,7 +25,7 @@ use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, expected_version};
 use crate::db::lock_key;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::moves::connections::{ConnectionAct, DoConnection, admin, hidden, password, unsaid};
 use crate::moves::feeds;
 use crate::providers::when_ready;
@@ -112,12 +112,8 @@ fn allowed(app: &App, code: &str) -> Result<()> {
 }
 
 /// No key of value can be typed into the demo, so nobody has to sign in again there.
-fn may_change(app: &App, caller: &Caller, code: &str) -> Result<()> {
-    if app.place.is_none() {
-        return admin(app, caller);
-    }
-    caller.need("imports.run")?;
-    allowed(app, code)
+fn may_change(app: &App, caller: &Caller) -> Result<()> {
+    if app.place.is_some() { caller.need("imports.run") } else { admin(app, caller) }
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -332,8 +328,10 @@ pub struct ConnectApp {
 /// Connect the app a club uses today, or change how. Harbor tries it at once and keeps nothing of what it reads.
 #[utoipa::path(put, path = "/v1/feeds/{source}/app", operation_id = "saveAppConnection", tag = "Moving data", request_body = ConnectApp, params(("source" = String, Path)),
     responses((status = 200, body = AppConnection), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<ConnectApp>) -> Result<Answer> {
-    may_change(&app, &caller, &body.connector)?;
+pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<ConnectApp>) -> Result<Answer> {
+    may_change(&app, &caller)?;
+    let Json(body) = body?;
+    allowed(&app, &body.connector)?;
     feeds::named_well(&source)?;
     catch_up(&app).await?;
     let it = connectors::find(&body.connector).ok_or_else(|| Error::invalid("connector", "Harbor has no connector for this app."))?;
@@ -416,8 +414,9 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
 /// Try an app, start reading, or stop.
 #[utoipa::path(post, path = "/v1/feeds/{source}/app", operation_id = "useAppConnection", tag = "Moving data", request_body = DoConnection, params(("source" = String, Path)),
     responses((status = 200, body = AppConnection), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, Json(body): Json<DoConnection>) -> Result<Answer> {
+pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap, body: Sent<DoConnection>) -> Result<Answer> {
     caller.need("imports.run")?;
+    let Json(body) = body?;
     settle(&app).await?;
     let mut change = begin_change!(app, caller, headers, (&source, &body), "useAppConnection");
     let tx = &mut change.tx;
@@ -457,7 +456,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(source): Path<Stri
 #[utoipa::path(delete, path = "/v1/feeds/{source}/app", operation_id = "forgetAppConnection", tag = "Moving data", params(("source" = String, Path)),
     responses((status = 200), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn remove(State(app): State<App>, caller: Caller, Path(source): Path<String>, headers: HeaderMap) -> Result<Answer> {
-    may_change(&app, &caller, PRETEND_CODE)?;
+    may_change(&app, &caller)?;
     catch_up(&app).await?;
     let mut change = begin_change!(app, caller, headers, &source, "forgetAppConnection");
     let tx = &mut change.tx;

@@ -1,24 +1,23 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test as plain } from "@playwright/test";
-import { link } from "./sign-in";
-
-const test = plain.extend<object, { session: Awaited<ReturnType<import("@playwright/test").BrowserContext["storageState"]>> }>({
-  session: [async ({ browser }, use) => {
-    const page = await browser.newPage();
-    await page.goto(link());
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await use(await page.context().storageState());
-    await page.close();
-  }, { scope: "worker" }],
-  storageState: ({ session }, use) => use(session),
-});
+import { expect, type Page } from "@playwright/test";
+import { test } from "./sign-in";
 
 type Run = { id: string; club_id: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; due_minor: number; in_flight: boolean };
-const get = async <T>(page: Page, path: string) => (await (await page.request.get(path)).json()) as T;
+const get = async <T>(page: Page, path: string) => {
+  const answer = await page.request.get(path);
+  if (!answer.ok()) throw new Error(`${path} was answered ${answer.status()}: ${await answer.text()}`);
+  return (await answer.json()) as T;
+};
 const runs = (page: Page) => get<Run[]>(page, "/v1/billing/runs");
 const debts = async (page: Page) => (await get<{ debts: Debt[] }>(page, "/v1/billing/debts?limit=100")).debts;
 const billed = async (page: Page) => (await runs(page)).find((r) => r.state === "done")!;
+
+/** A live membership of somebody who owes, and somebody else to share it with. */
+async function shared(page: Page) {
+  const all = await Promise.all((await debts(page)).filter((d) => d.person_id).slice(0, 8).map((d) => get<{ id: string; state: string; price_minor: number }[]>(page, `/v1/people/${d.person_id}/memberships`)));
+  return all.flat().find((m) => m.state === "active" && m.price_minor > 0)!;
+}
 
 async function sound(page: Page, name: string) {
   await expect(page.locator(".loading")).toHaveCount(0);
@@ -53,6 +52,7 @@ const places: Record<string, (page: Page) => Promise<string>> = {
   "accounts and tax": async (page) => { await chooseClub(page); return "/billing-setup/accounts"; },
   "bills to companies": async (page) => { await chooseClub(page); return "/billing-setup/companies"; },
   matching: async (page) => { await chooseClub(page); return "/matching"; },
+  "who pays for a membership": async (page) => `/billing/share/${(await shared(page)).id}`,
   "the payments of a member": async (page) => `/members/${(await debts(page)).find((d) => d.person_id)!.person_id}/payments`,
 };
 for (const colorScheme of ["light", "dark"] as const) {
@@ -108,3 +108,104 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
   await expect(page.getByRole("dialog").getByRole("button", { name: /^Refund / })).toBeVisible();
   await page.screenshot({ path: "shots/billing-refund.png" });
 });
+
+test("whoever may only look sees who can do the rest", async ({ page }) => {
+  await chooseClub(page);
+  await page.route("**/v1/session", async (route) => {
+    const answer = await route.fetch(), session = await answer.json();
+    await route.fulfill({ response: answer, json: { ...session, permissions: { "billing.read": null, "people.read": null, "memberships.read": null } } });
+  });
+  const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
+  const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
+  const tries: [string, string, string[]][] = [
+    ["/billing", "Take payments and send bills", ["Compare with another system"]],
+    [`/billing/${open.id}`, "Take payments and send bills", ["Start billing", "Approve", "More"]],
+    [`/members/${debt.person_id}/payments`, "Take payments and send bills", ["Take payment", "Remove", "Use first"]],
+    [`/invoices/${invoices[0]!.id}`, "Take payments and send bills", ["Take payment", "More"]],
+    ["/matching", "Take payments and send bills", ["Record a deposit"]],
+    [`/billing/share/${(await shared(page)).id}`, "Take payments and send bills", ["Add a payer", "Change", "End", "Remove"]],
+    ["/billing-setup", "Change sign-in, API keys and updates", ["Change"]],
+    ["/billing-setup/provider", "Change sign-in, API keys and updates", ["Change", "Add a provider"]],
+    ["/billing-setup/companies", "Take payments and send bills", []],
+  ];
+  for (const [n, [at, says, gone]] of tries.entries()) {
+    await page.goto(at);
+    await expect(page.getByText(`ask somebody whose role has "${says}"`).first(), at).toBeVisible();
+    for (const name of gone) await expect(page.getByRole("main").getByRole("button", { name, exact: true }), `${name} at ${at}`).toHaveCount(0);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: `shots/billing-only-looking-${n}-${width}.png`, fullPage: true });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+  await page.goto("/owed");
+  await page.locator("table .opens").first().click();
+  await expect(page.locator(".drawer").getByText("ask somebody whose role has")).toBeVisible();
+  await expect(page.locator(".drawer").getByRole("button", { name: "Take payment" })).toHaveCount(0);
+});
+
+for (const width of [1440, 390]) {
+  test(`a bill is shared, changed and put back at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const m = await shared(page), before = await get<{ payer: string; bills: { total_minor: number }[]; changes: { what: string }[] }>(page, `/v1/memberships/${m.id}/shares`);
+    const { people } = await get<{ people: { first_name: string; last_name: string }[] }>(page, "/v1/people?limit=50");
+    const other = people.map((p) => `${p.first_name} ${p.last_name}`).find((n) => n !== before.payer)!;
+    const saved: string[] = [];
+    page.on("request", (r) => { if (r.method() === "POST" && /splits(\/|$)/.test(r.url()) && !r.url().endsWith("/preview")) saved.push(r.url()); });
+    await page.goto(`/billing/share/${m.id}`);
+    await page.getByRole("button", { name: "Add a payer" }).click();
+    const dialog = page.getByRole("dialog"), save = dialog.getByRole("button", { name: "Add", exact: true });
+    await dialog.getByLabel("Person", { exact: true }).fill(other);
+    await dialog.getByRole("option", { name: other }).first().click();
+
+    // Parts that come to more than the price are refused in words, and nothing can be pressed.
+    await dialog.getByLabel("Amount", { exact: true }).fill("99999");
+    await expect(dialog.getByText(/the parts would come to .* Make a part smaller/)).toBeVisible();
+    await expect(save).toBeDisabled();
+    await page.screenshot({ path: `shots/billing-share-refused-${width}.png` });
+
+    await dialog.getByLabel("How much").selectOption("percent");
+    await dialog.getByLabel("Percent", { exact: true }).fill("25");
+    await expect(save).toBeEnabled();
+    await expect(dialog.locator(".sum").first()).toContainText(other);
+    await expect(dialog.locator(".sum").first()).toContainText("Together");
+    if (width === 1440) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        for (const across of [1440, 768, 390]) {
+          await page.setViewportSize({ width: across, height: 900 });
+          await page.screenshot({ path: `shots/billing-share-form-${across}-${colorScheme}.png` });
+          expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${across}`).toBeLessThanOrEqual(0);
+        }
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.setViewportSize({ width, height: 900 });
+    }
+    expect(saved).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect((await new AxeBuilder({ page }).include("dialog").analyze()).violations.map((v) => v.id)).toEqual([]);
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText("25% of the price").first()).toBeVisible();
+    await expect(page.getByText(`${other} added by`).first()).toBeVisible();
+    // One line for one addition, beside whatever was done before.
+    const history = async () => (await get<typeof before>(page, `/v1/memberships/${m.id}/shares`)).changes.map((c) => c.what);
+    const was = before.changes.map((c) => c.what);
+    expect(await history()).toEqual(["added", ...was]);
+
+    await page.getByRole("button", { name: `Change what ${other} pays` }).click();
+    await dialog.getByLabel("How much").selectOption("rest");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(`What ${other} does not pay`)).toBeVisible();
+    await page.screenshot({ path: `shots/billing-shared-${width}.png`, fullPage: true });
+
+    await page.getByRole("button", { name: `Remove the part of ${other}` }).click();
+    await dialog.getByRole("button", { name: "Remove" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(`${other} removed by`).first()).toBeVisible();
+    expect(await history()).toEqual(["removed", "changed", "added", ...was]);
+    const after = await get<typeof before>(page, `/v1/memberships/${m.id}/shares`);
+    expect(after.bills).toEqual(before.bills);
+  });
+}

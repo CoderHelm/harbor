@@ -6,19 +6,19 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, club, membership, missed, month, on, send, world};
-use chrono::Days;
-use common::{Reply, app, with_key};
+use chrono::{Days, NaiveDate};
+use common::{Reply, app, with_person};
 use harbor::billing::{ahead, payments, runs, stops};
 use harbor::memberships::known;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 /// Lets a fee go, as somebody at the desk who may also bill.
 async fn waive(w: &World, booking: Uuid) -> Reply {
     let mut may = EVERYTHING.to_vec();
     may.push("bookings.write");
-    let desk = with_key(&w.app, &may).await;
+    let desk = with_person(&w.app, &may).await;
     send(&desk, "POST", &format!("/v1/bookings/{booking}/waive-fee"), json!({ "reason": "The train was late" }), None).await
 }
 
@@ -241,4 +241,67 @@ async fn a_guest_gets_a_bill_of_their_own(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!((owed, w.provider_took().await), (vec![(guest, 1_500)], PRICE));
+}
+
+async fn hold(tx: &mut PgConnection, sql: &'static str, id: Uuid) {
+    sqlx::query(sql).bind(id).execute(tx).await.expect("nobody waits in a circle");
+}
+
+/// Holds what two people becoming one holds, in the same order. Between the people and the bookings `other` has to be waiting.
+async fn meets<T>(w: &World, who: Uuid, booking: Uuid, other: impl Future<Output = T>) -> T {
+    let mut tx = w.pool.begin().await.unwrap();
+    hold(&mut tx, "SELECT 1 FROM billing.account WHERE person_id = $1 FOR UPDATE", who).await;
+    hold(&mut tx, "SELECT 1 FROM people.person WHERE id = $1 FOR UPDATE", who).await;
+    let merge = async {
+        for _ in 0..600 {
+            let waits = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+            if sqlx::query_scalar::<_, i64>(waits).fetch_one(&w.pool).await.unwrap() > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let theirs =
+            "SELECT 1 FROM memberships.membership WHERE id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1) FOR UPDATE";
+        hold(&mut tx, theirs, who).await;
+        hold(&mut tx, "UPDATE bookings.booking SET version = version + 1 WHERE id = $1", booking).await;
+        tx.commit().await.unwrap();
+    };
+    tokio::join!(other, merge).0
+}
+
+/// The fee of a member for whom somebody else pays, or who pays by themselves.
+async fn fee_of(w: &World, who: Uuid, day: NaiveDate, amount: i64) -> Uuid {
+    let booking = missed(w, 0, day, Some(amount)).await;
+    sqlx::query("UPDATE bookings.booking SET person_id = $1 WHERE id = $2").bind(who).bind(booking).execute(&w.pool).await.unwrap();
+    booking
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_and_two_records_becoming_one_take_turns(pool: PgPool) {
+    let app = app(pool);
+    for payer_too in [true, false] {
+        let w = club(app.clone(), if payer_too { "p" } else { "c" }, &["good"]).await;
+        let person: Uuid = if payer_too {
+            sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap()
+        } else {
+            let child = Uuid::now_v7();
+            sqlx::query("INSERT INTO people.person (id, first_name, last_name) VALUES ($1, 'Kit', 'Moss')").bind(child).execute(&w.pool).await.unwrap();
+            let sql = "UPDATE memberships.membership_person SET person_id = $1 WHERE membership_id = $2";
+            sqlx::query(sql).bind(child).bind(membership(&w, 0).await).execute(&w.pool).await.unwrap();
+            child
+        };
+        let first = fee_of(&w, person, on(1), 1_500).await;
+        let run = w.started().await;
+        assert!(meets(&w, person, first, runs::bill(&w.app, run, None)).await.unwrap());
+        assert_eq!((lines(&w, first).await, w.provider_took().await), ((1, 0), PRICE + 1_500));
+
+        // One is on a bill, and the other on none yet.
+        let second = fee_of(&w, person, on(2), 700).await;
+        for booking in [first, second] {
+            let r = meets(&w, person, booking, waive(&w, booking)).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        }
+        assert_eq!((lines(&w, first).await, lines(&w, second).await), ((1, 1), (0, 0)));
+        w.sound().await;
+    }
 }
