@@ -1,14 +1,35 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import api, { ask, Failure, once, type Schemas } from "../../api";
 import { date, local } from "../../format";
-import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, Tick, toast } from "../../ui";
+import { Button, Choose, DateField, Dialog, Field, MoneyField, Problem, TextButton, Tick, toast } from "../../ui";
 import { type Held, seen, useChoices, useFresh, useSettled, useUndo, type Wanted } from "./data";
 import { WhatChanges } from "./effect";
 
 export type Wish = { on?: string | null; change: Wanted };
+const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 /** What is wrong with one field, by its name in the API. */
 export type Wrong = (field: string) => string | undefined;
+
+/** The rows of an outcome that are out of sight below the buttons, by name. */
+function useBelow(form: RefObject<HTMLFormElement | null>, shown: unknown) {
+  const [below, setBelow] = useState<string[]>([]);
+  useEffect(() => {
+    const scroller = form.current?.closest("dialog"), buttons = form.current?.querySelector("footer");
+    if (!scroller || !buttons) return;
+    const look = () => {
+      const edge = buttons.getBoundingClientRect().top;
+      const names = [...form.current!.querySelectorAll(".outcome dl > div")].filter((row) => row.getBoundingClientRect().bottom > edge + 1).map((row) => row.querySelector("dt")!.textContent!);
+      setBelow((was) => (was.join() === names.join() ? was : names));
+    };
+    look();
+    const size = new ResizeObserver(look);
+    size.observe(form.current!); size.observe(scroller);
+    scroller.addEventListener("scroll", look, { passive: true });
+    return () => { size.disconnect(); scroller.removeEventListener("scroll", look); };
+  }, [form, shown]);
+  return below;
+}
 
 /**
  * One change to a membership: its fields, what it would do, the reason, and the button that does it.
@@ -17,6 +38,7 @@ export type Wrong = (field: string) => string | undefined;
 export function Change({ held, title, button, wish, said, onClose, children }: {
   held: Held; title: string; button: string; wish: Wish | null; /** Said once it is saved. */ said?: (effect: Schemas["Effect"]) => string; onClose: () => void; children?: (wrong: Wrong) => ReactNode;
 }) {
+  const form = useRef<HTMLFormElement>(null);
   const [reason, setReason] = useState("");
   const [waive, setWaive] = useState(false);
   const [key] = useState(once);
@@ -31,6 +53,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   // The button saves what is shown, so it waits until the two are the same.
   const shown = wish && !effect.error ? effect.data : undefined;
   const ready = shown && settled === text && !effect.isPlaceholderData;
+  const below = useBelow(form, shown);
   const save = useMutation({
     mutationFn: () => ask(api.POST("/v1/memberships/{id}/changes", { params: seen(held.id, shown!.version), headers: key, body: { ...JSON.parse(text!), reason, waive } })),
     onSuccess: (made) => { fresh(); toast(said?.(shown!) ?? `${made.title}, from ${date(made.on)}.`, () => undo(made)); onClose(); },
@@ -44,7 +67,7 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
   const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(); };
   return (
     <Dialog title={title} wide onClose={onClose}>
-      <form onSubmit={submit} noValidate onChange={() => save.error && save.reset()}>
+      <form ref={form} onSubmit={submit} noValidate onChange={() => save.error && save.reset()}>
         {fields}
         <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} maxLength={500} autoComplete="off" />
         <div className="outcome" aria-busy={wish !== null && !ready}>
@@ -52,7 +75,10 @@ export function Change({ held, title, button, wish, said, onClose, children }: {
           {loose && <p role="alert"><Problem>{loose}</Problem></p>}
         </div>
         {shown?.needs_waiver && <div><Tick label="Do it anyway, against the terms" checked={waive} onChange={(e) => setWaive(e.target.checked)} />{wrong("waive") && <p className="wrong">Tick this to go ahead.</p>}</div>}
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{button}</Button></footer>
+        <footer>
+          {below.length > 0 && <TextButton onClick={() => form.current!.querySelector(".outcome dl > div:last-child")!.scrollIntoView({ block: "nearest" })}>More below: {list.format(below.map((name, n) => (n ? name[0]!.toLowerCase() + name.slice(1) : name)))}</TextButton>}
+          <Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{button}</Button>
+        </footer>
       </form>
     </Dialog>
   );

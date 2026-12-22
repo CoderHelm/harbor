@@ -109,6 +109,33 @@ test("two records of one person become one and the old address still works", asy
   await expect(page.getByRole("heading", { level: 1, name: keep.last_name })).toBeVisible();
 });
 
+test("two places in one class are said before the records become one", async ({ page }) => {
+  const keep = await someone(page, "Wren"), gone = await someone(page, "Wren");
+  const club = (await read<Row[]>(page, "/v1/clubs"))[0]!.id, day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const { sessions } = await read<{ sessions: { id: string; name: string; state: string; offering_id: string | null; taken: number; capacity: number }[] }>(page, `/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(6)}`);
+  const session = sessions.find((s) => s.state === "published" && !s.offering_id && s.capacity - s.taken > 1)!;
+  for (const person of [keep, gone]) expect((await page.request.post("/v1/bookings", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { session_id: session.id, person_id: person.id, reason: "Trial class" } })).status()).toBe(201);
+  await page.goto(`/members/${keep.id}/merge?with=${gone.id}`);
+  await expect(page.getByText(`Both are booked into ${session.name} on`)).toBeVisible();
+  await accessible(page);
+  await page.getByLabel("How do you know it is one person?").fill("Same card");
+  await page.getByRole("button", { name: "Make one record" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: keep.last_name })).toBeVisible();
+  await page.getByRole("link", { name: "Bookings", exact: true }).click();
+  await expect(page.getByRole("link", { name: session.name })).toHaveCount(1);
+});
+
+test("what is out of sight below the buttons is named there", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(await active(page));
+  await opened.freezing!(page);
+  const box = page.getByRole("dialog"), more = box.getByRole("button", { name: /^More below: .*billed too much/i });
+  await more.click();
+  await expect(box.getByText("It does not come off the next payment")).toBeInViewport({ ratio: 1 });
+  await expect(more).toBeHidden();
+  await expect(box.locator("footer .main")).toBeInViewport({ ratio: 1 });
+});
+
 test("somebody is blocked and the block is lifted", async ({ page }) => {
   const person = await someone(page, "Thorn");
   await page.goto(`/members/${person.id}`);

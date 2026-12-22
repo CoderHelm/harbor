@@ -3449,6 +3449,14 @@ export interface components {
              */
             take?: string[];
         };
+        /** @description Something that has to be put right first, and the record where that is done. */
+        MergeStop: {
+            /** Format: uuid */
+            person_id?: string | null;
+            /** Format: uuid */
+            program_id?: string | null;
+            text: string;
+        };
         Merged: {
             /** Format: uuid */
             id: string;
@@ -4016,8 +4024,10 @@ export interface components {
             /** @description The record that would be kept. */
             keep: components["schemas"]["Side"];
             other: components["schemas"]["Side"];
+            /** @description What both have, and how it becomes once. */
+            settles: string[];
             /** @description What has to be put right first. Empty when they can be made one. */
-            stops: string[];
+            stops: components["schemas"]["MergeStop"][];
         };
         PartForm: {
             /** Format: int32 */

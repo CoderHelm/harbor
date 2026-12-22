@@ -8,6 +8,7 @@ pub mod cover;
 pub mod demo;
 pub mod holds;
 pub mod instructors;
+pub mod joining;
 pub mod outside;
 pub mod patterns;
 pub mod programs;
