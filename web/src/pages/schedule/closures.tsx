@@ -38,7 +38,7 @@ function Closed({ club, from, onAdd }: { club: string; from: string; onAdd: () =
   if (!q.data.holds.length) return <Empty title="No room is closed" action={<Button onClick={onAdd}>Close a room</Button>}>Every room is open for the next six weeks.</Empty>;
   return (
     <>
-      <List label="Closed rooms" first="What for" rows={q.data.holds} id={(h) => h.id} name={(h) => h.title} sub={(h) => h.kind_name} open={setOpen} columns={[
+      <List label="Closed rooms" first="What for" rows={q.data.holds} id={(h) => h.id} name={(h) => h.title} sub={(h) => <>{h.kind_name}<span className="on-phone">{h.space}</span></>} open={setOpen} columns={[
         { name: "Room", cell: (h) => h.space }, { name: "When", phone: true, cell: (h) => <>{longDay(dayOf(h.starts_local))}<small>{span(h)}</small></> },
       ]} />
       {open && <HoldForm hold={open} onClose={() => setOpen(undefined)} />}
@@ -51,7 +51,7 @@ function Rentals({ rows }: { rows: Rental[] }) {
   if (!rows.length) return <Empty title="Nobody has asked to rent a room" />;
   return (
     <>
-      <List label="Requests to rent" first="Who" rows={rows} id={(r) => r.id} name={(r) => r.person} sub={(r) => r.purpose} open={setOpen} columns={[
+      <List label="Requests to rent" first="Who" rows={rows} id={(r) => r.id} name={(r) => r.person} sub={(r) => <>{r.purpose}<span className="on-phone">{longDay(dayOf(r.starts_local))}, {span(r)}</span><span className="on-phone">{r.space}</span></>} open={setOpen} columns={[
         { name: "Room", cell: (r) => <>{r.space}{r.people && <small>{many(r.people, "person", "people")}</small>}</> },
         { name: "When", cell: (r) => <>{longDay(dayOf(r.starts_local))}<small>{span(r)}</small></> },
         { name: "Answer", phone: true, cell: (r) => (r.state !== "asked" ? answers[r.state] : r.taken ? <Problem>Room is taken</Problem> : "Waiting for you") },
