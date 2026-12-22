@@ -7594,6 +7594,7 @@
           "taken",
           "waiting",
           "state",
+          "needs_coach",
           "staff",
           "version"
         ],
@@ -7665,6 +7666,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           },
           "note": {
             "type": [
@@ -12621,6 +12626,7 @@
           "weeks_ahead",
           "publishes",
           "makes",
+          "needs_coach",
           "staff",
           "gaps",
           "version"
@@ -12681,6 +12687,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_coach": {
+            "type": "boolean",
+            "description": "Someone has to teach it. A game or open time needs nobody."
           },
           "offering_id": {
             "type": [

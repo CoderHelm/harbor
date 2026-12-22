@@ -2413,6 +2413,8 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             name: string;
+            /** @description Someone has to teach it. A game or open time needs nobody. */
+            needs_coach: boolean;
             note?: string | null;
             /** Format: uuid */
             offering_id?: string | null;
@@ -4061,6 +4063,8 @@ export interface components {
             /** Format: int32 */
             minutes: number;
             name: string;
+            /** @description Someone has to teach it. A game or open time needs nobody. */
+            needs_coach: boolean;
             /** Format: uuid */
             offering_id?: string | null;
             /** Format: uuid */

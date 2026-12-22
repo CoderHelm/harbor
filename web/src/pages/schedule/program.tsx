@@ -53,7 +53,7 @@ export function Program() {
           { name: "Do", quiet: true, right: true, phone: true, cell: (e) => <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button> },
         ]} /></Section>}
         {!league && <Section title="Next dates">{o.next_sessions.length ? <List label="Next dates" first="Date" rows={o.next_sessions} id={(s) => s.id} name={(s) => longDay(dayOf(s.starts_local))} sub={(s) => span(s)} to={(s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}`} columns={[
-          { name: "Coach", cell: (s) => (s.staff.length ? s.staff.map((x) => x.name).join(", ") : <Problem>No coach</Problem>) }, { name: "Room", phone: true, cell: (s) => s.space ?? "No room" },
+          { name: "Coach", cell: (s) => (s.staff.length ? s.staff.map((x) => x.name).join(", ") : s.needs_coach && <Problem>No coach</Problem>) }, { name: "Room", phone: true, cell: (s) => s.space ?? "No room" },
         ]} /> : <p className="quiet">None yet. <TextButton onClick={() => setDoing({ what: "when" })}>Add a weekly time</TextButton></p>}</Section>}
       </Columns>
       {doing?.what === "enrol" && <EnrolForm o={o} onClose={close} />}
