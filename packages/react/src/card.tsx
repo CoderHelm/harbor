@@ -15,7 +15,7 @@ export function MemberCard({ className, level = 2 }: MemberCardProps) {
   const Title = `h${level}` as "h2";
   return (
     <Frame className={className} state={card.state}>
-      <section {...p("card")} aria-label={words.memberCard}>
+      <div {...p("card")} role="group" aria-label={words.memberCard}>
         {person && (
           <div>
             <Title {...p("title")}><bdi>{person.name}</bdi></Title>
@@ -31,7 +31,7 @@ export function MemberCard({ className, level = 2 }: MemberCardProps) {
           </div>
         )}
         <Middle card={card} />
-      </section>
+      </div>
     </Frame>
   );
 }

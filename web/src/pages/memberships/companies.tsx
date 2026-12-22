@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, type Schemas, sure } from "../../api";
 import { count, date, many, today } from "../../format";
 import { everywhere, useSession } from "../../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Empty, Failed, Field, List, Loading, Page, PersonField, Search, Section, type Someone, TextButton, toast } from "../../ui";
@@ -105,7 +105,7 @@ function NewAgreement({ company, onClose }: { company: Company; onClose: () => v
   const [family, setFamily] = useState("0");
   const [from, setFrom] = useState<string | null>(today());
   const [until, setUntil] = useState<string | null>(null);
-  const save = useSave((key) => ask(api.POST("/v1/companies/{id}/agreements", { params: { path: { id: company.id } }, headers: key, body: { name, who_qualifies: who, plan_id: plan || null, basis_points: Math.round(Number(percent.replace(",", ".")) * 100) || 0, family_allowed: Number(family) || 0, starts_on: from!, ends_on: until } })), onClose, () => `${name} added.`);
+  const save = useSave((key) => sure(() => api.POST("/v1/companies/{id}/agreements", { params: { path: { id: company.id } }, headers: key, body: { name, who_qualifies: who, plan_id: plan || null, basis_points: Math.round(Number(percent.replace(",", ".")) * 100) || 0, family_allowed: Number(family) || 0, starts_on: from!, ends_on: until } })), onClose, () => `${name} added.`);
   const wrong = wrongIn(save);
   return (
     <Ask title="Add an agreement" button="Add agreement" ready={from !== null} save={save} onClose={onClose} fields={["name", "who_qualifies", "plan_id", "basis_points", "family_allowed", "starts_on", "ends_on"]}>
@@ -125,7 +125,7 @@ function ChangeAgreement({ agreement: a, onClose }: { agreement: Agreement; onCl
   const [who, setWho] = useState(a.who_qualifies);
   const [family, setFamily] = useState(String(a.family_allowed));
   const [until, setUntil] = useState(a.ends_on ?? null);
-  const save = useSave((key) => ask(api.PATCH("/v1/company-agreements/{id}", { params: seen(a.id, a.version), headers: key, body: { who_qualifies: who, family_allowed: Number(family) || 0, ends_on: until } })), onClose, () => `${a.name} changed.`);
+  const save = useSave((key) => sure(() => api.PATCH("/v1/company-agreements/{id}", { params: seen(a.id, a.version), headers: key, body: { who_qualifies: who, family_allowed: Number(family) || 0, ends_on: until } })), onClose, () => `${a.name} changed.`);
   const wrong = wrongIn(save);
   return (
     <Ask title={`Change ${a.name}`} button="Save" save={save} onClose={onClose} fields={["who_qualifies", "family_allowed", "ends_on"]}>

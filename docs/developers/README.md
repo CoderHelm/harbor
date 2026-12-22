@@ -31,7 +31,9 @@ It is ready when it prints a link. Leave it running.
       data-key="hbp_tidewater_demo"></script>
   </head>
   <body>
-    <harbor-schedule level="1"></harbor-schedule>
+    <main>
+      <harbor-schedule level="1"></harbor-schedule>
+    </main>
   </body>
 </html>
 ```
