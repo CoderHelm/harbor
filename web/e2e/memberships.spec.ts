@@ -161,12 +161,19 @@ test("a company is added with an agreement and its people", async ({ page }) => 
 
 const places: Record<string, string | ((page: Page) => Promise<string>)> = {
   "coming changes": "/coming", companies: "/companies", "price increases": "/price-increases", "selling a membership": "/members/join",
-  "a household": async (page) => `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}/household`,
+  "a household": async (page) => `/members/${await first(page, async (p) => (await read<{ homes: unknown[] }>(page, `/v1/people/${p.id}/family`)).homes.length > 0)}/household`,
+  "a history with plans": async (page) => `/members/${await first(page, async (p) => (await read<{ ahead: unknown[] }>(page, `/v1/people/${p.id}/timeline`)).ahead.length > 0)}/history`,
   "a company": async (page) => `/companies/${(await read<Row[]>(page, "/v1/companies"))[0]!.id}`,
   "a price increase": async (page) => `/price-increases/${(await read<Row[]>(page, "/v1/price-increases"))[0]!.id}`,
   "making two records one": async (page) => { const [a, b] = (await read<{ people: Row[] }>(page, "/v1/people?standing=none&limit=2")).people; return `/members/${a!.id}/merge?with=${b!.id}`; },
   "freezing": active, "changing the plan": active, "ending a membership": active,
 };
+
+/** The first active member who has what the page is about. */
+async function first(page: Page, has: (person: Row) => Promise<boolean>) {
+  for (const person of (await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=200")).people) if (await has(person)) return person.id;
+  throw new Error("nobody has it");
+}
 
 async function active(page: Page) {
   return `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}`;
@@ -200,6 +207,10 @@ for (const colorScheme of ["light", "dark"] as const) {
         await page.setViewportSize({ width, height: 900 });
         await page.screenshot({ path: `shots/${name.replaceAll(" ", "-")}-${width}-${colorScheme}.png`, fullPage: true });
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+        // The button that saves is there without a scroll, and a stacked row is as wide as its table.
+        if (opened[name]) await expect.soft(page.getByRole("dialog").locator("footer .main")).toBeInViewport({ ratio: 1 });
+        const narrow = await page.locator("table.headed").evaluateAll((all) => (all as HTMLTableElement[]).filter((t) => t.tBodies[0]!.rows[0]!.offsetWidth < t.offsetWidth - 1).length);
+        expect.soft(narrow, `tables with narrow rows at ${width}`).toBe(0);
         if (width !== 1024) await accessible(page);
       }
     });
