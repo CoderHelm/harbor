@@ -21,4 +21,5 @@
 fieldset { min-width: 0; padding: 0; border: 0; } legend { padding: 0; color: var(--ink); font-weight: 600; }
 @media (max-width: 820px) { .steps > div { grid-template-columns: 90px minmax(0, 1fr); padding-bottom: 12px; border-bottom: 1px solid var(--line); } }
 .payers .facts dt { color: var(--ink); } .payers .facts dd { color: var(--mute); }
+@media (max-width: 820px) { .payers .method { flex-wrap: wrap; } .payers .method > :first-child { flex-basis: 100%; } }
 .outcome .sum > div { padding: 3px 0; } .outcome .sum :is(dt, dd) { padding: 0; } .outcome .sum > :last-child { margin-top: 4px; padding-top: 8px; } .outcome .part + .part { margin-top: 14px; } .outcome > .part:first-child { margin-top: 0; }
