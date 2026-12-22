@@ -791,7 +791,7 @@ async fn ask_again(app: &App, identity: Uuid, provider: Option<Uuid>, groups_cla
     let id = Uuid::now_v7();
     let sealed: Option<(String,)> = sqlx::query_as(
         "UPDATE platform.staff_identity SET asked = $2, asked_at = now()
-         WHERE id = $1 AND sealed IS NOT NULL AND checked_at < now() - $3 AND (asked_at IS NULL OR asked_at < now() - interval '1 minute' OR
+         WHERE id = $1 AND sealed IS NOT NULL AND checked_at < now() - $3::interval AND (asked_at IS NULL OR asked_at < now() - interval '1 minute' OR
            (asked IS NULL AND asked_at < now() - interval '15 seconds')) RETURNING sealed",
     )
     .bind(identity)

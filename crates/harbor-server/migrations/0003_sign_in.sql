@@ -203,10 +203,10 @@ CREATE TRIGGER api_key_clubs BEFORE INSERT OR UPDATE OF clubs ON platform.api_ke
 -- ------------------------------------------------------------------- reach
 
 -- Whether a person has anything to do with these clubs. Null is every club, and then everyone does.
-CREATE FUNCTION people.at_clubs(person uuid, clubs uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $$
+CREATE FUNCTION people.at_clubs(who uuid, clubs uuid[]) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT clubs IS NULL
-    OR EXISTS (SELECT 1 FROM people.person WHERE id = person AND home_club_id = ANY(clubs))
-    OR EXISTS (SELECT 1 FROM billing.account WHERE person_id = person AND club_id = ANY(clubs))
+    OR EXISTS (SELECT 1 FROM people.person WHERE id = who AND home_club_id = ANY(clubs))
+    OR EXISTS (SELECT 1 FROM billing.account WHERE person_id = who AND club_id = ANY(clubs))
     OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-         WHERE mp.person_id = person AND m.club_id = ANY(clubs))
+         WHERE mp.person_id = who AND m.club_id = ANY(clubs))
 $$;
