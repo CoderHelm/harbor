@@ -184,6 +184,16 @@ impl Links {
             }
             out.insert(file, rows.into_iter().collect());
         }
+        let removed: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT id::text, id FROM billing.payment_method WHERE ended_at IS NOT NULL AND $1 = $2
+             UNION ALL SELECT r.source_key, p.id FROM platform.import_record r JOIN billing.payment_method p ON p.id = r.target_id
+             WHERE r.source = $1 AND r.file = 'payment_methods' AND p.ended_at IS NOT NULL AND $1 <> $2",
+        )
+        .bind(source)
+        .bind(HARBOR_SOURCE)
+        .fetch_all(db)
+        .await?;
+        out.insert(check::REMOVED, removed.into_iter().collect());
         Ok(Self(out))
     }
 

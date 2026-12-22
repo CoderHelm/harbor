@@ -135,6 +135,9 @@ pub fn source_name(folder: &Folder) -> Result<String, Unreadable> {
     Ok(m.source)
 }
 
+/// The key in `Known` for ways to pay that were removed in Harbor. None of them is the one to charge, whatever a file says.
+pub const REMOVED: &str = "payment_methods removed";
+
 pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     let source = source_name(folder)?;
     let mut problems = Vec::new();
@@ -266,7 +269,8 @@ impl FileCheck<'_> {
     /// Two defaults for one payer would mean guessing whom to charge, so neither stays one.
     fn defaults(&mut self, rows: &mut [Row]) {
         let key = |r: &Row| (r.text("payer_person_id").unwrap_or_default().to_string(), r.text("club_id").unwrap_or_default().to_string());
-        let usual = |r: &Row| r.values["is_default"] == json!(true) && r.text("ended_on").is_none();
+        let removed = self.known.get(REMOVED);
+        let usual = |r: &Row| r.values["is_default"] == json!(true) && r.text("ended_on").is_none() && removed.is_none_or(|ids| !ids.contains(&r.id));
         let mut marked: HashMap<(String, String), usize> = HashMap::new();
         rows.iter().filter(|r| usual(r)).for_each(|r| *marked.entry(key(r)).or_default() += 1);
         for row in rows.iter_mut().filter(|r| usual(r) && marked[&key(r)] > 1) {
@@ -479,7 +483,7 @@ impl FileCheck<'_> {
                         None => wrong.push(("value", "is not a phone number".into())),
                     },
                 }
-                if row.values["is_primary"] == json!(true) {
+                if wrong.is_empty() && row.values["is_primary"] == json!(true) {
                     let earlier = first(format!("{}\n{kind}", get("person_id")));
                     if earlier != line {
                         demote =
@@ -772,6 +776,29 @@ mod tests {
         assert_eq!(c.refused(), 0);
         assert_eq!(c.problems[0].severity, Severity::Warning);
         assert_eq!(c.files[2].rows[1].values["is_primary"], json!(false));
+    }
+
+    /// Were a refused or removed card the one to charge, nobody would be charged.
+    #[test]
+    fn only_a_card_that_can_be_charged_is_the_one_to_charge() {
+        let f = folder(&[(
+            "payment_methods",
+            "id,payer_person_id,club_id,provider,token_ref,kind,is_default\n\
+             M1,P1,C1,demo,4111 1111 1111 1111,card,true\n\
+             M2,P1,C1,demo,tok_2,card,true\n\
+             M3,P1,C1,demo,tok_3,card,true\n\
+             M4,P1,C1,demo,tok_4,card,false\n",
+        )]);
+        let known = Known::from([
+            ("people".to_string(), HashSet::from(["P1".to_string()])),
+            ("clubs".to_string(), HashSet::from(["C1".to_string()])),
+            (REMOVED.to_string(), HashSet::from(["M2".to_string()])),
+        ]);
+        let c = check(&f, &known).unwrap();
+        assert_eq!(c.refused(), 1);
+        let one: Vec<_> =
+            c.files.iter().flat_map(|f| &f.rows).filter(|r| r.id != "M2" && r.values.get("is_default") == Some(&json!(true))).map(|r| r.id.as_str()).collect();
+        assert_eq!(one, ["M3"]);
     }
 
     #[test]
