@@ -571,6 +571,25 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
             .fetch_one(db)
             .await?);
     }
+    // Paid in the meantime, so nobody is asked for it again.
+    if let Some(payment) = id("declined") {
+        return Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.payment p WHERE p.id = $1 AND p.state = 'declined'
+               AND (SELECT coalesce(sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'receivable') > 0)",
+        )
+        .bind(payment)
+        .fetch_one(db)
+        .await?);
+    }
+    if let Some(account) = id("owing") {
+        let late: i64 = sqlx::query_scalar(
+            "SELECT billing.overdue(a.id, (now() AT TIME ZONE c.time_zone)::date + 1) FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1",
+        )
+        .bind(account)
+        .fetch_one(db)
+        .await?;
+        return Ok(Some(late) == h["minor"].as_i64());
+    }
     Ok(true)
 }
 

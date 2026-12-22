@@ -156,14 +156,16 @@ async fn tell_owners(tx: &mut PgConnection, ways: Vec<Uuid>, caller: &Caller, di
         sqlx::query_as("SELECT email FROM platform.staff_user WHERE id IN (SELECT platform.staff_who_may('settings.manage', NULL)) ORDER BY id")
             .fetch_all(&mut *tx)
             .await?;
-    for (way, (address,)) in ways.iter().flat_map(|w| owners.iter().map(move |o| (w, o))) {
-        sqlx::query("INSERT INTO messages.message (id, kind, adapter_id, channel, address, subject, body, notice, state, due_at) VALUES ($1, 'way_changed', $2, 'email', $3, 'How messages leave Harbor was changed', $4, true, 'waiting', now())")
-            .bind(Uuid::now_v7())
-            .bind(way)
-            .bind(address)
-            .bind(&text)
-            .execute(&mut *tx)
-            .await?;
+    for way in &ways {
+        for (address,) in &owners {
+            sqlx::query("INSERT INTO messages.message (id, kind, adapter_id, channel, address, subject, body, notice, state, due_at) VALUES ($1, 'way_changed', $2, 'email', $3, 'How messages leave Harbor was changed', $4, true, 'waiting', now())")
+                .bind(Uuid::now_v7())
+                .bind(way)
+                .bind(address)
+                .bind(&text)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     Ok(())
 }

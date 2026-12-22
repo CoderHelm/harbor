@@ -4,7 +4,7 @@
 mod common;
 mod town;
 
-use common::desk::{Place, account, agrees, email, id, member, person, place};
+use common::desk::{Place, account, agrees, email, id, member, owe, person, place};
 use common::{Browser, Client, with_key};
 use harbor::app::Job;
 use harbor::outside::sign;
@@ -101,10 +101,10 @@ async fn every_kind_has_a_text_and_says_what_it_lacks(pool: PgPool) {
         }
     }
     let on = |k: &str| kinds.iter().find(|x| x["kind"] == k).unwrap()["switched_on"].clone();
-    assert_eq!((on("receipt"), on("booking_made"), on("staff_day")), (json!(false), json!(true), json!(false)));
+    assert_eq!((on("receipt"), on("payment_coming"), on("booking_made"), on("staff_day")), (json!(true), json!(false), json!(true), json!(false)));
     // One that nothing sets off cannot be switched on.
     let choice = json!({ "switched_on": true, "email": true, "sms": false, "any_hour": false, "version": 0 });
-    assert_eq!(p.staff.send("PUT", "/v1/message-kinds/receipt", Some(choice)).await.status, 409);
+    assert_eq!(p.staff.send("PUT", "/v1/message-kinds/payment_coming", Some(choice)).await.status, 409);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -338,6 +338,75 @@ async fn every_question_for_what_comes_up_can_be_asked(pool: PgPool) {
     assert_eq!(kinds, ["method_ends_soon", "renews_soon"]);
     let card: String = p.one("SELECT body FROM messages.message WHERE kind = 'method_ends_soon'").await;
     assert!(!card.contains("4242") && card.contains("card"));
+}
+
+/// A card payment of 50.00 in this state.
+async fn card(p: &Place, account: Uuid, state: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO billing.payment (id, club_id, account_id, how, amount_minor, taken_minor, currency, state, cause, decline_text, actor, settled_at)
+         VALUES ($1, $2, $3, 'card', 5000, CASE WHEN $4 = 'paid' THEN 5000 END, 'USD', $4, 'staff', 'Card ending 4242 refused', '{}', now())",
+    )
+    .bind(id)
+    .bind(p.club)
+    .bind(account)
+    .bind(state)
+    .execute(&p.app.pool)
+    .await
+    .unwrap();
+    id
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_is_written_about_once_and_by_why_it_failed(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let account = account(&p.app.pool, p.ada, p.club).await;
+    owe(&p.app.pool, account, 5_000).await;
+    let paid = card(&p, account, "paid").await;
+    happens(&p, "payment.paid", ("payment", paid), json!({ "account_id": account })).await;
+    for code in ["insufficient_funds", "expired_card", "do_not_honor"] {
+        let id = card(&p, account, "declined").await;
+        happens(&p, "payment.declined", ("payment", id), json!({ "account_id": account, "code": code })).await;
+    }
+    Browser::staff(&p.app, "kai@example.com", &[("Front desk", None)]).await;
+    for state in ["open", "lost"] {
+        sqlx::query("INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, state) VALUES (gen_random_uuid(), $1, $2, 2000, $2)")
+            .bind(paid)
+            .bind(state)
+            .execute(&p.app.pool)
+            .await
+            .unwrap();
+        happens(&p, &format!("dispute.{state}"), ("payment", paid), json!({ "account_id": account })).await;
+    }
+    go(&p).await;
+    let mut kinds: Vec<String> = log(&p).await.into_iter().map(|m| m.0).collect();
+    kinds.sort();
+    kinds.dedup();
+    assert_eq!(kinds, ["payment_failed", "payment_method_finished", "payment_short", "payment_taken_back", "receipt", "staff_dispute"]);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message WHERE kind = 'staff_dispute' AND staff_id IS NULL").await, 0, "a dispute is for staff");
+    assert_eq!(p.one::<String>("SELECT subject FROM messages.message WHERE kind = 'payment_taken_back'").await, "Your bank returned your payment of $20.00");
+    let all: String = p.one("SELECT string_agg(subject || body || coalesce(html, ''), ' ') FROM messages.message WHERE kind <> 'way_changed'").await;
+    assert!(all.contains("$50.00") && !all.contains("4242"), "{all}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_paid_at_the_desk_gets_one_receipt(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let account = account(&p.app.pool, p.ada, p.club).await;
+    owe(&p.app.pool, account, 5_000).await;
+    let failed = card(&p, account, "declined").await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
+    let cash = json!([{ "method": "cash", "amount_minor": 5_000 }]);
+    p.made("/v1/desk/payments", json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": cash })).await;
+    go(&p).await;
+    assert_eq!(log(&p).await.into_iter().map(|m| m.0).collect::<Vec<_>>(), ["desk_payment"]);
+    // The card had failed before that, and nobody is asked for what is paid.
+    happens(&p, "payment.declined", ("payment", failed), json!({ "account_id": account, "code": "insufficient_funds" })).await;
+    go(&p).await;
+    let last = log(&p).await.pop().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("payment_short", "not_sent"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

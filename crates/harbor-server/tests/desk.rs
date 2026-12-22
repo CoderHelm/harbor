@@ -4,7 +4,7 @@
 mod common;
 
 use common::Client;
-use common::desk::{Place, account, id, member, person, place};
+use common::desk::{Place, account, id, member, owe, person, place};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -60,23 +60,6 @@ async fn a_scan_lets_in_or_says_why_not(pool: PgPool) {
     assert_eq!(ask().await, "ok");
     sqlx::query("UPDATE people.person SET status = 'closed' WHERE id = $1").bind(p.ada).execute(db).await.unwrap();
     assert_eq!(ask().await, "closed");
-}
-
-async fn owe(db: &PgPool, account: Uuid, amount: i64) {
-    let mut tx = db.begin().await.unwrap();
-    let txn = Uuid::now_v7();
-    for (code, a, n) in [("receivable", Some(account), amount), ("opening", None, -amount)] {
-        sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
-            .bind(Uuid::now_v7())
-            .bind(txn)
-            .bind(code)
-            .bind(a)
-            .bind(n)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-    }
-    tx.commit().await.unwrap();
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
