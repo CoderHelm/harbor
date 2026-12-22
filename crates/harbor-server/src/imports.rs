@@ -1549,6 +1549,7 @@ pub struct NewImport {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[schema(as = FeedDelivery)]
 pub struct Delivery {
     /// The short name of the system, as in its earlier imports.
     pub source: String,

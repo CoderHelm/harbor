@@ -6,9 +6,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { harbor, link } from "./sign-in";
 
-// Follows docs/moving with the invented files. `npm run guide` also takes the pictures of the guide.
-const pictures = process.env.GUIDE_PICTURES;
-const more = process.env.GUIDE_ROUND;
+// Follows docs/moving with the invented files, and takes its pictures. `npm run guide` puts them into the guide.
+const pictures = process.env.GUIDE_PICTURES ?? "shots/guide";
 const club = "Tidewater North";
 let context: BrowserContext;
 let page: Page;
@@ -24,10 +23,10 @@ async function fine(name: string) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} at ${width}`).toBeLessThanOrEqual(0);
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations.map((v) => `${name} at ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
-    if (more) await page.screenshot({ path: join(more, `${name}-${width}.png`), fullPage: !(await page.getByRole("dialog").count()) });
+    await page.screenshot({ path: `shots/moving-${name}-${width}.png`, fullPage: !(await page.getByRole("dialog").count()) });
   }
   await page.setViewportSize({ width: 1200, height: 860 });
-  if (pictures) await page.screenshot({ path: join(pictures, `${name}.png`) });
+  await page.screenshot({ path: join(pictures, `${name}.png`) });
 }
 const say = async (reason: string, does: string | RegExp) => {
   const dialog = page.getByRole("dialog");
@@ -176,7 +175,7 @@ test("the sheet has names, and desk staff are listed", async () => {
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("row", { name: /Tell staff when to stop/ })).toContainText("Lee Marsh");
   await page.getByRole("heading", { name: "Run sheet for the switch" }).scrollIntoViewIfNeeded();
-  if (pictures) await page.screenshot({ path: join(pictures, "sheet.png") });
+  await page.screenshot({ path: join(pictures, "sheet.png") });
   await page.getByRole("button", { name: "Add somebody" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("Grace Lin");
   await page.getByRole("dialog").getByLabel("Email").fill("grace@example.com");

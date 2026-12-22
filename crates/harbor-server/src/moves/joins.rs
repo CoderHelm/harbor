@@ -101,6 +101,23 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
     Ok(out)
 }
 
+/// Members who are frozen now with no last day, or the payer when nobody is on the membership. A frozen member pays nothing for the plan, so nobody bills them until somebody ends the freeze.
+pub async fn endless_freezes(db: &mut PgConnection, club: Uuid) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT p.first_name || ' ' || p.last_name FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id JOIN billing.account a ON a.id = m.account_id
+         CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
+         CROSS JOIN LATERAL (SELECT coalesce(array_agg(w.person_id), ARRAY[a.person_id]) AS ids FROM memberships.membership_person w
+           WHERE w.membership_id = m.id AND (w.ends_on IS NULL OR w.ends_on >= t.today)) on_it
+         JOIN people.person p ON p.id = ANY(on_it.ids)
+         WHERE m.club_id = $1 AND m.state = 'frozen' AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f
+           WHERE f.membership_id = m.id AND f.starts_on <= t.today AND f.ends_on >= t.today)
+         GROUP BY p.id ORDER BY lower(p.last_name), lower(p.first_name), p.id",
+    )
+    .bind(club)
+    .fetch_all(db)
+    .await?)
+}
+
 /// How many bills Harbor made for a club since a moment.
 pub async fn first_bills(db: &mut PgConnection, club: Uuid, since: DateTime<Utc>) -> Result<i64> {
     Ok(sqlx::query_scalar("SELECT count(*) FROM billing.invoice WHERE club_id = $1 AND created_at >= $2").bind(club).bind(since).fetch_one(db).await?)

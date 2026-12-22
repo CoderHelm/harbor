@@ -294,7 +294,7 @@ async fn lay_out(tx: &mut PgConnection) -> Result<Option<Town>> {
         .bind(capacity)
         .bind(waitlist)
         .bind(turnover)
-        .bind(Some(popular).filter(|_| *name == "Ride 45"))
+        .bind((*name == "Ride 45").then_some(popular))
         .bind(needs.map(|n| kinds[n.0]))
         .bind(needs.map_or(1, |n| n.1))
         .bind(covered)

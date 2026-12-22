@@ -19,9 +19,9 @@ Milestone 3 is part built: memberships can be sold, frozen, cancelled, bought ou
 
 The server part of milestone 4 is built and has only been tried with a pretend payment provider. Its screens are not there yet. The Stripe and Adyen adapters follow the providers' documentation and have never been used with a real account, and no club has billed with it.
 
-The guided move, from following an old system to switching a club and going back, is built with its screens and [its guide](../moving/README.md). It has been tried with invented clubs only. Signed documents, entries, packs, gift cards, programs and appointments cannot be brought over yet.
+The guided move, from following an old system to switching a club and going back, is built with its screens and [its guide](../moving/README.md). No club has moved with it yet. Signed documents, entries, packs, gift cards, programs and appointments cannot be brought over yet.
 
-Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Milestones ship when their "done when" is true, so there are no dates here.
+Milestone 1 is built and is being proven. It can be tried on your own machine. The AWS install is written and its template is checked on every change, and nobody has run it in a real account yet, so treat it as untested. Of milestone 5 the server and the staff screens are written. Members cannot book for themselves yet, no message is sent about a booking, and a fee or a program is noted but not charged. Milestones ship when their "done when" is true, so there are no dates here.
 
 A public demo with a copy for each visitor is built and tested on one machine, and has not run on AWS yet. Hosting many clubs in one install is [a plan](09-hosted-clubs.md) and not a milestone.
 

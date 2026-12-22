@@ -46,9 +46,9 @@ pub(crate) fn query(file: &str) -> &'static str {
         "price_changes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, amount_minor::text AS amount, currency, reason FROM (
               SELECT b.id, b.membership_id, b.starts_on, b.ends_on, b.amount_minor, a.currency::text, b.reason
                 FROM memberships.brought_price b JOIN memberships.membership m ON m.id = b.membership_id JOIN billing.account a ON a.id = m.account_id
-              UNION ALL SELECT c.id, c.membership_id, c.effective_on, (c.details ->> 'until')::date, (c.details ->> 'amount_minor')::bigint, a.currency::text, c.reason
+              UNION ALL SELECT c.id, c.membership_id, c.effective_on, (c.details ->> 'until')::date, CASE c.kind WHEN 'free_days' THEN 0 ELSE (c.details ->> 'amount_minor')::bigint END, a.currency::text, c.reason
                 FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id JOIN billing.account a ON a.id = m.account_id
-                WHERE c.kind IN ('price', 'change_plan', 'transfer_club') AND c.details ->> 'amount_minor' IS NOT NULL AND c.state NOT IN ('undone', 'passed_over')) x ORDER BY id",
+                WHERE c.kind IN ('price', 'change_plan', 'transfer_club', 'free_days') AND c.state NOT IN ('undone', 'passed_over')) x ORDER BY id",
         "invoices" => "SELECT i.id::text, a.person_id::text AS payer_person_id, a.club_id::text, membership_id::text, number, description, issued_on::text, due_on::text, period_from::text, period_to::text,
             amount_minor::text AS amount, open_minor::text AS open, a.currency::text FROM billing.old_invoice i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id IS NOT NULL ORDER BY i.id",
         "payments" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, membership_id::text, invoice_id::text, paid_on::text, period_from::text, period_to::text, kind, cause, result,

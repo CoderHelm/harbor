@@ -682,6 +682,9 @@ async fn a_rehearsal_goes_there_and_back_and_the_sample_is_fair(pool: PgPool) {
     let changed: Vec<_> = again.as_array().unwrap().iter().filter(|s| s["changed_since"] == true).map(|s| s["name"].clone()).collect();
     assert_eq!(changed, ["Ada Moss"]);
 
+    let feed = json!({ "every_minutes": 1440, "full_every_days": 7, "shrink_percent": 20, "stopped": false });
+    assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(feed)).await.status, 200);
+    assert_eq!(boss.send("PUT", &format!("/v1/moves/{north}/freeze"), Some(json!({ "frozen": true }))).await.status, 200);
     let there = turn(&app, &boss, &north, json!({ "what": "club", "rehearsal": true })).await;
     assert_eq!(rename(&boss, id(&pool, "people", "fay").await, "Fee").await.status, 200);
     assert!(!may_charge(&pool, club, id(&pool, "people", "fay").await).await);
@@ -701,8 +704,21 @@ async fn a_rehearsal_goes_there_and_back_and_the_sample_is_fair(pool: PgPool) {
         .await;
     assert_eq!(settled.status, 200, "{}", settled.body);
     assert_eq!(gate().await["passed"], true);
-    // Their own value counts again.
-    load(&app, &clubs(&[])).await;
+    // Their own value counts again, and the regular updates that were stopped for the rehearsal change the club as before.
+    let ticked = async || {
+        let sheet = boss.get(&format!("/v1/moves/{north}/sheet?rehearsal=true")).await.body;
+        sheet.as_array().unwrap().iter().find(|l| l["key"] == "follow").unwrap()["done_at"].is_string()
+    };
+    assert!(!ticked().await);
+    assert!(boss.get(&format!("/v1/moves/{north}")).await.body["frozen_at"].is_null());
+    harbor::moves::feeds::put(&app, "old", &clubs(&[("contacts", "0101", "0144")]), true, chrono::Utc::now()).await.unwrap();
+    app.run(Job::Follow, None).await.unwrap();
+    let new: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE feed_id IS NOT NULL").fetch_one(&pool).await.unwrap();
+    app.run(Job::Check(new), None).await.unwrap();
+    app.run(Job::Load(new), None).await.unwrap();
+    let phones: Vec<String> = sqlx::query_scalar("SELECT value FROM people.person_contact ORDER BY 1").fetch_all(&pool).await.unwrap();
+    assert!(phones.contains(&"+12025550144".into()), "{phones:?}");
+    assert!(ticked().await);
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM people.person WHERE preferred_name IS NOT NULL").fetch_one(&pool).await.unwrap(), 0);
 }
 
@@ -1077,4 +1093,19 @@ async fn a_folder_handed_over_by_a_program_is_taken_once(pool: PgPool) {
     }
     let taken: Vec<(Uuid, bool)> = sqlx::query_as("SELECT id, whole FROM platform.import_batch").fetch_all(&pool).await.unwrap();
     assert!(matches!(taken.as_slice(), [(_, true)]), "{taken:?}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_frozen_without_a_last_day_is_named_and_holds_up_nothing(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = with_key(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let billing = async || boss.get(&format!("/v1/moves/{north}")).await.body["steps"][6].clone();
+    load(&app, &clubs(&[])).await;
+    let before = billing().await;
+    assert!(!before["evidence"].as_str().unwrap().contains("Frozen"), "{before}");
+    load(&app, &clubs(&[("memberships", "ada,active,2020-01-01,50.00", "ada,frozen,2020-01-01,50.00")])).await;
+    let after = billing().await;
+    assert!(after["evidence"].as_str().unwrap().ends_with("until somebody ends the freeze: Ben Moss."), "{after}");
+    assert_eq!(before["in_the_way"], after["in_the_way"]);
 }

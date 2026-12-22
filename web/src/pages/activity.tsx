@@ -2,8 +2,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
 import { clock, count, date, dayOf, moment, today } from "../format";
-import { scheduleWords } from "./schedule/words";
 import { Empty, Failed, Loading, More, Page } from "../ui";
+import { scheduleWords } from "./schedule/words";
 
 type AuditEntry = Schemas["AuditEntry"];
 const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };

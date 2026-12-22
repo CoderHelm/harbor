@@ -66,6 +66,15 @@ async fn an_enrollment_has_a_place_in_every_session(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_name_does_not_take_a_season_back(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let s = season(&t, 5, json!({})).await;
+    let body = json!({ "club_id": t.club, "kind": "term", "name": "Spring", "starts_on": s["starts_on"], "ends_on": s["ends_on"] });
+    let now = t.change("PUT", &format!("/v1/seasons/{}", id(&s)), &s["version"], body).await.body;
+    assert_eq!((now["name"].clone(), now["state"].clone()), (json!("Spring"), json!("published")));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_last_place_in_a_program_goes_to_one(pool: PgPool) {
     let t = Town::new(pool).await;
     let p = program(&t, &season(&t, 5, json!({})).await, json!({ "capacity": 1, "waitlist_size": 3 })).await;

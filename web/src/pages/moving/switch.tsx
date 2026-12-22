@@ -27,7 +27,7 @@ export function Switch({ move: m }: { move: Move }) {
           title={live.state === "switched" ? (live.rehearsal ? "The rehearsal is on" : live.confirmed_at ? "Harbor runs this club" : "Harbor runs this club, and charges nobody yet") : turnWords[live.state]!}
           action={live.state === "switching" ? <Button busy={stop.isPending} onClick={() => stop.mutate(live.id)}>Stop</Button> : live.state === "switched" && <LinkButton kind="main" to={`/move/club/${m.id}/switch/${live.id}`}>{live.rehearsal ? "Go on with it" : live.confirmed_at ? "Open it" : "Take them off the old billing"}</LinkButton>}
         >
-          <p role="status">{live.state === "switched" ? (live.rehearsal ? "Do the desk checks on the sheet, then go back." : live.confirmed_at ? `Since ${ago(live.switched_at!)}.` : "Somebody has to confirm that your current system stopped billing the people who pay here.") : "This takes a few seconds. You can leave this page."}</p>
+          <p role="status">{live.state === "switched" ? (live.rehearsal ? "Do the desk checks on the sheet, then go back. Your current system goes on billing." : live.confirmed_at ? `Since ${ago(live.switched_at!)}.` : "Somebody has to confirm that your current system stopped billing the people who pay here.") : "This takes a few seconds. You can leave this page."}</p>
         </Now>
       ) : m.state === "preparing" && (
         <Now label="Where it stands" title={shut.length ? `${many(shut.length, "question")} still ${shut.length === 1 ? "says" : "say"} no` : "Ready to switch"} action={<><Button onClick={() => setAsking("rehearse")}>Rehearse</Button><Button kind="blue" disabled={shut.length > 0} onClick={() => setAsking("switch")}>Switch</Button></>}>
@@ -64,7 +64,7 @@ export function Switch({ move: m }: { move: Move }) {
               <p>What still arrives from your current system is listed and not applied.</p>
             </Effect>
           ) : (
-            <Effect><p>Harbor does everything it will do on the day, and then you go back. No member is told and nobody can be charged.</p></Effect>
+            <Effect><p>Harbor does everything it will do on the day, and then you go back. No member is told and Harbor can charge nobody. Leave billing on in your current system.</p></Effect>
           )}
           {start.error && <Failed error={start.error} />}
           <div className="actions"><Button onClick={() => setAsking(undefined)}>Cancel</Button><Button kind="blue" busy={start.isPending} onClick={() => start.mutate(asking === "rehearse")}>{asking === "switch" ? "Switch now" : "Start the rehearsal"}</Button></div>

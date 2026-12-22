@@ -7,7 +7,7 @@ import { addMonths } from "../../ui/dates";
 import { failure, type Move, other, useDo } from "./use";
 import { Why } from "./why";
 
-type Proof = Schemas["Proof"];
+type Proof = Schemas["BillingProof"];
 type Cause = Schemas["Cause"];
 
 /** A price or a rate is explained once. Who is in the other groups changes, so those are looked at every month. */

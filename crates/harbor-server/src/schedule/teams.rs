@@ -230,8 +230,6 @@ pub async fn answer_invite(State(app): State<App>, caller: Caller, Path(id): Pat
     change.finish(&app, answer).await
 }
 
-// ----------------------------------------------------------------------- games
-
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewGame {
     pub home_team_id: Uuid,

@@ -119,7 +119,8 @@ People can be chosen by member, plan or club, in two ways. **Trying** loads only
 - Five gates come first: the data agrees, billing matches, every payer can be charged, desk staff are trained and signed in, going back was rehearsed. Somebody with the right to manage settings can pass one over with a reason, which is audited.
 - A copy of what Harbor held is written at the switch. Going back compares with it, and gives out every change as a list to type in and as files in the import format. While a change is not in the old system yet, no import writes over it.
 - Going back is refused while a payment is on its way, because the old system could take the same money again.
-- A rehearsal is the same code, and nobody can be charged in it.
+- A rehearsal is the same code, and Harbor can charge nobody in it. The old system goes on billing.
+- Going back lets the regular deliveries change the club again. What a delivery of changes brought while they were stopped comes with the next whole one.
 - Closing the move ends the way back.
 
 Payments have [a guide of their own](../moving/payments.md).

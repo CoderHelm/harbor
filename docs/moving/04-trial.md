@@ -4,7 +4,7 @@
 
 **Who:** whoever runs the move.
 
-**How long:** minutes. A club with a hundred thousand rows takes a few of them.
+**How long:** it depends on how much you load. Harbor shows how far it is, and you can leave the page.
 
 ## Before you start
 
@@ -21,7 +21,7 @@
 
 ![After a load: every row accounted for, and the money on both sides](images/trial.png)
 
-**What a loaded club can do:** be looked at. Harbor sends its members nothing, charges nobody, and opens no door. Every page says that it is run by your current system.
+**What a loaded club can do:** be looked at. Harbor sends its members nothing, and charges nobody. Every page says that it is run by your current system.
 
 ## How to check
 

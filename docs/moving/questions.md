@@ -2,11 +2,15 @@
 
 ### Do members notice?
 
-Hardly, if you do it right. Their card opens the door, their price is the same, their bookings are there. They may see a new name on an email, and a new page for booking classes. Tell them a week before, in two sentences.
+Hardly, if you do it right. Their price is the same and their bookings are there. They may see a new name on an email, and a new page for booking classes. Tell them a week before, in two sentences.
 
 ### Do members have to enter their card again?
 
 Usually not. If you keep your payment provider, the stored cards stay where they are. If you change it, the two providers can pass them on. Some cards and many bank debits cannot move, and those members get a link. [Moving payments](payments.md) has the three cases.
+
+### What opens the doors?
+
+Whatever opens them today. **Harbor does not run doors yet.** Before you choose a date, find out whether your doors go on working when nobody keeps your present system up to date. If they do not, wait.
 
 ### What about bookings already made?
 

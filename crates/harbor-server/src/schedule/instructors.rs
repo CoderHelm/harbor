@@ -304,8 +304,6 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
     change.finish(&app, answer).await
 }
 
-// ----------------------------------------------------------------------- photo
-
 /// What a picture is, by its first bytes. A file's name or label proves nothing.
 fn picture(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
@@ -357,8 +355,6 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     }
     Ok(StatusCode::NO_CONTENT)
 }
-
-// -------------------------------------------------------------- qualifications
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewHolds {
@@ -433,8 +429,6 @@ pub async fn end_qualification(State(app): State<App>, caller: Caller, Path(id):
     let answer = note(tx, &actor, who, "instructor.qualification_ended", json!({ "name": name, "qualification": kind })).await?;
     change.finish(&app, answer).await
 }
-
-// -------------------------------------------------------------- hours and away
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct AllHours {
@@ -535,8 +529,6 @@ pub async fn end_away(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let answer = note(tx, &actor, who, "instructor.away_ended", json!({ "name": name })).await?;
     change.finish(&app, answer).await
 }
-
-// ------------------------------------------------------------------------- pay
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewRate {
@@ -698,8 +690,6 @@ pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Quer
     let name = format!("attachment; filename=\"payroll-{}-to-{}.csv\"", q.from, q.to);
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, name)], bytes).into_response())
 }
-
-// ------------------------------------------------------------- their own day
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]

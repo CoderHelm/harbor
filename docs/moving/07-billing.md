@@ -39,6 +39,7 @@ The step is done when two months in a row have no difference left that nobody ex
 | --- | --- |
 | **Nearly everybody differs by the same share** | Tax. Send the list without it |
 | **The first month is right and the second is not** | Look for prices that changed, and for freezes that ended |
+| **Members are frozen with no last day** | Nobody bills them until somebody ends the freeze, and nothing else reminds you. The step names them. Ask the desk for the day, and write it in your present system |
 | **The amounts match and the people do not** | The list has the member and not the payer. Ask for the payer |
 
 Next: [Rehearse](08-rehearse.md)

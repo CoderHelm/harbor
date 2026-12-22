@@ -40,10 +40,10 @@ Do this on the same day, in this order:
 
 1. Download **what Harbor billed**. It has the member, the days, the amount and whether it was paid.
 2. In the old system, set the paid through date of each of them. **Do this before you turn its billing on.**
-3. Turn its billing on.
+3. Put back the payers you took off its billing, and turn its billing on.
 4. Look at the next run there before it goes out.
 
-Nobody is billed twice if the paid through dates are right. This is the one place where Harbor cannot check for you.
+Its billing has been off since the morning of the switch, so do not leave this for next week. Nobody is billed twice if the paid through dates are right. This is the one place where Harbor cannot check for you.
 
 ## Practise it
 

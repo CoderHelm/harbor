@@ -196,4 +196,4 @@ Never load a list that was scanned and read by a machine without comparing every
 
 ## What it costs
 
-Some providers charge for an export, and some charge for each time. Ask before you order. You will need at least three: one to try with, one for every billing month you prove, and one on the day of the switch.
+Some providers charge for an export, and some charge for each time. Ask before you order. You will need at least five: one to try with, one after each of the two billing months you prove, one for the rehearsal, and one on the day of the switch. Regular updates are more, so ask for a price that covers them all.

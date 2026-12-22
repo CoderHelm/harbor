@@ -3,8 +3,6 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE SCHEMA bookings;
 
--- ------------------------------------------------------------ what is offered
-
 CREATE TABLE bookings.activity_group (
   id          uuid PRIMARY KEY,
   name        text NOT NULL CHECK (name <> ''),
@@ -183,8 +181,6 @@ CREATE TABLE bookings.spot (
   UNIQUE (space_id, label)
 );
 
--- ---------------------------------------------------------------- instructors
-
 CREATE TABLE bookings.instructor (
   id             uuid PRIMARY KEY,
   name           text NOT NULL CHECK (name <> ''),
@@ -257,8 +253,6 @@ CREATE TABLE bookings.pay_rate (
   created_at     timestamptz NOT NULL DEFAULT now(),
   UNIQUE NULLS NOT DISTINCT (instructor_id, activity_id, starts_on)
 );
-
--- ------------------------------------------------------------------- programs
 
 CREATE TABLE bookings.season_kind (code text PRIMARY KEY, name text NOT NULL);
 INSERT INTO bookings.season_kind VALUES ('term', 'Term'), ('camp', 'Camp'), ('league', 'League'), ('year', 'Year');
@@ -407,8 +401,6 @@ CREATE TABLE bookings.team_member (
 CREATE UNIQUE INDEX team_member_once ON bookings.team_member (team_id, person_id);
 -- Nobody plays for two teams in one league.
 CREATE UNIQUE INDEX team_member_one_team ON bookings.team_member (offering_id, person_id) WHERE state = 'playing';
-
--- ------------------------------------------------------------------- schedule
 
 -- A weekly pattern. It keeps making sessions this many weeks ahead.
 CREATE TABLE bookings.pattern (
@@ -564,8 +556,6 @@ CREATE TABLE bookings.cover_request (
 );
 CREATE UNIQUE INDEX cover_request_once ON bookings.cover_request (staff_id) WHERE state = 'open';
 
--- ------------------------------------------------------------------- bookings
-
 CREATE TABLE bookings.booking (
   id             uuid PRIMARY KEY,
   session_id     uuid NOT NULL REFERENCES bookings.session (id),
@@ -609,8 +599,6 @@ CREATE TABLE bookings.external_ref (
   PRIMARY KEY (kind, system, value),
   UNIQUE (kind, system, record_id)
 );
-
--- --------------------------------------------- what the database itself refuses
 
 -- Everything that fills a space, in one place, so two of them can never overlap.
 CREATE TABLE bookings.space_use (
