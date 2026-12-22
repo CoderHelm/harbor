@@ -123,6 +123,8 @@ The functions that reach the database have no way out to the internet. A questio
 
 Cards and bank debits can go through one account or two.
 
+When the usual way to pay is removed and others are stored, the person removing it says which one is used from then on, or none. Harbor never picks one by itself. Somebody with none chosen is listed under "no way to pay" from that moment, not only when a run is worked out.
+
 ### Writing an adapter
 
 An adapter is one file in `crates/harbor-server/src/billing/provider` that answers the questions in the `Provider` trait: charge, what became of a charge, refund, what became of a refund, a page to store a way to pay, payouts, and reading a notice. An answer that is not a clear yes or no is `Unknown`. The pretend provider next to it can fail in every way, and shows what each answer leads to.

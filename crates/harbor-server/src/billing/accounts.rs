@@ -12,7 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::debts::{self, Debt};
-use super::invoices::{self, Line, New, hold, limit, put, reason};
+use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Notice, StorePage, What, sign_demo_notice};
@@ -106,6 +106,8 @@ pub struct BillingAccount {
     pub owes_minor: i64,
     pub credit_minor: i64,
     pub methods: Vec<Method>,
+    /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
+    pub way_to_pay: String,
     pub splits: Vec<SplitRow>,
     pub debt: Option<Debt>,
     /// The latest first.
@@ -122,7 +124,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
          FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1"
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
-    let methods = sqlx::query_as(
+    let methods: Vec<Method> = sqlx::query_as(
         "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
@@ -148,6 +150,11 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let way_to_pay = match methods.first() {
+        Some(m) if m.is_default => "chosen",
+        Some(_) => "none_chosen",
+        None => "none_stored",
+    };
     Ok(BillingAccount {
         id: b.id,
         club_id: b.club_id,
@@ -162,6 +169,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         blocked_since: b.blocked_since,
         owes_minor: ledger::owes(db, id).await?,
         credit_minor: ledger::credit(db, id).await?,
+        way_to_pay: way_to_pay.into(),
         methods,
         splits,
         debt: debts::of(db, id).await?,
@@ -642,9 +650,26 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 pub struct MethodAction {
     /// `use` to make it the usual one, or `remove`.
     pub action: String,
+    /// With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
+    #[serde(default)]
+    pub instead: Option<Uuid>,
 }
 
-/// Make a way to pay the usual one, or remove it.
+/// Makes one the usual way to pay. The payer must be held.
+async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&str>, actor: &serde_json::Value) -> Result<()> {
+    sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
+        .bind(payer.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE billing.payment_method SET is_default = true, version = version + 1, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    audit(tx, actor, "payment_method.chosen", ("account", payer.id), payer.person_id, None, Some(json!({ "label": label }))).await?;
+    event(tx, actor, "payment_method.chosen", ("account", payer.id), 1, json!({ "payment_method_id": id })).await
+}
+
+/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.
 #[utoipa::path(post, path = "/v1/billing/methods/{id}", operation_id = "changePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = MethodAction,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MethodAction>) -> Result<Answer> {
@@ -659,18 +684,9 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let label: Option<Option<String>> =
         sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND ended_at IS NULL").bind(id).fetch_optional(&mut **tx).await?;
     let label = label.ok_or_else(|| Error::not_found("way to pay"))?;
-    let done = match body.action.as_str() {
-        "use" => {
-            sqlx::query("UPDATE billing.payment_method SET is_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND is_default")
-                .bind(account)
-                .execute(&mut **tx)
-                .await?;
-            sqlx::query("UPDATE billing.payment_method SET is_default = true, version = version + 1, updated_at = now() WHERE id = $1")
-                .bind(id)
-                .execute(&mut **tx)
-                .await?;
-            "payment_method.chosen"
-        }
+    let actor = caller.actor();
+    match body.action.as_str() {
+        "use" => choose(tx, &payer, id, label.as_deref(), &actor).await?,
         "remove" => {
             let busy: Option<i32> =
                 sqlx::query_scalar("SELECT 1 FROM billing.payment WHERE method_id = $1 AND state IN ('sent', 'unknown', 'pending') LIMIT 1")
@@ -684,13 +700,21 @@ pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 .bind(id)
                 .execute(&mut **tx)
                 .await?;
-            "payment_method.removed"
+            audit(tx, &actor, "payment_method.removed", ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
+            event(tx, &actor, "payment_method.removed", ("account", account), 1, json!({ "payment_method_id": id })).await?;
+            if let Some(other) = body.instead {
+                let found: Option<Option<String>> =
+                    sqlx::query_scalar("SELECT label FROM billing.payment_method WHERE id = $1 AND account_id = $2 AND ended_at IS NULL")
+                        .bind(other)
+                        .bind(account)
+                        .fetch_optional(&mut **tx)
+                        .await?;
+                let label = found.ok_or_else(|| Error::invalid("instead", "Choose another way to pay that is stored for them."))?;
+                choose(tx, &payer, other, label.as_deref(), &actor).await?;
+            }
         }
         _ => return Err(Error::invalid("action", "Choose use or remove.")),
-    };
-    let actor = caller.actor();
-    audit(tx, &actor, done, ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
-    event(tx, &actor, done, ("account", account), 1, json!({ "payment_method_id": id })).await?;
+    }
     let account = one(tx, account).await?;
     let answer = Answer::new(StatusCode::OK, account.version, &account)?;
     change.finish(&app, answer).await

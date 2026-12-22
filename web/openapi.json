@@ -1107,7 +1107,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Make a way to pay the usual one, or remove it.",
+        "summary": "Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.",
         "operationId": "changePaymentMethod",
         "parameters": [
           {
@@ -5935,7 +5935,8 @@
           "id",
           "club",
           "currency",
-          "owes_minor"
+          "owes_minor",
+          "way_to_pay"
         ],
         "properties": {
           "club": {
@@ -5957,7 +5958,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "What is charged by itself."
           },
           "pays_with_expires_on": {
             "type": [
@@ -5965,6 +5967,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "way_to_pay": {
+            "type": "string",
+            "description": "`chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`."
           }
         }
       },
@@ -6307,6 +6313,7 @@
           "owes_minor",
           "credit_minor",
           "methods",
+          "way_to_pay",
           "splits",
           "entries",
           "version"
@@ -6418,6 +6425,10 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "way_to_pay": {
+            "type": "string",
+            "description": "`chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`."
           }
         }
       },
@@ -10254,6 +10265,14 @@
           "action": {
             "type": "string",
             "description": "`use` to make it the usual one, or `remove`."
+          },
+          "instead": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself."
           }
         }
       },

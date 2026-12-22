@@ -132,8 +132,10 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
     }
     person_name(db, ask.payer_id, "payer_id").await?;
     let account_id = account(db, ask.payer_id, ask.club_id, &terms.currency).await?;
-    let (pays,): (bool,) =
-        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1 AND ended_at IS NULL)").bind(account_id).fetch_one(&mut *db).await?;
+    let (pays,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1 AND is_default)")
+        .bind(account_id)
+        .fetch_one(&mut *db)
+        .await?;
     let (amount_minor, why, note, approved_by) = match &ask.price {
         Some(p) if Some(p.price_minor) != terms.price_minor || p.price_reason != "list_price" => {
             by_hand(db, p).await?;
@@ -145,7 +147,7 @@ async fn prepare(db: &mut PgConnection, ask: &NewMembership) -> Result<Ready> {
         }
     };
     if amount_minor > 0 && !pays {
-        warnings.push("The payer has no way to pay stored at this club.".into());
+        warnings.push("No way to pay is chosen for the payer at this club.".into());
     }
     let shares = match ask.agreement_id {
         None => vec![],

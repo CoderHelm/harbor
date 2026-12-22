@@ -338,7 +338,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a way to pay the usual one, or remove it. */
+        /** Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. */
         post: operations["changePaymentMethod"];
         delete?: never;
         options?: never;
@@ -1770,9 +1770,12 @@ export interface components {
              * @description What is owed. Negative when there is credit.
              */
             owes_minor: number;
+            /** @description What is charged by itself. */
             pays_with?: string | null;
             /** Format: date */
             pays_with_expires_on?: string | null;
+            /** @description `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`. */
+            way_to_pay: string;
         };
         /** @description Every field is replaced. */
         AccountChange: {
@@ -1935,6 +1938,8 @@ export interface components {
             terms_days?: number | null;
             /** Format: int32 */
             version: number;
+            /** @description `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`. */
+            way_to_pay: string;
         };
         BillingOverview: components["schemas"]["Waits"] & {
             currency: string;
@@ -3188,6 +3193,11 @@ export interface components {
         MethodAction: {
             /** @description `use` to make it the usual one, or `remove`. */
             action: string;
+            /**
+             * Format: uuid
+             * @description With `remove`, the one to use from now on. When the usual one is removed without this, none is chosen and nothing is charged by itself.
+             */
+            instead?: string | null;
         };
         /** @description A day on which something about the membership changes, and how it stands from then on. */
         Moment: {

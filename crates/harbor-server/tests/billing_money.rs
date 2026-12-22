@@ -548,6 +548,61 @@ async fn a_removed_card_is_not_exported_and_no_import_brings_it_back(pool: PgPoo
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn removing_the_usual_card_says_what_is_used_from_then_on(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app.clone(), &["good"]).await;
+    let first: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment_method").fetch_one(&w.pool).await.unwrap();
+    let rows = [
+        "Ta0,Pa0,Ca,demo,tok_good_a0,card,Visa ending 4242,true",
+        "Tb0,Pa0,Ca,demo,tok_good_b0,card,Visa ending 1111,false",
+        "Tc0,Pa0,Ca,demo,tok_good_c0,bank,Account ending 22,false",
+    ];
+    run_folder(&app, &cards(&rows), "a", false, &actor()).await.unwrap();
+    let named = |label: &'static str| sqlx::query_scalar::<_, Uuid>("SELECT id FROM billing.payment_method WHERE label = $1").bind(label).fetch_one(&w.pool);
+    let (second, third) = (named("Visa ending 1111").await.unwrap(), named("Account ending 22").await.unwrap());
+    let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    let desk = with_key(&app, &["people.read", "memberships.read", "billing.read"]).await;
+    let seen = || async {
+        let member = desk.get(&format!("/v1/people/{person}")).await.body;
+        let list = desk.get("/v1/people?standing=no_payment_method").await.body.to_string();
+        let flag = member["flags"].as_array().unwrap().iter().find(|f| f["code"] == "no_payment_method").map(|f| f["text"].as_str().unwrap().to_string());
+        (
+            member["accounts"][0]["pays_with"].as_str().map(String::from),
+            member["accounts"][0]["way_to_pay"].as_str().unwrap().to_string(),
+            list.contains(&person.to_string()),
+            flag,
+        )
+    };
+    let remove = |id: Uuid, instead: Option<Uuid>| (format!("/v1/billing/methods/{id}"), json!({ "action": "remove", "instead": instead }));
+
+    // One that is gone, or the one being removed, cannot take over, and then nothing is removed.
+    for wrong in [first, Uuid::now_v7()] {
+        let (path, body) = remove(first, Some(wrong));
+        assert_eq!(w.ask("POST", &path, body).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert_eq!(seen().await, (Some("Visa ending 4242".into()), "chosen".into(), false, None));
+
+    let (path, body) = remove(first, Some(second));
+    let left = w.done("POST", &path, body).await;
+    assert_eq!((left["way_to_pay"].as_str(), left["methods"][0]["id"].as_str()), (Some("chosen"), Some(second.to_string().as_str())));
+    assert_eq!(seen().await, (Some("Visa ending 1111".into()), "chosen".into(), false, None));
+
+    // Nothing is named, so nothing is chosen, and that is said everywhere before a run is.
+    let (path, _) = remove(second, None);
+    let left = w.done("POST", &path, json!({ "action": "remove" })).await;
+    assert_eq!((left["way_to_pay"].as_str(), left["methods"].as_array().unwrap().len()), (Some("none_chosen"), 1));
+    assert_eq!(seen().await, (None, "none_chosen".into(), true, Some("No way to pay is chosen for One Club.".into())));
+    let run = w.looked(false).await;
+    assert_eq!(w.get(&format!("/v1/billing/runs/{run}")).await["odd"][0]["key"], "no_method");
+
+    let left = w.done("POST", &format!("/v1/billing/methods/{third}"), json!({ "action": "use" })).await;
+    assert_eq!(left["way_to_pay"], "chosen");
+    let (path, body) = remove(third, None);
+    assert_eq!(w.done("POST", &path, body).await["way_to_pay"], "none_stored");
+    assert_eq!(seen().await.3, Some("No way to pay is stored for One Club.".into()));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_removed_card_is_never_charged_again(pool: PgPool) {
     let app = app(pool);
     let w = world(app.clone(), &["declined", "good"]).await;
