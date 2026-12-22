@@ -35,6 +35,7 @@ pub struct Teaching {
 }
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
+#[schema(as = ClassSession)]
 pub struct Session {
     pub id: Uuid,
     pub activity_id: Uuid,

@@ -13,7 +13,7 @@ import "../schedule.css";
 
 type Detail = Schemas["OfferingDetail"];
 type Enrolment = Schemas["Enrolment"];
-type Doing = { what: "enrol" | "edit" | "part" | "when" | "cancel" | "team" | "game" } | { what: "leave" | "level"; who: Enrolment } | { what: "invite"; team: Schemas["Team"] } | { what: "score"; game: Schemas["Session"] };
+type Doing = { what: "enrol" | "edit" | "part" | "when" | "cancel" | "team" | "game" } | { what: "leave" | "level"; who: Enrolment } | { what: "invite"; team: Schemas["Team"] } | { what: "score"; game: Schemas["ClassSession"] };
 
 /** One program: who is in it, who waits, and when it meets. */
 export function Program() {
@@ -251,7 +251,7 @@ function GameForm({ o, onClose }: { o: Detail; onClose: () => void }) {
   );
 }
 
-function ScoreForm({ s, o, onClose }: { s: Schemas["Session"]; o: Detail; onClose: () => void }) {
+function ScoreForm({ s, o, onClose }: { s: Schemas["ClassSession"]; o: Detail; onClose: () => void }) {
   const [home, setHome] = useState(String(s.home_score ?? ""));
   const [away, setAway] = useState(String(s.away_score ?? ""));
   const name = (id?: string | null) => o.teams.find((t) => t.id === id)?.name ?? "Team";
