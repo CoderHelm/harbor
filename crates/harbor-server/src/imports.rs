@@ -212,6 +212,14 @@ impl Links {
         out.insert(shares::SHARED, shared.into_iter().collect());
         let never: Vec<(String, NaiveDate, Uuid)> =
             sqlx::query_as("SELECT source_key, starts_on, id FROM platform.never_billed WHERE source = $1").bind(source).fetch_all(&mut *db).await?;
+        let billed: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT r.source_key, m.id FROM platform.import_record r JOIN memberships.membership m ON m.id = r.target_id WHERE r.source = $1 AND r.file = 'memberships'
+               AND (m.billed_through IS NOT NULL OR EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL))",
+        )
+        .bind(source)
+        .fetch_all(&mut *db)
+        .await?;
+        out.insert(billed::BILLED, billed.into_iter().collect());
         out.insert(billed::ANSWERED, never.into_iter().map(|(key, starts_on, id)| (billed::answer(&key, starts_on), id)).collect());
         Ok(Self(out))
     }
@@ -1275,11 +1283,7 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
     let mut db = app.pool.acquire().await?;
     let links = Links::read(&mut db, &source).await?;
     let mut known = links.known();
-    let (whole, made): (bool, NaiveDate) =
-        sqlx::query_as("SELECT whole, (coalesce(taken_at, created_at) AT TIME ZONE 'UTC')::date FROM platform.import_batch WHERE id = $1")
-            .bind(batch)
-            .fetch_one(&mut *db)
-            .await?;
+    let (whole, made): (bool, NaiveDate) = sqlx::query_as(MADE_ON).bind(batch).fetch_one(&mut *db).await?;
     billed::made_on(&mut known, made);
     if !whole {
         known.insert(shares::CHANGES.into(), HashSet::new());
@@ -1672,6 +1676,9 @@ pub async fn reconcile(db: &mut PgConnection, checked: &Checked, stands: &Stands
     Ok(Reconcile { agrees, files, money })
 }
 
+/// Whether an import is complete, and the day its files are from.
+const MADE_ON: &str = "SELECT whole, (coalesce(taken_at, created_at) AT TIME ZONE 'UTC')::date FROM platform.import_batch WHERE id = $1";
+
 /// How many payers with another bill are listed by name.
 const MOST_PAYERS: usize = 200;
 
@@ -1713,10 +1720,11 @@ pub(crate) async fn held_parts(db: &mut PgConnection, memberships: &[Uuid]) -> R
 
 /// Keeps who pays for what by a complete import, so that it can be held against Harbor long after the files are gone.
 async fn keep_payers(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> Result<()> {
-    if !sqlx::query_scalar::<_, bool>("SELECT whole FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&mut *db).await? {
+    let (whole, made): (bool, NaiveDate) = sqlx::query_as(MADE_ON).bind(batch).fetch_one(&mut *db).await?;
+    if !whole {
         return Ok(());
     }
-    let told = shares::paying(&checked.files);
+    let told = shares::paying(&checked.files, made);
     let keys: Vec<&str> = told.keys().copied().chain(checked.unsettled.iter().map(|u| u.id.as_str())).collect();
     sqlx::query("DELETE FROM platform.payers_told t WHERE source = $1 AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) k WHERE k = t.membership_key)")
         .bind(&checked.source)
@@ -1724,11 +1732,13 @@ async fn keep_payers(db: &mut PgConnection, batch: Uuid, checked: &Checked) -> R
         .execute(&mut *db)
         .await?;
     // Where the file with the parts did not come this time, the parts an earlier one named still stand. The rest is as it says now.
-    let still: Vec<Value> = told
-        .iter()
-        .filter(|(id, _)| checked.as_is.contains(**id))
-        .map(|(id, p)| json!({ "membership_key": id, "told": { "own": p.own, "currency": p.currency, "prices": p.prices, "last": p.last } }))
-        .collect();
+    let without_parts = |p: &shares::Paying| {
+        let mut told = json!(p);
+        told.as_object_mut().map(|t| t.remove("parts"));
+        told
+    };
+    let still: Vec<Value> =
+        told.iter().filter(|(id, _)| checked.as_is.contains(**id)).map(|(id, p)| json!({ "membership_key": id, "told": without_parts(p) })).collect();
     for chunk in still.chunks(5_000) {
         sqlx::query(
             "UPDATE platform.payers_told t SET told = t.told || r.told FROM jsonb_to_recordset($2) r(membership_key text, told jsonb)

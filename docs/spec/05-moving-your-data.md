@@ -101,7 +101,7 @@ Each club has one answer for each kind of data: **there**, the system it comes f
 - The database asks before every write. A write to something that is run there is refused, unless it comes from an import. A write by an import to something that is run here is refused as well. Program code cannot forget it.
 - What an import brings for something Harbor runs is kept as an incoming change, listed for a person, and never applied.
 - Names, descriptions and photographs of classes belong to Harbor from the first day.
-- **Charging is a step of its own.** After a switch nobody may be charged until a person confirms how many payers were taken off the old billing, and the number has to match Harbor's list. A trigger refuses any earlier charge or bill.
+- **Charging is a step of its own.** After a switch nobody may be charged until a person has said that the old system bills none of these payers any more, with their number, and has then let Harbor charge them. In between comes one more complete import, made after the first of the two. Payers, price, currency, freezes and end of each membership are compared with it. An import from before that may be looked at and does not pass, because what changed there in between is not in it. When the files do not say when they were made, the person has to. A trigger refuses any earlier charge or bill.
 
 ### Following
 
@@ -132,6 +132,7 @@ People can be chosen by member, plan or club, in two ways. **Trying** loads only
 - Five gates come first: the data agrees, billing matches, every payer can be charged, desk staff are trained and signed in, going back was rehearsed. Somebody with the right to manage settings can pass one over with a reason, which is audited.
 - A copy of what Harbor held is written at the switch. Going back compares with it, and gives out every change as a list to type in and as files in the import format. While a change is not in the old system yet, no import writes over it.
 - Going back is refused while a payment is on its way, because the old system could take the same money again.
+- Some people go back only without anybody they pay for staying in Harbor, because two systems would then charge one payer for one membership. Harbor names both.
 - A rehearsal is the same code, and Harbor can charge nobody in it. The old system goes on billing.
 - Going back lets the regular deliveries change the club again. What a delivery of changes brought while they were stopped comes with the next whole one.
 - Closing the move ends the way back.

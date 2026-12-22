@@ -146,6 +146,7 @@ function Payers({ move: m }: { move: Move }) {
                   <Problem>{words[p.state] ?? p.state}</Problem>
                   <span className="line choices">
                     {p.person_id && <Link className="link" to={`/members/${p.person_id}/payments`}>{p.state === "missing" ? "Add a way to pay" : "See how they pay"}<span className="hidden"> for {p.name}</span></Link>}
+                    {!p.person_id && p.state === "missing" && <span>Ask them for a bank account or send invoices.</span>}
                     <TextButton onClick={() => setAbout(p)}>Excuse<span className="hidden"> {p.name}</span></TextButton>
                   </span>
                 </>

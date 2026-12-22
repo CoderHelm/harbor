@@ -262,6 +262,11 @@ test("the club switches once every question is answered, and nobody is charged b
   await page.getByRole("link", { name: "Take them off the old billing" }).click();
   await expect(page.getByRole("table", { name: "Take them off the old billing" }).getByRole("row", { name: /Ada Moss/ })).toContainText("Family");
   await fine("off");
+  await page.getByRole("button", { name: "They are all off" }).click();
+  await page.getByRole("button", { name: "I have checked, they are off" }).click();
+  await expect(page.getByText(/^This list is from .*, before billing stopped there\. Bring a new one\./)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Let Harbor charge them" })).toHaveCount(0);
+  await fine("begin");
   await view("After");
   await expect(page.getByRole("table", { name: "Every day since the switch" }).getByRole("row")).toHaveCount(2);
   await fine("after");

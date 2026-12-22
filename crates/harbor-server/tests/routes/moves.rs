@@ -60,6 +60,7 @@ pub fn routes() -> Vec<Route> {
         ("listChangesBack", May("people.read", Every), none()),
         ("changesBackList", May("people.read", Every), none()),
         ("changesBackFile", May("export.read", Every), none()),
+        ("sayBillingIsOff", May("billing.write", Every), json!({"payers": 1})),
         ("confirmOffBilling", May("billing.write", Every), json!({"payers": 1})),
         ("listPayersToTakeOff", May("billing.read", Every), none()),
         ("payersToTakeOffFile", May("billing.read", Every), none()),

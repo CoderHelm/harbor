@@ -8,7 +8,7 @@ There are two ways to do it. They sound alike and are very different.
 | --- | --- | --- |
 | What it is | A copy | The real thing |
 | Who runs them | Your current system | Harbor |
-| Who charges them | Your current system | Harbor, once you confirmed that the old system stopped |
+| Who charges them | Your current system | Harbor, once you confirmed that the old system stopped and a new export agrees |
 | Can staff change them in Harbor | No | Yes |
 | How to end it | Nothing to end | [Go back](going-back.md) |
 
@@ -26,12 +26,13 @@ Use this to look at a small group closely, before you load thousands.
 4. Take off family who should stay. Harbor lets you leave a sister behind. It refuses to leave a payer behind, because then two systems would charge for one membership.
 5. Press **Move them**. Harbor first has to know [who shares a bill](09-switch.md#before-you-start).
 6. Take the payers out of your current system's billing. Download the list, work through it there, and press **They are all off**.
+7. Send one more complete export, made after that, and press **Let Harbor charge them**. [Why](09-switch.md#do-this).
 
 ![Who comes along, and why](images/people.png)
 
 **A company moves only with the whole club.** If one pays a part for somebody you chose, Harbor names it and asks you to leave that member out for now. The same holds later: if you share a bill in Harbor with somebody your current system still charges, Harbor does not let you confirm before that part has ended or that payer has moved.
 
-**Harbor charges none of them before you confirm.** Your current system can not tell Harbor that it stopped, so a person has to. If somebody was added in the meantime, the number on your list is another one, and Harbor asks you to look again.
+**Harbor charges none of them before you say so.** Your current system cannot tell Harbor that it stopped, so a person has to, and a new export has to agree. If somebody was added in the meantime, the number on your list is another one, and Harbor asks you to look again.
 
 If a payer has something at another club that has not moved, the list says what your current system must go on billing.
 

@@ -63,7 +63,7 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
     }
     let open = super::turn::unanswered(db, about).await?;
     if open > 0 {
-        left.push(format!("Days nobody has billed: {open} still to answer for."));
+        left.push(format!("Days to settle: {open} still to answer for."));
     }
     let parts = super::shares::open(db, about.id).await?;
     if parts > 0 {

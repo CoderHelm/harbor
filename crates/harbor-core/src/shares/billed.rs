@@ -16,6 +16,8 @@ pub const NEVER: &str = "never";
 const MADE: &str = "the day of the files";
 /// The key in `Known` for memberships that a person said were never billed.
 pub const ANSWERED: &str = "memberships never billed";
+/// The key in `Known` for memberships of which some days were billed, by what Harbor has.
+pub const BILLED: &str = "memberships billed before";
 /// A new membership can wait this long for its first bill.
 const NEW: Days = Days::new(31);
 /// No bill reaches back further than last month and this one.
@@ -64,14 +66,16 @@ pub(crate) fn settle(files: &mut [CheckedFile], known: &Known, harbors: bool, pr
                         r.text("state") == Some("ended") && day(r, "ends_on").and_then(|d| d.checked_add_days(REACH)).is_some_and(|d| d < made)
                     };
                     let late = made.is_none_or(|made| !over(made) && starts.checked_add_days(NEW).is_some_and(|d| d < made));
-                    if harbors || !late || answered.is_some_and(|a| a.contains(&answer(&r.id, starts))) {
+                    let before = known.get(BILLED).is_some_and(|b| b.contains(&r.id));
+                    if harbors || !(late || before) || answered.is_some_and(|a| a.contains(&answer(&r.id, starts))) {
                         continue;
                     }
                     let payer = r.text("payer_person_id").unwrap_or_default();
                     let name = people.get(payer).map(|p| [p.text("first_name"), p.text("last_name")].into_iter().flatten().collect::<Vec<_>>().join(" "));
                     let name = name.unwrap_or_else(|| payer.into());
+                    let but = if before { "an earlier import or Harbor itself has days that were billed".into() } else { format!("the membership began on {starts}") };
                     let message = format!(
-                        "billed_through says never, but the membership began on {starts}. If {name} was billed for it, send the last day of that. If not, somebody has to say so on the page of this import."
+                        "billed_through says never, but {but}. If {name} was billed for it, send the last day of that. If not, somebody has to say so on the page of this import."
                     );
                     asked.push(Never {
                         id: r.id.clone(),

@@ -9,7 +9,7 @@
 ## Before you start
 
 - The club is [switched](09-switch.md).
-- The payers are off your old system's billing, and somebody confirmed it in Harbor.
+- The payers are off your old system's billing, and somebody confirmed it in Harbor with an export made after that.
 - You can still sign in to the old system, and nobody changes anything there.
 
 ## Do this
@@ -21,7 +21,7 @@
 
 **Before the first billing day**
 
-3. Look at **Days nobody has billed**. These are days between the last bill of the old system and the first of Harbor. For each, say who billed it, or that Harbor should. No day is billed twice, and none is forgotten.
+3. Look at **Days to settle**. These are days between the last bill of the old system and the first of Harbor. For each, say who billed it, or that Harbor should. No day is billed twice, and none is forgotten.
 4. Have a second person look at the run before it is approved.
 
 **On the billing day**

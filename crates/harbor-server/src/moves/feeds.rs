@@ -220,14 +220,14 @@ fn whole() -> bool {
     true
 }
 
-/// Puts a delivery where the next look finds it. What says that it is complete goes last.
-pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at: DateTime<Utc>) -> Result<String> {
+/// Puts a delivery where the next look finds it. When nobody says when it was made, that stays open. What says that it is complete goes last.
+pub async fn put(app: &App, source: &str, files: &Folder, whole: bool, taken_at: Option<DateTime<Utc>>) -> Result<String> {
     let followed: Option<i32> =
         sqlx::query_scalar("SELECT 1 FROM platform.feed WHERE source = $1 AND stopped_at IS NULL").bind(source).fetch_optional(&app.pool).await?;
     if followed.is_none() {
         return Err(Error::invalid("source", format!("Nobody set up regular updates from {source} yet, or they were stopped.")));
     }
-    let name = taken_at.format("%Y%m%dT%H%M%S%3fZ").to_string();
+    let name = taken_at.unwrap_or_else(Utc::now).format("%Y%m%dT%H%M%S%3fZ").to_string();
     for (file, bytes) in files.iter().filter(|f| f.0 != READY) {
         app.files.put(&format!("{INCOMING}{source}/{name}/{file}"), bytes.clone()).await?;
     }

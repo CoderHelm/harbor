@@ -34,7 +34,7 @@ function Follow({ move: m, source, feed }: { move: Move; source: string; feed?: 
     if (!files.length) return;
     setError(undefined);
     setSending(many(files.length, "file"));
-    try { go(`/move/${await send(files, () => {}, feed && !feed.stopped_at ? { source, whole: true, taken_at: new Date().toISOString() } : undefined)}`); } catch (e) { setError(e); setSending(undefined); }
+    try { go(`/move/${await send(files, () => {}, feed && !feed.stopped_at ? { source, whole: true } : undefined)}`); } catch (e) { setError(e); setSending(undefined); }
   };
   return (
     <>

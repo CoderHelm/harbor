@@ -8610,7 +8610,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.",
+        "summary": "Let Harbor charge these payers. Everything has to agree with an export made after the previous system was said to bill none of them.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "confirmOffBilling",
         "parameters": [
@@ -8638,6 +8638,75 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Confirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/moves/{id}/turns/{turn}/off": {
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "sayBillingIsOff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllOff"
               }
             }
           },
@@ -14183,6 +14252,19 @@
           }
         }
       },
+      "AllOff": {
+        "type": "object",
+        "required": [
+          "payers"
+        ],
+        "properties": {
+          "payers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many payers are on the list you worked through. Harbor refuses when its list has another number."
+          }
+        }
+      },
       "Apart": {
         "type": "object",
         "description": "Where Harbor and the last complete import do not agree.",
@@ -14214,6 +14296,13 @@
               "$ref": "#/components/schemas/NewerImport"
             },
             "description": "The newest of each kind."
+          },
+          "old": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this list is too old to start charging by. Only for one switch, once somebody has said that all are off there."
           }
         }
       },
@@ -16198,7 +16287,9 @@
         "required": [
           "id",
           "name",
-          "taken_at"
+          "taken_at",
+          "time_known",
+          "refreshed"
         ],
         "properties": {
           "id": {
@@ -16215,10 +16306,18 @@
           "name": {
             "type": "string"
           },
+          "refreshed": {
+            "type": "boolean",
+            "description": "The other system said itself how new its data is."
+          },
           "taken_at": {
             "type": "string",
             "format": "date-time",
             "description": "When the export was made, or when it came where that is not known."
+          },
+          "time_known": {
+            "type": "boolean",
+            "description": "Whether `taken_at` is when it was made. When it is not, whoever confirms has to say it."
           }
         }
       },
@@ -16259,6 +16358,14 @@
           "payers"
         ],
         "properties": {
+          "made_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the compared export was made. Needed only when its files do not say it."
+          },
           "payers": {
             "type": "integer",
             "format": "int64",
@@ -24591,6 +24698,7 @@
           "says",
           "from",
           "harbor_minor",
+          "harbor_state",
           "currency",
           "import",
           "harbor"
@@ -24614,7 +24722,11 @@
           "harbor_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "What a whole period costs in Harbor."
+            "description": "What Harbor charges on that day for a whole period."
+          },
+          "harbor_state": {
+            "type": "string",
+            "description": "`pending`, `active`, `frozen` or `ended` on that day in Harbor."
           },
           "import": {
             "type": "array",
@@ -24636,7 +24748,14 @@
               "null"
             ],
             "format": "int64",
-            "description": "What a whole period costs by the import, whoever pays it. Nothing when it does not say."
+            "description": "What the import charges on that day for a whole period, whoever pays it. Nothing when it does not say."
+          },
+          "import_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`pending`, `active`, `frozen` or `ended` on that day by the import. Nothing when it does not say."
           },
           "key": {
             "type": "string",
@@ -24679,8 +24798,11 @@
             ]
           },
           "says": {
-            "type": "string",
-            "description": "What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by\nthe import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor\ncould not read it, and `missing` when it does not have it."
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Everything that is not the same from the first open day on: `payer`, `price` or `currency`. `starts` when it begins on\nanother day, `frozen_there` or `frozen_here` when only one of them has a freeze, `ended` when it has ended in the\nimport, and `ends_here_only` when it ends in Harbor and the import still charges it. By itself: `unclear` when the\nimport does not say clearly who pays, `unread` when it has the membership and Harbor could not read it, and\n`missing` when it does not have it."
           }
         }
       },
@@ -30630,7 +30752,7 @@
               "string",
               "null"
             ],
-            "description": "Who confirmed that the previous system bills none of them any more. Harbor charges nobody before that."
+            "description": "Who let Harbor charge them. It charges nobody before that."
           },
           "failure": {
             "type": [
@@ -30644,6 +30766,20 @@
           },
           "name": {
             "type": "string"
+          },
+          "off_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "off_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who said that the previous system bills none of them any more. The export that is compared before the first charge\nhas to be made after that."
           },
           "open_changes": {
             "type": "integer",
@@ -30700,7 +30836,7 @@
       },
       "Unbilled": {
         "type": "object",
-        "description": "A bill that has fallen due and that neither system is known to have made.",
+        "description": "A bill that has fallen due and that neither system is known to have made, or one that the last import says was made there.",
         "required": [
           "membership_id",
           "payer",
@@ -30724,7 +30860,7 @@
           "from": {
             "type": "string",
             "format": "date",
-            "description": "The first and last day nobody has billed."
+            "description": "The first and last day Harbor knows no bill for."
           },
           "gap": {
             "type": "boolean",
@@ -30766,6 +30902,14 @@
               "string",
               "null"
             ]
+          },
+          "there": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day that was billed there by the last complete import, when it is one of these or later. An answer from\nbefore that import does not count then."
           },
           "to": {
             "type": "string",

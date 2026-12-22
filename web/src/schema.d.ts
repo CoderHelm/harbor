@@ -2732,10 +2732,30 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
+         * Let Harbor charge these payers. Everything has to agree with an export made after the previous system was said to bill none of them.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["confirmOffBilling"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/moves/{id}/turns/{turn}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["sayBillingIsOff"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4440,12 +4460,21 @@ export interface components {
         AllHours: {
             hours: components["schemas"]["Hours"][];
         };
+        AllOff: {
+            /**
+             * Format: int64
+             * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
+             */
+            payers: number;
+        };
         /** @description Where Harbor and the last complete import do not agree. */
         Apart: {
             compared_with?: null | components["schemas"]["ComparedImport"];
             memberships: components["schemas"]["PayersApart"][];
             /** @description The newest of each kind. */
             newer: components["schemas"]["NewerImport"][];
+            /** @description Why this list is too old to start charging by. Only for one switch, once somebody has said that all are off there. */
+            old?: string | null;
         };
         ApiKey: {
             /** @description Null is every club. */
@@ -5112,11 +5141,15 @@ export interface components {
             /** Format: date-time */
             loaded_at?: string | null;
             name: string;
+            /** @description The other system said itself how new its data is. */
+            refreshed: boolean;
             /**
              * Format: date-time
              * @description When the export was made, or when it came where that is not known.
              */
             taken_at: string;
+            /** @description Whether `taken_at` is when it was made. When it is not, whoever confirms has to say it. */
+            time_known: boolean;
         };
         Comparison: {
             by?: string | null;
@@ -5128,6 +5161,11 @@ export interface components {
             result: components["schemas"]["Compared"];
         };
         Confirm: {
+            /**
+             * Format: date-time
+             * @description When the compared export was made. Needed only when its files do not say it.
+             */
+            made_at?: string | null;
             /**
              * Format: int64
              * @description How many payers are on the list you worked through. Harbor refuses when its list has another number.
@@ -7926,18 +7964,22 @@ export interface components {
             harbor: components["schemas"]["WhoPays"][];
             /**
              * Format: int64
-             * @description What a whole period costs in Harbor.
+             * @description What Harbor charges on that day for a whole period.
              */
             harbor_minor: number;
+            /** @description `pending`, `active`, `frozen` or `ended` on that day in Harbor. */
+            harbor_state: string;
             /** @description By the import, from its own price. Empty when it does not say. */
             import: components["schemas"]["WhoPays"][];
             /** @description In what the import counts. Nothing when it does not say. */
             import_currency?: string | null;
             /**
              * Format: int64
-             * @description What a whole period costs by the import, whoever pays it. Nothing when it does not say.
+             * @description What the import charges on that day for a whole period, whoever pays it. Nothing when it does not say.
              */
             import_minor?: number | null;
+            /** @description `pending`, `active`, `frozen` or `ended` on that day by the import. Nothing when it does not say. */
+            import_state?: string | null;
             /** @description Names it when somebody says that Harbor is right. It is another one as soon as either side changes. */
             key: string;
             /** Format: uuid */
@@ -7956,11 +7998,13 @@ export interface components {
             reason?: string | null;
             reason_by?: string | null;
             /**
-             * @description What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
-             *     the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
-             *     could not read it, and `missing` when it does not have it.
+             * @description Everything that is not the same from the first open day on: `payer`, `price` or `currency`. `starts` when it begins on
+             *     another day, `frozen_there` or `frozen_here` when only one of them has a freeze, `ended` when it has ended in the
+             *     import, and `ends_here_only` when it ends in Harbor and the import still charges it. By itself: `unclear` when the
+             *     import does not say clearly who pays, `unread` when it has the membership and Harbor could not read it, and
+             *     `missing` when it does not have it.
              */
-            says: string;
+            says: string[];
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -9815,12 +9859,19 @@ export interface components {
             activities: string[];
             /** Format: date-time */
             confirmed_at?: string | null;
-            /** @description Who confirmed that the previous system bills none of them any more. Harbor charges nobody before that. */
+            /** @description Who let Harbor charge them. It charges nobody before that. */
             confirmed_by?: string | null;
             failure?: string | null;
             /** Format: uuid */
             id: string;
             name: string;
+            /** Format: date-time */
+            off_at?: string | null;
+            /**
+             * @description Who said that the previous system bills none of them any more. The export that is compared before the first charge
+             *     has to be made after that.
+             */
+            off_by?: string | null;
             /**
              * Format: int64
              * @description Changes made in Harbor that the other system does not have yet.
@@ -9845,7 +9896,7 @@ export interface components {
             what: string;
             why_back?: string | null;
         };
-        /** @description A bill that has fallen due and that neither system is known to have made. */
+        /** @description A bill that has fallen due and that neither system is known to have made, or one that the last import says was made there. */
         Unbilled: {
             /**
              * Format: int64
@@ -9855,7 +9906,7 @@ export interface components {
             currency: string;
             /**
              * Format: date
-             * @description The first and last day nobody has billed.
+             * @description The first and last day Harbor knows no bill for.
              */
             from: string;
             /** @description It reaches back further than Harbor bills by itself, so somebody has to bill the older days by hand. */
@@ -9871,6 +9922,12 @@ export interface components {
             /** @description Why Harbor bills it, once somebody has said so. */
             reason?: string | null;
             reason_by?: string | null;
+            /**
+             * Format: date
+             * @description The last day that was billed there by the last complete import, when it is one of these or later. An answer from
+             *     before that import does not count then.
+             */
+            there?: string | null;
             /** Format: date */
             to: string;
         };
@@ -15903,6 +15960,48 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Confirm"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Turn"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sayBillingIsOff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllOff"];
             };
         };
         responses: {

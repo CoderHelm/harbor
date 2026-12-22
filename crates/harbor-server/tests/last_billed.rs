@@ -107,7 +107,7 @@ async fn that_somebody_was_never_billed_is_said_by_a_person_for_each(pool: PgPoo
     // A delivery that was checked and waits.
     let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
     assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice)).await.status, 200);
-    let at = harbor::moves::feeds::put(&app, "old", &two(long_ago), true, chrono::Utc::now()).await.unwrap();
+    let at = harbor::moves::feeds::put(&app, "old", &two(long_ago), true, Some(chrono::Utc::now())).await.unwrap();
     app.run(Job::Follow, None).await.unwrap();
     let id: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE name = $1").bind(at).fetch_one(&pool).await.unwrap();
     app.run(Job::Check(id), None).await.unwrap();

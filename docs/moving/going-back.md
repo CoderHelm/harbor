@@ -19,6 +19,8 @@ Decide on the first evening. After a week the list of changes is long, and after
 
 If a payment is still on its way to the bank, Harbor names the payer and asks you to wait for it. If it did not, the old system could take the same money again. This also counts when only a few members go back and the payment is from their company, or from a parent who does not go back with them.
 
+If only some members go back and one of them pays for somebody who stays in Harbor, Harbor does not let that payer go: your old system would charge the same person that Harbor charges. It names both. End that part in Harbor first, or let the other member go back first.
+
 ## Bills that several people pay
 
 Two parents, or a member and a company, may share one bill in Harbor. Your old system has to know this before it bills again. If it does not, it may bill one of them for everything.

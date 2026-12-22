@@ -38,7 +38,11 @@ pub struct Turn {
     pub started_by: Option<String>,
     pub started_at: DateTime<Utc>,
     pub switched_at: Option<DateTime<Utc>>,
-    /// Who confirmed that the previous system bills none of them any more. Harbor charges nobody before that.
+    /// Who said that the previous system bills none of them any more. The export that is compared before the first charge
+    /// has to be made after that.
+    pub off_by: Option<String>,
+    pub off_at: Option<DateTime<Utc>>,
+    /// Who let Harbor charge them. It charges nobody before that.
     pub confirmed_by: Option<String>,
     pub confirmed_at: Option<DateTime<Utc>>,
     pub why_back: Option<String>,
@@ -50,7 +54,7 @@ pub struct Turn {
 }
 
 const TURN: &str = "SELECT t.id, t.what, t.name, t.rehearsal, t.activities, t.state, t.failure, t.started_by ->> 'name' AS started_by, t.started_at, t.switched_at,
-      t.confirmed_by ->> 'name' AS confirmed_by, t.confirmed_at, t.why_back, t.returned_at, (SELECT count(*) FROM platform.person_here h WHERE h.turn_id = t.id) AS people,
+      t.off_by ->> 'name' AS off_by, t.off_at, t.confirmed_by ->> 'name' AS confirmed_by, t.confirmed_at, t.why_back, t.returned_at, (SELECT count(*) FROM platform.person_here h WHERE h.turn_id = t.id) AS people,
       (SELECT count(*) FROM platform.move_change c WHERE c.turn_id = t.id AND c.state = 'open') AS open_changes FROM platform.move_turn t";
 
 pub(crate) async fn of(db: &mut PgConnection, move_id: Uuid) -> Result<Vec<Turn>> {
@@ -571,6 +575,14 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
             "Payments are still on their way for {names}{more}. Ask again under Billing, and go back when each has an answer."
         )));
     }
+    if now.what == "people"
+        && !now.rehearsal
+        && let Some((payer, stays)) = joins::pays_for_who_stays(tx, about.club()?, at).await?
+    {
+        return Err(Error::conflict(format!(
+            "{payer} pays for {stays}, who stays in Harbor. After going back {payer} would be charged by the current system. End that part first, or go back with {stays} first."
+        )));
+    }
     let shares = shares::were_told(tx, &about, &now, body.shares.as_deref()).await?;
     // Nobody can change them in Harbor from here on, so the list of changes is complete.
     sqlx::query("UPDATE platform.run_by SET runner = 'there', since = now(), charge_from = NULL, version = version + 1 WHERE id = ANY(SELECT unnest(took) FROM platform.move_turn WHERE id = $1)")
@@ -658,12 +670,62 @@ pub async fn payers(State(app): State<App>, caller: Caller, Path((id, at)): Path
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct Confirm {
+pub struct AllOff {
     /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
     pub payers: i64,
 }
 
-/// Confirm that the previous system bills none of these payers any more. Only then may Harbor charge them.
+fn as_listed(listed: usize, said: i64) -> Result<()> {
+    if i64::try_from(listed).is_ok_and(|n| n == said) {
+        return Ok(());
+    }
+    Err(Error::invalid("payers", format!("There are {listed} payers on the list now, not {said}. Open the list again and go through what is new.")))
+}
+
+fn bills(turn: &Turn) -> Result<()> {
+    if turn.rehearsal || turn.what == "classes" || !matches!(turn.state.as_str(), "switched" | "closed") {
+        return Err(Error::conflict("Harbor does not bill these people, so there is nothing to confirm."));
+    }
+    Ok(())
+}
+
+/// Say that the previous system bills none of these payers any more. Harbor charges nobody yet: first it compares an export made after this.
+#[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/off", operation_id = "sayBillingIsOff", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = AllOff, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn off(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<AllOff>) -> Result<Answer> {
+    caller.need("billing.write")?;
+    decides(&caller)?;
+    let Json(body) = body?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/off"));
+    let tx = &mut change.tx;
+    alone(tx, false).await?;
+    let about = hold(tx, &caller, "billing.write", id).await?;
+    let now = turn(tx, id, at).await?;
+    bills(&now)?;
+    if now.confirmed_at.is_none() {
+        let listed: Vec<Uuid> = off_payers(tx, &about, &now).await?.into_iter().map(|p| p.id).collect();
+        as_listed(listed.len(), body.payers)?;
+        sqlx::query("UPDATE platform.move_turn SET off_by = $2, off_at = clock_timestamp(), off_payers = $3 WHERE id = $1")
+            .bind(at)
+            .bind(caller.actor())
+            .bind(&listed)
+            .execute(&mut **tx)
+            .await?;
+        audit(tx, &caller.actor(), "move.said_off", ("move", id), None, None, Some(json!({ "turn": at, "payers": listed.len() }))).await?;
+    }
+    let answer = Answer::new(StatusCode::OK, 1, &turn(tx, id, at).await?)?;
+    change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct Confirm {
+    /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
+    pub payers: i64,
+    /// When the compared export was made. Needed only when its files do not say it.
+    #[serde(default)]
+    pub made_at: Option<DateTime<Utc>>,
+}
+
+/// Let Harbor charge these payers. Everything has to agree with an export made after the previous system was said to bill none of them.
 #[utoipa::path(post, path = "/v1/moves/{id}/turns/{turn}/confirm", operation_id = "confirmOffBilling", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), request_body = Confirm, responses((status = 200, body = Turn), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>, headers: HeaderMap, body: Sent<Confirm>) -> Result<Answer> {
     caller.need("billing.write")?;
@@ -674,33 +736,28 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     alone(tx, false).await?;
     let about = hold(tx, &caller, "billing.write", id).await?;
     let now = turn(tx, id, at).await?;
-    if now.rehearsal || now.what == "classes" || !matches!(now.state.as_str(), "switched" | "closed") {
-        return Err(Error::conflict("Harbor does not bill these people, so there is nothing to confirm."));
-    }
+    bills(&now)?;
     if now.confirmed_at.is_none() {
         shares::settled(tx, &about).await?;
         if let Some(people) = payers::people(tx, &now).await? {
             if let Some(joins::Outside { name, .. }) = joins::pays_from_outside(tx, about.club()?, &people).await? {
                 return Err(Error::conflict(format!(
-                    "{name} pays for these people too, and the current system still charges {name}. End that part in Harbor, or confirm when {name} has moved as well."
+                    "{name} pays for these people and is still charged by the current system. End that part in Harbor, or wait until {name} has moved as well."
                 )));
             }
         }
-        let listed = off_payers(tx, &about, &now).await?.len() as i64;
+        let listed = off_payers(tx, &about, &now).await?;
         let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
         if due > 0 {
+            let open = if due == 1 { "one membership".into() } else { format!("{due} memberships") };
             return Err(Error::conflict(format!(
-                "{due} bills fell due since the last import. Say for each who billed it, so that nobody pays twice and nobody is missed."
+                "It is open who billed some days of {open}. Say it for each, so that nobody pays twice and nobody is missed."
             )));
         }
         let people = payers::people(tx, &now).await?;
         payers::agree(tx, &about, people.as_deref()).await?;
-        if listed != body.payers {
-            return Err(Error::invalid(
-                "payers",
-                format!("There are {listed} payers on the list now, not {}. Open the list again and go through what is new.", body.payers),
-            ));
-        }
+        as_listed(listed.len(), body.payers)?;
+        let compared = made_since(tx, &about, &now, &listed, body.made_at).await?;
         sqlx::query("UPDATE platform.move_turn SET confirmed_by = $2, confirmed_at = now() WHERE id = $1")
             .bind(at)
             .bind(caller.actor())
@@ -714,11 +771,41 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         } else {
             sqlx::query("UPDATE platform.person_here SET charge_from = now() WHERE turn_id = $1 AND ended_at IS NULL").bind(at).execute(&mut **tx).await?;
         }
-        audit(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), None, None, Some(json!({ "turn": at, "payers": listed }))).await?;
+        audit(
+            tx,
+            &caller.actor(),
+            "move.off_billing_confirmed",
+            ("move", id),
+            None,
+            None,
+            Some(json!({ "turn": at, "payers": listed.len(), "import": compared.id, "made_at": compared.taken_at })),
+        )
+        .await?;
         event(tx, &caller.actor(), "move.off_billing_confirmed", ("move", id), 1, json!({ "turn": at, "club_id": about.club_id })).await?;
     }
     let answer = Answer::new(StatusCode::OK, 1, &turn(tx, id, at).await?)?;
     change.finish(&app, answer).await
+}
+
+/// The export that was compared, when it was made after somebody said that all of these payers are off there.
+async fn made_since(
+    db: &mut PgConnection,
+    about: &MoveRow,
+    turn: &Turn,
+    listed: &[OffPayer],
+    made_at: Option<DateTime<Utc>>,
+) -> Result<payers::ComparedImport> {
+    let Some(off_at) = turn.off_at else {
+        return Err(Error::conflict("Say first that your current system bills none of them any more. Then bring one more complete export, made after that."));
+    };
+    let said: Vec<Uuid> = sqlx::query_scalar("SELECT unnest(off_payers) FROM platform.move_turn WHERE id = $1").bind(turn.id).fetch_all(&mut *db).await?;
+    let new: Vec<&str> = listed.iter().filter(|p| !said.contains(&p.id)).map(|p| p.name.as_str()).collect();
+    if !new.is_empty() {
+        let shown = new.iter().take(3).copied().collect::<Vec<_>>().join(", ");
+        let more = if new.len() > 3 { format!(" and {} more", new.len() - 3) } else { String::new() };
+        return Err(Error::conflict(format!("New on the list since you said that all are off: {shown}{more}. Take them off there too, and say it again.")));
+    }
+    payers::read_after(db, about, off_at, made_at).await
 }
 
 /// What one payer pays of a bill.
@@ -732,14 +819,14 @@ pub struct BillPart {
     pub amount_minor: i64,
 }
 
-/// A bill that has fallen due and that neither system is known to have made.
+/// A bill that has fallen due and that neither system is known to have made, or one that the last import says was made there.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Unbilled {
     pub membership_id: Uuid,
     pub person_id: Option<Uuid>,
     pub payer: String,
     pub plan: String,
-    /// The first and last day nobody has billed.
+    /// The first and last day Harbor knows no bill for.
     pub from: NaiveDate,
     pub to: NaiveDate,
     /// The whole amount, whoever pays it.
@@ -749,6 +836,9 @@ pub struct Unbilled {
     pub currency: String,
     /// It reaches back further than Harbor bills by itself, so somebody has to bill the older days by hand.
     pub gap: bool,
+    /// The last day that was billed there by the last complete import, when it is one of these or later. An answer from
+    /// before that import does not count then.
+    pub there: Option<NaiveDate>,
     /// Why Harbor bills it, once somebody has said so.
     pub reason: Option<String>,
     pub reason_by: Option<String>,
@@ -768,17 +858,23 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
     .fetch_all(&mut *db)
     .await?;
     let payers: HashMap<Uuid, (Option<Uuid>, String)> = held.into_iter().map(|(m, p, name)| (m, (p, name))).collect();
-    let said: HashMap<String, (String, Option<String>)> = sqlx::query_as::<_, (String, String, Option<String>)>(
-        "SELECT key, reason, actor ->> 'name' FROM platform.move_reason WHERE move_id = $1 AND about = 'due' AND ended_at IS NULL",
+    let said: HashMap<String, (String, Option<String>, DateTime<Utc>)> = sqlx::query_as::<_, (String, String, Option<String>, DateTime<Utc>)>(
+        "SELECT key, reason, actor ->> 'name', created_at FROM platform.move_reason WHERE move_id = $1 AND about = 'due' AND ended_at IS NULL",
     )
     .bind(about.id)
     .fetch_all(&mut *db)
     .await?
     .into_iter()
-    .map(|(k, r, by)| (k, (r, by)))
+    .map(|(k, r, by, at)| (k, (r, by, at)))
     .collect();
     let mut out: Vec<Unbilled> = Vec::new();
-    let owed = joins::owed_now(db, club, &payers.keys().copied().collect::<Vec<_>>()).await?;
+    let ids: Vec<Uuid> = payers.keys().copied().collect();
+    let mut owed = joins::owed_now(db, club, &ids).await?;
+    let (loaded_at, there) = match turn.confirmed_at {
+        None => payers::billed_there(db, about, &ids).await?,
+        Some(_) => Default::default(),
+    };
+    owed.extend(joins::owed_ahead(db, club, &there).await?);
     let mut parts: HashMap<Uuid, Vec<BillPart>> = HashMap::new();
     for p in joins::parts(db, club, &owed).await?.into_iter().filter(|p| p.minor != 0) {
         parts.entry(p.membership).or_default().push(BillPart { id: p.payer, person_id: p.person, payer: p.name, amount_minor: p.minor });
@@ -789,7 +885,8 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
             continue;
         }
         let Some((person_id, payer)) = payers.get(&o.membership_id).cloned() else { continue };
-        let reason = said.get(&due_key(o.membership_id, o.from)).cloned();
+        let there = there.get(&o.membership_id).copied().filter(|t| *t >= o.from);
+        let reason = said.get(&due_key(o.membership_id, o.from)).filter(|r| there.is_none() || loaded_at.is_none_or(|loaded| r.2 > loaded)).cloned();
         let mut parts = parts.remove(&o.membership_id).unwrap_or_default();
         parts.sort_by_key(|p| (p.person_id != person_id, p.payer.to_lowercase(), p.id));
         out.push(Unbilled {
@@ -803,6 +900,7 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
             to: o.to,
             currency: o.lines.first().map(|l| l.currency.clone()).unwrap_or_default(),
             gap: o.gap,
+            there,
             reason_by: reason.as_ref().and_then(|r| r.1.clone()),
             reason: reason.map(|r| r.0),
         });
@@ -892,6 +990,9 @@ pub async fn who_billed(
                 return Err(Error::invalid("through", format!("{} is billed until the day before {} already.", due.payer, due.from)));
             }
             if let Some(only) = &body.only {
+                if due.from > Utc::now().date_naive() {
+                    return Err(Error::invalid("only", "These days have not begun yet. Answer for everyone who pays, or once they have."));
+                }
                 if through != due.to {
                     return Err(Error::invalid(
                         "through",

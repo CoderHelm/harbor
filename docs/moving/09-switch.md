@@ -27,14 +27,15 @@ Somebody with the right to manage settings can let a club pass without one of th
 
 If payments or invoices show more than one payer, only the file counts. Harbor names those memberships. It asks again at the moment of the switch, and once more before it charges anybody.
 
-**Who pays how much has to be the same on both sides** as well. Harbor compares the payers, the price and the currency of every membership with your last complete import, from the first day that is not billed yet. This matters most for an export that comes after the switch: it changes nothing here. A second payer who is only in that file would pay nothing, and a price that was raised there last week would be charged as it was.
+**Who pays how much has to be the same on both sides** as well. Harbor compares the payers, the price, the currency, the freezes and the end of every membership with your last complete import, from the first day that is not billed yet. This matters most for an export that comes after the switch: it changes nothing here. A second payer who is only in that file would pay nothing, and a price that was raised there last week would be charged as it was.
 
-Harbor lists each one under **Who pays how much is not the same**. Beside each other stand what the import asks of everybody, from its own price, and what Harbor would charge. The list names the import it was compared with and its day. If a newer one was only checked, or holds only what changed, the list says that too, because it was not compared.
+Harbor lists each one under **Who pays how much is not the same**. Beside each other stand what the import asks of everybody, from its own price, and what Harbor would charge. The cause is named: who pays, the price, the currency, the first day, a freeze that only one side has, or an end that only one side has. **Ends only in Harbor** means that your current system would go on charging after that day. The list names the import it was compared with and its day. If a newer one was only checked, or holds only what changed, the list says that too, because it was not compared.
 
 For each membership, do one of these:
 
 - **Change who pays.** The link leads to the payments of the member, where you add a second payer or end a part.
 - **Change the price** on the membership, from the first day that is not billed.
+- **Freeze or end it** on the member's page when the import is right about that.
 - Tick **Harbor is right** and say why. You can tick several that differ for the same cause and answer them together. Each is kept by itself with your name, and Harbor asks again when either side changes. Only a person can say this, never a program with a key.
 
 A membership that your last import does not have at all is listed too, because Harbor would charge for it. One that ended in Harbor before the first day that is not billed is no question.
@@ -53,7 +54,9 @@ A membership that your last import does not have at all is listed too, because H
 6. Press **Switch**. If you signed in more than ten minutes ago, Harbor asks you to do it again. It takes a few seconds. If the power fails in the middle, nothing has changed, and you can press again.
 7. Do the desk checks on the sheet: look three members up, let one in at the door, change a phone number, compare what three people owe.
 8. Open the doors.
-9. Before the next billing day, take the payers out of your current system's billing. Harbor has the list under **Take them off the old billing**. It names everyone who pays, also a second person or a company who pays a part of a bill. Work through it, then press **They are all off**. **Until then Harbor charges nobody.**
+9. Before the next billing day, stop your current system from collecting from the payers. Do not end their memberships there: Harbor would take that for the end of the membership, and ask you about each. Harbor has the list under **Take them off the old billing**. It names everyone who pays, also a second person or a company who pays a part of a bill. Work through it, then press **They are all off**.
+10. Make one more complete export and send it. It has to be made after you pressed that. Whatever somebody changed there until the end is in it: a price, a freeze, a member who left. An older one can be looked at, but Harbor does not start charging by it.
+11. Settle what the page still lists, then press **Let Harbor charge them**. **Until then Harbor charges nobody.** When your files do not say when they were made, Harbor asks you for the day and the time.
 
 ![The switch, with its five questions](images/switch.png)
 
@@ -66,13 +69,16 @@ The club says **Run by Harbor**. A member's page lets you change a phone number.
 | | |
 | --- | --- |
 | **A question says no** | The page says why, and leads you to where it is dealt with |
+| **"This list is from Monday, before billing stopped there"** | The last export is older than your **They are all off**. Make a new one and send it |
 | **The last export refuses new rows** | Stop. Find out why. You can switch tomorrow |
 | **You find a mistake at half past six** | One member: correct it in Harbor. Everybody: [go back](going-back.md) |
 | **An export of the old system still arrives** | It changes nothing here. Harbor lists it, so that you see somebody is still working there |
 
-## Days nobody has billed
+## Days to settle
 
-A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows no bill for, under **Days nobody has billed**. Look each one up in your current system and say who bills it.
+A bill that falls due around the switch may be made by both systems, or by neither. Harbor lists the days it knows no bill for, under **Days to settle**. Look each one up in your current system and say who bills it.
+
+The export you bring after the old billing stopped can show that your current system has billed some of these days after all, or days ahead. Harbor says so beside them and asks again, also when you answered before.
 
 When several people share the bill, tick those who were billed there. Harbor keeps the others under **Parts of bills still open**, by name and amount. Each stays there until you press **Bill it in Harbor** or **Let it go** and say why. The move cannot be closed before that.
 

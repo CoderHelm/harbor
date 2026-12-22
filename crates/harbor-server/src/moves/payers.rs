@@ -7,9 +7,9 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
-use harbor_core::membership::Life;
+use harbor_core::membership::{Life, State as On};
 use harbor_core::money;
-use harbor_core::shares::{Listed, Part, Paying, Side, Sides, apart, both};
+use harbor_core::shares::{Listed, OnDay, Part, Paying, Side, Sides, apart, share};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -19,9 +19,10 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, decides, explain, hold, one, reasons, shares};
+use super::{MoveRow, Why, clock, decides, explain, hold, one, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::settings;
 use crate::change::{Answer, begin_change};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::held_parts;
@@ -46,18 +47,24 @@ pub struct PayersApart {
     pub payer: String,
     /// Nothing for a company.
     pub person_id: Option<Uuid>,
-    /// What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
-    /// the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
-    /// could not read it, and `missing` when it does not have it.
-    pub says: String,
+    /// Everything that is not the same from the first open day on: `payer`, `price` or `currency`. `starts` when it begins on
+    /// another day, `frozen_there` or `frozen_here` when only one of them has a freeze, `ended` when it has ended in the
+    /// import, and `ends_here_only` when it ends in Harbor and the import still charges it. By itself: `unclear` when the
+    /// import does not say clearly who pays, `unread` when it has the membership and Harbor could not read it, and
+    /// `missing` when it does not have it.
+    pub says: Vec<String>,
     /// The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
     pub from: NaiveDate,
-    /// What a whole period costs by the import, whoever pays it. Nothing when it does not say.
+    /// What the import charges on that day for a whole period, whoever pays it. Nothing when it does not say.
     pub import_minor: Option<i64>,
+    /// `pending`, `active`, `frozen` or `ended` on that day by the import. Nothing when it does not say.
+    pub import_state: Option<String>,
     /// In what the import counts. Nothing when it does not say.
     pub import_currency: Option<String>,
-    /// What a whole period costs in Harbor.
+    /// What Harbor charges on that day for a whole period.
     pub harbor_minor: i64,
+    /// `pending`, `active`, `frozen` or `ended` on that day in Harbor.
+    pub harbor_state: String,
     pub currency: String,
     /// By the import, from its own price. Empty when it does not say.
     pub import: Vec<WhoPays>,
@@ -75,7 +82,13 @@ pub struct ComparedImport {
     pub name: String,
     /// When the export was made, or when it came where that is not known.
     pub taken_at: DateTime<Utc>,
+    /// Whether `taken_at` is when it was made. When it is not, whoever confirms has to say it.
+    pub time_known: bool,
+    /// The other system said itself how new its data is.
+    pub refreshed: bool,
     pub loaded_at: Option<DateTime<Utc>>,
+    #[serde(skip)]
+    pub came_at: DateTime<Utc>,
 }
 
 /// An import that came later and was not compared.
@@ -93,6 +106,8 @@ pub struct NewerImport {
 pub struct Apart {
     /// Nothing as long as no complete import was loaded.
     pub compared_with: Option<ComparedImport>,
+    /// Why this list is too old to start charging by. Only for one switch, once somebody has said that all are off there.
+    pub old: Option<String>,
     /// The newest of each kind.
     pub newer: Vec<NewerImport>,
     pub memberships: Vec<PayersApart>,
@@ -121,13 +136,6 @@ fn stranger(l: &Listed) -> Uuid {
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&hash[..16]);
     Uuid::from_bytes(bytes)
-}
-
-/// The first of these days, or `from` itself, on which this holds.
-fn costs(days: impl Iterator<Item = NaiveDate>, from: NaiveDate, until: Option<NaiveDate>, holds: &dyn Fn(NaiveDate) -> bool) -> Option<NaiveDate> {
-    let mut days: Vec<NaiveDate> = days.filter(|d| *d > from && until.is_none_or(|u| *d <= u)).chain([from]).collect();
-    days.sort_unstable();
-    days.into_iter().find(|d| holds(*d))
 }
 
 /// The memberships of a club, or of these people there, on which the two do not agree.
@@ -170,18 +178,25 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
     .await?;
     let known: HashMap<Listed, Uuid> = known.into_iter().map(|(file, key, id)| (Listed { file, key }, id)).collect();
 
+    let today = settings::club(db, club).await?.today;
     let mut found: Vec<(PayersApart, Sides<Uuid>)> = Vec::new();
     let mut strangers: HashMap<Uuid, String> = HashMap::new();
     for m in &memberships {
         let next = m.billed_through.and_then(|d| d.checked_add_days(Days::new(1)));
-        let from = next.map_or(m.starts_on, |d| d.max(m.starts_on));
-        if m.ends_on.is_some_and(|last| last < from) {
+        let begins = m.told.as_ref().map_or(m.starts_on, |t| t.first.min(m.starts_on));
+        let from = next.map_or(begins, |d| d.max(begins));
+        // What ended here before that is over. What is planned to end may still be charged there.
+        if m.ends_on.is_some_and(|last| last < from && last < today) {
             continue;
         }
         let Some(life) = lives.remove(&m.id) else { continue };
         let ours = held.remove(&m.id).unwrap_or_default();
-        let (harbor_price, turns) = (|day| life.price_on(day), life.turns());
-        let harbor = Side { own: m.own, parts: &ours, price: &harbor_price, turns: &turns };
+        let harbor_on = |day| {
+            let (state, price) = (life.state_on(day), life.price_on(day));
+            OnDay { state, price, charged: if state == On::Active { price } else { 0 } }
+        };
+        let turns = life.turns();
+        let harbor = Side { own: m.own, parts: &ours, on: &harbor_on, turns: &turns };
         let differ = if let Some(Held(told)) = &m.told {
             let mut who = |l: &Listed| {
                 known.get(l).copied().unwrap_or_else(|| {
@@ -192,24 +207,9 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
             };
             let own = who(&told.own);
             let parts: Vec<Part<Uuid>> = told.parts.iter().map(|p| Part { who: who(&p.who), pays: p.pays, from: p.from, to: p.to }).collect();
-            let (import_price, import_turns) = (|day| told.price_on(day), told.turns());
-            let import = Side { own, parts: &parts, price: &import_price, turns: &import_turns };
-            if told.currency == m.currency {
-                apart(&import, &harbor, from, m.ends_on).map(|(day, sides)| {
-                    let price_differs = import_price(day) != harbor_price(day);
-                    let payers_differ = apart(&Side { price: &harbor_price, turns: &turns, ..import }, &harbor, from, m.ends_on).is_some();
-                    let says = match (payers_differ, price_differs) {
-                        _ if told.last.is_some_and(|last| last < day) => "ended",
-                        (true, true) => "payer_and_price",
-                        (true, false) => "payer",
-                        _ => "price",
-                    };
-                    (says, day, sides)
-                })
-            } else {
-                let days = turns.iter().chain(&import_turns).copied();
-                costs(days, from, m.ends_on, &|day| harbor_price(day) != 0 || import_price(day) != 0).map(|day| ("currency", day, both(&import, &harbor, day)))
-            }
+            let (import_on, import_turns) = (|day| told.on(day), told.turns());
+            let import = Side { own, parts: &parts, on: &import_on, turns: &import_turns };
+            apart(&import, &harbor, from, told.currency == m.currency).map(|d| (d.causes.into_iter().map(|c| c.text().to_string()).collect(), d.day, d.sides))
         } else {
             let says = match (m.known, m.gone) {
                 (true, _) => "unclear",
@@ -217,14 +217,22 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
                 (false, true) => "missing",
             };
             // Nobody is charged for a membership that costs nothing.
-            costs(turns.iter().copied(), from, m.ends_on, &|day| harbor_price(day) != 0)
-                .map(|day| (says, day, harbor_core::shares::share(harbor_price(day), m.own, &ours, day).into_iter().map(|(who, n)| (who, 0, n)).collect()))
+            let mut days: Vec<NaiveDate> = turns.iter().copied().filter(|d| *d > from).chain([from]).collect();
+            days.sort_unstable();
+            days.into_iter().find(|d| harbor_on(*d).charged != 0).map(|day| {
+                let sides = share(harbor_on(day).charged, m.own, &ours, day).into_iter().map(|(who, n)| (who, 0, n)).collect();
+                (vec![says.to_string()], day, sides)
+            })
         };
-        let Some((says, day, sides)) = differ else { continue };
-        let mut segments: Vec<(NaiveDate, i64)> = turns.iter().map(|d| (*d, harbor_price(*d))).collect();
-        segments.dedup_by_key(|c| c.1);
-        let mark =
-            serde_json::to_vec(&(says, m.told.as_ref().map(|t| &t.0), m.own, &ours, &m.currency, m.ends_on, segments)).map_err(|e| Error::Broken(e.into()))?;
+        let Some((says, day, sides)): Option<(Vec<String>, NaiveDate, Sides<Uuid>)> = differ else { continue };
+        // How it stands from the first open day on. What was billed since is no reason to ask again.
+        let later = turns.iter().filter(|d| **d > from).map(|d| (Some(*d), harbor_on(*d)));
+        let mut ahead: Vec<(Option<NaiveDate>, OnDay)> = std::iter::once((None, harbor_on(from))).chain(later).collect();
+        ahead.dedup_by_key(|x| x.1);
+        let ahead: Vec<_> = ahead.into_iter().map(|(d, on)| (d, on.state.text(), on.price)).collect();
+        let told = m.told.as_ref().map(|t| Paying { billed: None, ..t.0.clone() });
+        let mark = serde_json::to_vec(&(&says, told, m.own, &ours, &m.currency, ahead)).map_err(|e| Error::Broken(e.into()))?;
+        let (there, here) = (m.told.as_ref().map(|t| t.0.on(day)), harbor_on(day));
         let row = PayersApart {
             key: format!("{} {}", m.id, hex::encode(&Sha256::digest(mark)[..12])),
             membership_id: m.id,
@@ -232,11 +240,13 @@ async fn all(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]>) ->
             plan: m.plan.clone(),
             payer: m.payer.clone(),
             person_id: m.person_id,
-            says: says.into(),
+            says,
             from: day,
-            import_minor: m.told.as_ref().map(|t| t.0.price_on(day)),
+            import_minor: there.map(|t| t.charged),
+            import_state: there.map(|t| t.state.text().into()),
             import_currency: m.told.as_ref().map(|t| t.0.currency.clone()),
-            harbor_minor: harbor_price(day),
+            harbor_minor: here.charged,
+            harbor_state: here.state.text().into(),
             currency: m.currency.clone(),
             import: Vec::new(),
             harbor: Vec::new(),
@@ -296,18 +306,26 @@ pub(super) async fn apart_now(db: &mut PgConnection, about: &MoveRow, people: Op
             let all: Vec<String> = side.iter().map(|p| format!("{} {}", p.payer, money::format(p.amount_minor, currency))).collect();
             if all.is_empty() { "nobody".into() } else { all.join(" and ") }
         };
-        let import = match a.says.as_str() {
-            "ended" => "it has ended in the import".into(),
-            "unclear" => "the import does not say clearly who pays".into(),
-            "unread" => "Harbor could not read it in the import".into(),
-            "missing" => "the import does not have it".into(),
+        let theirs = a.import_currency.as_deref().unwrap_or(&a.currency);
+        let import = match (a.says.first().map(String::as_str), a.import_state.as_deref()) {
+            (Some("unclear"), _) => "the import does not say clearly who pays".into(),
+            (Some("unread"), _) => "Harbor could not read it in the import".into(),
+            (Some("missing"), _) => "the import does not have it".into(),
+            (_, Some("ended")) => "it has ended in the import".into(),
+            (_, Some("pending")) => "it has not begun in the import".into(),
+            (_, Some("frozen")) => "it is frozen in the import".into(),
             _ => {
-                let theirs = a.import_currency.as_deref().unwrap_or(&a.currency);
                 let named = if theirs == a.currency { String::new() } else { format!(" {theirs}") };
                 format!("the import says {}{named}", list(&a.import, theirs))
             }
         };
-        format!("{} of {} ({}): {import}, and Harbor has {} {}.", a.plan, a.payer, a.old_id, list(&a.harbor, &a.currency), a.currency)
+        let harbor = match a.harbor_state.as_str() {
+            "ended" => "it ends in Harbor".into(),
+            "pending" => "it has not begun in Harbor".into(),
+            "frozen" => "it is frozen in Harbor".into(),
+            _ => format!("Harbor has {} {}", list(&a.harbor, &a.currency), a.currency),
+        };
+        format!("{} of {} ({}): {import}, and {harbor}.", a.plan, a.payer, a.old_id)
     };
     let shown: Vec<String> = open.iter().take(NAMED).map(one).collect();
     let more = if open.len() > NAMED { format!(" And {} more.", open.len() - NAMED) } else { String::new() };
@@ -344,21 +362,80 @@ pub struct ApartFind {
     pub turn: Option<Uuid>,
 }
 
-/// The people a switch is about, by the number in the address. Nothing is compared for a rehearsal or for classes.
-async fn about_whom(db: &mut PgConnection, id: Uuid, at: Option<Uuid>) -> Result<Option<Option<Vec<Uuid>>>> {
-    let Some(at) = at else { return Ok(Some(None)) };
-    let at = turn(db, id, at).await?;
-    if at.rehearsal || at.what == "classes" { Ok(None) } else { people(db, &at).await.map(Some) }
+/// The switch a list is about, by the number in the address.
+async fn about_turn(db: &mut PgConnection, id: Uuid, at: Option<Uuid>) -> Result<Option<Turn>> {
+    match at {
+        Some(at) => turn(db, id, at).await.map(Some),
+        None => Ok(None),
+    }
 }
 
-async fn compared(db: &mut PgConnection, about: &MoveRow, whom: Option<Option<Vec<Uuid>>>) -> Result<Apart> {
-    let compared_with: Option<ComparedImport> = sqlx::query_as(
-        "SELECT id, name, coalesce(taken_at, created_at) AS taken_at, finished_at AS loaded_at FROM platform.import_batch
+/// The last complete import that was loaded.
+async fn last_whole(db: &mut PgConnection, about: &MoveRow) -> Result<Option<ComparedImport>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, coalesce(taken_at, created_at) AS taken_at, taken_at IS NOT NULL AS time_known, refreshed, finished_at AS loaded_at, created_at AS came_at FROM platform.import_batch
          WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1",
     )
     .bind(&about.source)
-    .fetch_optional(&mut *db)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Up to which day each of these memberships was billed there by the last complete import, and when that was loaded.
+pub(super) async fn billed_there(db: &mut PgConnection, about: &MoveRow, ids: &[Uuid]) -> Result<(Option<DateTime<Utc>>, HashMap<Uuid, NaiveDate>)> {
+    let loaded_at = last_whole(db, about).await?.and_then(|last| last.loaded_at);
+    let through: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT r.target_id, (t.told ->> 'billed')::date FROM platform.payers_told t JOIN platform.import_record r ON r.source = t.source AND r.file = 'memberships' AND r.source_key = t.membership_key
+         WHERE t.source = $1 AND r.target_id = ANY($2) AND t.told ->> 'billed' IS NOT NULL",
+    )
+    .bind(&about.source)
+    .bind(ids)
+    .fetch_all(db)
     .await?;
+    Ok((loaded_at, through.into_iter().collect()))
+}
+
+/// Refuses a comparison with an import that was made before the old billing was said to be off. What changed there in
+/// between would be on no list. `made_at` is what a person says about an export that does not say it itself.
+pub(super) async fn read_after(db: &mut PgConnection, about: &MoveRow, off_at: DateTime<Utc>, made_at: Option<DateTime<Utc>>) -> Result<ComparedImport> {
+    let Some(last) = last_whole(db, about).await? else {
+        return Err(Error::conflict("No complete export was loaded yet, so there is nothing to compare with. Bring one."));
+    };
+    if let Some(why) = too_old(db, about, &last, off_at).await? {
+        return Err(Error::conflict(why));
+    }
+    if last.time_known {
+        return Ok(last);
+    }
+    let Some(made) = made_at else {
+        return Err(Error::invalid("made_at", format!("The files of {} do not say when they were made. Say it here.", last.name)));
+    };
+    if made > last.came_at {
+        let came = clock(db, about.club_id, last.came_at).await?;
+        return Err(Error::invalid("made_at", format!("It came to Harbor on {came}, so it was made before that.")));
+    }
+    if made <= off_at {
+        return Err(Error::conflict(stale(&clock(db, about.club_id, made).await?)));
+    }
+    Ok(ComparedImport { taken_at: made, ..last })
+}
+
+fn stale(made: &str) -> String {
+    format!("This list is from {made}, before billing stopped there. Bring a new one.")
+}
+
+/// Why an import is too old, as far as Harbor can tell by itself. It cannot be newer than when it came.
+async fn too_old(db: &mut PgConnection, about: &MoveRow, last: &ComparedImport, off_at: DateTime<Utc>) -> Result<Option<String>> {
+    let made = last.taken_at.min(last.came_at);
+    if made > off_at { Ok(None) } else { Ok(Some(stale(&clock(db, about.club_id, made).await?))) }
+}
+
+async fn compared(db: &mut PgConnection, about: &MoveRow, turn: Option<&Turn>) -> Result<Apart> {
+    let compared_with = last_whole(db, about).await?;
+    let old = match (&compared_with, turn.filter(|t| t.confirmed_at.is_none()).and_then(|t| t.off_at)) {
+        (Some(last), Some(off_at)) => too_old(db, about, last, off_at).await?,
+        _ => None,
+    };
     let newer: Vec<NewerImport> = sqlx::query_as(
         "SELECT DISTINCT ON (x.why) x.id, x.name, x.taken_at, x.why FROM (
            SELECT id, name, coalesce(taken_at, created_at) AS taken_at, created_at, CASE WHEN whole THEN 'not_loaded' ELSE 'changes' END AS why FROM platform.import_batch
@@ -369,11 +446,16 @@ async fn compared(db: &mut PgConnection, about: &MoveRow, whom: Option<Option<Ve
     .bind(compared_with.as_ref().map(|c| c.id))
     .fetch_all(&mut *db)
     .await?;
-    let memberships = match whom {
-        Some(people) => all(db, about, people.as_deref()).await?,
-        None => Vec::new(),
+    let memberships = match turn {
+        None => all(db, about, None).await?,
+        // Nobody is charged for these, so there is nothing to compare.
+        Some(t) if t.rehearsal || t.what == "classes" => Vec::new(),
+        Some(t) => {
+            let people = people(db, t).await?;
+            all(db, about, people.as_deref()).await?
+        }
     };
-    Ok(Apart { compared_with, newer, memberships })
+    Ok(Apart { compared_with, old, newer, memberships })
 }
 
 /// Memberships on which Harbor and the last complete import do not agree who pays or how much, to set right in Harbor or to explain.
@@ -381,8 +463,8 @@ async fn compared(db: &mut PgConnection, about: &MoveRow, whom: Option<Option<Ve
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ApartFind>) -> Result<Json<Apart>> {
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
-    let whom = about_whom(&mut db, id, q.turn).await?;
-    Ok(Json(compared(&mut db, &about, whom).await?))
+    let at = about_turn(&mut db, id, q.turn).await?;
+    Ok(Json(compared(&mut db, &about, at.as_ref()).await?))
 }
 
 /// The most that can be answered at once.
@@ -411,8 +493,8 @@ pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): P
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/who-pays"));
     let tx = &mut change.tx;
     let about = hold(tx, &caller, "billing.write", id).await?;
-    let whom = about_whom(tx, id, body.turn).await?;
-    let listed = compared(tx, &about, whom.clone()).await?.memberships;
+    let at = about_turn(tx, id, body.turn).await?;
+    let listed = compared(tx, &about, at.as_ref()).await?.memberships;
     let these: Vec<&PayersApart> = listed.iter().filter(|a| keys.contains(a.key.as_str())).collect();
     if these.len() != keys.len() {
         return Err(Error::conflict("Something changed since this list was read. Read it again."));
@@ -422,9 +504,9 @@ pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): P
     }
     let actor = caller.actor();
     for a in these {
-        let what = json!({ "about": "who_pays", "key": a.key, "reason": why, "membership_id": a.membership_id, "cause": a.says });
+        let what = json!({ "about": "who_pays", "key": a.key, "reason": why, "membership_id": a.membership_id, "cause": a.says.join(" ") });
         explain(tx, id, ("who_pays", &a.key, &why), a.person_id, &actor, what).await?;
     }
-    let answer = Answer::unversioned(StatusCode::OK, &compared(tx, &about, whom).await?)?;
+    let answer = Answer::unversioned(StatusCode::OK, &compared(tx, &about, at.as_ref()).await?)?;
     change.finish(&app, answer).await
 }

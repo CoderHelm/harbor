@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { ago, count, date, many, money } from "../../format";
+import { ago, count, date, many, moment, money } from "../../format";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
 import { WhoPays } from "./apart";
@@ -28,12 +28,13 @@ export function TurnView({ move: m, turn: id }: { move: Move; turn: string }) {
           {busy ? "This takes a few seconds. You can leave this page." : [t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${t.failure} Nothing changed.`].filter(Boolean).join(" ")}
         </p>
         {t.state === "returning" && t.failure && <p><Problem>{t.failure}</Problem></p>}
-        {bills && !t.confirmed_at && <p><Problem>Harbor charges none of them until you confirm that your current system has stopped.</Problem></p>}
-        {bills && t.confirmed_at && <p>{t.confirmed_by} confirmed {ago(t.confirmed_at)} that your current system bills none of them.</p>}
+        {bills && !t.confirmed_at && <p><Problem>{t.off_at ? "Harbor charges none of them until an export made after your current system stopped agrees with it." : "Harbor charges none of them until your current system has stopped."}</Problem></p>}
+        {bills && t.confirmed_at && <p>{t.off_by} said that your current system bills none of them, and {t.confirmed_by} let Harbor charge them {ago(t.confirmed_at)}.</p>}
       </Now>
       {bills && <Off move={m} turn={t} />}
       {bills && <Unbilled move={m} turn={t} />}
       {bills && !t.confirmed_at && <WhoPays move={m} turn={t.id} />}
+      {bills && !t.confirmed_at && <Begin move={m} turn={t} />}
       {["switched", "back", "closed"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Parts move={m} here={t.state !== "back"} />}
       {["back"].includes(t.state) && t.what !== "classes" && !t.rehearsal && <Billed move={m} turn={t} />}
       {t.state === "back" && <Changes move={m} turn={t} />}
@@ -75,7 +76,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params: { path: { id: m.id, turn: t.id } } })) });
   const [most, setMost] = useState(20);
   const [asking, setAsking] = useState(false);
-  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
+  const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/off", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
   if (t.confirmed_at) return null;
   return (
     <Section title="Take them off the old billing" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>
@@ -86,15 +87,63 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
             { name: "Pays for", phone: true, wraps: true, cell: (p) => p.plans }, { name: "Goes on there", cell: (p) => p.stays && <Problem>{p.stays}</Problem> },
           ]} />
           {q.data.length > most && <More busy={false} load={() => setMost(most + 100)} />}
-          <p><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></p>
+          {t.off_at ? <p>{t.off_by} said {ago(t.off_at)} that they are all off. <TextButton onClick={() => setAsking(true)}>Say it again</TextButton></p> : <p><Button kind="blue" onClick={() => setAsking(true)}>They are all off</Button></p>}
           {asking && (
             <Dialog title="Your current system bills none of them" onClose={() => setAsking(false)}>
-              <Effect><p>Harbor may charge these {many(q.data.length, "payer")} from now on.</p><p><Problem>If your current system still bills one of them, that person pays twice.</Problem></p></Effect>
+              <Effect><p>Harbor does not charge these {many(q.data.length, "payer")} yet. First it compares one more export, made after this.</p><p><Problem>If your current system still bills one of them, that person pays twice.</Problem></p></Effect>
               {off.error && <Failed error={off.error} again={() => { off.reset(); q.refetch(); }} />}
               <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="blue" busy={off.isPending} onClick={() => off.mutate(q.data.length)}>I have checked, they are off</Button></div>
             </Dialog>
           )}
         </>
+      )}
+    </Section>
+  );
+}
+
+/** The last look before Harbor charges anybody: an export made after the old billing stopped. */
+function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const params = { path: { id: m.id, turn: t.id } };
+  const apart = useQuery({ queryKey: ["move", m.id, "who-pays", t.id], enabled: Boolean(t.off_at), queryFn: () => ask(api.GET("/v1/moves/{id}/who-pays", { params: { path: { id: m.id }, query: { turn: t.id } } })) });
+  const payers = useQuery({ queryKey: ["move", m.id, "off", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/payers", { params })) });
+  const [asking, setAsking] = useState(false);
+  const [day, setDay] = useState<string | null>(null);
+  const [time, setTime] = useState("");
+  const begin = useDo((body: Schemas["Confirm"], key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params, headers: key, body })), () => setAsking(false));
+  if (!t.off_at) return null;
+  const last = apart.data?.compared_with, unsaid = last && !last.time_known;
+  const error = apart.error ?? payers.error;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!payers.data || (unsaid && (!day || !time))) return;
+    begin.mutate({ payers: payers.data.length, made_at: unsaid ? new Date(`${day}T${time}`).toISOString() : null });
+  };
+  return (
+    <Section title="Compare once more, then charge">
+      {error ? <Failed error={error} again={() => { apart.refetch(); payers.refetch(); }} /> : !apart.data || !payers.data ? <Loading rows={2} /> : (
+        <>
+          <p>Make one more complete export in your current system now that it bills nobody here. It shows what changed there until the end: a price, a freeze, somebody who left.</p>
+          {!last || apart.data.old ? (
+            <p><Problem>{apart.data.old ?? "No complete export was loaded yet."}</Problem> <Link className="link" to={`/move/club/${m.id}/files`}>Send the export</Link></p>
+          ) : (
+            <p><Button kind="blue" onClick={() => { begin.reset(); setAsking(true); }}>Let Harbor charge them</Button></p>
+          )}
+        </>
+      )}
+      {asking && last && payers.data && (
+        <Dialog title="Let Harbor charge them" onClose={() => setAsking(false)}>
+          <form onSubmit={submit}>
+            <Effect><p>Harbor may charge these {many(payers.data.length, "payer")} from now on. Everything on this page has to be settled first.</p></Effect>
+            {unsaid && (
+              <>
+                <p>The files of {last.name} do not say when they were made. They came on {moment(last.taken_at)}.</p>
+                <div className="two"><DateField label="Made on" value={day} onChange={setDay} known error={failure(begin.error, "made_at")} /><Field label="At" type="time" required value={time} onChange={(e) => setTime(e.target.value)} /></div>
+              </>
+            )}
+            {other(begin.error, "made_at") !== undefined && <Failed error={begin.error} again={() => { begin.reset(); apart.refetch(); payers.refetch(); }} />}
+            <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button type="submit" kind="blue" busy={begin.isPending}>Let Harbor charge them</Button></div>
+          </form>
+        </Dialog>
       )}
     </Section>
   );
@@ -113,7 +162,7 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={3} />;
   const open = q.data.filter((d) => !d.reason);
-  const start = (due: Due[], there: boolean) => { setAbout({ due, there }); setThrough(due[0]!.to); setWhy(""); setBilled(due[0]!.parts.map((p) => p.id)); say.reset(); };
+  const start = (due: Due[], there: boolean) => { setAbout({ due, there }); setThrough(due[0]!.there ?? due[0]!.to); setWhy(""); setBilled(due[0]!.parts.map((p) => p.id)); say.reset(); };
   // Who was billed there is answered for one bill at a time.
   const only = about?.there && about.due.length === 1 && about.due[0]!.parts.length > 1 ? about.due[0]! : undefined;
   const some = only && billed.length < only.parts.length;
@@ -123,12 +172,12 @@ function Unbilled({ move: m, turn: t }: { move: Move; turn: Turn }) {
     say.mutate({ memberships: about.due.map((d) => d.membership_id), through: !about.there ? null : some ? only.to : through, only: some ? billed : null, reason: why });
   };
   return (
-    <Section title="Days nobody has billed" aside={open.length > 1 && <><TextButton onClick={() => start(open, true)}>All billed there</TextButton><TextButton onClick={() => start(open, false)}>Harbor bills all</TextButton></>}>
+    <Section title="Days to settle" aside={open.length > 1 && <><TextButton onClick={() => start(open, true)}>All billed there</TextButton><TextButton onClick={() => start(open, false)}>Harbor bills all</TextButton></>}>
       {!q.data.length ? <p className="quiet">None. Every day is billed by one system.</p> : (
         <>
-          <p>These days fell due, and Harbor knows of no bill for them. Look each up in your current system.</p>
-          <List label="Days nobody has billed" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => (d.parts.length > 1 ? `${d.plan}. ${shared(d)}` : d.plan)} columns={[
-            { name: "Days", cell: (d) => <>{date(d.from)} to {date(d.to)}{d.gap && <small><Problem>Too old for a run. Bill the older days by hand.</Problem></small>}</> },
+          <p>Harbor knows of no bill for these days. They fell due, or the last export says that your current system has billed them already. Look each up there.</p>
+          <List label="Days to settle" first="Payer" rows={q.data} id={(d) => d.membership_id} name={(d) => (d.person_id ? <Link to={`/members/${d.person_id}`}>{d.payer}</Link> : d.payer)} sub={(d) => (d.parts.length > 1 ? `${d.plan}. ${shared(d)}` : d.plan)} columns={[
+            { name: "Days", cell: (d) => <>{date(d.from)} to {date(d.to)}{d.gap && <small><Problem>Too old for a run. Bill the older days by hand.</Problem></small>}{d.there && <small><Problem>Billed there through {date(d.there)}, by the last export.</Problem></small>}</> },
             { name: "Amount", right: true, cell: (d) => money(d.amount_minor, d.currency) },
             { name: "Who bills it", phone: true, right: true, cell: (d) => (d.reason ? <>Harbor<small>{d.reason}, {d.reason_by}</small></> : <Menu words="Say who" look="link" label={`Say who bills ${d.payer}`} items={[{ name: "Our current system did", do: () => start([d], true) }, { name: "Harbor should", do: () => start([d], false) }]} />) },
           ]} />

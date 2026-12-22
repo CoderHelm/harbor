@@ -330,6 +330,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(turn::back))
         .routes(routes!(turn::payers))
         .routes(routes!(turn::payers_file))
+        .routes(routes!(turn::off))
         .routes(routes!(turn::confirm))
         .routes(routes!(turn::unbilled_now, turn::who_billed))
         .routes(routes!(shares::list))

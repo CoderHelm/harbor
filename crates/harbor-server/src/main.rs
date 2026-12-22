@@ -148,7 +148,7 @@ enum Import {
         /// The folder holds only what changed since the delivery before.
         #[arg(long)]
         changes: bool,
-        /// When the export was made, such as 2030-01-15T14:00:00Z. Now when left out.
+        /// When the export was made, such as 2030-01-15T14:00:00Z. Leave it out when you do not know.
         #[arg(long)]
         taken_at: Option<chrono::DateTime<chrono::Utc>>,
     },
@@ -373,7 +373,6 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Deliver { store, folder, source, changes, taken_at } => {
             let app = open(&store, Work::Caller).await?;
-            let taken_at = taken_at.unwrap_or_else(chrono::Utc::now);
             let name = harbor::moves::feeds::put(&app, &source, &imports::read_folder(&folder)?, !changes, taken_at).await?;
             println!("Delivered as {name}. Move data shows what became of it.");
         }

@@ -182,6 +182,40 @@ pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())
 }
 
+/// Days still to come that the previous system billed already, up to the day given for each membership.
+pub async fn owed_ahead(db: &mut PgConnection, club: Uuid, through: &HashMap<Uuid, NaiveDate>) -> Result<Vec<Owed>> {
+    let today = settings::club(db, club).await?.today;
+    let mut month = owed::month_of(today).0;
+    let mut out = Vec::new();
+    // Longer than a year ahead is a mistake in the file, and its first year is enough to ask about it.
+    for _ in 0..14 {
+        let ids: Vec<Uuid> = through.iter().filter(|t| *t.1 >= month && *t.1 > today).map(|t| *t.0).collect();
+        if ids.is_empty() {
+            break;
+        }
+        let owed = owed::owed(db, club, month, Since::LastBilled, Some(&ids)).await?;
+        let ahead = |o: &Owed| o.what == owed::For::Plan && o.from > today && o.from >= month && through.get(&o.membership_id).is_some_and(|t| o.from <= *t);
+        out.extend(owed.into_iter().filter(ahead));
+        month = month + Months::new(1);
+    }
+    Ok(out)
+}
+
+/// Somebody of a switch who pays for a membership that stays in Harbor, and whose it is.
+pub async fn pays_for_who_stays(db: &mut PgConnection, club: Uuid, turn: Uuid) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "WITH these AS (SELECT person_id FROM platform.person_here WHERE turn_id = $2)
+         SELECT w.name, p.first_name || ' ' || p.last_name FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
+         JOIN people.person p ON p.id = o.person_id
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= current_date) AND w.person_id IN (SELECT person_id FROM these) AND p.id NOT IN (SELECT person_id FROM these)
+           AND platform.runner($1, 'payments', p.id) = 'here' ORDER BY 1, 2 LIMIT 1",
+    )
+    .bind(club)
+    .bind(turn)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Records what the previous system billed, where Harbor keeps what it billed itself.
 pub async fn billed_there(tx: &mut PgConnection, membership_id: Uuid, from: NaiveDate, to: NaiveDate, source: &str, why: &str) -> Result<()> {
     owed::billed_before(tx, owed::Before { membership_id, from, to, billed_by: source, reference: Some(why), amount_minor: None }).await?;

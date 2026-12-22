@@ -63,7 +63,11 @@ CREATE TABLE platform.move_turn (
   started_by    jsonb NOT NULL,
   started_at    timestamptz NOT NULL DEFAULT now(),
   switched_at   timestamptz,
-  -- who confirmed that the current system no longer bills them
+  -- who said that the current system no longer bills them, and which payers were on the list then
+  off_by        jsonb,
+  off_at        timestamptz,
+  off_payers    uuid[] NOT NULL DEFAULT '{}',
+  -- who let Harbor charge them, after an export made since then agreed
   confirmed_by  jsonb,
   confirmed_at  timestamptz,
   returned_by   jsonb,
@@ -71,6 +75,7 @@ CREATE TABLE platform.move_turn (
   returned_at   timestamptz,
   CHECK (state NOT IN ('switched', 'returning', 'back', 'closed') OR (switched_at IS NOT NULL AND snapshot_key IS NOT NULL)),
   CHECK (NOT rehearsal OR confirmed_at IS NULL),
+  CHECK (confirmed_at IS NULL OR off_at IS NOT NULL),
   CHECK (what = 'classes' OR activities = '{}')
 );
 CREATE UNIQUE INDEX move_turn_club ON platform.move_turn (move_id) WHERE what = 'club' AND state IN ('switching', 'switched', 'returning');
