@@ -1,0 +1,149 @@
+import { useQuery } from "@tanstack/react-query";
+import { type ChangeEvent, useRef, useState } from "react";
+import api, { ask, type Schemas } from "../../api";
+import { useClub } from "../../club";
+import { date, dayOf, moment, size } from "../../format";
+import { Button, Choose, Dialog, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, toast } from "../../ui";
+import { Face, save, Sure, useChange } from "./common";
+import { kindWords, whyWords } from "./documents";
+import { EntryList, useEntries } from "./entries";
+import { MessageList, useMessages } from "./messages";
+import "../desk.css";
+
+type Person = { id: string; first_name: string; last_name: string };
+type Doc = Schemas["DocumentRow"];
+
+/** The papers of one person: what is still to sign, what was signed, and files staff added. */
+export function MemberPapers({ person: p }: { person: Person }) {
+  const { id: club } = useClub();
+  const papers = useQuery({ queryKey: ["papers", p.id, club], queryFn: () => ask(api.GET("/v1/people/{id}/papers", { params: { path: { id: p.id }, query: { club_id: club || undefined } } })) });
+  const [link, setLink] = useState<Schemas["SigningLink"]>();
+  const [health, setHealth] = useState<string>();
+  const [taking, setTaking] = useState<Schemas["Attachment"]>();
+  const file = useRef<HTMLInputElement>(null);
+  const send = useChange((sends: boolean, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id: p.id } }, headers: key, body: { at_desk: false, send: sends, address: window.location.origin, club_id: club || undefined } })), { fresh: ["messages"], done: setLink });
+  const fetchFile = useChange(({ id, attached }: { id: string; name: string; attached?: boolean }) => ask(attached ? api.GET("/v1/attachments/{id}/file", { params: { path: { id } }, parseAs: "blob" }) : api.GET("/v1/documents/{id}/file", { params: { path: { id } }, parseAs: "blob" })), { done: (blob, asked) => save(blob as unknown as Blob, asked.name) });
+  const attach = useChange((f: File, key) => ask(api.POST("/v1/people/{id}/attachments", { params: { path: { id: p.id }, query: { name: f.name } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["papers"], done: () => toast("File added.") });
+  const remove = useChange((id: string, key) => ask(api.POST("/v1/attachments/{id}/remove", { params: { path: { id } }, headers: key })), { fresh: ["papers"], done: () => { setTaking(undefined); toast("File taken off."); } });
+  if (papers.error) return <Failed error={papers.error} again={() => papers.refetch()} />;
+  if (!papers.data) return <Loading />;
+  const { needed, documents, attachments } = papers.data;
+  const error = send.error ?? fetchFile.error ?? attach.error;
+  const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) attach.go(f); e.target.value = ""; };
+  return (
+    <>
+      {error && <Failed error={error} />}
+      {needed.length > 0 && (
+        <Section title="To sign" aside={<><TextButton disabled={send.busy} onClick={() => send.go(true)}>Send a link</TextButton><TextButton disabled={send.busy} onClick={() => send.go(false)}>Copy a link</TextButton></>}>
+          <ul className="lines">{needed.map((n) => <li key={n.requirement_id}><span><strong>{n.title}</strong><small>{whyWords(n)}</small></span>{n.stops_entry && <Problem>Not let in without it</Problem>}</li>)}</ul>
+        </Section>
+      )}
+      <Section title="Signed and written">
+        {!documents.length ? <p className="quiet">Nothing yet.</p> : (
+          <List label="Documents" first="Document" rows={documents} id={(d) => d.id} name={(d) => d.title} sub={(d) => kindWords[d.kind] ?? d.kind} columns={[
+            { name: "Date", cell: (d: Doc) => date(dayOf(d.created_at)) },
+            { name: "Signed by", cell: (d) => d.signed_name && <>{d.signed_name}{d.witnessed_by && <small>At the desk with {d.witnessed_by}</small>}</> },
+            { name: "Good until", cell: (d) => (d.good_until ? date(d.good_until) : d.signed_name && "No end") },
+            { name: "Open", quiet: true, right: true, phone: true, cell: (d) => <span className="pair">{d.has_health_answers && <Button small onClick={() => setHealth(d.id)}>Health</Button>}<Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: d.id, name: `${d.title} ${p.first_name} ${p.last_name}.pdf` })}>Download</Button></span> },
+          ]} />
+        )}
+      </Section>
+      <Section title="Files" aside={<TextButton disabled={attach.busy} onClick={() => file.current?.click()}>Add a file</TextButton>}>
+        <input ref={file} type="file" hidden accept="application/pdf,image/jpeg,image/png" onChange={pick} aria-label="File to add" />
+        {!attachments.length ? <p className="quiet">None. A PDF or a picture of up to 4 MB can be added.</p> : (
+          <ul className="lines">{attachments.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[size(a.size_bytes), a.added_by, date(dayOf(a.created_at))].filter(Boolean).join(", ")}</small></span><Button small onClick={() => setTaking(a)}>Take off</Button><Button small busy={fetchFile.busy} onClick={() => fetchFile.go({ id: a.id, name: a.name, attached: true })}>Download</Button></li>)}</ul>
+        )}
+      </Section>
+      {link && (
+        <Dialog title={link.sent ? "The link is on its way" : "A link to sign"} onClose={() => setLink(undefined)}>
+          <p>{link.sent ? `${link.signer} gets it by email.` : `For ${link.signer} only.`} It works until {moment(link.expires_at)}.</p>
+          <p><code className="command">{link.url}</code></p>
+          <footer><Button onClick={() => navigator.clipboard.writeText(link.url).then(() => toast("Copied."))}>Copy</Button><Button kind="main" onClick={() => setLink(undefined)}>Done</Button></footer>
+        </Dialog>
+      )}
+      {health && <Health id={health} onClose={() => setHealth(undefined)} />}
+      {taking && <Sure title={`Take off ${taking.name}?`} does="Take it off" busy={remove.busy} onDo={() => remove.go(taking.id)} onClose={() => setTaking(undefined)}><p>The history keeps who did it.</p>{remove.error && <Failed error={remove.error} />}</Sure>}
+    </>
+  );
+}
+
+function Health({ id, onClose }: { id: string; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["health", id], gcTime: 0, queryFn: () => ask(api.GET("/v1/documents/{id}/health-answers", { params: { path: { id } } })) });
+  const said = (v: unknown) => (v === true ? "Yes" : v === false ? "No" : String(v));
+  return <Dialog title="About health" onClose={onClose}>{q.error ? <Failed error={q.error} /> : !q.data ? <Loading rows={2} /> : <Facts rows={q.data.map((a) => [a.label, said(a.value)])} />}<p className="hint">The history shows that you read this.</p></Dialog>;
+}
+
+/** When they came, and what they come in with. */
+export function MemberVisits({ person: p }: { person: Person }) {
+  const cards = useQuery({ queryKey: ["cards", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/cards", { params: { path: { id: p.id } } })) });
+  const entries = useEntries({ person_id: p.id });
+  const [adding, setAdding] = useState(false);
+  const [ending, setEnding] = useState<string>();
+  const [code, setCode] = useState(false);
+  const picture = useRef<HTMLInputElement>(null);
+  const [photo, setPhoto] = useState<number>();
+  const add = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/cards", { params: { path: { id: p.id } }, headers: key, body: { value: String(form.get("value") ?? "").trim(), kind: String(form.get("kind")) } })), { fresh: ["cards"], done: () => setAdding(false) });
+  const end = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/cards/end", { params: { path: { id: p.id } }, headers: key, body: { value: ending!, reason: String(form.get("reason") ?? "").trim() } })), { fresh: ["cards"], done: () => { setEnding(undefined); toast("The card opens nothing now."); } });
+  const put = useChange((f: File, key) => ask(api.PUT("/v1/people/{id}/photo", { params: { path: { id: p.id } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["entries"], done: () => { setPhoto(Date.now()); toast("Photo saved."); } });
+  const kinds: Record<string, string> = { card: "Card", band: "Band", barcode: "Barcode" };
+  return (
+    <>
+      <Section title="Comes in with" aside={<><TextButton onClick={() => setCode(true)}>Show the code</TextButton><TextButton onClick={() => setAdding(true)}>Add a card</TextButton></>}>
+        {cards.error ? <Failed error={cards.error} again={() => cards.refetch()} /> : !cards.data ? <Loading rows={2} /> : !cards.data.length ? <p className="quiet">No card. The code on a phone always works.</p> : (
+          <ul className="lines">{cards.data.map((c) => <li key={c.value + c.created_at}><span><strong>{c.value}</strong><small>{c.ended_at ? `Ended ${date(dayOf(c.ended_at))}. ${c.ended_why ?? ""}` : kinds[c.kind] ?? c.kind}</small></span>{!c.ended_at && <Button small onClick={() => setEnding(c.value)}>Switch off</Button>}</li>)}</ul>
+        )}
+      </Section>
+      <Section title="Photo" aside={<TextButton disabled={put.busy} onClick={() => picture.current?.click()}>Choose a photo</TextButton>}>
+        <input ref={picture} type="file" hidden accept="image/jpeg,image/png,image/webp" aria-label="Photo" onChange={(e) => { const f = e.target.files?.[0]; if (f) put.go(f); e.target.value = ""; }} />
+        {put.error && <Failed error={put.error} />}
+        <div className="photo-row"><Face id={p.id} name={`${p.first_name} ${p.last_name}`} photo={photo ?? entries.data?.pages[0]?.entries[0]?.photo} large /><p className="quiet">The front desk sees it next to the name. JPEG, PNG or WebP of up to 2 MB.</p></div>
+      </Section>
+      <Section title="Visits"><EntryList query={entries} person /></Section>
+      {adding && (
+        <Dialog title="Add a card" onClose={() => setAdding(false)}>
+          <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
+            <Field label="Number" name="value" hint="Scan it here" error={add.wrong("value")} autoComplete="off" />
+            <Choose label="Kind" name="kind">{Object.entries(kinds).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</Choose>
+            {add.error && !add.wrong("value") && <Failed error={add.error} />}
+            <footer><Button onClick={() => setAdding(false)}>Cancel</Button><Button type="submit" kind="main" busy={add.busy}>Add card</Button></footer>
+          </form>
+        </Dialog>
+      )}
+      {ending && (
+        <Dialog title={`Switch off ${ending}?`} onClose={() => setEnding(undefined)}>
+          <form onSubmit={(e) => { e.preventDefault(); end.go(new FormData(e.currentTarget)); }} noValidate>
+            <Field label="Why" name="reason" hint="Such as Lost" error={end.wrong("reason")} autoComplete="off" />
+            {end.error && !end.wrong("reason") && <Failed error={end.error} />}
+            <footer><Button onClick={() => setEnding(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={end.busy}>Switch off</Button></footer>
+          </form>
+        </Dialog>
+      )}
+      {code && <Code person={p} onClose={() => setCode(false)} />}
+    </>
+  );
+}
+
+/** The changing code, drawn as a picture that a scanner reads. */
+function Code({ person: p, onClose }: { person: Person; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["entry-code", p.id], gcTime: 0, staleTime: 0, refetchInterval: (s) => (s.state.data ? Math.max(2_000, new Date(s.state.data.good_until).getTime() - Date.now() - 2_000) : false), queryFn: () => ask(api.GET("/v1/people/{id}/entry-code", { params: { path: { id: p.id } } })) });
+  return <Dialog title={`Code of ${p.first_name}`} onClose={onClose}>{q.error ? <Failed error={q.error} /> : !q.data ? <Loading rows={2} /> : <img className="code-picture" alt="Entry code" src={`data:image/svg+xml,${encodeURIComponent(q.data.picture)}`} />}<p className="hint">It changes by itself, so a picture of it soon opens nothing.</p></Dialog>;
+}
+
+/** What they agreed to be sent, and what was sent. */
+export function MemberMessages({ person: p }: { person: Person }) {
+  const all = useQuery({ queryKey: ["consents", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/consents", { params: { path: { id: p.id } } })) });
+  const sent = useMessages({ person_id: p.id });
+  const set = useChange((c: Schemas["Consent"], key) => ask(api.POST("/v1/people/{id}/consents", { params: { path: { id: p.id } }, headers: key, body: { channel: c.channel, purpose: c.purpose, agreed: !c.agreed, how: "Said so to staff" } })), { fresh: ["consents"], done: () => toast("Written down.") });
+  const channel: Record<string, string> = { email: "Email", sms: "Text message" };
+  return (
+    <>
+      <Section title="May be sent">
+        {set.error && <Failed error={set.error} />}
+        {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={4} /> : (
+          <ul className="lines">{all.data.map((c) => <li key={c.channel + c.purpose}><span><strong>{c.purpose === "news" ? "News" : "About the membership"}, {(channel[c.channel] ?? c.channel).toLowerCase()}</strong><small>{c.agreed ? "Yes" : "No"}. {c.how ? `${c.how}${c.noted_at ? `, ${date(dayOf(c.noted_at))}` : ""}` : "Never asked"}</small></span><Button small busy={set.busy} onClick={() => set.go(c)}>{c.agreed ? "Said no" : "Said yes"}</Button></li>)}</ul>
+        )}
+      </Section>
+      <Section title="Sent"><MessageList query={sent} person /></Section>
+    </>
+  );
+}

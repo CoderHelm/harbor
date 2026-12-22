@@ -436,7 +436,7 @@ async fn sales(db: &PgPool, club: &Club, desk: Uuid) -> anyhow::Result<()> {
 async fn sending(db: &PgPool) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO messages.message (id, person_id, about_id, trigger_id, event_id, adapter_id, channel, address, subject, body, state, why, due_at, sent_at, created_at)
-         SELECT gen_random_uuid(), p.id, p.id, t.id, gen_random_uuid(), t.adapter_id, 'email', c.value, replace(v.title, '{{first_name}}', p.first_name), replace(v.body, '{{first_name}}', p.first_name),
+         SELECT (lpad(to_hex((extract(epoch FROM p.at) * 1000)::bigint), 12, '0') || '70008' || left(md5(p.id::text), 15))::uuid, p.id, p.id, t.id, gen_random_uuid(), t.adapter_id, 'email', c.value, replace(v.title, '{{first_name}}', p.first_name), replace(v.body, '{{first_name}}', p.first_name),
            CASE WHEN p.n % 11 = 0 THEN 'not_sent' WHEN p.n % 17 = 0 THEN 'failed' ELSE 'sent' END, CASE WHEN p.n % 11 = 0 THEN 'They did not agree to it.' WHEN p.n % 17 = 0 THEN 'The mailbox does not exist.' END,
            p.at, CASE WHEN p.n % 11 <> 0 AND p.n % 17 <> 0 THEN p.at END, p.at
          FROM (SELECT id, first_name, row_number() OVER (ORDER BY joined_on DESC, id) AS n, now() - row_number() OVER (ORDER BY joined_on DESC, id) * interval '7 hours' AS at FROM people.person WHERE birth_date < current_date - interval '18 years') p

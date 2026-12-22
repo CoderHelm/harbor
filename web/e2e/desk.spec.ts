@@ -1,0 +1,299 @@
+import AxeBuilder from "@axe-core/playwright";
+import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { link } from "./sign-in";
+
+type Card = { person_id: string; first_name: string; last_name: string; decision: { allowed: boolean; reason: string } };
+let context: BrowserContext;
+let page: Page;
+let club: string;
+let member: Card;
+let child: Card;
+const trouble: string[] = [];
+const get = async <T>(path: string): Promise<T> => (await page.request.get(path)).json();
+const field = () => page.getByRole("combobox", { name: "Scan a card or type a name" });
+const nameOf = (c: Card) => `${c.first_name} ${c.last_name}`;
+
+async function axe(where = page) {
+  const { violations } = await new AxeBuilder({ page: where }).analyze();
+  expect(violations.map((v) => `${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+}
+const looks = [["light", 1440, 900], ["light", 1024, 768], ["light", 390, 844], ["dark", 1440, 900], ["dark", 390, 844]] as const;
+async function openDesk() {
+  await page.goto("/desk");
+  await expect(field()).toBeFocused();
+}
+/** Keeps pictures of what is open, in every size and in the dark. */
+async function pictures(name: string, of = page, sizes: readonly (readonly ["light" | "dark", number, number])[] = looks) {
+  const was = of.viewportSize()!;
+  for (const [colorScheme, width, height] of sizes) {
+    await of.setViewportSize({ width, height });
+    await of.emulateMedia({ colorScheme });
+    expect.soft(await of.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
+    await of.screenshot({ path: `shots/${name}-${width}-${colorScheme}.png`, fullPage: width === 390 });
+  }
+  await of.emulateMedia({ colorScheme: "light" });
+  await of.setViewportSize(was);
+}
+/** A scanner is a keyboard that types very fast and ends with Enter. */
+async function scan(text: string) {
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+}
+
+async function start(browser: Browser) {
+  context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  page = await context.newPage();
+  page.on("pageerror", (e) => trouble.push(e.message));
+  page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
+  await page.goto(link());
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+test.describe.configure({ timeout: 90_000 });
+test.beforeAll(async ({ browser }) => {
+  await start(browser);
+  club = (await get<{ id: string }[]>("/v1/clubs"))[0]!.id;
+  await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+  const seen = new Set<string>();
+  for (const e of (await get<{ entries: { person_id: string | null }[] }>(`/v1/desk/entries?club_id=${club}&limit=100`)).entries) {
+    if (!e.person_id || seen.has(e.person_id) || member) continue;
+    seen.add(e.person_id);
+    const card = await get<Card>(`/v1/desk/people/${e.person_id}?club_id=${club}`);
+    if (card.decision.allowed) member = card;
+  }
+  for (const p of (await get<{ people: { person_id: string }[] }>(`/v1/documents/unsigned?club_id=${club}`)).people) {
+    const card = await get<Card>(`/v1/desk/people/${p.person_id}?club_id=${club}`);
+    if (card.decision.reason === "unsigned") { child = card; break; }
+  }
+  expect(member && child, "the demo has a member who may come in and a child without a waiver").toBeTruthy();
+});
+test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
+
+test("a desk says which club it is in, once", async () => {
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  await page.goto("/desk");
+  await expect(page.getByRole("heading", { name: "Which club is this desk in?" })).toBeVisible();
+  await axe();
+  await page.getByRole("list").getByRole("button").first().click();
+  await expect(field()).toBeFocused();
+  await expect(page.getByText("Ready to scan")).toBeVisible();
+  await pictures("desk-ready");
+});
+
+test("a scan shows the person at once, wherever the focus is", async () => {
+  await openDesk();
+  const { code } = await get<{ code: string }>(`/v1/people/${member.person_id}/entry-code`);
+  await page.getByRole("button", { name: "Sell" }).focus();
+  const before = Date.now();
+  await scan(code);
+  await expect(page.getByRole("heading", { name: nameOf(member) })).toBeVisible();
+  const took = Date.now() - before;
+  test.info().annotations.push({ type: "scan to name", description: `${took} ms with the typing` });
+  expect(took).toBeLessThan(2_000);
+  await expect(page.getByText("Come in", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Checked in at/)).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Latest" }).getByRole("button", { name: nameOf(member), exact: true }).first()).toBeVisible();
+  await axe();
+  await pictures("desk-come-in");
+  // The same person again a moment later is one visit.
+  await scan((await get<{ code: string }>(`/v1/people/${member.person_id}/entry-code`)).code);
+  await expect(page.getByText(/Already checked in at/)).toBeVisible();
+});
+
+test("a visit written by mistake is taken back", async () => {
+  await openDesk();
+  await page.getByRole("button", { name: `Undo ${nameOf(member)}` }).first().click();
+  await expect(page.getByText("Taken back").first()).toBeVisible();
+});
+
+test("somebody without a card is found by name and let in with the keyboard alone", async () => {
+  await openDesk();
+  await page.keyboard.type(nameOf(child));
+  await expect(page.getByRole("option").first()).toContainText(nameOf(child));
+  await pictures("desk-found");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Ask first", { exact: true })).toBeVisible();
+  await axe();
+  await pictures("desk-ask-first");
+  await page.getByRole("button", { name: "Let in anyway" }).press("Enter");
+  await page.keyboard.type("A parent is parking the car");
+  await pictures("desk-let-in");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Let in", { exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Latest" })).toContainText("A parent is parking the car");
+});
+
+test("a card nobody has is said, and stays in the field", async () => {
+  await openDesk();
+  await scan("9990001112223");
+  await expect(page.getByText(/Nobody has this card/)).toBeVisible();
+  await expect(field()).toHaveValue("9990001112223");
+  await page.keyboard.press("Escape");
+});
+
+test("a guest is added and checked in", async () => {
+  await openDesk();
+  await page.getByRole("button", { name: "Add a guest" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name", { exact: true }).fill("Wren Osei");
+  await dialog.getByLabel("Reason for an extra guest").fill("Looking around");
+  await axe();
+  await pictures("desk-guest");
+  await dialog.getByRole("button", { name: "Add guest" }).click();
+  await expect(page.getByRole("heading", { name: "Wren Osei" })).toBeVisible();
+  await page.getByRole("button", { name: "Check in" }).click();
+  await expect(page.getByText(/Checked in at/)).toBeVisible();
+});
+
+test("scanned items are sold for cash, and one comes back", async () => {
+  await openDesk();
+  await scan("0850001000061");
+  await scan("0850001000061");
+  const slip = page.getByRole("region", { name: "This sale" });
+  await expect(slip.getByText("Swim goggles")).toBeVisible();
+  await expect(slip.getByText("$52.26", { exact: true })).toBeVisible();
+  await slip.getByRole("radio", { name: "Cash" }).check();
+  await slip.getByLabel(/Cash given/).fill("60");
+  await expect(slip.getByText("$7.74")).toBeVisible();
+  await axe();
+  await pictures("desk-sell");
+  await slip.getByRole("button", { name: "Take $52.26" }).click();
+  await expect(slip.getByRole("heading", { name: "Change $7.74" })).toBeVisible();
+  await pictures("desk-change");
+
+  await page.goto("/sales");
+  await page.getByRole("table", { name: "Sales" }).getByRole("button").first().click();
+  await page.getByRole("button", { name: "Take something back" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("How many of Swim goggles").selectOption("1");
+  await dialog.getByLabel("Reason").fill("Too small");
+  await pictures("sale-return");
+  await dialog.getByRole("button", { name: "Give back $26.13" }).click();
+  await expect(page.getByText("$26.13 given back.")).toBeVisible();
+  await axe();
+});
+
+test("a drawer that does not add up asks what happened", async () => {
+  await page.goto("/sales?show=drawers");
+  await page.getByRole("button", { name: "Count and close" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("All the cash in it").fill("1");
+  await expect(dialog.getByText("Missing")).toBeVisible();
+  await pictures("drawer-count");
+  await dialog.getByRole("button", { name: "Close drawer" }).click();
+  await expect(dialog.getByRole("button", { name: "Close drawer" })).toBeVisible();
+  await dialog.getByLabel("What happened").fill("Banked at noon");
+  await dialog.getByRole("button", { name: "Close drawer" }).click();
+  await expect(page.getByRole("table", { name: "Counted drawers" })).toContainText("missing");
+});
+
+test("a parent signs for a child on a phone, with nobody to help", async ({ browser }) => {
+  const made = await page.request.post(`/v1/people/${child.person_id}/sign-links`, { headers: { "Idempotency-Key": crypto.randomUUID() }, data: { address: new URL(page.url()).origin, club_id: club } });
+  const { url } = (await made.json()) as { url: string };
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
+  const phone = await mobile.newPage();
+  await phone.goto(url);
+  await expect(phone.getByRole("heading", { level: 1 })).toBeVisible();
+  expect(phone.url()).not.toContain("#");
+  await axe(phone);
+  const onPhone = [["light", 390, 844], ["dark", 390, 844], ["light", 1024, 768]] as const;
+  await pictures("sign", phone, onPhone);
+  const sign = phone.getByRole("button", { name: `Sign for ${child.first_name}` });
+  // Left empty, it says what is missing and signs nothing.
+  await sign.click();
+  await expect(phone.locator(".wrong").first()).toBeVisible();
+  await pictures("sign-wrong", phone, onPhone);
+  await phone.getByRole("radio", { name: "Several lengths" }).check();
+  await phone.getByRole("radio", { name: "Yes" }).check();
+  await phone.getByLabel("Your full name").fill("Robin Tidewell");
+  await phone.getByRole("button", { name: "Draw it as well" }).click();
+  const box = (await phone.getByRole("img", { name: "Draw your signature here" }).boundingBox())!;
+  await phone.mouse.move(box.x + 30, box.y + 90);
+  await phone.mouse.down();
+  await phone.mouse.move(box.x + 120, box.y + 40, { steps: 6 });
+  await phone.mouse.move(box.x + 220, box.y + 110, { steps: 6 });
+  await phone.mouse.up();
+  await phone.getByRole("checkbox", { name: "I have read this and I agree" }).check();
+  await pictures("sign-filled", phone, onPhone);
+  await axe(phone);
+  await sign.click();
+  await expect(phone.getByRole("heading", { name: "Signed. Thank you." })).toBeVisible();
+  await pictures("signed", phone, onPhone);
+  const [file] = await Promise.all([phone.waitForEvent("download"), phone.getByRole("button", { name: "Save a copy" }).first().click()]);
+  expect(file.suggestedFilename()).toMatch(/\.pdf$/);
+  await axe(phone);
+  await mobile.close();
+  await page.goto(`/members/${child.person_id}/documents`);
+  await expect(page.getByRole("table", { name: "Documents" })).toContainText("Robin Tidewell");
+});
+
+test("a new text says who has to sign again before it is published", async () => {
+  await page.goto("/documents/texts");
+  await page.getByRole("link", { name: "Waiver for juniors" }).click();
+  await page.getByLabel("Title").fill("Waiver for juniors and their parents");
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText("Draft saved.")).toBeVisible();
+  await pictures("editor");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText("Version 2 is in use.")).toBeVisible();
+  await axe();
+});
+
+test("what opens beside a list reads well", async () => {
+  test.setTimeout(120_000);
+  const open: [name: string, path: string, press: string][] = [
+    ["sale-panel", "/sales", ".opens"], ["stock-panel", "/stock", ".opens"], ["machine-panel", "/access/machines", ".opens"], ["message-panel", "/messages", ".opens"],
+    ["stock-add", "/stock", ".top .button.main"], ["sign-rule", "/documents/rules", ".top .button.main"], ["send-new", "/messages/rules", ".top .button.main"], ["plan-times", "/access", ".lines .button"],
+  ];
+  for (const [name, path, press] of open) {
+    await page.goto(path);
+    await page.locator(press).first().click();
+    await expect(page.locator(".drawer, dialog[open]")).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+    await axe();
+    await pictures(name);
+  }
+  await page.goto(`/webhooks/${(await get<{ id: string }[]>("/v1/webhooks"))[0]!.id}`);
+  await page.locator(".opens").first().click();
+  await expect(page.getByRole("complementary").getByText("What was sent")).toBeVisible();
+  await axe();
+  await pictures("delivery");
+});
+
+test("a webhook is added, and its secret is shown once", async () => {
+  await page.goto("/webhooks");
+  await page.getByRole("button", { name: "Add an address" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Door screen");
+  await dialog.getByLabel("Address").fill("https://10.0.0.8/hook");
+  await dialog.getByRole("button", { name: "Add address" }).click();
+  await expect(dialog.locator(".wrong")).toBeVisible();
+  await dialog.getByLabel("Address").fill("https://doors.example.com/hook");
+  await dialog.getByRole("button", { name: "Add address" }).click();
+  await expect(page.getByRole("heading", { name: "Keep this secret now" })).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Door screen" })).toBeVisible();
+});
+
+const pages = ["/entries", "/sales", "/sales?show=ways", "/stock", "/documents", "/documents/rules", "/documents/texts", "/documents/letters", "/access", "/access/doors", "/access/machines", "/messages", "/messages/rules", "/messages/setup", "/webhooks"];
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`every page of the desk works for everyone on any screen, ${colorScheme}`, async () => {
+    test.setTimeout(240_000);
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const path of [...pages, "/desk", `/members/${member.person_id}/visits`, `/members/${member.person_id}/documents`, `/members/${member.person_id}/messages`]) {
+      await page.goto(path);
+      await expect(page.locator(".loading")).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+      for (const width of [1440, 1024, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${path} moves sideways at ${width}`).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: `shots/at${path.split("?").join("-").replace(member.person_id, "one").replaceAll(/[/=]/g, "-")}-${width}-${colorScheme}.png`, fullPage: true });
+        if (width !== 1024) await axe();
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+}

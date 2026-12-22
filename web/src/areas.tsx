@@ -1,5 +1,13 @@
 import type { ComponentType } from "react";
 import { Activity } from "./pages/activity";
+import { Access } from "./pages/desk/access";
+import { Documents } from "./pages/desk/documents";
+import { Entries } from "./pages/desk/entries";
+import { FrontDesk } from "./pages/desk/front";
+import { Messages } from "./pages/desk/messages";
+import { Sales } from "./pages/desk/sales";
+import { Stock } from "./pages/desk/stock";
+import { Webhook, Webhooks } from "./pages/desk/webhooks";
 import { Member } from "./pages/member";
 import { Members } from "./pages/members";
 import { Import, MoveData } from "./pages/move";
@@ -23,9 +31,17 @@ export type Place = {
 /** Every page of Harbor. A new one adds its line here: the two bars, the menu of a phone, the search and the address all read this list. */
 export const places: Place[] = [
   { area: "Today", name: "Today", to: "/", page: Today, also: "overview home start" },
+  { area: "Today", name: "Front desk", to: "/desk", page: FrontDesk, alone: true, also: "check in scan sell guest" },
+  { area: "Today", name: "Entries", to: "/entries", page: Entries, also: "visits door log" },
+  { area: "Today", name: "Desk sales", to: "/sales", page: Sales, also: "receipts returns cash drawer" },
+  { area: "Today", name: "Stock", to: "/stock", page: Stock, also: "items barcode prices shop" },
   { area: "Members", name: "Everyone", to: "/members", page: Members, inner: { ":id/*": Member }, also: "people find" },
+  { area: "Members", name: "Documents", to: "/documents", page: Documents, inner: { "*": Documents }, also: "waiver contract sign letters texts" },
   { area: "Plans", name: "Plans", to: "/plans", page: Plans, also: "prices memberships" },
   { area: "Settings", name: "Move data", to: "/move", page: MoveData, inner: { ":id": Import }, also: "import export files copy download" },
+  { area: "Settings", name: "Access", to: "/access", page: Access, inner: { "*": Access }, also: "doors machines cards rules" },
+  { area: "Settings", name: "Messages", to: "/messages", page: Messages, inner: { "*": Messages }, also: "email text quiet hours" },
+  { area: "Settings", name: "Webhooks", to: "/webhooks", page: Webhooks, inner: { ":id": Webhook }, also: "events deliveries secret" },
   { area: "Settings", name: "Activity", to: "/activity", page: Activity, also: "history log audit" },
   { area: "Settings", name: "Updates", to: "/updates", page: Updates, also: "version release" },
 ];
