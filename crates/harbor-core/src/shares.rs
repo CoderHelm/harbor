@@ -42,7 +42,7 @@ pub fn share<T: Copy>(amount: i64, own: T, parts: &[Part<T>], day: NaiveDate) ->
     let mut left = amount;
     let mut out = Vec::with_capacity(parts.len() + 1);
     let now = parts.iter().filter(|p| p.from.is_none_or(|d| d <= day) && p.to.is_none_or(|d| d >= day));
-    let (last, first): (Vec<_>, Vec<_>) = now.partition(|p| p.pays == Pays::Rest);
+    let (last, first): (Vec<&Part<T>>, Vec<&Part<T>>) = now.partition(|p| p.pays == Pays::Rest);
     for p in first.into_iter().chain(last) {
         let wanted = match p.pays {
             Pays::Amount(n) => n,
