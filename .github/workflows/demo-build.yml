@@ -30,7 +30,7 @@ jobs:
         with:
           tool: cargo-zigbuild@0.25.1
       - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-musl && rustup default stable
-      - run: infra/package.sh v0.0.2 dist
+      - run: infra/package.sh v0.0.3 dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
