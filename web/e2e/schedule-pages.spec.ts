@@ -81,6 +81,7 @@ const broken = () => {
     }
   }
   for (const e of document.querySelectorAll<HTMLElement>(".tt-block > button")) if (e.scrollHeight > e.clientHeight + 1) seen.add(`cut: ${e.innerText.replaceAll("\n", ", ")}`);
+  for (const e of document.querySelectorAll<HTMLElement>(".tt-block b + span")) if (e.scrollWidth > e.clientWidth + 1) seen.add(`cut: ${e.innerText}`);
   return [...seen];
 };
 
@@ -112,6 +113,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         // Soft, so every width is looked at. The test still fails.
         expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
         expect.soft(await page.evaluate(broken), `broken text at ${width}`).toEqual([]);
+        if (name === "schedule week of a room" && width > 390) expect.soft(await page.locator(".tt").evaluate((e) => e.scrollWidth - e.clientWidth), `days out of sight at ${width}`).toBeLessThanOrEqual(0);
         const outside = () => page.evaluate(() => [...document.querySelectorAll(".pages nav, .views")].filter((row) => {
           const link = row.querySelector('[aria-current="page"]')?.getBoundingClientRect(), box = row.getBoundingClientRect();
           return link && (link.left < box.left - 1 || link.right > box.right + 1);

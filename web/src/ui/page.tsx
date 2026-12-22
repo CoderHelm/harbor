@@ -31,7 +31,7 @@ export function Views({ label, items }: { label: string; items: { to: string; na
   // On a phone the open tab may be out of sight in the line that scrolls.
   useEffect(() => {
     const tab = bar.current?.querySelector("[aria-current]");
-    if (tab) bar.current!.scrollLeft += Math.max(0, tab.getBoundingClientRect().right - bar.current!.getBoundingClientRect().right);
+    if (tab) bar.current!.scrollLeft += Math.max(0, tab.getBoundingClientRect().right + parseFloat(getComputedStyle(bar.current!).paddingRight) - bar.current!.getBoundingClientRect().right);
   }, [pathname]);
   return (
     <nav
