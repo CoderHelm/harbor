@@ -102,7 +102,7 @@ function Beside({ person: p }: { person: Person }) {
   // Everyone in the household, and whoever may do something for them.
   const family = new Map(p.household.filter((h) => h.person_id !== p.id).map((h) => [h.person_id, { name: `${h.first_name} ${h.last_name}`, age: h.birth_date ? age(h.birth_date) : undefined }]));
   for (const r of p.relationships) if (!family.has(r.person_id)) family.set(r.person_id, { name: `${r.first_name} ${r.last_name}`, age: undefined });
-  const may = rightsOf(p);
+  const rights = rightsOf(p);
   return (
     <>
       <Aside title="Contact">
@@ -124,7 +124,7 @@ function Beside({ person: p }: { person: Person }) {
           <li>{p.home_club ?? "No home club"}</li>
         </ul>
       </Aside>
-      {family.size > 0 && <Aside title="Household"><ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}</li>)}</ul>{may.map((m) => <small key={m} className="may">{m}</small>)}</Aside>}
+      {family.size > 0 && <Aside title="Household"><ul>{[...family].map(([id, f]) => <li key={id}><Link className="link" to={`/members/${id}`}>{f.name}</Link>{f.age !== undefined && f.age < 18 && `, ${f.age}`}</li>)}</ul>{rights.map((m) => <small key={m} className="may">{m}</small>)}</Aside>}
       {p.accounts.length > 0 && (
         <Aside title="Pays with">
           <ul>
