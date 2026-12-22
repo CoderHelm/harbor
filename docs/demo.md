@@ -36,9 +36,10 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 ## What visitors can and cannot do
 
-They can do everything the invented general manager can, except these:
+They come in as the invented general manager, and can become a club manager, someone at the front desk or a coach to see what each role shows. They can do what those can, except these:
 
-- Sign in as anyone who is not invented, or install updates. Both are switched off.
+- Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
+- Sign in as anyone who is not invented.
 - Send anything out. No event, message or call leaves a copy.
 - Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, and a copy takes 10 imports and 10 exports.
 
@@ -53,10 +54,10 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 | [Firewall](https://aws.amazon.com/waf/pricing/): $5 and four rules at $1. AWS changes this price in February 2027 | $9.00 |
 | [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
 | [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
-| [Six alarms](https://aws.amazon.com/cloudwatch/pricing/). The first ten in an account are free | $0.60 |
+| [Seven alarms](https://aws.amazon.com/cloudwatch/pricing/). The first ten in an account are free | $0.70 |
 | [The database](https://aws.amazon.com/rds/aurora/pricing/), awake about 15 minutes a night to make the day's invented data, at one unit | about $0.90 |
 | Its storage, at $0.10 a GB | about $0.10 |
-| **Together** | **about $11.50** |
+| **Together** | **about $11.60** |
 
 A visit costs the time the database is awake: $0.12 for each unit and hour, at half a unit to two units. It falls asleep ten minutes after the last visitor. Half an hour's visit is then 4 to 16 cents, and a demo that somebody is always in comes to about $44 a month at half a unit. Requests, functions and traffic of a small demo stay within what AWS gives free each month for [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/).
 

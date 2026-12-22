@@ -69,6 +69,8 @@ test("staff are invited, and sign in with two steps", () => {
   assert.equal(pool.AdminCreateUserConfig.AllowAdminCreateUserOnly, true);
   // With OPTIONAL the hosted sign-in page never offers to set the second step up.
   assert.equal(pool.MfaConfiguration, "ON");
+  // A passkey stands for both steps only while it has to check the person.
+  assert.deepEqual([pool.UserPoolTier, pool.WebAuthnUserVerification, pool.WebAuthnFactorConfiguration], ["ESSENTIALS", "required", "MULTI_FACTOR_WITH_USER_VERIFICATION"]);
 });
 
 test("the database and the files outlive the stack", () => {
@@ -88,9 +90,37 @@ test("database changes run before the new program", () => {
   assert.ok(t.Resources.Migration.DependsOn.includes("DatabaseUsers"));
 });
 
-test("only the sign-in route takes a token, and the gateway checks it", () => {
-  const routes = of("AWS::ApiGatewayV2::Route").map(([, r]) => [r.Properties.RouteKey, r.Properties.AuthorizationType]);
-  assert.deepEqual(routes, [["$default", undefined], ["POST /v1/session/directory", "JWT"]]);
+test("every request goes to Harbor, which checks it itself", () => {
+  assert.deepEqual(of("AWS::ApiGatewayV2::Route").map(([, r]) => r.Properties.RouteKey), ["$default"]);
+  assert.equal(of("AWS::ApiGatewayV2::Authorizer").length, 0);
+});
+
+test("only the directory function can read a client secret, and only it can answer for a directory", () => {
+  const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
+    .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
+  assert.deepEqual(can("ssm:GetParameter", "/directory"), ["DirectoryRole"]);
+  assert.deepEqual(can("kms:Decrypt", "key"), ["DirectoryRole"]);
+  assert.deepEqual(can("s3:PutObject", "/directory/answers"), ["DirectoryRole"]);
+  assert.deepEqual(can("cognito-idp:AdminCreateUser", "People"), ["DirectoryRole"]);
+  assert.deepEqual(can("rds-db:connect", "harbor_app").includes("DirectoryRole"), false);
+  assert.equal(t.Resources.Directory.Properties.VpcConfig, undefined);
+});
+
+test("whatever a role is given, the boundary allows", () => {
+  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat());
+  for (const [id, role] of of("AWS::IAM::Role")) {
+    if (id === "DeployRole") continue;
+    for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);
+  }
+});
+
+test("the sign-in settings are JSON, and hold no secret", () => {
+  for (const [id, name] of [["Api", "HARBOR_SIGN_IN"], ["Directory", "HARBOR_PASSWORD_PAGE"]]) {
+    const value = t.Resources[id].Properties.Environment.Variables[name]["Fn::Sub"];
+    const read = JSON.parse([value].flat()[0].replace(/\$\{[^}]+\}/g, "x"));
+    assert.ok(!JSON.stringify(read).includes("secret"));
+    assert.ok((read.password ?? read).authorize_url.endsWith("/oauth2/authorize"));
+  }
 });
 
 test("the demo is off unless asked for, and leaves nothing of itself in a club's install", () => {

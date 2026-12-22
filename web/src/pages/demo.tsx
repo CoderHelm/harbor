@@ -56,6 +56,10 @@ export function DemoBar({ name }: { name: string }) {
   );
 }
 
+/** Who may come in is the same in every copy, so the pages about it are only for looking. The server refuses the rest. */
+export const OnlyToSee = ({ path }: { path: string }) =>
+  /^\/(settings|updates)(\/|$)/.test(path) ? <p className="demo-look"><strong>To look at only.</strong> Users, roles, sign-in, API keys and updates cannot be changed in the demo.</p> : null;
+
 /** The door of the demo. It wakes nothing until somebody asks to come in. */
 export function Welcome() {
   const client = useQueryClient();

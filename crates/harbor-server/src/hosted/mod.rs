@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::app::{App, Work};
 use crate::error::{Error, Result};
 use crate::files::Files;
+use crate::signin::{Install, PasswordPage};
 use crate::{auth, db};
 
 /// The most one import may hold in the demo, as sent and unpacked.
@@ -87,6 +88,13 @@ impl Place {
     }
 }
 
+/// A sign-in page that exists only in name, so the pages about signing in look as they do in a club.
+fn shown() -> Install {
+    let page = |path: &str| format!("https://sign-in.example.com/{path}");
+    let password = PasswordPage { authorize_url: page("authorize"), sign_out_url: page("logout"), add_passkey_url: page("passkeys"), client_id: "demo".into() };
+    Install { password: Some(password), ..Install::default() }
+}
+
 /// Opens places, a few at a time.
 pub struct Places {
     main: App,
@@ -120,11 +128,11 @@ impl Places {
         row.as_ref().map(place).transpose()
     }
 
-    /// Harbor for one place: its own database and its own folder of files.
+    /// Harbor for one place: its own database, its own folder of files, and no directory to ask.
     pub fn app(&self, place: Place) -> App {
         let pool = self.pool(&place.name);
         let files = Files::Within { files: Box::new(self.main.files.clone()), place: place.name.clone() };
-        App { pool, files, place: Some(Arc::new(place)), ..self.main.clone() }
+        App { pool, files, sign_in: Arc::new(shown()), directory: None, place: Some(Arc::new(place)), ..self.main.clone() }
     }
 
     fn pool(&self, name: &str) -> PgPool {

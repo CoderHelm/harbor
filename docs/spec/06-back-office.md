@@ -27,7 +27,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 
 | Screen | Purpose | |
 | --- | --- | --- |
-| Sign in | A link that works once, then the staff directory | built, directory sign-in next |
+| Sign in | The ways that are on, a one time link on your own machine, a lock screen | built |
 | Today | Who needs attention, how the clubs stand, what changed last | built |
 | Members | Find anyone by name, email, phone or card number | built |
 | Member | One page for the person: memberships and what can be done to them, household, balance, contacts, notes, blocks, history with what is planned | built |
@@ -50,7 +50,11 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Schedule, Set up | What is taught, rooms, booking rules, levels | built |
 | Today, My day | A coach's own classes and the cover they could take | built |
 | Billing | Runs, failures, unpaid balances, matching | |
-| Settings, the rest | Clubs, staff, roles, keys, webhooks | |
+| Settings, Users and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
+| Settings, Sign-in | Company directories, two step, how long a sign-in lasts | built |
+| Settings, API keys | Keys for other programs | built |
+| Your account | Your role, how you sign in, and where you are signed in | built |
+| Settings, the rest | Clubs, webhooks | |
 
 ## Changing a membership
 

@@ -20,8 +20,7 @@ pub async fn more(app: &App) -> Result<()> {
     if there {
         return Ok(());
     }
-    let maya = ensure_staff(&app.pool, "maya.lund@example.com", "Maya Lund").await?;
-    ensure_staff(&app.pool, "omar.dahl@example.com", "Omar Dahl").await?;
+    let maya = ensure_staff(&mut *app.pool.acquire().await?, "maya.lund@tidewater.example.com", "Maya Lund").await?;
     sqlx::query("UPDATE memberships.policy SET buy_out_percent = 50, freeze_fee_minor = 1500, freeze_most_days = 90 WHERE plan_id IS NULL AND club_id IS NULL")
         .execute(&app.pool)
         .await?;

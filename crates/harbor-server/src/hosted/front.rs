@@ -21,9 +21,9 @@ use uuid::Uuid;
 
 use super::{Limits, Place, Places, Staff, ask_keeper};
 use crate::app::{App, dress, routes};
-use crate::auth::{self, SAME_SITE_HEADER};
+use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
-use crate::{db, demo, web};
+use crate::{db, demo, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -87,9 +87,14 @@ fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
     all.filter_map(|c| c.trim().split_once('=')).find(|c| c.0 == name).map(|c| c.1.to_string())
 }
 
-/// Real sign-in and updates have no place here.
+/// Who comes in, what they may do and which release runs can be looked at and never changed.
+/// The database of each copy refuses it as well.
 fn is_off(method: &Method, path: &str) -> bool {
-    *method == Method::POST && matches!(path, "/v1/session" | "/v1/session/directory" | "/v1/updates")
+    let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
+    !method.is_safe()
+        && (matches!(area, "staff" | "roles" | "keys" | "sign-in" | "updates")
+            // Signing out stays, and so does ending one of your own sessions.
+            || area == "session" && *method != Method::DELETE)
 }
 
 async fn pass_on(State(demo): State<Arc<Demo>>, request: Request) -> Result<Response> {
@@ -100,7 +105,7 @@ async fn pass_on(State(demo): State<Arc<Demo>>, request: Request) -> Result<Resp
     if is_off(request.method(), path) {
         return Err(Error::forbidden("This is switched off in the demo. It works in your own Harbor."));
     }
-    let app = if matches!(path, "/v1/openapi.json" | "/v1/session/options") {
+    let app = if path == "/v1/openapi.json" {
         // The same for everyone, and read from no database.
         demo.main.clone()
     } else {
@@ -149,7 +154,7 @@ async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>
     demo.sound().await?;
     if let Some(place) = demo.find(&headers).await? {
         let who = place.staff.first().map(|s| s.id);
-        return enter(&demo, place, who, None).await;
+        return enter(&demo, &headers, place, who, None).await;
     }
 
     let from = from(address.as_ref().map_or("", |a| &a.0.0));
@@ -188,18 +193,22 @@ async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>
     let Some((name, staff)) = taken else { return Ok(standing(StatusCode::ACCEPTED, "making", None)) };
     let place = Place { name, ends_at, staff: serde_json::from_value(staff)? };
     let who = place.staff.first().map(|s| s.id);
-    enter(&demo, place, who, Some(&secret)).await
+    enter(&demo, &headers, place, who, Some(&secret)).await
 }
 
 /// Signs the visitor in to their copy as one of its staff.
-async fn enter(demo: &Demo, place: Place, who: Option<Uuid>, secret: Option<&str>) -> Result<Response> {
-    let left = (place.ends_at - Utc::now()).num_seconds().max(0);
+async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, who: Option<Uuid>, secret: Option<&str>) -> Result<Response> {
+    let ends_at = place.ends_at;
+    let left = (ends_at - Utc::now()).num_seconds().max(0);
     let who = who.ok_or_else(|| Error::Broken(anyhow::anyhow!("a copy of the demo has no staff")))?;
-    let signed_in = auth::start(&demo.places.app(place), who).await?;
+    let app = demo.places.app(place);
+    let mut tx = app.pool.begin().await?;
+    let (token, _) = signin::start(&mut tx, who, None, &signin::device(headers)).await?;
+    // A visitor has nothing to prove who they are with, so they are never asked to do it again.
+    sqlx::query("UPDATE platform.staff_session SET proved_at = $2 WHERE token_hash = $1").bind(auth::hash(&token)).bind(ends_at).execute(&mut *tx).await?;
+    tx.commit().await?;
     let mut reply = standing(StatusCode::OK, "ready", None);
-    for cookie in signed_in.headers().get_all(header::SET_COOKIE) {
-        reply.headers_mut().append(header::SET_COOKIE, cookie.clone());
-    }
+    reply.headers_mut().append(header::SET_COOKIE, Cookie::Session.set(&app, &token, left)?);
     if let Some(secret) = secret {
         let secure = if demo.main.secure_cookie { "; Secure" } else { "" };
         let cookie = format!("{}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={left}{secure}", demo.cookie());
@@ -220,7 +229,7 @@ async fn switch(State(demo): State<Arc<Demo>>, headers: HeaderMap, Json(body): J
     if !place.staff.iter().any(|s| s.id == body.id) {
         return Err(Error::not_found("member of staff"));
     }
-    enter(&demo, place, Some(body.id), None).await
+    enter(&demo, &headers, place, Some(body.id), None).await
 }
 
 /// Files as another system might write them, to try a move with. Nobody in them is real.

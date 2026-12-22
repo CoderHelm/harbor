@@ -123,10 +123,22 @@ test("somebody frozen, a household and a company that helps pay are there to be 
   await works("company");
 });
 
-test("what an install needs and a demo must not have is not offered", async () => {
+test("who comes in can be looked at, and the page says it cannot be changed", async () => {
+  for (const [name, path, title] of [["users", "/settings/staff", "Users"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign-in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    await expect(page.getByText("To look at only.")).toBeVisible();
+    await expect(page.locator(".loading")).toHaveCount(0);
+    await works(name);
+  }
+  await page.goto("/settings/staff/invite");
+  await page.getByLabel("Name").fill("Iris Vale");
+  await page.getByLabel("Work email").fill("iris.vale@tidewater.example.com");
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.getByText("switched off in the demo")).toBeVisible();
+  await works("refused");
   await page.goto("/move");
-  await expect(page.getByRole("link", { name: "Activity" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Updates" })).toHaveCount(0);
+  await expect(page.getByText("To look at only.")).toHaveCount(0);
 });
 
 test("the invented export is moved in, from its own headings to its members", async () => {
@@ -152,18 +164,21 @@ test("the invented export is moved in, from its own headings to its members", as
 });
 
 test("a visitor can become another of the invented staff", async () => {
-  const [grace, theo] = [{ id: "00000000-0000-4000-8000-000000000001", name: "Grace Lin", job: "General manager" }, { id: "00000000-0000-4000-8000-000000000002", name: "Theo Marchetti", job: "Front desk" }];
-  await page.route("**/v1/demo", (r) => r.fulfill({ json: { ends_at: new Date(Date.now() + 3_600_000).toISOString(), staff: [grace, theo] } }));
-  let chosen: unknown;
-  await page.route("**/v1/demo/staff", (r) => { chosen = r.request().postDataJSON(); return r.fulfill({ json: {} }); });
   await page.goto("/members");
   await page.getByRole("button", { name: "Signed in as Grace Lin. Change" }).click();
-  await expect(page.getByRole("menuitemradio")).toHaveCount(2);
+  await expect(page.getByRole("menuitemradio")).toHaveCount(4);
   await works("staff");
-  await page.getByRole("menuitemradio", { name: "Theo Marchetti, front desk" }).click();
+  await page.getByRole("menuitemradio", { name: "Priya Santoro, coach" }).click();
+  // A coach has a day and no members.
+  await expect(page).toHaveURL("/my-day");
+  await expect(bar()).toContainText("Signed in as Priya Santoro");
+  await expect(page.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
+  await expect(page.locator(".loading")).toHaveCount(0);
+  await works("coach");
+  await page.getByRole("button", { name: "Signed in as Priya Santoro. Change" }).click();
+  await page.getByRole("menuitemradio", { name: "Grace Lin, general manager" }).click();
+  await expect(bar()).toContainText("Signed in as Grace Lin");
   await expect(page).toHaveURL("/");
-  expect(chosen).toEqual({ id: theo.id });
-  await page.unrouteAll();
 });
 
 test("a stopped database is said to be starting, and the visitor is let in when it has", async () => {

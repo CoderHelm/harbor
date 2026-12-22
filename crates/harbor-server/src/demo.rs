@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
-use crate::{demo_memberships, schedule};
+use crate::{demo_memberships, demo_staff, schedule};
 
 /// What the invented files say they come from.
 const SOURCE: &str = "tidewater-old";
@@ -90,10 +90,12 @@ const NOTES: &[&str] = &[
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let folder = tidewater(people, mistakes, chrono::Utc::now().date_naive());
     let import = imports::run_folder(app, &folder, "Tidewater demo", false, &json!({ "kind": "command", "name": "Command line" })).await?;
+    demo_staff::load(&app.pool).await?;
     if !mistakes {
         demo_memberships::more(app).await?;
     }
     schedule::demo::seed(app).await?;
+    demo_staff::coach(&app.pool).await?;
     Ok(import)
 }
 
