@@ -206,6 +206,7 @@ pub async fn prices(app: &App) -> Result<()> {
         d.live(word, "price", 139, json!({ "product": d.id(plan), "amount": usd(minor) })).await?;
     }
     d.live("p_one_foundry", "price", 60, json!({ "product": d.id("one"), "amount": usd(9_900), "clubs": [d.id("foundry")] })).await?;
+    super::new_members::tidy(&mut tx).await?;
     Ok(tx.commit().await?)
 }
 

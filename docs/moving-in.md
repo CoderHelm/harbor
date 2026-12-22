@@ -59,11 +59,27 @@ When it is done, Harbor compares what it holds with your files, row by row, and 
 
 If anything is missing, this page says exactly what.
 
+## 6. Set the prices for new members
+
+A plan is sold at a published price and nothing else. So that you can sell on your first morning, the load writes a draft price for each plan at each club that has members and no published price.
+
+Open **Plans**, **Prices**, **Prices for new members**, or follow the link on the page of the import. For each plan you see
+
+- the price, and where it comes from. It is what at least two of the last five people to join in the last 180 days pay, or else what most members pay
+- how many members pay something else, and by how much.
+
+Change what is wrong, leave out a plan you stopped selling, and publish the rest together. Publishing is your approval, so a price you changed yourself needs somebody else to approve it.
+
+**Members who came along keep the price they pay**, whatever you publish here.
+
+A plan nobody is on has no number to start from. The page names it, and you write its price yourself.
+
 ## Do it again
 
 Send a newer export whenever you like. Your answers are remembered, only what changed is loaded, and a file that has not changed does nothing.
 
 - **Work done in Harbor is kept.** If staff changed a record since it was loaded, a new import leaves it alone and says so. Replacing it is a box you tick.
+- **Prices for new members** follow a newer file only while nobody has touched them. One that somebody changed, approved, published or left out stays as it is.
 - **Nothing is deleted.** A row that is gone from a newer file is reported.
 
 ## Without the screens

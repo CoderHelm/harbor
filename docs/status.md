@@ -16,7 +16,7 @@ When you do install it, use an account that holds nothing you need, and [tell us
 
 ## Works
 
-- **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for.
+- **Moving in.** Send the spreadsheets your old system exports, match their columns on screen, check every row, load, and see that every row and every amount is accounted for. Draft prices for new members are written from what your members pay, for you to look at and publish.
 - **Moving out.** One button or one command writes everything back as plain files.
 - **People and families.** One record for each person, with households, who may do what for whom, contacts, notes and the keys they had in the old system.
 - **Memberships.** Sell, freeze, end, change the plan, the price or who pays, and raise a price for everyone on a plan. Each change is shown first and can be undone before its day. Payments are worked out and not taken.

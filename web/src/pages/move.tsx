@@ -1,10 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, Fragment, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, once, type Schemas, sure } from "../api";
 import { ago, count, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { may, useSession } from "../session";
+import { useNewMemberPrices } from "./content/new-members";
 import { Match } from "./match";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section } from "../ui";
 import "./move.css";
@@ -120,6 +121,7 @@ export function Import() {
   const [overwrite, setOverwrite] = useState(false);
   const [again, setAgain] = useState(false);
   const q = useQuery({ queryKey: ["import", id], queryFn: () => ask(api.GET("/v1/imports/{id}", { params: { path: { id } } })), refetchInterval: (x) => (["checking", "loading"].includes(x.state.data?.state ?? "") ? 1000 : false) });
+  const prices = useNewMemberPrices(undefined, id, q.data?.state === "done");
   const load = useMutation({
     mutationFn: () => ask(api.POST("/v1/imports/{id}/load", { params: { path: { id } }, body: { overwrite } })),
     onSuccess: (i) => { client.setQueryData(["import", id], i); for (const key of ["overview", "people", "plans", "clubs", "person", "audit", "imports"]) client.invalidateQueries({ queryKey: [key] }); },
@@ -154,6 +156,11 @@ export function Import() {
         </Now>
       )}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
+      {i.state === "done" && prices && prices.total > 0 && !prices.done && (
+        <Section title="Prices for new members" aside={<Link className="link" to={prices.page}>Look at them</Link>}>
+          <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>
+        </Section>
+      )}
       {counts.length > 0 && !matching && <Section title={i.state === "done" ? "What was done" : "File by file"}><Files counts={counts} /></Section>}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <Problems import={i} />}
     </Page>

@@ -67,6 +67,9 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
         )
         .await?;
     }
+    if set.iter().any(|d| matches!(d.kind.as_str(), "plan" | "price")) {
+        super::new_members::tidy(tx).await?;
+    }
     arrived(tx).await?;
     Ok(on)
 }

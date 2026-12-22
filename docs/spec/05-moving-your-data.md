@@ -62,15 +62,28 @@ Bookings, documents, entries, packs and gift cards join the format as those modu
 | 4. Look | Staff open twenty members they know well, on both systems | They agree on every one |
 | 5. Keep current | Export and import on a schedule, daily or hourly | Each run is quiet |
 | 6. Prove billing | Work out a month in Harbor without charging and compare it line by line with the old system | Every difference is fixed or explained, two months in a row |
-| 7. Rehearse | Do the switch from start to finish on the test install, and switch back | The rehearsal fits in the time you have |
-| 8. Switch | One club at a time: stop changes in the old system, run the last import, reconcile, open | Reconcile passes and the desk is open |
-| 9. Keep the old copy | Leave the old system readable until a full billing month has closed | Finance has signed it off |
+| 7. Set prices | Look at the prices for new members, change what is wrong and publish them | Every plan you still sell has a published price |
+| 8. Rehearse | Do the switch from start to finish on the test install, and switch back | The rehearsal fits in the time you have |
+| 9. Switch | One club at a time: stop changes in the old system, run the last import, reconcile, open | Reconcile passes and the desk is open |
+| 10. Keep the old copy | Leave the old system readable until a full billing month has closed | Finance has signed it off |
 
 Choose the smallest or newest club to go first. Move billing on its own date, right after a run closes and never in the middle of one.
 
+### Prices for new members
+
+Nothing is sold without a published price, and an old system's files seldom say what a plan costs today. They say what each member pays. So a load writes a draft price for each plan at each club that has members and no published price.
+
+- The number is what most of the last five to join pay, when at least two of those who joined in the last 180 days agree. One alone may have been given a price of their own. Otherwise it is what most members pay. Somebody who pays nothing is counted and never followed.
+- Each club has its own draft, in its own currency.
+- A draft sells nothing. All of them stand on one page with where the number comes from and who pays something else, and are published together or not at all. The rule of the second person holds: the import wrote the draft, so one person can look and publish, and whoever changed a price cannot approve it.
+- A later load refreshes a draft nobody has touched. It never changes one that somebody edited, approved, sent for review or put in a release, never writes one again that was thrown away, and never touches a published price.
+- Before a switch, plans that still have no price are named. It is a warning and no reason to stop, because a club may have stopped selling a plan.
+
+Members keep the price they came with. It is their own, and no published price changes it.
+
 ### Switching back
 
-Until step 9, switching back must stay possible. Export from Harbor writes the same files, including everything changed since the switch, so the old system can be brought up to date. Rehearse this once. A plan to go back that has not been tried is not a plan.
+Until step 10, switching back must stay possible. Export from Harbor writes the same files, including everything changed since the switch, so the old system can be brought up to date. Rehearse this once. A plan to go back that has not been tried is not a plan.
 
 ## How a load works
 
