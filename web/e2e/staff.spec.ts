@@ -49,6 +49,9 @@ test("someone is invited, gets a role at one club, and is turned off", async ({ 
   await expect(page.getByText("Turned off, and cannot sign in")).toBeVisible();
   await page.goto("/activity");
   await expect(page.getByText("turned off access for Iris Vale").first()).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Activity" })).toBeInViewport({ ratio: 1 });
 });
 
 test("a role is copied, changed and deleted", async ({ page }) => {
@@ -67,7 +70,7 @@ test("a role is copied, changed and deleted", async ({ page }) => {
   await page.getByRole("button", { name: "Delete role" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete role" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Roles" })).toBeVisible();
-  await expect(page.getByText(`Books ${unique}`)).toHaveCount(0);
+  await expect(page.getByRole("link", { name: `Books ${unique}` })).toHaveCount(0);
 });
 
 test("a key is shown once", async ({ page }) => {

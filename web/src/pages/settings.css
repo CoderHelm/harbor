@@ -28,7 +28,7 @@
   /* The name takes what the role leaves, and the address has a line of its own */
   .people .list, .people :is(thead, tbody) { display: block; } .people thead tr { display: flex; justify-content: space-between; } .people thead th { flex: 1; }
   .people .list tbody > tr { display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(min-content, max-content); column-gap: 16px; padding-block: 14px; border-bottom: 1px solid var(--line); }
-  .people tbody th { display: contents; } .people .opens { overflow-wrap: break-word; } .people th > small { grid-area: 2 / 1 / auto / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .people .problem { white-space: normal; }
+  .people tbody th { display: contents; } .people .opens { overflow-wrap: break-word; } .people th > small { grid-area: 2 / 1 / auto / -1; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .people .problem { white-space: normal; }
   .people .list tbody .phone { grid-area: 1 / 2; padding: 0; border: 0; white-space: normal; }
   .tidy .list button.link { margin-block: -9px; }
   .matrix.two-wide tbody th { min-width: 0; } .matrix.two-wide thead th { min-width: 56px; }

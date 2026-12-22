@@ -594,7 +594,7 @@ async fn every_change_is_in_the_activity_list(pool: PgPool) {
         ("DELETE", format!("{path}/sessions"), None, None, "staff.signed_out"),
         ("PATCH", path.clone(), Some(2), Some(json!({ "off": true })), "staff.off"),
         ("PATCH", path, Some(3), Some(json!({ "off": false })), "staff.on"),
-        ("DELETE", format!("{provider}/groups/{}", id_of(&group)), None, None, "group_rule.removed"),
+        ("DELETE", format!("{provider}/groups/{}", group.body["groups"][0]["id"].as_str().unwrap()), None, None, "group_rule.removed"),
         ("PATCH", provider.clone(), Some(version.into()), Some(json!({ "name": "Tidewater staff" })), "provider.changed"),
         ("POST", format!("{provider}/off"), None, None, "provider.off"),
         ("POST", format!("{provider}/on"), None, None, "provider.on"),
