@@ -2,14 +2,14 @@ use serde_json::json;
 
 use super::Asks::{ItsOwnKey, May, Nothing};
 use super::Where::{Every, Its};
-use super::{Route, none};
+use super::{Route, none, person};
 
 pub fn routes() -> Vec<Route> {
     vec![
         ("listApps", May("settings.manage", Every), none()),
-        ("addApp", May("settings.manage", Every), json!({ "name": "X" })),
-        ("changeApp", May("settings.manage", Every), json!({ "name": "X" })),
-        ("endApp", May("settings.manage", Every), none()),
+        ("addApp", person(May("settings.manage", Every)), json!({ "name": "X" })),
+        ("changeApp", person(May("settings.manage", Every)), json!({ "name": "X" })),
+        ("endApp", person(May("settings.manage", Every)), none()),
         ("listMemberSignIns", May("people.read", Its), none()),
         ("endMemberSignIns", May("people.write", Its), none()),
         ("sayAdult", May("people.write", Its), json!({ "adult": true, "how": "x" })),

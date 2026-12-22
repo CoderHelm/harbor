@@ -17,7 +17,7 @@ use super::page::safe;
 const ABOUT: &str = "The API of one Harbor install. Every install is its own: send requests to your club's Harbor address.\n\n\
 There are three ways in. A server uses a secret key in `X-Api-Key`. A club's own website or app uses its publishable key in `X-Harbor-Key`, which opens only what the club shows everybody. \
 A member signs in on Harbor's page and the app sends their access token as `Authorization: Bearer`, which opens only `/v1/me`.\n\n\
-Every change takes an `Idempotency-Key` header, so a repeat never does it twice. A problem is always `application/problem+json` with a `type` to branch on and a `detail` to show. \
+Every change takes an `Idempotency-Key` header, so a repeat never does it twice. What moves money or changes what is owed is refused without one. A problem is always `application/problem+json` with a `type` to branch on and a `detail` to show. \
 A change that cannot be decided at once answers 202 with a request to ask about again, and is never to be sent a second time. `Harbor-As-Of` says when what you read was true. \
 Every id is Harbor's own and stays the same, also when Harbor takes over from another system. \
 Within `/v1` fields and routes are added, never taken away or given another meaning.";

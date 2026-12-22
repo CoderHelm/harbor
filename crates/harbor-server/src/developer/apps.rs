@@ -5,7 +5,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use url::Url;
 use utoipa::ToSchema;
@@ -250,14 +250,15 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     if ended.rows_affected() == 0 {
         return Err(Error::not_found("app"));
     }
-    sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'app_ended' WHERE app_id = $1 AND ended_at IS NULL")
+    let signed_out = sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'app_ended' WHERE app_id = $1 AND ended_at IS NULL")
         .bind(id)
         .execute(&mut **tx)
-        .await?;
+        .await?
+        .rows_affected();
     let actor = caller.actor();
-    audit(tx, &actor, "app.ended", ("app", id), None, Some(json!({ "name": was.name })), None).await?;
+    audit(tx, &actor, "app.ended", ("app", id), None, Some(json!({ "name": was.name })), Some(json!({ "count": signed_out }))).await?;
     event(tx, &actor, "app.ended", ("app", id), was.version + 1, json!({})).await?;
-    change.finish(&app, Answer { status: StatusCode::NO_CONTENT, version: None, body: Value::Null }).await
+    change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &())?).await
 }
 
 #[cfg(test)]

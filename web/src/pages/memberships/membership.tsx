@@ -7,6 +7,7 @@ import { type Action, Facts, Failed, List, Loading, Menu, Problem, Section, Text
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
 import { covered, type Entry, type Held, holds, price, useHeld, useTakeBack } from "./data";
 import { NextPayment } from "./effect";
+import { useCan } from "../billing/shared";
 import "./memberships.css";
 
 type Doing = ComponentType<{ held: Held; onClose: () => void }>;
@@ -37,7 +38,7 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
   const [doing, setDoing] = useState<{ it: Doing }>();
   const clubs = useClub().clubs, writes = useSession().data?.permissions["memberships.write"];
   // Null is every club, and no entry at all is none.
-  const mine = writes === null || writes?.includes(m.club_id);
+  const mine = writes === null || writes?.includes(m.club_id), can = useCan(m.club_id);
   const go = (it: Doing) => () => setDoing({ it });
   const people = covered(m), share = m.shares.find((s) => holds(s, m.today));
   const more = ([
@@ -51,6 +52,7 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
     { name: "Give to another person", do: go(GiveTo) },
     { name: "Change who pays", line: true, do: go(ChangePayer) },
     share ? { name: "End the company's part", do: go(CompanyStops) } : { name: "A company pays a part", do: go(CompanyPays) },
+    can("billing.write") && { name: "Share the bill", to: `/billing/share/${m.id}` },
     clubs.length > 1 && { name: "Move to another club", line: true, do: go(MoveClub) },
   ] as (Action | false)[]).filter((a) => a !== false);
   return (
@@ -62,13 +64,13 @@ function Membership({ held: m, person }: { held: Held; person: string }) {
         <Menu words="More" label="More changes to this membership" look="link" items={more} />
       </>
     )}>
-      <Facts rows={rows(m, person)} />
+      <Facts rows={rows(m, person, can("billing.read"))} />
       {doing && <doing.it held={m} onClose={() => setDoing(undefined)} />}
     </Section>
   );
 }
 
-function rows(m: Held, person: string): [string, ReactNode][] {
+function rows(m: Held, person: string, bills: boolean): [string, ReactNode][] {
   const people = covered(m), share = m.shares.find((s) => holds(s, m.today)), freeze = m.freezes.find((f) => holds(f, m.today));
   const now = m.prices.findLast((p) => p.for_a_while && holds(p, m.today)) ?? m.prices.findLast((p) => !p.for_a_while && holds(p, m.today));
   const why = now && !["list_price", "imported"].includes(now.code) && now.reason;
@@ -82,7 +84,7 @@ function rows(m: Held, person: string): [string, ReactNode][] {
     ["Covers", people.length ? people.flatMap((p, n) => (n === 0 ? [link(p.person_id, p.name)] : [n === people.length - 1 ? " and " : ", ", link(p.person_id, p.name)])) : <Problem>Nobody</Problem>],
     ["Extras", extras(m).length > 0 && extras(m).map((a) => <div key={a.id}>{a.name}, {price(a.price_minor, m.currency, a.cadence)}{(a.from > m.today || a.to) && <small>{a.from > m.today ? `From ${date(a.from)}` : `Until ${date(a.to!)}`}</small>}</div>)],
     ["Next payment", m.outlook.next_payment ? <NextPayment of={m.outlook.next_payment} currency={m.currency} /> : "None"],
-    ["Paid by", m.payer_id !== person && link(m.payer_id, m.payer)],
+    ["Paid by", (bills || m.payer_id !== person) && <>{link(m.payer_id, m.payer)}{bills && <small><Link className="link" to={`/billing/share/${m.id}`}>Who pays how much</Link></small>}</>],
     ["Company", share && `${share.company} pays ${share.basis_points / 100}%${share.to ? ` until ${date(share.to)}` : ""}`],
     ["Commitment", `${commitment && commitment >= m.today ? `Until ${date(commitment)}.` : "None."} ${m.notice_days ? `${many(m.notice_days, "day")} notice to leave.` : "No notice to leave."}`],
     ["Last day", m.outlook.ends_on && date(m.outlook.ends_on)],

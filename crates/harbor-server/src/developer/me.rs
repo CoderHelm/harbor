@@ -34,10 +34,10 @@ pub(super) use begun;
 /// The answer to a change: what it came to, or 202 and the request while nobody knows.
 pub(super) async fn answer<T: Serialize>(db: &mut PgConnection, parts: &Shared, me: &Member, good: StatusCode, came: Outcome<T>) -> Result<Answer> {
     match came {
-        Outcome::Done(made) => Ok(Answer { status: good, version: None, body: serde_json::to_value(&made)? }),
+        Outcome::Done(made) => Answer::unversioned(good, &made),
         Outcome::Checking(id) => {
             let open = parts.request(db, me.id, id).await?.ok_or_else(|| anyhow::anyhow!("an open request was not kept"))?;
-            Ok(Answer { status: StatusCode::ACCEPTED, version: None, body: serde_json::to_value(&open)? })
+            Answer::unversioned(StatusCode::ACCEPTED, &open)
         }
     }
 }
