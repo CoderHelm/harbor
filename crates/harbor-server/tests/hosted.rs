@@ -390,7 +390,9 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
     assert_eq!(a.get("/v1/imports").await.status, 403);
     assert_eq!(a.get("/v1/staff").await.status, 403);
     assert_eq!(a.send("POST", "/v1/demo/staff", json!({ "id": staff[3]["id"] })).await.status, 200);
-    assert_eq!(a.get("/v1/my-day").await.status, 200);
+    let day = a.get("/v1/my-day").await.body;
+    assert!(!day["sessions"].as_array().unwrap().is_empty(), "{day}");
+    assert_eq!(day["busy_days"].as_array().unwrap().len(), 7, "{day}");
     assert_eq!(a.get("/v1/people").await.status, 403);
 
     // Without a copy there is nothing to see but the page, and it says what it is.

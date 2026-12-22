@@ -174,6 +174,8 @@ test("a visitor can become another of the invented staff", async () => {
   await expect(bar()).toContainText("Signed in as Priya Santoro");
   await expect(page.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
   await expect(page.locator(".loading")).toHaveCount(0);
+  // On any day of the week.
+  await expect(page.getByRole("table", { name: "Your classes" }).getByRole("button", { name: /Boxing Basics/ }).first()).toBeVisible();
   await works("coach");
   await page.getByRole("button", { name: "Signed in as Priya Santoro. Change" }).click();
   await page.getByRole("menuitemradio", { name: "Grace Lin, general manager" }).click();

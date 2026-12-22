@@ -158,6 +158,14 @@ async fn fill(main: &App, pool: &PgPool, files: Files, limits: &Limits) -> Resul
     let staff = staff(&app).await?;
     // A visitor cannot open a locked screen again, so it does not lock while the copy lasts.
     sqlx::query("UPDATE platform.sign_in_setting SET idle_minutes = 240, first_admin_at = now()").execute(pool).await?;
+    // The invented staff look as they would after signing in with a password.
+    sqlx::query(
+        "INSERT INTO platform.staff_identity (id, staff_user_id, issuer, subject, email, last_sign_in_at)
+         SELECT gen_random_uuid(), id, 'demo', id::text, email, coalesce(last_sign_in_at, now()) FROM platform.staff_user u
+         WHERE invited_to IS NULL AND EXISTS (SELECT 1 FROM platform.role_grant WHERE staff_user_id = u.id)",
+    )
+    .execute(pool)
+    .await?;
     sqlx::raw_sql(CLOSED).execute(pool).await?;
     // Every copy starts with what the planner needs to know.
     sqlx::query("VACUUM (FREEZE, ANALYZE)").execute(pool).await?;
