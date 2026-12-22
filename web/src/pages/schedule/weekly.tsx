@@ -24,7 +24,7 @@ export function Weekly() {
   return (
     <Page title="Weekly classes" about={q.data && rows.length > 0 && <>{many(rows.length, "class comes", "classes come")} back every week at {club?.name}.{gaps > 0 && ` ${many(gaps, "date needs", "dates need")} a look.`}</>} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a weekly class</Button>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nothing comes back every week yet" action={<Button onClick={() => setAdding(true)}>Add a weekly class</Button>}>Say once when a class takes place, and Harbor adds it to the schedule each week.</Empty> : (
-        <List label="Weekly classes" first="Class" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => lists.groups.get(p.group_id)} open={(p) => setOpen(p.id)} current={open} columns={[
+        <List label="Weekly classes" first="Class" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => <>{lists.groups.get(p.group_id)}{(p.starts_on > today || p.ends_on) && <span className="on-phone">{p.starts_on > today ? `From ${date(p.starts_on)}` : `Until ${date(p.ends_on!)}`}</span>}<span className="on-phone">{p.space ?? "No room"}</span></>} open={(p) => setOpen(p.id)} current={open} columns={[
           { name: "When", phone: true, cell: (p) => <><span className="wraps">{weekdays(p.weekdays)}</span><small>{sayTime(p.at_time)} to {until(p.at_time, p.minutes)}</small></> },
           { name: "Coach", cell: (p) => (p.staff.length ? p.staff.map((s) => s.name).join(", ") : <Problem>No coach</Problem>) },
           { name: "Room", cell: (p) => p.space ?? "No room" },

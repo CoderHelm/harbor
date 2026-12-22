@@ -1,0 +1,30 @@
+# Uninstalling
+
+[Take a copy](taking-data-out.md) first if you are moving on.
+
+Then delete the stack, in the CloudFormation console or from a terminal:
+
+```sh
+npx -y github:CoderHelm/harbor uninstall
+```
+
+It asks you to type the name of the install, and does so even with `--yes`.
+
+## What is left
+
+- **A last snapshot of the database is always kept.**
+- **The files are kept too**, unless `KeepFilesOnDelete` is `false`.
+- **Signed papers are always kept**, in a bucket of their own. AWS refuses to empty it before the time each paper has to be kept is over, unless an administrator lifts the lock on purpose.
+- Deleting in the console also leaves the update role and its limit, in IAM under the path `/harbor-update/`: a role cannot delete itself. They cost nothing, and `uninstall` removes them.
+
+AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure.
+
+## Coming back
+
+`uninstall` prints the command for this at the end:
+
+```sh
+npx -y github:CoderHelm/harbor install --restore <snapshot>
+```
+
+In the console, set `RestoreFromSnapshot` to the name of the snapshot instead. Sign-in starts fresh, so staff are invited again. [Backups and restoring](backups.md) says what comes back and what does not.
