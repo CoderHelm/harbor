@@ -396,15 +396,17 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let club = Club::read(&mut db, body.club_id).await?;
     let place = point_at(&mut db, body.point_id, club.id).await?.unwrap_or_default();
     drop(db);
+    // A code from a phone is good at the desk that read it first.
+    let reader = body.point_id.unwrap_or(club.id);
     // Another system may take a second to answer, so it is asked before anything here is held.
-    let asked = door::scan(&app, &club, &place, text).await?;
+    let asked = door::scan(&app, &club, (reader, &place), text).await?;
     let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/desk/scan");
     let tx = &mut change.tx;
     let (now, actor, mut visit) = (Utc::now(), caller.actor(), None);
     let Asked { found, decision, said } = asked;
     let found = match found {
         Some(found) => Some(found),
-        None => who(tx, text, club.id, now).await?,
+        None => who(tx, text, club.id, Some(reader), now).await?,
     };
     let mut answer = match found {
         Some(Found::Person(person, how)) => {

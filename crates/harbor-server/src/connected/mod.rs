@@ -4,6 +4,7 @@
 pub mod apply;
 pub mod command;
 pub mod door;
+pub mod pass;
 pub mod setting;
 pub mod wire;
 

@@ -6,7 +6,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, Utc};
 use harbor_core::access::{
-    self as rules, AllowList, Device, EntriesTaken, EntryDecision, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, SignedList,
+    self as rules, AllowList, Device, EntriesTaken, EntryDecision, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, Phone, SignedList,
 };
 use ring::signature::KeyPair;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begun, event};
 use crate::connected::command;
 use crate::connected::door::{self, Visit};
+use crate::connected::pass;
 use crate::error::{Error, Problem, Result};
 
 /// A machine that has not been heard from for this long is not connected.
@@ -307,11 +308,11 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     if body.text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
-    let mut asked = door::scan(&app, &at.club, &at.place, &body.text).await?;
+    let mut asked = door::scan(&app, &at.club, (at.point, &at.place), &body.text).await?;
     let (mut db, now) = (app.pool.acquire().await?, Utc::now());
     let found = match asked.found.take() {
         Some(found) => Some(found),
-        None => who(&mut db, &body.text, at.club.id, now).await?,
+        None => who(&mut db, &body.text, at.club.id, Some(at.point), now).await?,
     };
     let mut answer = match found {
         Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: asked.or(may_enter(&mut db, person, at.club.id, now).await?) },
@@ -412,6 +413,16 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     for (person, value) in cards {
         prints.entry(person).or_default().push(rules::card_print(&salt, &value));
     }
+    let rule = rule(&mut db, at.club.id).await?;
+    // Where another system decides, the list is a copy, and good for no longer than a copy is.
+    let mut good_until = now + Duration::hours(rule.allow_list_hours.into());
+    if let Some(end) = door::copy_ends(&mut db, at.club.id).await? {
+        good_until = good_until.min(end);
+    }
+    let mut phones: std::collections::HashMap<Uuid, Vec<Phone>> = Default::default();
+    for (person, phone) in pass::phones(&mut db, &people, good_until).await? {
+        phones.entry(person).or_default().push(phone);
+    }
     // Someone who must first speak to the desk is left off. So a door without its link sends them there.
     let mut listed: Vec<Listed> = facts
         .into_iter()
@@ -419,18 +430,12 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
         .map(|(id, f)| Listed {
             id,
             cards: prints.remove(&id).unwrap_or_default(),
-            phones: vec![],
+            phones: phones.remove(&id).unwrap_or_default(),
             holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect(),
         })
         .filter(|l| !l.holds.is_empty())
         .collect();
     listed.sort_by_key(|l| l.id);
-    let rule = rule(&mut db, at.club.id).await?;
-    // Where another system decides, the list is a copy, and good for no longer than a copy is.
-    let mut good_until = now + Duration::hours(rule.allow_list_hours.into());
-    if let Some(end) = door::copy_ends(&mut db, at.club.id).await? {
-        good_until = good_until.min(end);
-    }
     let list =
         AllowList { club: at.club.id, time_zone: at.club.time_zone, issued_at: now, good_until, code_seconds: rule.code_seconds.into(), salt, people: listed };
     Ok(Json(rules::sign_list(&signing(&mut db).await?.pair, &list)?))

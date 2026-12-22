@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::access::{self as rules, EntryDecision, Facts, Hold, Hours};
+use harbor_core::phone_code::is_phone_code;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begun, event, expected_version, refused};
+use crate::connected::pass;
 use crate::documents;
 use crate::error::{Error, Problem, Result};
 use crate::people;
@@ -279,8 +281,12 @@ pub enum Found {
     No(Option<Uuid>, EntryDecision),
 }
 
-pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<Utc>) -> Result<Option<Found>> {
+/// `reader` is the desk or the door that read it, and nothing where a number is only looked up.
+pub async fn who(db: &mut PgConnection, text: &str, club: Uuid, reader: Option<Uuid>, now: DateTime<Utc>) -> Result<Option<Found>> {
     let text = text.trim();
+    if is_phone_code(text) {
+        return pass::who(db, text, reader, now).await.map(Some);
+    }
     if rules::is_code(text) {
         let seconds = rule(&mut *db, club).await?.code_seconds;
         let keys = signing(&mut *db).await?.public_keys;
@@ -372,7 +378,7 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
-    match who(tx, value, Uuid::nil(), Utc::now()).await? {
+    match who(tx, value, Uuid::nil(), None, Utc::now()).await? {
         Some(Found::Person(other, _)) if other != id => return Err(Error::conflict("Someone else has this card. Switch it off on their page first.")),
         Some(Found::Person(..)) => return Err(Error::conflict("They already have this card.")),
         _ => {}
@@ -413,7 +419,7 @@ pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/people/{id}/cards/end"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
-    if !matches!(who(tx, &body.value, Uuid::nil(), Utc::now()).await?, Some(Found::Person(p, "card")) if p == id) {
+    if !matches!(who(tx, &body.value, Uuid::nil(), None, Utc::now()).await?, Some(Found::Person(p, "card")) if p == id) {
         return Err(Error::not_found("card"));
     }
     // A card from an old system gets a row here that says it has ended.

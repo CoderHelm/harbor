@@ -71,6 +71,10 @@ pub fn unknown() -> EntryDecision {
     EntryDecision::no("unknown", "This is not one of our codes.")
 }
 
+pub fn ended() -> EntryDecision {
+    EntryDecision::no("pass_ended", "This phone's code has ended. Ask them to open the app again, or look them up.")
+}
+
 pub fn used() -> EntryDecision {
     EntryDecision::no("code_used", "This code was used a moment ago. Wait for the next one.")
 }
@@ -164,7 +168,12 @@ mod tests {
             good_until: now + Duration::hours(24),
             code_seconds: 30,
             salt: "x".into(),
-            people: vec![Listed { id: who, cards: vec![], phones: vec![access::Phone { pass, key: hex::encode(phone.key()) }], holds: vec![hold] }],
+            people: vec![Listed {
+                id: who,
+                cards: vec![],
+                phones: vec![access::Phone { pass, key: hex::encode(phone.key()), until: now + Duration::hours(2) }],
+                holds: vec![hold],
+            }],
         };
         let mut seen = Seen::default();
         let mut ask = |text: &str, after| {
@@ -174,9 +183,11 @@ mod tests {
         let text = phone.show(pass, now);
         assert_eq!(ask(&text, 0), (Some(who), "ok".into()));
         assert_eq!(ask(&text, 20), (Some(who), "code_used".into()));
-        assert_eq!(ask(&other.show(pass, now), 0), (Some(who), "unknown".into()));
+        assert_eq!(ask(&other.show(pass, now), 0), (None, "unknown".into()));
         assert_eq!(ask(&phone.show(Uuid::new_v4(), now), 0), (None, "not_on_list".into()));
         assert_eq!(ask(&phone.show(pass, now + Duration::seconds(30)), 30), (Some(who), "ok".into()));
+        let late = now + Duration::hours(2);
+        assert_eq!(ask(&phone.show(pass, late), 7200), (Some(who), "pass_ended".into()), "the list is good for longer than this phone");
     }
 
     #[test]

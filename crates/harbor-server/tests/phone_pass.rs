@@ -1,0 +1,201 @@
+//! Codes that a member's phone makes by itself, at a desk and at a door that lost its link.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use chrono::{DateTime, Duration, Utc};
+use common::Client;
+use common::desk::{Place, member, place};
+use harbor::connected::pass::{self, Holder};
+use harbor_core::access::{AllowList, SignedList, decide_offline, open_list};
+use harbor_core::phone_code::{Seen, message, write};
+use ring::rand::SystemRandom;
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+use serde_json::json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// A signed in phone.
+struct Phone {
+    key: EcdsaKeyPair,
+    by: Holder,
+}
+
+impl Phone {
+    async fn of(p: &Place, person: Uuid) -> Self {
+        let random = SystemRandom::new();
+        let made = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, made.as_ref(), &random).unwrap();
+        let session = sign_in(p, person, Some(key.public_key().as_ref())).await;
+        Self { key, by: Holder { person, session } }
+    }
+    fn code(&self, pass: Uuid, at: DateTime<Utc>) -> String {
+        let at = u32::try_from(at.timestamp()).unwrap();
+        let signed = self.key.sign(&SystemRandom::new(), &message(pass, at)).unwrap();
+        write(pass, at, signed.as_ref().try_into().unwrap())
+    }
+    async fn keep(&self, p: &Place, people: &[Uuid], moves: bool) -> Result<Vec<(Uuid, Uuid)>, String> {
+        let mut tx = p.app.pool.begin().await.unwrap();
+        let made = pass::keep(&mut tx, &common::actor(), self.by, people, moves).await.map_err(|e| format!("{e:?}"))?;
+        tx.commit().await.unwrap();
+        Ok(made)
+    }
+    async fn pass(&self, p: &Place, person: Uuid) -> Uuid {
+        let all = self.keep(p, &[self.by.person, person], false).await.unwrap();
+        all.iter().find(|(who, _)| *who == person).unwrap().1
+    }
+    async fn sign_out(&self, p: &Place) {
+        sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'signed_out' WHERE id = $1")
+            .bind(self.by.session)
+            .execute(&p.app.pool)
+            .await
+            .unwrap();
+    }
+}
+
+async fn sign_in(p: &Place, person: Uuid, key: Option<&[u8]>) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "WITH app AS (INSERT INTO members.app (id, name, key, origins, redirects, scopes, made_by) VALUES (gen_random_uuid(), 'Phone', 'hbp_' || $1::uuid::text, '{}', '{}', '{profile}', '{}') RETURNING id)
+         INSERT INTO members.session (id, app_id, person_id, email, scopes, code_hash, code_expires_at, code_used_at, redirect, challenge, expires_at, idle_until, key_print, key_point)
+         SELECT $1, app.id, $2, 'ada@example.com', '{profile}', $1::uuid::text, now(), now(), 'https://example.com', 'x', now() + interval '90 days', now() + interval '30 days',
+           CASE WHEN $3::bytea IS NOT NULL THEN 'print' END, $3 FROM app",
+    )
+    .bind(id)
+    .bind(person)
+    .bind(key)
+    .execute(&p.app.pool)
+    .await
+    .unwrap();
+    id
+}
+
+async fn family(pool: PgPool) -> Place {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    sqlx::query("UPDATE people.relationship SET rights = rights || '{book_for}'").execute(&p.app.pool).await.unwrap();
+    p
+}
+
+/// A machine at a door of its own, as opposed to the desk.
+async fn door(p: &Place) -> Client {
+    let point = p.made("/v1/access/points", json!({ "club_id": p.club, "name": "Side door", "kind": "door" })).await;
+    let made = p.made("/v1/access/machines", json!({ "point_id": point["id"], "club_id": p.club, "name": "Side", "kind": "door" })).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    assert_eq!(paired.status, 200, "{}", paired.body);
+    Client::new(&p.app).with("x-harbor-machine", paired.body["key"].as_str().unwrap())
+}
+
+async fn check(door: &Client, text: &str) -> String {
+    let said = door.send("POST", "/v1/machine/check", Some(json!({ "text": text }))).await;
+    assert_eq!(said.status, 200, "{}", said.body);
+    said.body["decision"]["reason"].as_str().unwrap().into()
+}
+
+/// What the door keeps for when it has no link.
+async fn list(p: &Place, door: &Client) -> AllowList {
+    let signed: SignedList = serde_json::from_value(door.get("/v1/machine/allow-list").await.body).unwrap();
+    let key: Vec<u8> = p.one("SELECT public_key FROM access.signing_key WHERE retired_at IS NULL").await;
+    open_list(&key, p.club, &signed).unwrap()
+}
+
+fn alone(list: &AllowList, text: &str, at: DateTime<Utc>) -> String {
+    decide_offline(list, &[], &mut Seen::default(), text, at).1.reason
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_code_from_a_phone_opens_one_door_once(pool: PgPool) {
+    let p = family(pool).await;
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let pass = phone.pass(&p, p.ada).await;
+    assert_eq!(phone.pass(&p, p.ada).await, pass, "asked again, it is the same pass");
+    let code = phone.code(pass, Utc::now());
+    assert_eq!(p.scan(&code).await["entry"]["let_in"], true);
+    assert_eq!(check(&side, &code).await, "code_used", "a picture of it, at another door");
+    assert_eq!(check(&side, &phone.code(pass, Utc::now() + Duration::seconds(5))).await, "ok");
+    assert_eq!(check(&side, &phone.code(pass, Utc::now() - Duration::seconds(60))).await, "code_old");
+    let other = Phone::of(&p, p.leo).await;
+    assert_eq!(check(&side, &other.code(pass, Utc::now())).await, "unknown", "signed by another phone");
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'pass.given' AND subject_id IS NOT NULL").await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_pass_is_on_one_phone_and_moves_a_few_times_a_day(pool: PgPool) {
+    let p = family(pool).await;
+    let side = door(&p).await;
+    let mut last = Phone::of(&p, p.ada).await;
+    let mut pass = last.pass(&p, p.ada).await;
+    for n in 0..4 {
+        let next = Phone::of(&p, p.ada).await;
+        assert!(next.keep(&p, &[p.ada], false).await.unwrap_err().contains("pass_elsewhere"));
+        let moved = next.keep(&p, &[p.ada], true).await;
+        if n == 3 {
+            assert!(moved.unwrap_err().contains("pass_moved_often"));
+            assert_eq!(check(&side, &last.code(pass, Utc::now())).await, "ok", "the one before goes on");
+            break;
+        }
+        assert_eq!(check(&side, &last.code(pass, Utc::now())).await, "pass_ended");
+        (last, pass) = (next, moved.unwrap()[0].1);
+    }
+    // A phone whose sign-in is tied to no key can sign nothing.
+    let bare = Holder { person: p.ada, session: sign_in(&p, p.ada, None).await };
+    let mut tx = p.app.pool.begin().await.unwrap();
+    assert!(pass::keep(&mut tx, &common::actor(), bare, &[p.ada], true).await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn signing_out_ends_the_codes_also_at_a_door_without_its_link(pool: PgPool) {
+    let p = family(pool).await;
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let (own, childs) = (phone.pass(&p, p.ada).await, phone.pass(&p, p.leo).await);
+    let kept = list(&p, &side).await;
+    let now = Utc::now();
+    assert_eq!((alone(&kept, &phone.code(own, now), now), alone(&kept, &phone.code(childs, now), now)), ("ok".into(), "ok".into()));
+
+    phone.sign_out(&p).await;
+    for pass in [own, childs] {
+        assert_eq!(check(&side, &phone.code(pass, Utc::now())).await, "pass_ended");
+    }
+    // A door that cannot hear of it goes by the list it has, and by that for no longer than the list is good.
+    let late = kept.good_until + Duration::seconds(1);
+    assert!(kept.good_until <= now + Duration::hours(24) + Duration::minutes(1));
+    assert_eq!(alone(&kept, &phone.code(own, late), late), "not_on_list");
+    // The first list after that has no phone.
+    let next = list(&p, &side).await;
+    assert!(next.people.iter().any(|l| l.id == p.ada) && next.people.iter().all(|l| l.phones.is_empty()));
+    assert_eq!(alone(&next, &phone.code(own, Utc::now()), Utc::now()), "not_on_list");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_childs_code_ends_on_the_18th_birthday(pool: PgPool) {
+    let p = family(pool).await;
+    let db = &p.app.pool;
+    let born = async |days: i32| {
+        sqlx::query("UPDATE people.person SET birth_date = (current_date + $2::int - interval '18 years')::date WHERE id = $1")
+            .bind(p.leo)
+            .bind(days)
+            .execute(db)
+            .await
+            .unwrap();
+    };
+    born(1).await;
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let (own, childs) = (phone.pass(&p, p.ada).await, phone.pass(&p, p.leo).await);
+    assert_eq!(check(&side, &phone.code(childs, Utc::now())).await, "ok");
+    // The door lost its link the day before. The list is still good on the day itself, and the child's code is not.
+    let kept = list(&p, &side).await;
+    let birthday: DateTime<Utc> = p.one("SELECT (current_date + 1)::timestamptz").await;
+    let (before, after) = (birthday - Duration::seconds(5), birthday + Duration::seconds(5));
+    assert_eq!(alone(&kept, &phone.code(childs, before), before), "ok");
+    if after < kept.good_until {
+        assert_eq!(alone(&kept, &phone.code(childs, after), after), "pass_ended");
+        assert_eq!(alone(&kept, &phone.code(own, after), after), "ok");
+    }
+    born(0).await;
+    assert_eq!(check(&side, &phone.code(childs, Utc::now())).await, "pass_ended");
+    // The same when the right over the child is taken back.
+    born(100).await;
+    assert_eq!(check(&side, &phone.code(childs, Utc::now() + Duration::seconds(5))).await, "ok");
+    sqlx::query("UPDATE people.relationship SET rights = '{view}'").execute(db).await.unwrap();
+    assert_eq!(check(&side, &phone.code(childs, Utc::now() + Duration::seconds(10))).await, "pass_ended");
+}

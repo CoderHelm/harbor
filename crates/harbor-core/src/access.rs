@@ -51,7 +51,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct EntryDecision {
     pub allowed: bool,
-    /// `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`.
+    /// `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`.
     /// Where another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`.
     pub reason: String,
     /// The same in a sentence for the person at the desk.
@@ -213,6 +213,8 @@ pub struct Phone {
     pub pass: Uuid,
     /// 65 bytes, written with the digits 0 to 9 and a to f.
     pub key: String,
+    /// The list may be good for longer than the sign-in of this phone, or than a child is a child.
+    pub until: DateTime<Utc>,
 }
 
 /// What a machine keeps so that doors work while the link is down.
@@ -279,7 +281,11 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], seen: &mut Seen, text
             return (None, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk."));
         };
         if let Err(no) = code.check(&hex::decode(&phone.key).unwrap_or_default(), now) {
-            return (Some(person.id), no);
+            // Without the right signature anybody may have made it.
+            return ((no.reason != "unknown").then_some(person.id), no);
+        }
+        if now >= phone.until {
+            return (Some(person.id), phone_code::ended());
         }
         if !seen.may(&code, now) {
             return (Some(person.id), phone_code::used());

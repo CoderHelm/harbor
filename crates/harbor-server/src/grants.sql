@@ -9,7 +9,7 @@ REVOKE UPDATE ON billing.ledger_entry, platform.audit_log FROM harbor_app;
 GRANT USAGE ON SCHEMA access, desk, documents, messages TO harbor_app;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA access, desk, documents, messages TO harbor_app;
 GRANT DELETE ON documents.document, documents.answer, documents.forget_request TO harbor_app; -- the database checks that their time is up
-GRANT DELETE ON access.plan_access, desk.club_pay_method, desk.item_barcode TO harbor_app;
+GRANT DELETE ON access.used_code, access.plan_access, desk.club_pay_method, desk.item_barcode TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA desk TO harbor_app;
 REVOKE UPDATE ON access.entry, access.entry_undone, desk.sale, desk.sale_line, desk.sale_payment, desk.stock_movement, documents.document, documents.answer, messages.consent, platform.webhook_try FROM harbor_app;
 -- these follow a person whose two records become one, and the database checks that it is so

@@ -85,7 +85,7 @@ The visit is written there afterwards, once. If the other system would have refu
 | A picture sent to a friend is soon worth nothing | The phone makes a new code every 15 seconds. It is good for 30 seconds and 20 more for clocks, and each code once |
 | A phone without network opens the door | The phone signs the time with its own key. It needs nothing from Harbor |
 | Nothing about the person is in it | A random number, the time and a signature |
-| A reader without network can check it | Its list, signed by Harbor, has the public half of each phone's key |
+| A reader without network can check it | Its list, signed by Harbor, has the public half of each phone's key, and until when each phone is good |
 | A stolen reader cannot make codes | It holds public keys only |
 
 The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) as in [rotating wallet passes](https://developers.google.com/wallet/generic/resources/rotating-barcodes). To check one, a reader has to hold the secret it is made from, and one stolen reader could then make a code for everybody. A signature has no such secret.
@@ -94,7 +94,8 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 
 - **A pass only says who somebody is, never that they may come in.** A reader with network asks each time. So a block counts at once, however long the phone was offline.
 - **A reader without network goes by its list,** which is good for 24 hours at first. A block made while the reader is cut off is late there, and nowhere else.
-- **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
+- **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, on the child's 18th birthday, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
+- **A door without network cannot hear of a sign-out.** It goes by its last list until that list ends, 24 hours at most unless the club says otherwise.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
 - **While the other system decides,** the same card shows the code it gives. Harbor keeps only a fingerprint of it, so that one shown before the switch is still known after it. How long such a code lives is up to that system.
 
@@ -165,7 +166,7 @@ A connector is a Rust type that implements `harbor_core::acting::Connector`. It 
 | The interface, the pretend system and the shared tests | Built |
 | Who decides, commands and the one path | Built, with visits as the first action. The other actions come with their area |
 | Entry with cards and with the codes of either system | Built |
-| Codes made by the phone | The check is built, and nothing gives a phone its pass yet |
+| Codes made by the phone | Doors take them, with and without a network. The route that gives a phone its pass is not built yet |
 | Classes | Not built |
 | Memberships and people | Not built |
 | Payments | Not built, and off |

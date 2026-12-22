@@ -130,14 +130,58 @@ CREATE TRIGGER nothing_on_its_way BEFORE INSERT OR UPDATE OF runner ON platform.
 CREATE TRIGGER nothing_on_its_way BEFORE INSERT OR UPDATE OF since ON platform.person_here FOR EACH ROW WHEN (NEW.since IS NOT NULL AND NEW.ended_at IS NULL)
   EXECUTE FUNCTION platform.nothing_on_its_way();
 
--- What the current system last said about somebody at a door. It is an answer for a few minutes and no record of a visit.
+-- What the current system last said about somebody at a door. It is an answer for a few minutes and no record of a visit,
+-- so it does not point at the person: nothing here may be in the way when two records become one.
 CREATE TABLE access.asked (
   club_id    uuid NOT NULL REFERENCES platform.club (id),
-  person_id  uuid NOT NULL REFERENCES people.person (id),
+  person_id  uuid NOT NULL,
   allowed    boolean NOT NULL,
   words      text NOT NULL,
   asked_at   timestamptz NOT NULL,
   PRIMARY KEY (club_id, person_id)
+);
+
+-- A phone that may make entry codes for somebody, with the key of its sign-in. A pass that ended stays, to count how
+-- often it changed phones. Records that become one get new passes, so these do not point at the people either.
+CREATE TABLE access.pass (
+  id          uuid PRIMARY KEY,
+  session_id  uuid NOT NULL REFERENCES members.session (id) ON DELETE CASCADE,
+  -- whose phone it is, and who comes in with it: the same person, or a child
+  holder_id   uuid NOT NULL,
+  person_id   uuid NOT NULL,
+  -- taken from another phone
+  moved       boolean NOT NULL DEFAULT false,
+  good_until  timestamptz NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  ended_at    timestamptz
+);
+CREATE UNIQUE INDEX pass_one_phone ON access.pass (holder_id, person_id) WHERE ended_at IS NULL;
+CREATE INDEX pass_person ON access.pass (person_id) WHERE ended_at IS NULL;
+CREATE INDEX pass_session ON access.pass (session_id);
+
+-- The passes that open a door now, and until when. Everything a pass stands on is looked at each time: the sign-in and
+-- its key, and for a child the right of the adult and the child's age. A child who turns 18 needs a sign-in of their own.
+CREATE VIEW access.live_pass AS
+  SELECT p.id, p.session_id, p.holder_id, p.person_id, s.key_point,
+    least(p.good_until, s.live_until, CASE WHEN p.person_id <> p.holder_id THEN least((c.birth_date + interval '18 years')::date::timestamptz, t.until) END) AS until
+  FROM access.pass p
+  JOIN members.live_sign_in s ON s.session_id = p.session_id AND s.person_id = p.holder_id AND s.key_point IS NOT NULL
+  JOIN people.person c ON c.id = p.person_id
+  LEFT JOIN LATERAL (
+    SELECT max(coalesce(r.ends_on + 1, 'infinity'::date))::timestamptz AS until FROM people.relationship r
+    WHERE r.from_person_id = p.holder_id AND r.to_person_id = p.person_id AND 'book_for' = ANY (r.rights)
+      AND (r.starts_on IS NULL OR r.starts_on <= current_date) AND (r.ends_on IS NULL OR r.ends_on >= current_date)) t ON true
+  WHERE p.ended_at IS NULL AND p.good_until > now()
+    AND (p.person_id = p.holder_id OR (c.status = 'active' AND NOT people.is_adult(c) AND t.until IS NOT NULL));
+
+-- Codes that opened a door in the last minutes. Each opens one door once.
+CREATE TABLE access.used_code (
+  pass_id    uuid NOT NULL REFERENCES access.pass (id) ON DELETE CASCADE,
+  -- the second it was made in
+  made_at    bigint NOT NULL,
+  reader_id  uuid NOT NULL,
+  used_at    timestamptz NOT NULL,
+  PRIMARY KEY (pass_id, made_at)
 );
 
 -- What a command made there is known by its id in both systems, and came with no delivery.

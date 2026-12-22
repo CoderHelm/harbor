@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, TimeDelta, Utc};
 use harbor_core::access::{EntryDecision, is_code};
 use harbor_core::acting::{Act, Ask, Ended, Kind, Word};
+use harbor_core::phone_code::is_phone_code;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -66,11 +67,11 @@ async fn door_link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
 
 /// Finds out whose code or card this is and whether they may come in, at a club where another system decides. Anywhere
 /// else it says nothing, and the rules here decide.
-pub async fn scan(app: &App, club: &Club, place: &str, text: &str) -> Result<Asked> {
+pub async fn scan(app: &App, club: &Club, (reader, place): (Uuid, &str), text: &str) -> Result<Asked> {
     let mut db = app.pool.acquire().await?;
     let Some(link) = door_link(&mut db, club.id).await? else { return Ok(Asked::default()) };
     let until = Instant::now() + Duration::from_millis(u64::try_from(link.door_ms).unwrap_or(1200));
-    let here = who(&mut db, text, club.id, Utc::now()).await?;
+    let here = who(&mut db, text, club.id, Some(reader), Utc::now()).await?;
     let about = link.connector.about();
     let person = match &here {
         Some(Found::Person(person, _)) => Some(*person),
@@ -86,7 +87,7 @@ pub async fn scan(app: &App, club: &Club, place: &str, text: &str) -> Result<Ask
         return Ok(Asked::here(here));
     }
     let copied = person.is_some() && is_copied(&mut db, text).await?;
-    let ask_whose = about.knows_codes && !is_code(text) && !quiet(&mut db, &link).await?;
+    let ask_whose = about.knows_codes && !is_code(text) && !is_phone_code(text) && !quiet(&mut db, &link).await?;
     drop(db);
 
     let whose = async {
