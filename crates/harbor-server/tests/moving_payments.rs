@@ -556,6 +556,35 @@ async fn what_the_old_system_really_took_is_held_against_what_harbor_would(pool:
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_the_old_system_billed_are_never_corrected(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    m.first_run().await;
+    // Somebody writes down a freeze that covers the end of last month and the first ten days of this one.
+    let (first, _) = month();
+    let what = harbor_core::membership::What::Freeze { until: Some(first + Days::new(9)), code: "ordinary".into(), fee_minor: 0, extends: false, note: None };
+    sqlx::query(
+        "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
+         SELECT gen_random_uuid(), id, 1, $1, $2, $3, 'Asked at the desk', 'scheduled', '{\"kind\": \"staff\"}' FROM memberships.membership",
+    )
+    .bind(what.kind())
+    .bind(first - Days::new(10))
+    .bind(serde_json::to_value(&what).unwrap())
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    let run = m.looked().await;
+    sqlx::query("UPDATE billing.run SET state = 'running', started_by = '{}', started_at = now() WHERE id = $1").bind(run).execute(&m.pool).await.unwrap();
+    m.bill(run).await;
+    let corrected = m.texts("SELECT DISTINCT d.billed_by FROM billing.correction c JOIN billing.billed_days d ON d.id = c.billed_days_id").await;
+    assert_eq!(corrected, ["harbor"], "this month is corrected, and last month belongs to the old system");
+    let days = (month().1 - first).num_days() + 1;
+    let back = m.number("SELECT -coalesce(sum(net_minor + tax_minor), 0)::bigint FROM billing.correction").await;
+    assert!((back - PRICE * 10 / days).abs() <= 1, "ten days of this month: {back}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn history_is_kept_once_and_never_changes_what_is_owed(pool: PgPool) {
     let mut f = files(2);
     let (first, _) = month();

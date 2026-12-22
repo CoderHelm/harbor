@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
-use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, Refund as RefundAsk, RefundOutcome, What};
+use super::provider::{self, About, Answer as Said, Ask, Charge, Notice, Outcome, PageNow, Refund as RefundAsk, RefundOutcome, What};
 use super::settings::{self, Club};
 use super::{debts, failures, harbor, matching, pay_links, stops, terminals};
 use crate::app::{App, Job, Work};
@@ -229,8 +229,6 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
     // A question that was refused says nothing about the money.
     let said = match &h.said {
         Said::Refused { why } if h.ask.what.only_asks() => &Said::Unknown { why: why.clone() },
-        // Without a page nobody can pay, so there is nothing to wait for.
-        Said::Unknown { why } if matches!(h.ask.what, What::PayPage(_)) => &Said::Refused { why: why.clone() },
         said => said,
     };
     match (&h.ask.what, said) {
@@ -251,7 +249,8 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
                 .execute(&mut *tx)
                 .await?;
         }
-        (What::DeskCharge(_) | What::DeskState(_) | What::PayPage(_) | What::PayPageState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
+        (What::PayPage(_) | What::PayPageState(_) | What::PayPageClose(_), said) => Box::pin(pay_links::heard(&mut tx, subject, said)).await?,
+        (What::DeskCharge(_) | What::DeskState(_), said) => Box::pin(charge_said(&mut tx, subject, said)).await?,
         (What::Look(look), said) => proving::heard(&mut tx, subject, h.ask.id, look, said).await?,
         (What::Payouts { until, .. }, Said::Payouts(payouts)) => matching::arrived(&mut tx, h.ask.provider_account, payouts, Some(*until)).await?,
         _ => {}
@@ -268,6 +267,10 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
         Said::Refund(RefundOutcome::Failed { .. }) => "failed",
         Said::Refund(RefundOutcome::Never) => "never",
         Said::Page { .. } => "page",
+        Said::PageNow(PageNow::Open) => "page_open",
+        Said::PageNow(PageNow::Paying) => "page_paying",
+        Said::PageNow(PageNow::Done) => "page_done",
+        Said::PageNow(PageNow::Closed) => "page_closed",
         Said::Payouts(_) => "payouts",
         Said::Notices(_) => "notices",
         Said::Held(_) => "held",
@@ -340,12 +343,8 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
     let pay: Option<Pay> = sqlx::query_as(fixed(sql)).bind(id).bind(&open).fetch_optional(&mut *tx).await?;
     let ask = if let Some(pay) = pay {
         if pay.cause == "link" {
-            let ask = if pay.state == "sent" { pay_links::state_of(&mut tx, id, None).await? } else { None };
-            tx.commit().await?;
-            return match ask {
-                Some(ask) => send(app, ask).await,
-                None => Ok(()),
-            };
+            // These are followed on their own.
+            return Ok(());
         }
         if let (Some(terminal), Some(account)) = (pay.terminal_id, pay.provider_account_id) {
             // Nobody waits at the reader any more, so it is only ever asked what became of it.
@@ -525,19 +524,28 @@ fn waits_in(how: &str) -> &'static str {
 }
 
 /// Records what a provider said about a charge.
-async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()> {
+pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()> {
     let (payer, pay) = held(tx, id).await?;
     let club = settings::club(tx, pay.club_id).await?;
     let actor = harbor();
     let open = matches!(pay.state.as_str(), "sent" | "unknown");
-    if pay.cause == "link" && pay.state == "sent" {
+    if pay.cause == "link" {
         match said {
-            Said::Page { url, provider_ref } => return pay_links::made(tx, id, url, provider_ref).await,
-            Said::Refused { why } => return pay_links::over(tx, id, why, true).await,
-            Said::Charge(Outcome::Never) => return pay_links::over(tx, id, "The page was closed without paying. Nothing was taken.", false).await,
-            // The page lets the payer try once more, so it is not over yet.
-            Said::Charge(Outcome::Declined { .. }) | Said::Unknown { .. } => return Ok(()),
-            _ => {}
+            Said::Charge(Outcome::Paid { provider_ref, amount_minor, currency }) if pay.state == "paid" && pay.provider_ref.as_ref() != Some(provider_ref) => {
+                return pay_links::paid_again(tx, &payer, &pay, provider_ref, *amount_minor, currency).await;
+            }
+            // One that failed after it was paid can also be an older try that is heard of late, so a person looks.
+            Said::Charge(Outcome::Declined { provider_ref, text, .. }) if pay.state == "paid" && *provider_ref == pay.provider_ref => {
+                sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1")
+                    .bind(id)
+                    .bind(format!("The provider says that this failed after it was paid: {text} Look at the provider."))
+                    .execute(tx)
+                    .await?;
+                return Ok(());
+            }
+            // The page lets the payer try again, so only the page itself says when it is over.
+            Said::Charge(Outcome::Paid { .. }) => {}
+            _ => return Ok(()),
         }
     }
     let outcome = match said {
@@ -689,7 +697,7 @@ async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) -> Result<()>
 }
 
 /// Posts money that was taken, and puts it against what the payer owes.
-async fn took(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, amount: i64, actor: &Value) -> Result<()> {
+pub(super) async fn took(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, amount: i64, actor: &Value) -> Result<()> {
     let left = put(tx, payer.id, amount, "payment", pay.id, pay.invoice_id).await?;
     let p = Post { club: club.id, kind: "payment", source: pay.id, on: club.today, currency: &pay.currency, memo: "Payment", actor };
     post(tx, p, &[(waits_in(&pay.how), None, amount), ("receivable", Some(payer.id), left - amount), ("credit", Some(payer.id), -left)]).await
@@ -1008,7 +1016,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
         About::Charge { reference, provider_ref, outcome } => {
             // Only a payment made through this same account, so one club cannot speak for another.
             let ours: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM billing.payment WHERE provider_account_id = ANY($2) AND (id = $1 OR provider_ref = $3) ORDER BY id = $1 DESC LIMIT 1",
+                "SELECT id FROM billing.payment WHERE provider_account_id = ANY($2) AND (id = $1 OR provider_ref = $3) ORDER BY coalesce(provider_ref = $3, false) DESC LIMIT 1",
             )
             .bind(reference)
             .bind(&same)
@@ -1793,8 +1801,26 @@ pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Pay
     Err(Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed))))
 }
 
+/// Closes the page a payer may have open, so that they do not pay there as well.
+pub(crate) async fn close_page(app: &App, caller: &Caller, account: Uuid) -> Result<()> {
+    let payer = invoices::payer(&mut *app.pool.acquire().await?, account).await?;
+    caller.need_at("billing.write", payer.club_id)?;
+    pay_links::close(app, account).await
+}
+
+fn page_open(payer: &Payer, minor: i64, then: &str) -> Error {
+    Error::conflict(format!(
+        "They have a page on which they can pay {} {}, or have just paid there. Harbor is closing it, and knows after half an hour at the earliest.{then}",
+        harbor_core::money::format(minor, &payer.currency),
+        payer.currency
+    ))
+}
+
 /// Refuses other money while a card or bank payment may still be taken.
 pub(crate) async fn none_open(tx: &mut PgConnection, payer: &Payer, meant: bool) -> Result<()> {
+    if let Some(asks) = pay_links::asks_for(tx, payer.id).await?.filter(|_| !meant) {
+        return Err(page_open(payer, asks, " Wait for it, or say that this is taken as well."));
+    }
     let open: Option<i64> = sqlx::query_scalar(
         "SELECT amount_minor FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending') ORDER BY id DESC LIMIT 1",
     )
@@ -1820,6 +1846,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
     }
+    close_page(&app, &caller, body.account_id).await?;
     let mut change = match crate::change::begin(&app, &caller, &headers, &body, "POST /v1/payments").await? {
         crate::change::Begin::New(change) => change,
         crate::change::Begin::Repeat(answer) => return fresh(&app, answer).await,
@@ -1839,6 +1866,8 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let actor = caller.actor();
     if body.how != "stored" {
         none_open(tx, &payer, body.even_if_open).await?;
+    } else if let Some(asks) = pay_links::asks_for(tx, payer.id).await? {
+        return Err(page_open(&payer, asks, ""));
     }
     not_too_much(tx, &club, &payer, body.amount_minor, body.more_than_owed, &actor).await?;
     let (id, ask) = if body.how == "stored" {
@@ -1955,7 +1984,9 @@ pub async fn ask_again(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let payment = one(&mut *app.pool.acquire().await?, id).await?;
     caller.need_at("billing.write", payment.row.club_id)?;
     let open = |state: &str| matches!(state, "sent" | "unknown" | "pending");
-    if open(&payment.row.state) {
+    if payment.row.cause == "link" {
+        pay_links::asked_by_staff(&app, payment.row.account_id).await?;
+    } else if open(&payment.row.state) {
         again(&app, id, false).await?;
     }
     for refund in payment.refunds.iter().filter(|r| open(&r.state)) {

@@ -53,6 +53,8 @@ pub enum What {
     PayPage(PayPage),
     /// What became of such a page.
     PayPageState(PayPage),
+    /// Closes such a page, and then asks what became of it.
+    PayPageClose(PayPage),
     Payouts {
         since: NaiveDate,
         until: NaiveDate,
@@ -148,22 +150,24 @@ pub struct PayPage {
     pub opened_at: DateTime<Utc>,
     /// How the provider knows the page, once it does.
     pub page_ref: Option<String>,
-    /// What the payer brought back from the page.
-    pub result: Option<String>,
 }
 
 impl PayPage {
-    /// How long a page can be paid on. Nothing else is charged meanwhile, so it is short.
-    pub const LASTS: chrono::TimeDelta = chrono::TimeDelta::hours(1);
-
+    /// When the provider ends the page by itself. Harbor closes it long before that.
     pub fn ends_at(&self) -> DateTime<Utc> {
-        self.opened_at + Self::LASTS
+        self.opened_at + chrono::TimeDelta::hours(24)
     }
+}
 
-    /// When a provider that sends nothing about an unpaid page has had time to say it was paid.
-    fn is_over(&self) -> bool {
-        Utc::now() > self.ends_at() + chrono::TimeDelta::hours(1)
-    }
+/// How a page to pay on stands at the provider.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageNow {
+    Open,
+    /// Somebody is paying, and it may still go either way.
+    Paying,
+    Done,
+    Closed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -182,6 +186,7 @@ pub enum Answer {
     Works {
         note: String,
     },
+    PageNow(PageNow),
     /// The question itself could not be asked, such as with a key that is wrong. Nothing was done.
     Refused {
         why: String,
@@ -374,6 +379,7 @@ pub(crate) trait Provider {
     async fn store_page(&self, page: &StorePage) -> Answer;
     async fn pay_page(&self, page: &PayPage) -> Answer;
     async fn pay_page_state(&self, page: &PayPage) -> Answer;
+    async fn pay_page_close(&self, page: &PayPage) -> Answer;
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer;
     /// Checks the signature, then reads the notice. `Refused` when the signature is not right.
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer;
@@ -403,6 +409,7 @@ pub(crate) trait Provider {
             What::StorePage(p) => self.store_page(p).await,
             What::PayPage(p) => self.pay_page(p).await,
             What::PayPageState(p) => self.pay_page_state(p).await,
+            What::PayPageClose(p) => self.pay_page_close(p).await,
             What::Payouts { since, until } => self.payouts(*since, *until).await,
             What::Cancel(c) => self.cancel(c).await,
             What::Look(l) => self.look(l).await,
@@ -433,7 +440,7 @@ const DESK_WAITS: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
 impl What {
     /// Whether this asks what became of money that may have moved already.
     pub fn only_asks(&self) -> bool {
-        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_) | What::PayPageState(_))
+        matches!(self, What::ChargeState(_) | What::RefundState(_) | What::DeskState(_) | What::PayPageState(_) | What::PayPageClose(_))
     }
 }
 

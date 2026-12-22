@@ -37,6 +37,15 @@ pub struct Taken {
     pub amount: i64,
 }
 
+pub struct Page {
+    pub asked: Value,
+    /// `active`, `paymentPending`, `completed` or `expired`.
+    pub status: String,
+    /// Whether closing it does anything.
+    pub closes: bool,
+    pub patched: usize,
+}
+
 #[derive(Default)]
 pub struct Books {
     /// Stored methods by merchant account and payer.
@@ -49,8 +58,7 @@ pub struct Books {
     pub refunds: Vec<(String, i64)>,
     pub cancels: Vec<String>,
     pub sessions: Vec<Value>,
-    /// How a session went, by its id and what the shopper brought back.
-    pub results: HashMap<(String, String), Value>,
+    pub pages: Vec<Page>,
     pub looks: HashMap<String, usize>,
     pub report: String,
     pub down: bool,
@@ -157,16 +165,49 @@ async fn session(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Jso
     Ok((StatusCode::CREATED, Json(said)))
 }
 
-/// How a session went, for whoever has what the shopper brought back.
-async fn session_result(
-    State(books): State<Arc<Mutex<Books>>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Result<Said, Said> {
+/// A page to pay on. It says `active` until a test says something else.
+async fn pay_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Json(body): Json<Value>) -> Result<Said, Said> {
     may(&headers)?;
-    let known = q.get("sessionResult").and_then(|r| books.lock().unwrap().results.get(&(id, r.clone())).cloned());
-    known.map(|v| (StatusCode::OK, Json(v))).ok_or_else(|| no(StatusCode::UNPROCESSABLE_ENTITY, "14_0301", "Invalid sessionResult"))
+    let mut b = books.lock().unwrap();
+    if b.down {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
+    }
+    let key = headers["idempotency-key"].to_str().unwrap().to_string();
+    if let Some(said) = b.answers.get(&key) {
+        return Ok((StatusCode::CREATED, Json(said.clone())));
+    }
+    let id = format!("PLINK{}", b.pages.len() + 1);
+    let said = json!({ "id": id, "url": format!("https://test.adyen.link/{id}"), "status": "active", "reference": body["reference"] });
+    b.pages.push(Page { asked: body, status: "active".into(), closes: true, patched: 0 });
+    b.answers.insert(key, said.clone());
+    Ok((StatusCode::CREATED, Json(said)))
+}
+
+async fn link_state(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(id): Path<String>) -> Result<Said, Said> {
+    may(&headers)?;
+    let b = books.lock().unwrap();
+    if b.down {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
+    }
+    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
+    Ok((StatusCode::OK, Json(json!({ "id": id, "status": b.pages[n - 1].status }))))
+}
+
+async fn close_link(State(books): State<Arc<Mutex<Books>>>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Said, Said> {
+    may(&headers)?;
+    assert_eq!(body, json!({ "status": "expired" }));
+    let mut b = books.lock().unwrap();
+    if b.down {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "905", "Down for a moment"));
+    }
+    let n: usize = id.trim_start_matches("PLINK").parse().unwrap();
+    let page = &mut b.pages[n - 1];
+    page.patched += 1;
+    if page.closes && page.status == "active" {
+        page.status = "expired".into();
+    }
+    // It always says that it closed the page, which is not to be relied on.
+    Ok((StatusCode::OK, Json(json!({ "id": id, "status": "expired" }))))
 }
 
 async fn device(
@@ -224,7 +265,8 @@ impl Fake {
             .route("/checkout/v72/payments/{psp}/refunds", post(refund))
             .route("/checkout/v72/cancels", post(cancel))
             .route("/checkout/v72/sessions", post(session))
-            .route("/checkout/v72/sessions/{id}", get(session_result))
+            .route("/checkout/v72/paymentLinks", post(pay_link))
+            .route("/checkout/v72/paymentLinks/{id}", get(link_state).patch(close_link))
             .route("/v1/merchants/{account}/devices/{device}/sync", post(device))
             .route("/reports/download/MerchantAccount/{account}/{file}", get(report))
             .with_state(books.clone());

@@ -961,6 +961,7 @@ pub struct UseGiftCard {
     responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
     caller.need("billing.write")?;
+    payments::close_page(&app, &caller, id).await?;
     // The code is left out of what is kept for a repeat.
     let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));

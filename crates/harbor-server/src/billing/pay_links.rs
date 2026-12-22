@@ -4,7 +4,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -13,9 +13,9 @@ use uuid::Uuid;
 
 use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
-use super::payments::{self, NOT_OURS, Payment, question, send};
-use super::provider::{About, Ask, Notice, Outcome, PayPage, What, sign_demo_notice};
-use super::settings;
+use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
+use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What, sign_demo_notice};
+use super::{harbor, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -86,6 +86,13 @@ async fn due(db: &mut PgConnection, payer: &Payer) -> Result<i64> {
     Ok(sqlx::query_scalar(sql).bind(payer.id).bind(club.today).fetch_one(db).await?)
 }
 
+/// How long a payer has for a page. Nothing else is charged meanwhile.
+const OPEN_FOR: TimeDelta = TimeDelta::hours(1);
+/// Between the first time a provider says that a page is closed and the second. A payment begun
+/// just before the closing can still wait for the payer to confirm it with their bank, which
+/// takes minutes and not hours.
+const ASK_TWICE: TimeDelta = TimeDelta::minutes(30);
+
 /// What stands between a payer and paying.
 #[derive(FromRow)]
 struct Open {
@@ -93,13 +100,28 @@ struct Open {
     amount_minor: i64,
     cause: String,
     state: String,
-    url: Option<Secret>,
     created_at: DateTime<Utc>,
+    url: Option<Secret>,
+    page_ref: Option<String>,
+    page_state: Option<String>,
+    asked_at: Option<DateTime<Utc>>,
+    closing_at: Option<DateTime<Utc>>,
+    gone_at: Option<DateTime<Utc>>,
+}
+
+impl Open {
+    fn is_page(&self) -> bool {
+        self.cause == "link" && matches!(self.state.as_str(), "sent" | "pending")
+    }
+    fn over_time(&self) -> bool {
+        Utc::now() >= self.created_at + OPEN_FOR
+    }
 }
 
 async fn open(db: &mut PgConnection, account: Uuid) -> Result<Option<Open>> {
     Ok(sqlx::query_as(
-        "SELECT p.id, p.amount_minor, p.cause, p.state, l.url, p.created_at FROM billing.payment p LEFT JOIN billing.method_link l ON l.payment_id = p.id
+        "SELECT p.id, p.amount_minor, p.cause, p.state, p.created_at, l.url, l.page_ref, l.page_state, l.asked_at, l.closing_at, l.gone_at
+         FROM billing.payment p LEFT JOIN billing.method_link l ON l.payment_id = p.id
          WHERE p.account_id = $1 AND p.state IN ('sent', 'unknown', 'pending') ORDER BY p.id DESC LIMIT 1",
     )
     .bind(account)
@@ -118,12 +140,13 @@ pub(crate) struct Shown {
 pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> Result<Shown> {
     let currency = payer.currency.clone();
     if let Some(open) = open(db, payer.id).await? {
-        let page = open.cause == "link" && open.state == "sent";
-        let state = match (page, &open.url) {
-            (true, _) if ended(open.created_at) => "closing",
-            (true, Some(_)) => "ready",
-            (true, None) => "asked",
-            _ => "on_its_way",
+        let state = match open.page_state.as_deref() {
+            _ if !open.is_page() || open.state == "pending" => "on_its_way",
+            Some("paying" | "done") => "on_its_way",
+            _ if open.closing_at.is_some() || open.over_time() => "closing",
+            Some("no_answer") => "failed",
+            _ if open.url.is_some() => "ready",
+            _ => "asked",
         };
         return Ok(Shown { state, url: open.url.filter(|_| state == "ready"), amount_minor: open.amount_minor, currency });
     }
@@ -136,37 +159,18 @@ pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> R
     let state = match last {
         Some((state, _)) if state == "paid" && amount_minor <= 0 => "done",
         _ if amount_minor <= 0 => "settled",
-        // Nobody has seen a page, so nobody can have paid on it.
         Some((state, false)) if state == "missed" => "failed",
         _ => "new",
     };
     Ok(Shown { state, url: None, amount_minor, currency })
 }
 
-fn ended(opened_at: DateTime<Utc>) -> bool {
-    Utc::now() >= opened_at + PayPage::LASTS
-}
-
 /// Asks for a page for what is due now. The payer must be held. Nothing comes back when a page
 /// is open already or another payment is on its way.
 pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind: &str, origin: &str) -> Result<Option<Ask>> {
     if let Some(open) = open(tx, payer.id).await? {
-        let asked_before = Utc::now() - open.created_at > chrono::TimeDelta::minutes(1);
-        if open.cause != "link" || open.state != "sent" {
-            return Ok(None);
-        }
-        if ended(open.created_at) {
-            return state_of(tx, open.id, None).await;
-        }
-        if open.url.is_some() || !asked_before {
-            return Ok(None);
-        }
-        // The question may never have left. Asked again under its key, it gives the same page.
-        let ask: Option<Value> = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE subject_id = $1 AND what = 'pay_page' ORDER BY id LIMIT 1")
-            .bind(open.id)
-            .fetch_optional(tx)
-            .await?;
-        return Ok(ask.map(serde_json::from_value).transpose()?);
+        let waited = Utc::now() - open.created_at > TimeDelta::minutes(1) || open.page_state.as_deref() == Some("no_answer");
+        return if open.is_page() && (open.over_time() || (open.page_ref.is_none() && waited)) { next(tx, &open).await } else { Ok(None) };
     }
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("The club does not take payments here yet. Ask your club how to pay."));
@@ -193,53 +197,68 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     .fetch_optional(&mut *tx)
     .await?;
     let Some(opened_at) = opened_at else { return Ok(None) };
-    sqlx::query("UPDATE billing.method_link SET payment_id = $2, url = NULL, page_ref = NULL, opened_at = coalesce(opened_at, now()) WHERE id = $1")
-        .bind(link)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    let country = settings::club(tx, payer.club_id).await?.country;
+    sqlx::query(
+        "UPDATE billing.method_link SET payment_id = $2, opened_at = coalesce(opened_at, now()),
+           url = NULL, page_ref = NULL, page_state = NULL, asked_at = NULL, closing_at = NULL, gone_at = NULL, listed_at = NULL WHERE id = $1",
+    )
+    .bind(link)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let page = PayPage {
         reference: id,
         amount_minor,
         currency: payer.currency.clone(),
-        country,
+        country: settings::club(tx, payer.club_id).await?.country,
         kind: kind.into(),
         return_url: format!("{origin}/pay"),
         opened_at,
         page_ref: None,
-        result: None,
     };
     Ok(Some(question(tx, &account, "pay_page", id, What::PayPage(page)).await?))
 }
 
-/// What to ask to learn what became of a page. The provider may give the payer something to
-/// bring back, which is what it wants to see for an answer.
-pub(crate) async fn state_of(tx: &mut PgConnection, payment: Uuid, result: Option<String>) -> Result<Option<Ask>> {
-    let first: Option<(Value, DateTime<Utc>, Option<String>)> = sqlx::query_as(
-        "SELECT q.body, p.created_at, l.page_ref FROM billing.provider_ask q JOIN billing.payment p ON p.id = q.subject_id LEFT JOIN billing.method_link l ON l.payment_id = p.id
-         WHERE q.subject_id = $1 AND q.what = 'pay_page' ORDER BY q.id LIMIT 1",
-    )
-    .bind(payment)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((first, opened_at, page_ref)) = first else { return Ok(None) };
+/// The next thing to ask about a page. Only a provider that says twice that a page is closed
+/// lets go of the payer, so there is always one until then. The payer must be held.
+async fn next(tx: &mut PgConnection, open: &Open) -> Result<Option<Ask>> {
+    let first: Option<Value> = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE subject_id = $1 AND what = 'pay_page' ORDER BY id LIMIT 1")
+        .bind(open.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(first) = first else { return Ok(None) };
     let first: Ask = serde_json::from_value(first)?;
+    let closing = open.closing_at.is_some() || open.over_time();
+    sqlx::query("UPDATE billing.method_link SET asked_at = now(), closing_at = CASE WHEN $2 THEN coalesce(closing_at, now()) END WHERE payment_id = $1")
+        .bind(open.id)
+        .bind(closing)
+        .execute(&mut *tx)
+        .await?;
+    let Some(page_ref) = &open.page_ref else {
+        // The question may never have left. Asked again under its key, it gives the same page.
+        return Ok((Utc::now() - open.created_at < KEYS_LAST).then_some(first));
+    };
     let What::PayPage(page) = first.what else { return Ok(None) };
-    let page = PayPage { page_ref, result, opened_at, ..page };
-    let account = payments::where_it_was_asked(tx, first.provider_account, payment).await?;
-    Ok(Some(question(tx, &account, "pay_page_state", payment, What::PayPageState(page)).await?))
+    let page = PayPage { page_ref: Some(page_ref.clone()), ..page };
+    let account = payments::where_it_was_asked(tx, first.provider_account, open.id).await?;
+    let close = closing && open.gone_at.is_none() && matches!(open.page_state.as_deref(), None | Some("open"));
+    let (name, what) = if close { ("pay_page_close", What::PayPageClose(page)) } else { ("pay_page_state", What::PayPageState(page)) };
+    Ok(Some(question(tx, &account, name, open.id, what).await?))
 }
 
-/// Hears from the payer's browser that they are back, and asks the provider about it. What the
-/// browser says is never believed: it only holds other charges back until the provider has spoken.
-pub(crate) async fn back(app: &App, account: Uuid, result: String) -> Result<()> {
+/// Asks about the page a payer has open, if any. With `close` it is closed first. The browser of
+/// whoever comes back from a page is not believed, so this is all that happens then too.
+async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     hold(&mut tx, account).await?;
-    let ask = match open(&mut tx, account).await? {
-        Some(o) if o.cause == "link" && o.state == "sent" => state_of(&mut tx, o.id, Some(result)).await?,
-        _ => None,
-    };
+    let mut ask = None;
+    if let Some(mut open) = open(&mut tx, account).await?.filter(Open::is_page) {
+        if close {
+            open.closing_at = open.closing_at.or_else(|| Some(Utc::now()));
+        }
+        if close || open.asked_at.is_none_or(|at| Utc::now() - at > pause) {
+            ask = next(&mut tx, &open).await?;
+        }
+    }
     tx.commit().await?;
     match ask {
         Some(ask) => send(app, ask).await,
@@ -247,25 +266,208 @@ pub(crate) async fn back(app: &App, account: Uuid, result: String) -> Result<()>
     }
 }
 
-/// Keeps the page a provider made for a payment.
-pub(super) async fn made(tx: &mut PgConnection, payment: Uuid, url: &str, page_ref: &str) -> Result<()> {
-    sqlx::query("UPDATE billing.method_link SET url = $2, page_ref = $3 WHERE payment_id = $1").bind(payment).bind(url).bind(page_ref).execute(tx).await?;
+/// What the page a payer has open asks for, or has just taken.
+pub(super) async fn asks_for(db: &mut PgConnection, account: Uuid) -> Result<Option<i64>> {
+    Ok(open(db, account).await?.filter(Open::is_page).map(|o| o.amount_minor))
+}
+
+/// The payer is back from the page. Whoever has the link can say so, so it asks only now and then.
+pub(crate) async fn back(app: &App, account: Uuid) -> Result<()> {
+    look(app, account, false, TimeDelta::seconds(5)).await
+}
+
+pub(super) async fn asked_by_staff(app: &App, account: Uuid) -> Result<()> {
+    look(app, account, false, TimeDelta::zero()).await
+}
+
+/// Closes the page a payer has open, before staff take their money another way.
+pub(super) async fn close(app: &App, account: Uuid) -> Result<()> {
+    look(app, account, true, TimeDelta::zero()).await
+}
+
+/// Follows every page until it is known how it ended, and lists those that take longer than a day.
+pub async fn follow(app: &App) -> Result<()> {
+    let open: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT p.id, p.account_id FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id
+         WHERE p.cause = 'link' AND p.state IN ('sent', 'pending') AND (l.gone_at IS NULL OR l.gone_at < now() - make_interval(secs => $1))
+           AND (l.asked_at IS NULL OR l.asked_at < now() - CASE WHEN l.page_state = 'done' THEN interval '1 hour' ELSE interval '4 minutes' END)
+         ORDER BY l.asked_at NULLS FIRST LIMIT 500",
+    )
+    .bind(ASK_TWICE.num_seconds() as f64)
+    .fetch_all(&app.pool)
+    .await?;
+    for (payment, account) in open {
+        if let Err(e) = look(app, account, false, TimeDelta::zero()).await {
+            tracing::error!(%payment, error = %e, "could not ask about a page to pay on");
+        }
+    }
+    let mut tx = app.pool.begin().await?;
+    let late: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+        "WITH late AS (
+           UPDATE billing.method_link l SET listed_at = now() FROM billing.payment p WHERE p.id = l.payment_id AND p.cause = 'link' AND p.state IN ('sent', 'pending')
+             AND p.created_at < now() - interval '1 day' AND (l.listed_at IS NULL OR l.listed_at < now() - interval '1 day') RETURNING p.id, l.page_state)
+         UPDATE billing.payment p SET version = p.version + 1, look = CASE WHEN late.page_state = 'done'
+             THEN 'The provider says that this was paid on its page, and its notice has not come. Nothing else is charged. Look why at the provider, and have it send the notice again.'
+             ELSE 'The provider has not said for a day how its page ended, so this may still be paid. Nothing else is charged. Look for it at the provider.' END
+         FROM late WHERE p.id = late.id RETURNING p.id, p.account_id, p.version",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, account, version) in late {
+        event(&mut tx, &harbor(), "payment.pending_long", ("payment", id), version, json!({ "account_id": account })).await?;
+    }
+    tx.commit().await?;
+    app.publish().await;
     Ok(())
 }
 
-/// Ends a payment nobody made. With `no_page` only when the payer never got a page: asked for
-/// twice, the second answer can fail after the first one gave it.
-pub(super) async fn over(tx: &mut PgConnection, payment: Uuid, why: &str, no_page: bool) -> Result<()> {
+/// Records what a provider said about a page.
+pub(super) async fn heard(tx: &mut PgConnection, payment: Uuid, said: &Said) -> Result<()> {
+    let (payer, pay) = payments::held(tx, payment).await?;
+    if !matches!(pay.state.as_str(), "sent" | "pending") {
+        // Paid is heard whatever was said before.
+        return if matches!(said, Said::Charge(Outcome::Paid { .. })) { payments::charge_said(tx, payment, said).await } else { Ok(()) };
+    }
+    match said {
+        Said::Charge(Outcome::Paid { .. }) => payments::charge_said(tx, payment, said).await,
+        Said::Page { url, provider_ref } => {
+            sqlx::query("UPDATE billing.method_link SET url = $2, page_ref = $3, page_state = 'open' WHERE payment_id = $1 AND page_ref IS NULL")
+                .bind(payment)
+                .bind(url)
+                .bind(provider_ref)
+                .execute(tx)
+                .await?;
+            Ok(())
+        }
+        // The provider refused to make a page. Asked for twice, the first answer may have given one.
+        Said::Refused { why } => {
+            let page: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.method_link WHERE payment_id = $1 AND page_ref IS NOT NULL)")
+                .bind(payment)
+                .fetch_one(&mut *tx)
+                .await?;
+            if page { Ok(()) } else { over(tx, payment, why).await }
+        }
+        Said::Unknown { .. } => {
+            sqlx::query("UPDATE billing.method_link SET page_state = 'no_answer' WHERE payment_id = $1 AND page_ref IS NULL").bind(payment).execute(tx).await?;
+            Ok(())
+        }
+        Said::PageNow(PageNow::Done) => {
+            sqlx::query("UPDATE billing.method_link SET page_state = 'done', gone_at = NULL WHERE payment_id = $1").bind(payment).execute(&mut *tx).await?;
+            if pay.state == "sent" {
+                sqlx::query("UPDATE billing.payment SET state = 'pending', version = version + 1 WHERE id = $1").bind(payment).execute(&mut *tx).await?;
+                event(tx, &harbor(), "payment.pending", ("payment", payment), pay.version + 1, json!({ "account_id": payer.id })).await?;
+            }
+            Ok(())
+        }
+        Said::PageNow(now @ (PageNow::Open | PageNow::Paying)) => {
+            sqlx::query("UPDATE billing.method_link SET page_state = $2, gone_at = NULL WHERE payment_id = $1 AND page_state IS DISTINCT FROM 'done'")
+                .bind(payment)
+                .bind(if *now == PageNow::Open { "open" } else { "paying" })
+                .execute(tx)
+                .await?;
+            Ok(())
+        }
+        Said::PageNow(PageNow::Closed) => {
+            let gone_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+                "UPDATE billing.method_link SET gone_at = coalesce(gone_at, now()), closing_at = coalesce(closing_at, now()) WHERE payment_id = $1 AND page_state IS DISTINCT FROM 'done' RETURNING gone_at",
+            )
+            .bind(payment)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match gone_at {
+                Some(at) if Utc::now() - at >= ASK_TWICE => over(tx, payment, "The page was closed without paying. Nothing was taken.").await,
+                _ => Ok(()),
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Lets go of a payer nobody took money from.
+async fn over(tx: &mut PgConnection, payment: Uuid, why: &str) -> Result<()> {
     sqlx::query(
-        "UPDATE billing.payment SET state = 'missed', decline_text = $2, settled_at = now(), version = version + 1
-         WHERE id = $1 AND state = 'sent' AND NOT ($3 AND EXISTS (SELECT 1 FROM billing.method_link WHERE payment_id = $1 AND url IS NOT NULL))",
+        "UPDATE billing.payment SET state = 'missed', decline_text = $2, look = NULL, settled_at = now(), version = version + 1 WHERE id = $1 AND state IN ('sent', 'unknown', 'pending')",
     )
     .bind(payment)
     .bind(why)
-    .bind(no_page)
     .execute(tx)
     .await?;
     Ok(())
+}
+
+/// A second payment on one page. It counts, so that the money can be given back.
+pub(super) async fn paid_again(tx: &mut PgConnection, payer: &Payer, pay: &Pay, provider_ref: &str, amount_minor: i64, currency: &str) -> Result<()> {
+    if currency != pay.currency || amount_minor <= 0 {
+        sqlx::query("UPDATE billing.payment SET look = $2, version = version + 1 WHERE id = $1")
+            .bind(pay.id)
+            .bind(format!("The provider took something else on the same page, as {provider_ref}. Look at the provider, and give it back there."))
+            .execute(tx)
+            .await?;
+        return Ok(());
+    }
+    let id = Uuid::now_v7();
+    let new = sqlx::query(
+        "INSERT INTO billing.payment (id, club_id, account_id, provider_account_id, how, amount_minor, taken_minor, currency, state, cause, provider, provider_ref, look, settled_at, actor)
+         SELECT $1, club_id, account_id, provider_account_id, how, $3, $3, currency, 'paid', 'link', provider, $4, $5, now(), actor FROM billing.payment WHERE id = $2
+         ON CONFLICT (provider, provider_ref) DO NOTHING",
+    )
+    .bind(id)
+    .bind(pay.id)
+    .bind(amount_minor)
+    .bind(provider_ref)
+    .bind("They paid twice on the same page. What is not owed is their credit. Give one of the two back.")
+    .execute(&mut *tx)
+    .await?;
+    if new.rows_affected() == 0 {
+        return Ok(());
+    }
+    let club = settings::club(tx, pay.club_id).await?;
+    let second = Pay { id, invoice_id: None, amount_minor, taken_minor: Some(amount_minor), provider_ref: Some(provider_ref.into()), ..pay.clone() };
+    payments::took(tx, &club, payer, &second, amount_minor, &harbor()).await?;
+    audit(tx, &harbor(), "payment.paid", ("payment", id), payer.person_id, None, Some(json!({ "amount_minor": amount_minor, "same_page_as": pay.id }))).await?;
+    event(tx, &harbor(), "payment.paid", ("payment", id), 1, json!({ "account_id": payer.id })).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct LetGo {
+    /// Whoever lets go has looked in the provider's own records and found no payment.
+    pub looked_there: bool,
+    /// What they found there.
+    pub reason: String,
+}
+
+/// Stop waiting for a page, after looking in the provider's own records. Until then nothing else is charged. It is possible once the payment is listed, which is after a day.
+#[utoipa::path(post, path = "/v1/payments/{id}/let-go", operation_id = "letGoOfPayment", tag = "Billing", params(("id" = Uuid, Path)), request_body = LetGo,
+    responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<LetGo>) -> Result<Json<Payment>> {
+    caller.need("billing.refund")?;
+    let mut tx = app.pool.begin().await?;
+    let (payer, pay) = payments::held(&mut tx, id).await?;
+    caller.need_at("billing.refund", pay.club_id)?;
+    if !body.looked_there {
+        return Err(Error::invalid("looked_there", "Look for this payment at the provider first. If it was paid there, letting go could charge them twice."));
+    }
+    let found = super::invoices::reason(&body.reason)?;
+    let page: Option<(Option<String>, Option<DateTime<Utc>>)> =
+        sqlx::query_as("SELECT page_state, listed_at FROM billing.method_link WHERE payment_id = $1").bind(id).fetch_optional(&mut *tx).await?;
+    let Some((page_state, listed_at)) = page.filter(|_| pay.cause == "link" && matches!(pay.state.as_str(), "sent" | "unknown" | "pending")) else {
+        return Err(Error::conflict("Nothing waits for this payment."));
+    };
+    // One that is unknown was paid in another currency, and is given back at the provider.
+    if pay.state != "unknown" && page_state.as_deref() == Some("done") {
+        return Err(Error::conflict("The provider says that this was paid. Have it send its notice again."));
+    }
+    if pay.state != "unknown" && listed_at.is_none() {
+        return Err(Error::conflict("Harbor still asks the provider about this. A person can let go of it after a day."));
+    }
+    over(&mut tx, id, "Somebody looked at the provider and let go of it.").await?;
+    let what = json!({ "looked_there": true, "reason": found });
+    audit(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), payer.person_id, None, Some(what)).await?;
+    event(&mut tx, &caller.actor(), "payment.let_go", ("payment", id), pay.version + 1, json!({ "account_id": payer.id })).await?;
+    let payment = payments::one(&mut tx, id).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(Json(payment))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -287,10 +489,14 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
         .fetch_optional(&mut *db)
         .await?
         .flatten();
+    let open = open(&mut db, row.account_id).await?;
     drop(db);
     let Some(account) = account else {
         return Err(Error::conflict("Only the demo provider has a pretend page."));
     };
+    if open.is_none_or(|o| o.id != id || o.closing_at.is_some()) {
+        return Err(Error::conflict("This page is closed. Open your link again."));
+    }
     let provider_ref = format!("demo_{}", id.simple());
     let outcome = if body.paid {
         Outcome::Paid { provider_ref: provider_ref.clone(), amount_minor: row.amount_minor, currency: row.currency }

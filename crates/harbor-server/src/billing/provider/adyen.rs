@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen, StorePage,
-    account_print, hmac_sha256, same, send, text,
+    About, Answer, AtDesk, Charge, Held, Keys, Look, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, Seen,
+    StorePage, account_print, hmac_sha256, same, send, text,
 };
 
 const VERSION: &str = "v72";
@@ -451,8 +451,8 @@ impl Adyen {
         send(request).await
     }
 
-    async fn page(&self, body: &Value, key: Uuid) -> Answer {
-        match self.post(format!("{}/sessions", self.place.checkout), body, Some(key.to_string()), None).await {
+    async fn page(&self, of: &str, body: &Value, key: Uuid) -> Answer {
+        match self.post(format!("{}/{of}", self.place.checkout), body, Some(key.to_string()), None).await {
             Ok(reply) if (200..300).contains(&reply.status) => match (text(&reply.body, "/url"), text(&reply.body, "/id")) {
                 (Some(url), Some(provider_ref)) => Answer::Page { url, provider_ref },
                 _ => Answer::Unknown { why: "Adyen did not give a page.".into() },
@@ -664,7 +664,7 @@ impl Provider for Adyen {
             "returnUrl": p.return_url,
             "allowedPaymentMethods": [allowed(&p.kind, &p.currency)],
         });
-        self.page(&body, p.reference).await
+        self.page("sessions", &body, p.reference).await
     }
 
     async fn pay_page(&self, p: &PayPage) -> Answer {
@@ -673,40 +673,39 @@ impl Provider for Adyen {
             "amount": { "value": p.amount_minor, "currency": p.currency },
             "reference": p.reference,
             "countryCode": p.country,
-            "shopperInteraction": "Ecommerce",
-            "mode": "hosted",
+            "reusable": false,
             "returnUrl": p.return_url,
             "expiresAt": p.ends_at().to_rfc3339_opts(SecondsFormat::Secs, true),
             "allowedPaymentMethods": [allowed(&p.kind, &p.currency)],
         });
-        self.page(&body, p.reference).await
+        self.page("paymentLinks", &body, p.reference).await
     }
 
-    /// Adyen tells what became of a page only to whoever has what the payer brought back from it.
-    /// Otherwise its notice says that it was paid, and nothing says that it was not.
     async fn pay_page_state(&self, p: &PayPage) -> Answer {
-        let not_yet = || if p.is_over() { Answer::Charge(Outcome::Never) } else { Answer::Unknown { why: "Adyen has not said that this was paid.".into() } };
-        let (Some(page), Some(result)) = (&p.page_ref, &p.result) else { return not_yet() };
-        let url = format!("{}/sessions/{}?sessionResult={}", self.place.checkout, escaped(page), escaped(result));
-        let reply = match send(self.http.get(url).header("x-api-key", &self.keys.api_key)).await {
-            Ok(reply) if reply.status == 200 => reply.body,
-            Ok(reply) => return trouble(&reply),
-            Err(answer) => return answer,
-        };
-        // The answer never changes after this, so the notice is what says that it was paid.
-        let taken = reply
-            .get("payments")
-            .and_then(Value::as_array)
-            .and_then(|all| all.iter().find(|v| matches!(text(v, "/resultCode").as_deref(), Some("Authorised" | "Received" | "Pending"))))
-            .and_then(|v| text(v, "/pspReference"));
-        match (text(&reply, "/status").as_deref(), taken) {
-            (Some("completed" | "paymentPending"), Some(provider_ref)) => Answer::Charge(Outcome::Pending { provider_ref }),
-            (Some("expired"), None) => Answer::Charge(Outcome::Never),
-            _ => not_yet(),
+        let Some(page) = &p.page_ref else { return Answer::Unknown { why: "Adyen has not named the page yet.".into() } };
+        let url = format!("{}/paymentLinks/{}", self.place.checkout, escaped(page));
+        match send(self.http.get(url).header("x-api-key", &self.keys.api_key)).await {
+            Ok(reply) if reply.status == 200 => match text(&reply.body, "/status").as_deref() {
+                Some("active") => Answer::PageNow(PageNow::Open),
+                Some("paymentPending") => Answer::PageNow(PageNow::Paying),
+                Some("completed") => Answer::PageNow(PageNow::Done),
+                Some("expired") => Answer::PageNow(PageNow::Closed),
+                _ => Answer::Unknown { why: "Adyen did not say how the page stands.".into() },
+            },
+            Ok(reply) => trouble(&reply),
+            Err(answer) => answer,
         }
     }
 
-    /// Adyen tells of a finished report with a notice, and has no list of payouts to ask for.
+    /// What Adyen answers to the closing is not relied on. Only asking afterwards says how the page stands.
+    async fn pay_page_close(&self, p: &PayPage) -> Answer {
+        if let Some(page) = &p.page_ref {
+            let url = format!("{}/paymentLinks/{}", self.place.checkout, escaped(page));
+            let _ = send(self.http.patch(url).header("x-api-key", &self.keys.api_key).json(&json!({ "status": "expired" }))).await;
+        }
+        self.pay_page_state(p).await
+    }
+
     async fn payouts(&self, _: NaiveDate, _: NaiveDate) -> Answer {
         Answer::Refused { why: "Adyen sends its settlement report by itself. Switch the report and its notice on in Adyen.".into() }
     }

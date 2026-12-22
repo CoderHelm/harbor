@@ -59,7 +59,7 @@ pub enum Job {
     Export(Uuid),
     /// A switch, or the way back.
     Turn(Uuid),
-    /// New deliveries from the systems that are followed.
+    /// New deliveries from the systems that are followed, and pages payers have open.
     Follow,
     /// Changes to memberships whose day has come.
     Memberships,
@@ -125,7 +125,12 @@ impl App {
             }
             Job::Export(id) => Box::pin(export::run(self, id)).await?,
             Job::Turn(id) => Box::pin(turn::run(self, id)).await?,
-            Job::Follow => Box::pin(feeds::look(self)).await?,
+            Job::Follow => {
+                if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
+                    tracing::error!(error = %e, "could not follow the pages payers have open");
+                }
+                Box::pin(feeds::look(self)).await?
+            }
             Job::Memberships => {
                 if !Box::pin(memberships::settle::run(self, chrono::Utc::now(), deadline)).await? {
                     self.queue(job).await?;
@@ -353,6 +358,7 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(billing::accounts::method))
         .routes(routes!(billing::pay_links::create))
         .routes(routes!(billing::pay_links::pretend))
+        .routes(routes!(billing::pay_links::let_go))
         .routes(routes!(billing::accounts::credit))
         .routes(routes!(billing::corrections::about))
         .routes(routes!(billing::accounts::use_gift_card))

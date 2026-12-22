@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{About, Answer, Charge, Notice, Outcome, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
+use super::{About, Answer, Charge, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, StorePage, hmac_sha256, same};
 use crate::files::Files;
 
 pub struct Demo<'a> {
@@ -142,6 +142,10 @@ impl Demo<'_> {
     }
 }
 
+fn closed(page: &PayPage) -> String {
+    format!("payments/demo/closed/{}", page.reference)
+}
+
 fn silence() -> Answer {
     Answer::Unknown { why: "The provider did not answer in time.".into() }
 }
@@ -191,7 +195,10 @@ impl Provider for Demo<'_> {
         Answer::Page { url: format!("/billing/pretend-pay/{}", page.reference), provider_ref: format!("demo_page_{}", page.reference.simple()) }
     }
     async fn pay_page_state(&self, page: &PayPage) -> Answer {
-        if page.is_over() { Answer::Charge(Outcome::Never) } else { Answer::Unknown { why: "The page is still open.".into() } }
+        told(self.files.get(&closed(page)).await.map(|f| Answer::PageNow(if f.is_some() { PageNow::Closed } else { PageNow::Open })))
+    }
+    async fn pay_page_close(&self, page: &PayPage) -> Answer {
+        told(self.files.put(&closed(page), Vec::new()).await.map(|()| Answer::PageNow(PageNow::Closed)))
     }
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
         match self.paid_out(since, until).await {

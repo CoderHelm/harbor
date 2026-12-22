@@ -100,7 +100,7 @@ CREATE OR REPLACE FUNCTION platform.guard_charge() RETURNS trigger LANGUAGE plpg
 DECLARE payer uuid; r jsonb := to_jsonb(NEW);
 BEGIN
   IF TG_TABLE_NAME = 'invoice' AND (r ->> 'kind' <> 'invoice' OR r ->> 'period_start' IS NULL AND r ->> 'run_id' IS NULL)
-    OR TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' IN ('desk', 'history')) THEN
+    OR TG_TABLE_NAME = 'payment' AND (r ->> 'how' NOT IN ('card', 'bank') OR r ->> 'cause' IN ('desk', 'history') OR r ->> 'cause' = 'link' AND r ->> 'state' = 'paid') THEN
     RETURN NEW;
   END IF;
   PERFORM platform.steady();
@@ -445,6 +445,14 @@ CREATE TABLE billing.method_link (
   payment_id  uuid REFERENCES billing.payment (id),
   url         text,
   page_ref    text,
+  -- what the provider said last. no_answer: it did not say whether there is a page
+  page_state  text CHECK (page_state IN ('no_answer', 'open', 'paying', 'done')),
+  asked_at    timestamptz,
+  closing_at  timestamptz,
+  -- since when the provider says that the page is closed
+  gone_at     timestamptz,
+  -- when a person was last asked to look at the provider
+  listed_at   timestamptz,
   opened_at   timestamptz,
   expires_at  timestamptz NOT NULL,
   made_by     jsonb NOT NULL,

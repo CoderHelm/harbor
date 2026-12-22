@@ -18,7 +18,7 @@ export function tell(p: { state: string; amount_minor: number; currency: string;
   if (p.state === "paid") return `${sum} paid.`;
   if (p.state === "pending") return `${sum} is on its way from the bank. This takes some days.`;
   if (p.state === "declined") return p.decline_text ?? "The bank said no.";
-  if (p.cause === "link" && p.state === "sent") return `They opened a page to pay ${sum} and have not finished. Nothing else is charged for up to two hours.`;
+  if (p.cause === "link" && p.state === "sent") return `They opened a page to pay ${sum} and have not finished. Nothing else is charged until the provider says how it ended.`;
   if (p.cause === "link" && p.state === "missed") return p.decline_text ?? "Nothing was paid on the page.";
   if (p.state === "missed") return "It never reached the payment provider. Nothing was taken.";
   return "The payment provider has not answered yet. Harbor keeps asking, and does not charge again meanwhile.";
@@ -74,6 +74,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
   const q = useQuery({ queryKey: ["billing", "payment", id], queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (it.state.data?.state === "sent" ? 1500 : false) });
   const again = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/ask", { params: { path: { id } }, headers: key })), (p) => toast(tell(p)));
   const looked = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/looked", { params: { path: { id } }, headers: key })), () => toast("Marked as looked at."));
+  const [lettingGo, setLettingGo] = useState(false);
   const p = q.data;
   if (!p) return <SidePanel title="Payment" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={4} />}</SidePanel>;
   const c = p.currency, left = (p.taken_minor ?? 0) - p.refunded_minor, open = ["sent", "unknown", "pending"].includes(p.state);
@@ -85,6 +86,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
     <SidePanel title={money(p.taken_minor ?? p.amount_minor, c)} about={p.payer ?? undefined} onClose={onClose} foot={
       <>
         {open && <Button busy={again.isPending} onClick={() => again.mutate()}>Ask the provider</Button>}
+        {p.cause === "link" && open && p.look && <Button onClick={() => setLettingGo(true)}>Let go</Button>}
         {p.look && <Button busy={looked.isPending} onClick={() => looked.mutate()}>Looked at</Button>}
         {p.state === "paid" && left > 0 && <Button onClick={() => setRefunding(true)}>Refund</Button>}
       </>
@@ -102,8 +104,26 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}
       {p.disputes.length > 0 && <div className="part"><h3>Disputed</h3><Facts rows={p.disputes.map((d) => [date(dayOf(d.created_at)), <>{money(d.amount_minor, c)}<small>{{ open: "Waiting for the bank", won: "Won", lost: "Lost" }[d.state] ?? d.state}{d.reason && `, ${d.reason}`}</small></>])} /></div>}
+      {lettingGo && open && <LetGo payment={p} onClose={() => setLettingGo(false)} />}
       {refunding && p.state === "paid" && left > 0 && <Refund payment={p} left={left} first={refund} onClose={() => setRefunding(false)} />}
     </SidePanel>
+  );
+}
+
+/** Stops waiting for a page the provider says nothing about, once somebody has looked there. */
+function LetGo({ payment: p, onClose }: { payment: Payment; onClose: () => void }) {
+  const [looked, setLooked] = useState(false), [reason, setReason] = useState("");
+  const go = useDo((_: void, key) => ask(api.POST("/v1/payments/{id}/let-go", { params: { path: { id: p.id } }, headers: key, body: { looked_there: looked, reason } })), () => { toast("Harbor no longer waits for it."); onClose(); });
+  return (
+    <Dialog title="Stop waiting for this payment" onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!go.isPending && looked) go.mutate(); }}>
+        <p>Look for {p.reference} in the provider's own list of payments first. If {money(p.amount_minor, p.currency)} was paid there and you let go, {p.payer ?? "the payer"} can be charged a second time.</p>
+        <Tick label="I looked at the provider, and it was not paid" checked={looked} onChange={(e) => setLooked(e.target.checked)} />
+        <Area label="What you found there" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(go.error, "reason")} />
+        <Wrong error={go.error} fields={["reason"]} />
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={go.isPending} disabled={!looked}>Let go</Button></footer>
+      </form>
+    </Dialog>
   );
 }
 

@@ -257,10 +257,14 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 
 Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Whoever opens it pays what is due on that day, less their credit, on the provider's own page. The link works for 30 days, is shown once, and names the club and nobody.
 
-- Opening it makes the payment and the page, both for one hour. Until the page has ended, no run, no step of a debt and no second tab can start another charge. Staff who take cash meanwhile are told that a page is open.
+- Opening it makes the payment and the page. The page can be paid on for an hour, and then Harbor closes it. Until it is known how the page ended, no run, no step of a debt, no second tab and no member of staff can charge the payer.
+- No answer is never read as "not paid". Harbor asks the provider for the page by its id every few minutes. It does not need the payer's browser for that, and does not believe it.
+- To give a page up, Harbor asks the provider to close it and then asks how it stands. The provider has to say that it is closed, and to say so again at least 30 minutes later. The wait is there for a payment that was begun just before the closing and is still being confirmed with the bank, which takes minutes. The length is Harbor's own choice.
+- A provider that says the page was paid counts, also before its notice. The payment is on its way and holds everything else back until the notice brings the provider's reference. Whatever the provider says of the page afterwards does not undo that.
+- What is still open after a day, because the notice is missing or the provider does not answer, is listed for a person every day. Whoever may give refunds can then let go of it (`POST /v1/payments/{id}/let-go`), after saying that they looked in the provider's own records and what they found. That is audited. It is refused while the provider says that the page was paid.
 - A bank that says no on the page changes nothing. The payer can try another card there.
-- Only the provider says that it was paid. Coming back from the page asks the provider, and from then on the payment is on its way until the notice arrives.
-- An hour after the page has ended without a word, the payment is over and the debt goes on. Should the provider still say later that it was paid, it counts, the part that is not owed any more becomes credit, and it is listed for a person.
+- Staff who take cash or a gift card while a page is open are told so, and Harbor closes the page first. They can say that the money is taken as well.
+- Should a notice still come after the page was given up, it counts. The part that is not owed any more becomes credit, and it is listed that day. The same is true when one page is paid twice: the second payment is recorded on its own and listed to be given back.
 - A link opened after everything is paid says so and starts nothing.
 - No link is made for a payer whom another system still charges.
 

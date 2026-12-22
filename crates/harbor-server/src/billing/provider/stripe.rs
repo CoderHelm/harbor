@@ -8,7 +8,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    About, Answer, Charge, Keys, Notice, Outcome, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same, send, text,
+    About, Answer, Charge, Keys, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply, StorePage, hmac_sha256, same,
+    send, text,
 };
 
 const VERSION: &str = "2026-12-16.endive";
@@ -99,6 +100,22 @@ fn our(v: &Value, name: &str) -> Option<Uuid> {
 fn declined(error: &Value, provider_ref: Option<String>) -> Outcome {
     let code = text(error, "/decline_code").or_else(|| text(error, "/code")).unwrap_or_else(|| "declined".into());
     Outcome::Declined { provider_ref, text: text(error, "/message").unwrap_or_else(|| "The bank said no.".into()), code }
+}
+
+/// How a page stands, by the session with its payment in it.
+fn page_now(session: &Value) -> Answer {
+    match (text(session, "/status").as_deref(), session.get("payment_intent").filter(|v| v.is_object()).map(intent)) {
+        (_, Some(Answer::Charge(paid @ Outcome::Paid { .. }))) => Answer::Charge(paid),
+        (_, Some(Answer::Charge(Outcome::Pending { .. }))) => Answer::PageNow(PageNow::Paying),
+        (Some("open"), _) => Answer::PageNow(PageNow::Open),
+        (Some("expired"), _) => Answer::PageNow(PageNow::Closed),
+        // A bank account can still wait for its owner to confirm it, and be charged then.
+        (Some("complete"), Some(Answer::Charge(Outcome::Declined { code, .. }))) if code == "authentication_required" => Answer::PageNow(PageNow::Paying),
+        // The page is over, and the bank turned the payment down afterwards.
+        (Some("complete"), Some(Answer::Charge(Outcome::Declined { .. }))) => Answer::PageNow(PageNow::Closed),
+        (Some("complete"), _) => Answer::PageNow(PageNow::Done),
+        _ => Answer::Unknown { why: "Stripe did not say how the page stands.".into() },
+    }
 }
 
 /// How a PaymentIntent stands.
@@ -390,16 +407,18 @@ impl Provider for Stripe {
     }
 
     async fn pay_page_state(&self, p: &PayPage) -> Answer {
-        let never = || if p.is_over() { Answer::Charge(Outcome::Never) } else { Answer::Unknown { why: "The page is still open.".into() } };
-        let Some(page) = &p.page_ref else { return never() };
+        let Some(page) = &p.page_ref else { return Answer::Unknown { why: "Stripe has not named the page yet.".into() } };
         or(self.get(&format!("/checkout/sessions/{page}"), &[("expand[]", "payment_intent".into())]).await, |r| {
-            match (r.status, text(&r.body, "/status").as_deref(), r.body.get("payment_intent").filter(|v| v.is_object())) {
-                (200, Some("complete"), Some(paid)) => intent(paid),
-                (200, Some("expired"), _) => Answer::Charge(Outcome::Never),
-                (200, ..) => Answer::Unknown { why: "The page is still open.".into() },
-                _ => trouble(&r),
-            }
+            if r.status == 200 { page_now(&r.body) } else { trouble(&r) }
         })
+    }
+
+    /// What Stripe answers to the closing is not relied on. Only asking afterwards says how the page stands.
+    async fn pay_page_close(&self, p: &PayPage) -> Answer {
+        if let Some(page) = &p.page_ref {
+            let _ = self.post(&format!("/checkout/sessions/{page}/expire"), &Vec::new(), format!("close-{}", Uuid::now_v7())).await;
+        }
+        self.pay_page_state(p).await
     }
 
     async fn payouts(&self, since: NaiveDate, until: NaiveDate) -> Answer {
@@ -438,13 +457,32 @@ mod tests {
             return_url: "https://harbor.example.com/pay".into(),
             opened_at,
             page_ref: None,
-            result: None,
         };
         let form: HashMap<_, _> = pay_form(&page).into_iter().collect();
         assert_eq!(form["payment_intent_data[metadata][harbor_payment]"], reference.to_string());
         assert_eq!(form["line_items[0][price_data][unit_amount]"], "12900");
         assert_eq!(form["payment_method_types[0]"], "us_bank_account");
-        assert_eq!(form["expires_at"], "1800003600");
+        assert_eq!(form["expires_at"], "1800086400");
+    }
+
+    #[test]
+    fn a_page_is_only_closed_when_nothing_can_come_of_it() {
+        let now = |status: &str, intent: Value| match page_now(&json!({ "status": status, "payment_intent": intent })) {
+            Answer::PageNow(now) => Some(now),
+            _ => None,
+        };
+        let intent = |status: &str| json!({ "id": "pi_1", "status": status });
+        assert_eq!(now("open", Value::Null), Some(PageNow::Open));
+        assert_eq!(now("open", intent("requires_payment_method")), Some(PageNow::Open));
+        assert_eq!(now("expired", Value::Null), Some(PageNow::Closed));
+        assert_eq!(now("expired", intent("processing")), Some(PageNow::Paying));
+        assert_eq!(now("complete", intent("processing")), Some(PageNow::Paying));
+        assert_eq!(now("complete", intent("requires_action")), Some(PageNow::Paying));
+        assert_eq!(now("complete", intent("requires_payment_method")), Some(PageNow::Closed));
+        assert_eq!(now("complete", Value::Null), Some(PageNow::Done));
+        assert_eq!(now("something new", Value::Null), None);
+        let paid = json!({ "id": "pi_1", "status": "succeeded", "amount_received": 12_900, "currency": "usd" });
+        assert!(matches!(page_now(&json!({ "status": "complete", "payment_intent": paid })), Answer::Charge(Outcome::Paid { .. })));
     }
 
     fn charge() -> Charge {

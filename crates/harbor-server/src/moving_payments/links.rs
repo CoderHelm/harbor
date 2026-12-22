@@ -144,8 +144,8 @@ pub struct LinkPage {
     pub what: String,
     pub kind: String,
     /// `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also
-    /// `on_its_way` while a payment has no answer yet, `closing` until it is known whether an
-    /// earlier page was paid, and `settled` when nothing is due.
+    /// `on_its_way` while a payment has no answer yet, `closing` when the page was closed
+    /// and it is not certain yet that nothing was paid on it, and `settled` when nothing is due.
     pub state: String,
     pub url: Option<Secret>,
     /// What the payer agrees to by going on, for a way to pay.
@@ -242,23 +242,13 @@ pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { se
     Answer::unversioned(StatusCode::OK, &shown)
 }
 
-#[derive(Deserialize, ToSchema)]
-pub struct BackFromPage {
-    pub secret: String,
-    /// What the provider added to the address as `sessionResult`.
-    pub result: String,
-}
-
-/// Say that the payer is back from the provider's page. The provider is asked how it went, and nothing else is charged until its answer is there.
-#[utoipa::path(post, path = "/v1/method-links/back", operation_id = "backFromMethodLink", tag = "Moving payments", request_body = BackFromPage,
-    responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn back(State(app): State<App>, Json(BackFromPage { secret, result }): Json<BackFromPage>) -> Result<Answer> {
-    if result.is_empty() || result.len() > 8_000 {
-        return Err(Error::invalid("result", "This is not what the provider gave."));
-    }
+/// Say that the payer is back from the provider's page. What came of it is asked at the provider.
+#[utoipa::path(post, path = "/v1/method-links/back", operation_id = "backFromMethodLink", tag = "Moving payments", request_body = LinkSecret,
+    responses((status = 200, body = LinkPage), (status = 404, body = Problem)))]
+pub async fn back(State(app): State<App>, Json(LinkSecret { secret }): Json<LinkSecret>) -> Result<Answer> {
     let link = behind(&mut *app.pool.acquire().await?, &secret).await?;
     if link.what == "pay" {
-        pay_links::back(&app, link.account_id, result).await?;
+        pay_links::back(&app, link.account_id).await?;
     }
     let shown = page(&mut *app.pool.acquire().await?, &secret).await?;
     Answer::unversioned(StatusCode::OK, &shown)

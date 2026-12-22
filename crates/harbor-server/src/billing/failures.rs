@@ -224,7 +224,7 @@ const ON_ITS_WAY: &str = "10 days";
 pub(crate) async fn daily(app: &App, club: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     let late: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-        "UPDATE billing.payment SET look = $3, version = version + 1 WHERE club_id = $1 AND state = 'pending' AND look IS NULL AND created_at < now() - $2::interval RETURNING id, account_id, version",
+        "UPDATE billing.payment SET look = $3, version = version + 1 WHERE club_id = $1 AND state = 'pending' AND cause <> 'link' AND look IS NULL AND created_at < now() - $2::interval RETURNING id, account_id, version",
     )
     .bind(club)
     .bind(ON_ITS_WAY)
