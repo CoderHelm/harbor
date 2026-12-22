@@ -816,7 +816,11 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     let member = common::Client::new(&m.app);
     let body = json!({ "secret": secret });
     assert_eq!(member.send("POST", "/v1/method-links/read", Some(body.clone())).await.body["state"], "new");
-    let page = member.send("POST", "/v1/method-links/open", Some(body)).await;
+    let before = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": "an older one" }))).await;
+    assert_eq!(before.status, StatusCode::UNPROCESSABLE_ENTITY, "they agree to the words they saw");
+    let words = &member.send("POST", "/v1/method-links/read", Some(body)).await.body["words"];
+    let member = member.with("user-agent", "Tidewater browser");
+    let page = member.send("POST", "/v1/method-links/open", Some(json!({ "secret": secret, "agreed": words["version"] }))).await;
     assert_eq!(
         (page.status, page.body["state"].as_str(), page.body["url"].as_str()),
         (StatusCode::OK, Some("ready"), Some("https://test.adyen.link/PL1")),
@@ -836,6 +840,13 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
     assert_eq!(m.notice(&[stored]).await, StatusCode::OK);
     assert_eq!(m.get(&m.at("method-links")).await[0]["state"], "done");
     assert!(m.texts(tokens).await.contains(&"adyen NEW3".to_string()));
+
+    // What they agreed to is kept with the card, and can be shown to a bank.
+    let proof = m.get(&format!("/v1/billing/accounts/{three}/agreements")).await;
+    let kept = proof["agreements"].as_array().unwrap().iter().find(|a| a["how"] == "link").unwrap();
+    assert_eq!((&kept["words"], &kept["browser"], kept["label"].is_string()), (&words["text"], &json!("Tidewater browser"), true), "{proof}");
+    assert!(sqlx::query("UPDATE billing.agreement SET words = 'something else'").execute(&m.pool).await.is_err());
+    assert!(sqlx::query("DELETE FROM billing.agreement").execute(&m.pool).await.is_err());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -989,4 +1000,46 @@ async fn a_club_nobody_charges_is_said_from_the_first_day(pool: PgPool) {
     sqlx::query("UPDATE platform.run_by SET charge_from = now() WHERE club_id = $1 AND area = 'payments'").bind(m.club).execute(&m.pool).await.unwrap();
     assert_eq!(m.get("/v1/billing/nobody-charges").await, json!([]));
     assert_eq!(m.get("/v1/overview").await["nobody_charges"], json!([]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_or_account_that_changed_stays_the_same_way_to_pay(pool: PgPool) {
+    let m = moved(app(pool), files(2), 2).await;
+    sqlx::query("UPDATE billing.payment_method SET kind = 'bank' WHERE token_ref = 'TOK2'").execute(&m.pool).await.unwrap();
+    // The network replaced the first one's card, and Adyen kept its reference.
+    m.fake.books.lock().unwrap().stored.remove(&(ACCOUNT.to_string(), "SHOP1".to_string()));
+    m.fake.holds(ACCOUNT, "SHOP1", "TOK1", "7777");
+    let updated = json!({ "type": "recurring.token.updated", "eventId": "E1", "data": { "merchantAccount": ACCOUNT, "storedPaymentMethodId": "TOK1", "shopperReference": "SHOP1" } });
+    let details = json!({ "reasonCode": "C07", "newBankAccountNumber": "5550001234", "newBranchCode": "021000021" });
+    let changed =
+        json!({ "type": "ach.notificationOfChange", "data": { "pspReference": "SOMETHING", "shopperReference": "SHOP2", "notificationOfChange": details } });
+    for _ in 0..2 {
+        assert_eq!(m.token_notice(updated.clone()).await, StatusCode::OK);
+        assert_eq!(m.token_notice(changed.clone()).await, StatusCode::OK);
+    }
+    let now = m.texts("SELECT token_ref || ' ' || last_four || ' ' || coalesce(new_details, '-') FROM billing.payment_method ORDER BY token_ref").await;
+    assert_eq!(now, ["TOK1 7777 -", "TOK2 1002 C07"]);
+    let kept = m.texts("SELECT n::text FROM billing.provider_notice n UNION ALL SELECT e::text FROM platform.outbox_event e UNION ALL SELECT a::text FROM platform.audit_log a").await;
+    assert!(kept.iter().all(|k| !k.contains("5550001234")), "the new number is kept nowhere");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_is_asked_about_where_it_was_asked_for(pool: PgPool) {
+    let m = moved(app(pool), files(1), 1).await;
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    m.fake.books.lock().unwrap().lose.insert("SHOP1".into());
+    let run = m.first_run().await;
+    // Somebody changes the settings to another address, which knows nothing of the first question.
+    let elsewhere = Fake::start().await;
+    elsewhere.holds(ACCOUNT, "SHOP1", "TOK1", "1001");
+    sqlx::query("UPDATE billing.provider_account SET settings = settings || jsonb_build_object('test_host', $1::text)")
+        .bind(&elsewhere.host)
+        .execute(&m.pool)
+        .await
+        .unwrap();
+    payments::loose_ends(&m.app, m.club, None).await.unwrap();
+    m.bill(run).await;
+    assert_eq!((m.fake.taken().len(), elsewhere.taken().len()), (1, 0));
+    assert_eq!(m.texts("SELECT state FROM billing.payment").await, ["paid"]);
 }

@@ -287,6 +287,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
     tx.commit().await?;
     stops::here().await;
     app.publish().await;
+    super::runs::pause_on_trouble(app, subject).await?;
     super::runs::close_for(app, subject).await?;
     if let (What::Look(_), Work::Queue) = (&h.ask.what, app.work) {
         app.start(Job::Prove(subject)).await?;
@@ -301,6 +302,20 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
 pub async fn provider_account(db: &mut PgConnection, id: Uuid) -> Result<ProviderAccount> {
     let sql = format!("{PROVIDER} WHERE id = $1");
     sqlx::query_as(fixed(sql)).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("payment provider"))
+}
+
+/// The provider account as it was when something was first asked of it. A provider's regions do
+/// not know each other's keys, so the same question at another address could take the money again.
+async fn where_it_was_asked(db: &mut PgConnection, account: Uuid, subject: Uuid) -> Result<ProviderAccount> {
+    let now = provider_account(&mut *db, account).await?;
+    let first: Option<Value> =
+        sqlx::query_scalar("SELECT body -> 'settings' FROM billing.provider_ask WHERE subject_id = $1 AND provider_account_id = $2 ORDER BY id LIMIT 1")
+            .bind(subject)
+            .bind(account)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+    Ok(ProviderAccount { settings: first.unwrap_or(now.settings), ..now })
 }
 
 /// Whether a charge belongs to what the payer agreed to pay at set times.
@@ -324,7 +339,7 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
     let ask = if let Some(pay) = pay {
         if let (Some(terminal), Some(account)) = (pay.terminal_id, pay.provider_account_id) {
             // Nobody waits at the reader any more, so it is only ever asked what became of it.
-            let account = provider_account(&mut tx, account).await?;
+            let account = where_it_was_asked(&mut tx, account, id).await?;
             let desk = terminals::at(&mut tx, terminal, &pay).await?;
             let ask = question(&mut tx, &account, "desk_state", id, What::DeskState(desk)).await?;
             tx.commit().await?;
@@ -343,7 +358,7 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
             asked_at: pay.created_at,
             scheduled: scheduled(&pay.cause),
         };
-        let account = provider_account(&mut tx, account).await?;
+        let account = where_it_was_asked(&mut tx, account, id).await?;
         let (kind, what) = if anew { ("charge", What::Charge(charge)) } else { ("charge_state", What::ChargeState(charge)) };
         question(&mut tx, &account, kind, id, what).await?
     } else {
@@ -367,7 +382,7 @@ async fn again(app: &App, id: Uuid, anew: bool) -> Result<()> {
             return Ok(());
         };
         let refund = RefundAsk { reference: id, payment_ref, amount_minor, currency, asked_at };
-        let account = provider_account(&mut tx, account).await?;
+        let account = where_it_was_asked(&mut tx, account, id).await?;
         let (kind, what) = if anew { ("refund", What::Refund(refund)) } else { ("refund_state", What::RefundState(refund)) };
         question(&mut tx, &account, kind, id, what).await?
     };
@@ -1035,6 +1050,8 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
             return Ok(outcome);
         }
         About::Gone { token, payer } => return gone(tx, account, token, payer.as_deref()).await,
+        About::Renewed { token, label, last_four, expires_on } => return renewed(tx, &same, token, label.as_deref(), last_four.as_deref(), *expires_on).await,
+        About::NewDetails { payment_ref, payer, code } => return new_details(tx, &same, payment_ref.as_deref(), payer.as_deref(), code).await,
         About::Payouts(payouts) => matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?,
         About::PayoutReady | About::Other => return Ok("not_needed"),
     }
@@ -1086,6 +1103,63 @@ async fn gone(tx: &mut PgConnection, account: Uuid, token: &str, payer: Option<&
     audit(tx, &actor, "payment_method.ended", ("account", account), payer.person_id, None, Some(json!({ "label": label }))).await?;
     event(tx, &actor, "payment_method.ended", ("account", account), 1, json!({ "payment_method_id": id })).await?;
     Ok("taken")
+}
+
+/// A stored card was replaced by the network. It stays the same way to pay, with its history.
+async fn renewed(
+    tx: &mut PgConnection,
+    same: &[Uuid],
+    token: &str,
+    label: Option<&str>,
+    last_four: Option<&str>,
+    expires_on: Option<NaiveDate>,
+) -> Result<&'static str> {
+    let changed: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE billing.payment_method m SET label = coalesce($3, m.label), last_four = coalesce($4, m.last_four), expires_on = coalesce($5, m.expires_on),
+           finished = CASE WHEN m.finished_cause = 'expired' AND $5 > current_date THEN NULL ELSE m.finished END,
+           finished_cause = CASE WHEN m.finished_cause = 'expired' AND $5 > current_date THEN NULL ELSE m.finished_cause END, version = m.version + 1, updated_at = now()
+         FROM billing.account a JOIN billing.provider_account p ON p.club_id = a.club_id
+         WHERE a.id = m.account_id AND p.id = ANY($1) AND p.provider = m.provider AND m.token_ref = $2 AND m.ended_at IS NULL RETURNING m.id, m.account_id",
+    )
+    .bind(same)
+    .bind(token)
+    .bind(label)
+    .bind(last_four)
+    .bind(expires_on)
+    .fetch_all(&mut *tx)
+    .await?;
+    let actor = harbor();
+    for (method, account) in &changed {
+        audit(tx, &actor, "payment_method.renewed", ("account", *account), None, None, Some(json!({ "payment_method_id": method, "expires_on": expires_on })))
+            .await?;
+        event(tx, &actor, "payment_method.renewed", ("account", *account), 1, json!({ "payment_method_id": method })).await?;
+    }
+    Ok(if changed.is_empty() { "not_needed" } else { "taken" })
+}
+
+/// The bank knows an account under new details. It is no failure, and only the payer can store
+/// them, so they are asked to. The provider may have taken the new ones over by itself.
+async fn new_details(tx: &mut PgConnection, same: &[Uuid], payment_ref: Option<&str>, payer: Option<&str>, code: &str) -> Result<&'static str> {
+    let code: String = code.chars().take(20).collect();
+    let changed: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE billing.payment_method m SET new_details = $4, version = m.version + 1, updated_at = now() WHERE m.kind = 'bank' AND m.ended_at IS NULL
+           AND (m.id = (SELECT method_id FROM billing.payment WHERE provider_account_id = ANY($1) AND provider_ref = $2 LIMIT 1)
+             OR (m.payer_ref = $3 AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE provider_account_id = ANY($1) AND provider_ref = $2)
+               AND EXISTS (SELECT 1 FROM billing.account a JOIN billing.provider_account p ON p.club_id = a.club_id WHERE a.id = m.account_id AND p.id = ANY($1) AND p.provider = m.provider)))
+         RETURNING m.id, m.account_id",
+    )
+    .bind(same)
+    .bind(payment_ref)
+    .bind(payer)
+    .bind(&code)
+    .fetch_all(&mut *tx)
+    .await?;
+    let actor = harbor();
+    for (method, account) in &changed {
+        audit(tx, &actor, "payment_method.new_details", ("account", *account), None, None, Some(json!({ "payment_method_id": method, "code": code }))).await?;
+        event(tx, &actor, "payment_method.new_details", ("account", *account), 1, json!({ "payment_method_id": method })).await?;
+    }
+    Ok(if changed.is_empty() { "not_ours" } else { "taken" })
 }
 
 /// Money that was taken back, or is about to be.
@@ -1438,7 +1512,7 @@ async fn stored(
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO billing.payment_method AS m (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default, last_four, proof, proved_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, substring($7 from '([0-9]{4})$'), 'matched', now())
-         ON CONFLICT (provider, token_ref) DO UPDATE SET is_default = true, ended_at = NULL, ended_on = NULL, finished = NULL, finished_cause = NULL, expires_on = excluded.expires_on, proof = 'matched', proved_at = now(), version = m.version + 1 WHERE m.account_id = $2 RETURNING id",
+         ON CONFLICT (provider, token_ref) DO UPDATE SET is_default = true, ended_at = NULL, ended_on = NULL, finished = NULL, finished_cause = NULL, new_details = NULL, expires_on = excluded.expires_on, proof = 'matched', proved_at = now(), version = m.version + 1 WHERE m.account_id = $2 RETURNING id",
     )
     .bind(Uuid::now_v7())
     .bind(account.id)
@@ -1456,6 +1530,7 @@ async fn stored(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("UPDATE billing.agreement SET method_id = $2 WHERE setup_id = $1").bind(setup).bind(id).execute(&mut *tx).await?;
     let actor = harbor();
     audit(tx, &actor, "payment_method.added", ("account", account.id), account.person_id, None, Some(json!({ "label": label }))).await?;
     event(tx, &actor, "payment_method.added", ("account", account.id), 1, json!({ "payment_method_id": id })).await?;
@@ -2011,10 +2086,15 @@ pub async fn looked(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<String, provider::Keys>, key: &str) -> anyhow::Result<()> {
     // No file means it was answered already.
     let Some(bytes) = files.get(key).await? else { return Ok(()) };
-    let ask: Ask = serde_json::from_slice(&bytes)?;
+    let mut ask: Ask = serde_json::from_slice(&bytes)?;
     let said = provider::answer(files, keys, &ask).await;
     if let (What::Notice { .. }, Said::Unknown { why }) = (&ask.what, &said) {
         anyhow::bail!("a notice could not be read yet: {why}");
+    }
+    // What a notice says was read. It can hold the number of an account, which goes no further.
+    if let What::Notice { headers, body } = &mut ask.what {
+        headers.clear();
+        body.clear();
     }
     let id = ask.id;
     files.put(&format!("payments/answers/{id}.json"), serde_json::to_vec(&Heard { ask, said })?).await?;

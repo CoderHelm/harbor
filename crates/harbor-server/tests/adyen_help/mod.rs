@@ -496,6 +496,20 @@ impl Mover {
         harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
     }
 
+    /// A notice about a stored method, signed over the whole body as Adyen signs those.
+    pub async fn token_notice(&self, body: Value) -> StatusCode {
+        use tower::ServiceExt;
+        let body = body.to_string();
+        let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(&hex::decode(NOTICE_KEY).unwrap()).unwrap();
+        mac.update(body.as_bytes());
+        let signature = base64::prelude::BASE64_STANDARD.encode(mac.finalize().into_bytes());
+        let r = axum::http::Request::post(format!("/v1/payments/notices/{}", self.provider))
+            .header("hmacsignature", signature)
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        harbor::app::router(self.app.clone()).oneshot(r).await.unwrap().status()
+    }
+
     pub async fn number(&self, sql: &'static str) -> i64 {
         sqlx::query_scalar(sql).fetch_one(&self.pool).await.unwrap()
     }

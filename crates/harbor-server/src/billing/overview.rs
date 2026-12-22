@@ -7,6 +7,7 @@ use serde::Serialize;
 use sqlx::FromRow;
 use utoipa::ToSchema;
 
+use super::failures::{self, ReturnRate};
 use super::matching::MatchFind;
 use super::runs::{RunFind, RunRow};
 use super::{owed, runs, settings};
@@ -27,6 +28,8 @@ pub struct Waits {
     pub unanswered: i64,
     /// Payments somebody should look at.
     pub look: i64,
+    /// Payments that wait until a person decides what follows.
+    pub decide: i64,
     /// Payout lines and deposits that do not match.
     pub unmatched: i64,
     /// Taken this month, less what was given back.
@@ -43,6 +46,8 @@ pub struct BillingOverview {
     pub has_provider: bool,
     /// Set when nobody charges the members of this club, as far as Harbor knows.
     pub nobody_charges: Option<NobodyCharges>,
+    /// Set when bank debits come back too often, or nearly.
+    pub returns: Option<ReturnRate>,
     #[serde(flatten)]
     pub waits: Waits,
     pub runs: Vec<RunRow>,
@@ -61,13 +66,14 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
            (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND state IN ('sent', 'unknown'))
              + (SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1 AND r.state IN ('sent', 'unknown')) AS unanswered,
            (SELECT count(*) FROM billing.payment WHERE club_id = $1 AND look IS NOT NULL) AS look,
+           (SELECT count(*) FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE p.club_id = $1 AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')) AS decide,
            (SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
               WHERE v.club_id = $1 AND l.problem IS NOT NULL AND l.settled_by IS NULL) + (SELECT count(*) FROM billing.deposit WHERE club_id = $1 AND state = 'waiting') AS unmatched,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line
               WHERE club_id = $1 AND entry_date >= $2 AND kind IN ('payment', 'refund') AND ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')) AS collected_minor,
            (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code IN ('clearing', 'undeposited')) AS on_the_way_minor
          FROM (SELECT count(*) AS debts, coalesce(sum(billing.overdue(account_id, $3)), 0)::bigint AS debts_minor,
-             count(*) FILTER (WHERE promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = debt_case.id AND s.action = 'person')) AS needs_person
+             count(*) FILTER (WHERE billing.needs_person(debt_case)) AS needs_person
            FROM billing.debt_case WHERE club_id = $1 AND state = 'open') d",
     )
     .bind(club.id)
@@ -85,8 +91,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
         .fetch_one(&mut *db)
         .await?;
     let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
+    let returns = failures::rates(&mut db, Some(&[club.id])).await?.into_iter().find(|r| r.warning);
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, waits, runs }))
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, returns, waits, runs }))
 }

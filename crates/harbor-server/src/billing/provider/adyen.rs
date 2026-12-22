@@ -108,7 +108,9 @@ fn codes(v: &Value) -> String {
     let first = |t: String| t.split([' ', ':']).next().filter(|c| !c.is_empty() && *c != "00").map(Into::into);
     let raw = extra(v, "refusalCodeRaw").or_else(|| extra(v, "refusalReasonRaw")).and_then(first).map(|c: String| format!("raw:{c}"));
     let advice = extra(v, "merchantAdviceCode").and_then(first).map(|c| format!("advice:{c}"));
-    let all: Vec<String> = [own, raw, advice].into_iter().flatten().collect();
+    let updater =
+        extra(v, "realtimeAccountUpdaterStatus").filter(|s| ["CloseAccount", "ContactCardAccountHolder"].contains(&s.as_str())).map(|s| format!("updater:{s}"));
+    let all: Vec<String> = [own, raw, advice, updater].into_iter().flatten().collect();
     if all.is_empty() { "refused".into() } else { all.join(" ") }
 }
 
@@ -536,18 +538,37 @@ impl Adyen {
     }
 
     /// A notice about a stored method, which is signed as a whole.
-    fn token_notice(&self, headers: &HashMap<String, String>, body: &[u8], v: &Value) -> Answer {
+    async fn token_notice(&self, headers: &HashMap<String, String>, body: &[u8], v: &Value) -> Answer {
         let key = if self.keys.token_secret.is_empty() { &self.keys.notice_secret } else { &self.keys.token_secret };
         if !signed(body, headers.get("hmacsignature").map(String::as_str).unwrap_or_default(), key) {
             return Answer::Refused { why: "The signature is not right.".into() };
         }
+        let kind = text(v, "/type").unwrap_or_default();
+        // This one names no merchant account. The new number in it is never kept.
+        if kind == "ach.notificationOfChange" {
+            let payment_ref = text(v, "/data/pspReference");
+            let code = text(v, "/data/notificationOfChange/reasonCode").unwrap_or_else(|| "changed".into());
+            let id = format!("{kind}:{}:{code}", payment_ref.as_deref().unwrap_or_default());
+            let about = About::NewDetails { payment_ref, payer: text(v, "/data/shopperReference"), code };
+            return Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }]);
+        }
         if text(v, "/data/merchantAccount").as_deref() != Some(&self.place.merchant_account) {
             return Answer::Refused { why: "The notice is about another merchant account.".into() };
         }
-        let kind = text(v, "/type").unwrap_or_default();
         let id = format!("{kind}:{}:{}", text(v, "/eventId").unwrap_or_default(), text(v, "/data/storedPaymentMethodId").unwrap_or_default());
         let about = match (kind.as_str(), text(v, "/data/storedPaymentMethodId")) {
             ("recurring.token.disabled", Some(token)) => About::Gone { token, payer: text(v, "/data/shopperReference") },
+            // It says that something changed and not what, so that is asked for.
+            ("recurring.token.updated", Some(token)) => match text(v, "/data/shopperReference") {
+                Some(payer) => match self.held(&self.place.merchant_account, &payer).await {
+                    Ok(list) => match list.into_iter().find(|l| l.token == token) {
+                        Some(l) => About::Renewed { token, label: Some(l.label), last_four: l.last_four, expires_on: l.expires_on },
+                        None => About::Other,
+                    },
+                    Err(answer) => return answer,
+                },
+                None => About::Other,
+            },
             _ => About::Other,
         };
         Answer::Notices(vec![Notice { id, kind, about, seen: Seen::default() }])
@@ -648,7 +669,7 @@ impl Provider for Adyen {
         if live.is_some_and(|l| l != self.place.live) {
             return Answer::Refused { why: "A test notice came to a live account, or the other way round.".into() };
         }
-        let Some(items) = v.get("notificationItems").and_then(Value::as_array) else { return self.token_notice(headers, body, &v) };
+        let Some(items) = v.get("notificationItems").and_then(Value::as_array) else { return self.token_notice(headers, body, &v).await };
         let mut out = Vec::with_capacity(items.len());
         for item in items {
             match self.item(item.get("NotificationRequestItem").unwrap_or(&Value::Null)).await {

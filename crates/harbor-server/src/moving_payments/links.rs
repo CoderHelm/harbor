@@ -15,6 +15,7 @@ use super::ready;
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::billing::accounts::{begin_store, origin};
+use crate::billing::agreements::{self, Wording};
 use crate::billing::invoices::hold;
 use crate::billing::ledger::PAYER;
 use crate::billing::payments::send;
@@ -126,6 +127,13 @@ pub struct LinkSecret {
     pub secret: String,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct OpenLink {
+    pub secret: String,
+    /// The version of the words on the page, which the payer agrees to by going on.
+    pub agreed: String,
+}
+
 /// What the page behind a link shows. It names the club and nobody else.
 #[derive(Serialize, ToSchema)]
 pub struct LinkPage {
@@ -134,6 +142,8 @@ pub struct LinkPage {
     /// `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`.
     pub state: String,
     pub url: Option<Secret>,
+    /// What the payer agrees to by going on.
+    pub words: Wording,
 }
 
 #[derive(FromRow)]
@@ -159,7 +169,7 @@ async fn behind(db: &mut PgConnection, secret: &str) -> Result<Behind> {
 }
 
 fn page(b: Behind) -> LinkPage {
-    LinkPage { club: b.club, kind: b.kind, state: b.state.unwrap_or_else(|| "new".into()), url: b.url }
+    LinkPage { words: agreements::wording(&b.kind, &b.club), club: b.club, kind: b.kind, state: b.state.unwrap_or_else(|| "new".into()), url: b.url }
 }
 
 /// Read a link. Whoever has it needs no sign in.
@@ -169,9 +179,9 @@ pub async fn read(State(app): State<App>, Json(body): Json<LinkSecret>) -> Resul
 }
 
 /// Go to the provider's page from a link. Asking twice gives the same page while it is fresh.
-#[utoipa::path(post, path = "/v1/method-links/open", operation_id = "openMethodLink", tag = "Moving payments", request_body = LinkSecret,
-    responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn open(State(app): State<App>, headers: HeaderMap, Json(LinkSecret { secret }): Json<LinkSecret>) -> Result<Answer> {
+#[utoipa::path(post, path = "/v1/method-links/open", operation_id = "openMethodLink", tag = "Moving payments", request_body = OpenLink,
+    responses((status = 200, body = LinkPage), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn open(State(app): State<App>, headers: HeaderMap, Json(OpenLink { secret, agreed }): Json<OpenLink>) -> Result<Answer> {
     let mut tx = app.pool.begin().await?;
     let link = behind(&mut tx, &secret).await?;
     let payer = hold(&mut tx, link.account_id).await?;
@@ -181,6 +191,8 @@ pub async fn open(State(app): State<App>, headers: HeaderMap, Json(LinkSecret { 
     if !matches!((link.state.as_deref(), link.stale), (Some("done"), _) | (Some("asked" | "ready"), false)) {
         let origin = origin(&app, &headers);
         let (setup, question) = begin_store(&mut tx, &payer, &link.kind, |_| format!("{origin}/pay")).await?;
+        let by = agreements::Given { version: &agreed, how: "link", headers: &headers, by: json!({ "kind": "link", "id": link.id, "name": "The payer" }) };
+        agreements::keep(&mut tx, &payer, setup, &link.kind, by).await?;
         sqlx::query("UPDATE billing.method_link SET setup_id = $2, opened_at = coalesce(opened_at, now()) WHERE id = $1")
             .bind(link.id)
             .bind(setup)

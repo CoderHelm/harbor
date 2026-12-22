@@ -2,6 +2,7 @@
 //! payment missed or taken twice. Nothing here is guessed: what cannot be settled is named.
 
 mod after;
+pub mod agree;
 mod compare;
 mod day;
 mod join;

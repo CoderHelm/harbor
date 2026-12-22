@@ -13,7 +13,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 | A merchant account for each way to pay | Often one for cards and one for bank debits. Harbor takes one for each kind, for each club |
 | An API credential | Its key goes in your keys. Give it the roles below |
 | A standard webhook with an HMAC key | Tells Harbor what became of payments, refunds and disputes |
-| A webhook for stored methods, with its own HMAC key | Tells Harbor when a stored card is no longer there |
+| A webhook for stored methods, with its own HMAC key | Tells Harbor when a stored card was replaced or is no longer there, and when a bank account has new details |
 | The settlement details report, made for every batch, as CSV | Matches what reached your bank with what was charged |
 | The prefix of your live address | Only for live accounts. Adyen shows it under **Developers**, **API URLs** |
 
@@ -28,7 +28,7 @@ Card numbers are typed into Adyen's own page and never reach Harbor. Harbor keep
 
 The credential has to have access to every merchant account you name. Leave out every role that is not in this table.
 
-**What the notices should hold.** In the settings of the standard webhook, switch on the additional data for the shopper reference, the shopper interaction, the recurring details, the card summary and the expiry date. Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged.
+**What the notices should hold.** In the settings of the standard webhook, switch on the additional data for the shopper reference, the shopper interaction, the recurring details, the card summary and the expiry date. Without them Harbor cannot say whose card was stored, and cannot show whom your old system charged. Switch on the bank's own refusal code as well, and the reference of the original payment for disputes. With the first, Harbor can tell a stolen card from an empty account.
 
 ## Setting it up
 
@@ -67,7 +67,10 @@ The credential has to have access to every merchant account you name. Leave out 
 | **After 20 hours** | Nothing is sent again, because Adyen forgets a key after some days and would charge once more. The payment stays open until a notice or a person says what became of it |
 | **Refund** | Adyen first says only that it has the request. The refund counts once the `REFUND` notice arrives |
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |
+| **Payments that fail** | [What follows from each reason](when-a-payment-fails.md) is the same for every provider |
 | **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final |
+| **Replaced cards** | When a card network sends new details, Harbor reads the stored card at Adyen again and keeps it as the same card. When it says that the card was closed, Harbor charges it no more |
+| **New bank details** | Harbor asks for the account to be added again. The new number in the notice is not kept |
 | **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. Each batch is one payout |
 
 The function that talks to Adyen can call Adyen's and other payment providers' addresses, and refuses every other. It cannot reach the database.

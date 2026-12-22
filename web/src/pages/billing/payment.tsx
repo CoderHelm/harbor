@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { date, dayOf, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, Field, Loading, MoneyField, Problem, SidePanel, Sum, Tick, toast } from "../../ui";
+import { Decision } from "./decide";
 import { how, paymentWord, useDo, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
@@ -94,6 +95,7 @@ export function PaymentPanel({ id, refund, onClose }: { id: string; /** Asks for
         ["Asked for", typeof p.taken_minor === "number" && p.taken_minor !== p.amount_minor && money(p.amount_minor, c)],
         ["In the bank", p.in_bank_on ? date(p.in_bank_on) : p.state === "paid" ? "Not yet" : null],
       ]} />
+      <Decision payment={p.id} />
       <Wrong error={again.error ?? looked.error} />
       {madeOf.length > 0 && p.state === "paid" && <div className="part"><h3>What it paid</h3><Sum lines={madeOf} total={["Total", money(p.taken_minor ?? 0, c)]} /></div>}
       {p.refunds.length > 0 && <div className="part"><h3>Given back</h3><Facts rows={p.refunds.map((r) => [date(dayOf(r.created_at)), <>{money(r.amount_minor, c)}{r.state === "failed" ? <small className="problem">{r.failure ?? "It did not go through"}</small> : r.state !== "done" && <small>On its way</small>}<small>{r.reason}{r.by && `, ${r.by}`}</small></>])} /></div>}

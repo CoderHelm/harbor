@@ -5,12 +5,13 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { date, dayOf, many, money } from "../../format";
 import { Area, Button, DateField, Dialog, Facts, Failed, Field, List, Loading, Menu, MoneyField, Page, Problem, SidePanel, toast, Views } from "../../ui";
+import { ToDecide } from "./decide";
 import { TakePayment } from "./payment";
 import { NothingHere, sums, useDo, wrong, Wrong } from "./shared";
 
 type Debt = Schemas["Debt"];
 const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Block at the door", person: "Call" };
-const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Blocked"], ["write_off", "Write offs"]];
+const views: [string, string][] = [["", "Everyone"], ["person", "To call"], ["decide", "To decide"], ["promised", "Promised"], ["declined", "Refused"], ["no_method", "No way to pay"], ["blocked", "Blocked"], ["write_off", "Write offs"]];
 
 /** Who owes, the ones a person has to deal with first. */
 export function Owed() {
@@ -19,9 +20,10 @@ export function Owed() {
   const [search, setSearch] = useState(""), [sort, setSort] = useState("first"), [limit, setLimit] = useState(50), [open, setOpen] = useState<string>();
   const filter = params.get("filter") ?? "";
   const q = useQuery({
-    queryKey: ["billing", "debts", club, filter, sort, search.trim(), limit], placeholderData: keepPreviousData,
+    queryKey: ["billing", "debts", club, filter, sort, search.trim(), limit], placeholderData: keepPreviousData, enabled: filter !== "decide",
     queryFn: () => ask(api.GET("/v1/billing/debts", { params: { query: { club_id: club || undefined, filter: filter || undefined, sort, search: search.trim() || undefined, limit } } })),
   });
+  if (filter === "decide") return <Page title="Owed"><Views label="Owed" items={views.map(([key, name]) => ({ to: key ? `?filter=${key}` : ".", name, on: filter === key }))} /><ToDecide club={club} /></Page>;
   const debts = q.data?.debts ?? [], one = debts.find((d) => d.id === open);
   return (
     <Page title="Owed" about={q.data && `${many(q.data.count, "payer")}${q.data.total.length ? `, ${sums(q.data.total)}` : ""}${at ? ` at ${at.name}` : ""}.`}>

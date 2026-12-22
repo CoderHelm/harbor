@@ -22,7 +22,7 @@ function useSecret() {
 /** Where a member lands who was sent a link to add a card. It says which club, and nothing about the member. */
 export function PayLink() {
   const secret = useSecret();
-  const open = useMutation({ mutationFn: () => ask(api.POST("/v1/method-links/open", { body: { secret } })) });
+  const open = useMutation({ mutationFn: (agreed: string) => ask(api.POST("/v1/method-links/open", { body: { secret, agreed } })) });
   const waiting = open.data && !open.data.url && open.data.state === "asked";
   const link = useQuery({ queryKey: ["pay-link", secret], queryFn: () => ask(api.POST("/v1/method-links/read", { body: { secret } })), enabled: Boolean(secret), refetchInterval: waiting ? 1000 : false });
   const url = open.data?.url ?? (open.data ? link.data?.url : undefined);
@@ -42,8 +42,9 @@ export function PayLink() {
             <h1>Add your {what}</h1>
             <p>{link.data.club} asks you to add a {what} for your membership. Nothing is charged now.</p>
             <p className="quiet">You type it on the page of the club's payment provider. The club never sees the full number.</p>
+            <p className="agree">{link.data.words.text}</p>
             {(open.error || link.data.state === "failed") && <Failed error={open.error ?? new Failure("The provider's page could not be opened. Try again in a moment.", 0)} />}
-            <Button kind="main" busy={open.isPending || waiting || Boolean(url)} onClick={() => open.mutate()}>Continue</Button>
+            <Button kind="main" busy={open.isPending || waiting || Boolean(url)} onClick={() => open.mutate(link.data.words.version)}>Agree and continue</Button>
           </>
         )}
       </main>

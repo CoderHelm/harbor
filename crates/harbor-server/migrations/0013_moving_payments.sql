@@ -37,7 +37,9 @@ ALTER TABLE billing.payment_method
   ADD COLUMN finished text CHECK (finished IN ('another', 'stop')),
   ADD COLUMN finished_cause text,
   -- the same for every payer with this bank account. The number cannot be read from it
-  ADD COLUMN same_account text;
+  ADD COLUMN same_account text,
+  -- the bank's code for account details that have changed, until the payer stores the new ones
+  ADD COLUMN new_details text;
 CREATE INDEX payment_method_same_account ON billing.payment_method (same_account) WHERE same_account IS NOT NULL;
 
 ALTER TABLE memberships.membership
@@ -280,6 +282,18 @@ BEGIN
   RETURN NULL;
 END $$;
 
+-- The last thing that went wrong for a payer since their debt began.
+CREATE FUNCTION billing.last_failure(payer uuid, since timestamptz) RETURNS billing.payment_failure LANGUAGE sql STABLE AS $$
+  SELECT f.* FROM billing.payment_failure f WHERE f.account_id = payer AND (f.updated_at >= since - interval '1 minute' OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')))
+  ORDER BY f.lifted_at IS NULL AND f.next IN ('person', 'stop') DESC, f.updated_at DESC, f.id DESC LIMIT 1
+$$;
+
+-- Whether the steps of a debt have come to one that a person has to take.
+CREATE FUNCTION billing.needs_person(d billing.debt_case) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT d.promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person')
+    OR EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.account_id = d.account_id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))
+$$;
+
 CREATE FUNCTION billing.within_the_limits() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE why text := billing.why_not(NEW.account_id, NEW.method_id, NEW.cause);
 BEGIN
@@ -431,6 +445,35 @@ CREATE TABLE billing.method_link (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX method_link_account ON billing.method_link (account_id, created_at DESC);
+
+-- What a payer agreed to before a way to pay was stored, in the words they saw. It is the proof
+-- a bank asks for, so nothing in it ever changes.
+CREATE TABLE billing.agreement (
+  id            uuid PRIMARY KEY,
+  account_id    uuid NOT NULL REFERENCES billing.account (id),
+  setup_id      uuid NOT NULL UNIQUE REFERENCES billing.method_setup (id),
+  -- known once the provider has stored it
+  method_id     uuid REFERENCES billing.payment_method (id),
+  kind          text NOT NULL CHECK (kind IN ('card', 'bank')),
+  -- link: the payer agreed on the page a link leads to. desk: they were there, and staff say so
+  how           text NOT NULL CHECK (how IN ('link', 'desk')),
+  words_version text NOT NULL,
+  words         text NOT NULL CHECK (words <> ''),
+  -- the address and the browser it came from
+  came_from     text,
+  browser       text,
+  recorded_by   jsonb NOT NULL,
+  agreed_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX agreement_account ON billing.agreement (account_id, agreed_at DESC);
+CREATE FUNCTION billing.agreement_stays() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND to_jsonb(NEW) - '{method_id,account_id}'::text[] = to_jsonb(OLD) - '{method_id,account_id}'::text[] THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'what a payer agreed to is never changed';
+END $$;
+CREATE TRIGGER agreement_stays BEFORE UPDATE OR DELETE ON billing.agreement FOR EACH ROW EXECUTE FUNCTION billing.agreement_stays();
 
 -- Card readers at the desk.
 CREATE TABLE billing.terminal (

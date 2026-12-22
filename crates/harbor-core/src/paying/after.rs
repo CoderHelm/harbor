@@ -132,7 +132,8 @@ const ALL: [Cause; 13] = [
 /// Why a payment failed, by its code.
 ///
 /// One reason can have several codes, set apart by spaces: the provider's own, then `raw:` with
-/// what the bank said and `advice:` with what the card network advises. The strictest one counts.
+/// what the bank said, `advice:` with what the card network advises, and `updater:` with what it
+/// knows of the card. The strictest one counts.
 /// A code that is not known counts only when there is no other.
 pub fn cause(kind: &str, code: &str) -> Cause {
     let bank = kind == "bank";
@@ -141,6 +142,7 @@ pub fn cause(kind: &str, code: &str) -> Cause {
             Some(("raw", c)) if bank => bank_return(c),
             Some(("raw", c)) => card_network(c),
             Some(("advice", c)) => advice(c),
+            Some(("updater", c)) => updater(c),
             _ if bank => bank_return(c).or_else(|| provider_own(c)),
             _ => provider_own(c),
         })
@@ -186,6 +188,15 @@ fn advice(code: &str) -> Option<Cause> {
         "42" => Cause::SuspectedFraud,
         _ => return None,
     })
+}
+
+/// What a card network answered when it was asked for the card's new details.
+fn updater(code: &str) -> Option<Cause> {
+    match code {
+        "CloseAccount" => Some(Cause::Closed),
+        "ContactCardAccountHolder" => Some(Cause::WrongDetails),
+        _ => None,
+    }
 }
 
 /// Numbers are Adyen's reasons and words are Stripe's.
@@ -275,6 +286,9 @@ mod tests {
         assert_eq!(cause("card", "2 raw:43"), Cause::Closed);
         assert_eq!(cause("card", "12 raw:51 advice:21"), Cause::NoPermission);
         assert_eq!(cause("card", "2 raw:ZZ"), Cause::BankSaidNo);
+        assert_eq!(cause("card", "2 updater:CloseAccount"), Cause::Closed);
+        assert_eq!(cause("card", "2 updater:ContactCardAccountHolder"), Cause::WrongDetails);
+        assert_eq!(cause("card", "2 updater:CardChanged"), Cause::BankSaidNo);
         assert_eq!(cause("card", ""), Cause::Unknown);
     }
 

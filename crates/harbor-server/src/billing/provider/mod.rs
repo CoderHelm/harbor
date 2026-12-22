@@ -271,6 +271,19 @@ pub enum About {
         token: String,
         payer: Option<String>,
     },
+    /// The network or the bank replaced a stored card, which keeps its reference.
+    Renewed {
+        token: String,
+        label: Option<String>,
+        last_four: Option<String>,
+        expires_on: Option<NaiveDate>,
+    },
+    /// A bank says that the details of an account have changed, and still takes debits for a while.
+    NewDetails {
+        payment_ref: Option<String>,
+        payer: Option<String>,
+        code: String,
+    },
     /// A payout is ready to be matched.
     PayoutReady,
     Payouts(Vec<Payout>),

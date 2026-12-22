@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { date, money } from "../../format";
+import { date, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { how, Sure, useDo, wrong, Wrong } from "./shared";
@@ -22,7 +22,7 @@ export function MemberPayments({ person }: { person: string }) {
 }
 
 function One({ account: a, many }: { account: Account; many: boolean }) {
-  const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
+  const [asking, setAsking] = useState<"pay" | "store" | "credit" | "card" | "agreed">(), [open, setOpen] = useState<string>(), [removing, setRemoving] = useState<Schemas["Method"]>(), [waiving, setWaiving] = useState<Schemas["BookingFee"]>();
   const c = a.currency, close = () => setAsking(undefined);
   const change = useDo((x: { id: string; action: string; instead?: string | null }, key) => ask(api.POST("/v1/billing/methods/{id}", { params: { path: { id: x.id } }, headers: key, body: { action: x.action, instead: x.instead } })), () => { setRemoving(undefined); toast("Saved."); });
   const goes = (e: Schemas["AccountEntry"]) => (e.source_id && ["invoice", "credit_note", "correction"].includes(e.kind) ? `/invoices/${e.source_id}` : undefined);
@@ -33,16 +33,18 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       <Now label="Balance" problem={a.owes_minor > 0} title={a.owes_minor > 0 ? `Owes ${money(a.owes_minor, c)}` : a.credit_minor > 0 ? `${money(a.credit_minor, c)} in credit` : "Nothing due"} action={actions}>
         {many && <p>{a.club}</p>}
         {a.debt && <p>{a.debt.in_flight ? "A payment is on its way." : a.debt.last_text ?? `Since ${date(a.debt.opened_on)}.`}{a.debt.promised_on ? ` Promised for ${date(a.debt.promised_on)}.` : a.debt.next_action === "retry" && a.debt.next_on ? ` The next try is on ${date(a.debt.next_on)}.` : ""}</p>}
+        {a.debt?.to_say && !a.debt.in_flight && <p>What to tell them: {a.debt.to_say}</p>}
         {a.blocked_since && <p>Blocked at the door since {date(a.blocked_since)}.</p>}
       </Now>
       <Section title="Pays with" aside={a.provider && <TextButton onClick={() => setAsking("store")}>Add a way to pay</TextButton>}>
         {a.way_to_pay === "none_chosen" && <p><Problem>No way to pay is chosen</Problem>, so bills are not charged. Press Use first at one of these.</p>}
         {a.collect === "invoice" && <p>Is sent an invoice{a.terms_days ? `, to pay within ${a.terms_days} days` : ""}.</p>}
         {!a.methods.length ? <p className="quiet">Nothing stored.</p> : <Facts rows={a.methods.map((m) => [m.is_default ? "Used first" : "Also stored", (
-          <span className="method"><span>{m.label ?? how[m.kind]}{m.expires_on && <small>{m.expired ? <Problem>Expired {date(m.expires_on)}</Problem> : `Expires ${date(m.expires_on)}`}</small>}</span>
-            <span className="links">{!m.is_default && !m.expired && <TextButton onClick={() => change.mutate({ id: m.id, action: "use" })}>Use first</TextButton>}<TextButton aria-label={`Remove ${m.label ?? how[m.kind]}`} onClick={() => setRemoving(m)}>Remove</TextButton></span></span>
+          <span className="method"><span>{m.label ?? how[m.kind]}{m.new_details ? <small><Problem>The bank has new details for it. Ask the payer to add it again</Problem></small> : m.finished && !m.expired && <small><Problem>{finishedWords[m.finished] ?? "Not charged any more"}</Problem></small>}{m.expires_on && <small>{m.expired ? <Problem>Expired {date(m.expires_on)}</Problem> : `Expires ${date(m.expires_on)}`}</small>}</span>
+            <span className="links">{!m.is_default && !m.expired && !m.finished && <TextButton onClick={() => change.mutate({ id: m.id, action: "use" })}>Use first</TextButton>}<TextButton aria-label={`Remove ${m.label ?? how[m.kind]}`} onClick={() => setRemoving(m)}>Remove</TextButton></span></span>
         )])} />}
         {!removing && <Wrong error={change.error} />}
+        {a.methods.length > 0 && <p className="part"><TextButton onClick={() => setAsking("agreed")}>What the payer agreed to</TextButton></p>}
       </Section>
       {a.splits.length > 0 && <Section title="Shared bills"><Facts rows={a.splits.map((s) => [s.plan, <>{s.share_ppm ? `${s.share_ppm / 10_000}%` : money(s.amount_minor ?? 0, c)} {s.account_id === a.id ? `of the membership of ${s.member ?? "somebody"}` : `paid by ${s.payer}`}{(s.note || s.ends_on) && <small>{[s.note, s.ends_on && `Until ${date(s.ends_on)}`].filter(Boolean).join(". ")}</small>}</>])} /></Section>}
       {a.booking_fees.length > 0 && (
@@ -64,6 +66,7 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
       </Section>
       {asking === "pay" && <TakePayment account={a} onClose={close} />}
       {asking === "store" && <Store account={a} onClose={close} />}
+      {asking === "agreed" && <Agreed account={a} onClose={close} />}
       {asking === "credit" && <Credit account={a} onClose={close} />}
       {asking === "card" && <GiftCard account={a} onClose={close} />}
       {removing && <Remove key={removing.id} method={removing} others={a.methods.filter((m) => m.id !== removing.id && !m.expired)} busy={change.isPending} error={change.error} onYes={(instead) => change.mutate({ id: removing.id, action: "remove", instead })} onClose={() => setRemoving(undefined)} />}
@@ -72,6 +75,12 @@ function One({ account: a, many }: { account: Account; many: boolean }) {
     </>
   );
 }
+
+/** Why a way to pay is not charged any more. */
+const finishedWords: Record<string, string> = {
+  closed: "Closed at the bank. Ask for another one", wrong_details: "The number is not right. Ask for another one", expired: "Expired. Ask for the new one",
+  no_permission: "The payer took the permission back. They have to agree again", disputed: "The payer disputes a payment", too_often: "Tried too often. Ask for another one",
+};
 
 /** Why a fee is listed. */
 export const feeWords: Record<string, string> = {
@@ -125,18 +134,22 @@ function Remove({ method: m, others, busy, error, onYes, onClose }: { method: Sc
 
 /** The card is typed into the provider's own page, so its number never comes to Harbor. */
 function Store({ account: a, onClose }: { account: Account; onClose: () => void }) {
-  const [kind, setKind] = useState("card"), [id, setId] = useState<string>();
-  const start = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/methods", { params: { path: { id: a.id } }, headers: key, body: { kind } })), (s) => setId(s.id));
+  const [kind, setKind] = useState("card"), [agreed, setAgreed] = useState(false), [id, setId] = useState<string>();
+  const words = useQuery({ queryKey: ["billing", "agreements", a.id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}/agreements", { params: { path: { id: a.id } } })) });
+  const text = kind === "bank" ? words.data?.bank : words.data?.card;
+  const start = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/methods", { params: { path: { id: a.id } }, headers: key, body: { kind, agreed: text!.version } })), (s) => setId(s.id));
   const q = useQuery({ queryKey: ["billing", "setup", id], enabled: Boolean(id), queryFn: () => ask(api.GET("/v1/billing/setups/{id}", { params: { path: { id: id! } } })), refetchInterval: (it) => (["failed", "done"].includes(it.state.data?.state ?? "") ? false : 1500) });
   const s = q.data;
   return (
     <Dialog title="Add a way to pay" onClose={onClose}>
       {!id ? (
-        <form noValidate onSubmit={(e) => { e.preventDefault(); if (!start.isPending) start.mutate(); }}>
-          <Choose label="What" value={kind} onChange={(e) => setKind(e.target.value)}><option value="card">A card</option><option value="bank">A bank account</option></Choose>
+        <form noValidate onSubmit={(e) => { e.preventDefault(); if (!start.isPending && text && agreed) start.mutate(); }}>
+          <Choose label="What" value={kind} onChange={(e) => { setKind(e.target.value); setAgreed(false); }}><option value="card">A card</option><option value="bank">A bank account</option></Choose>
           <p className="quiet">The number is typed into the page of the payment provider. Harbor never sees it.</p>
+          {words.error ? <Wrong error={words.error} /> : <p>{text?.text}</p>}
+          <Tick label="The payer has read this and agrees" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <Wrong error={start.error} />
-          <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={start.isPending}>Go on</Button></footer>
+          <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={start.isPending} disabled={!agreed || !text}>Go on</Button></footer>
         </form>
       ) : (
         <>
@@ -144,6 +157,23 @@ function Store({ account: a, onClose }: { account: Account; onClose: () => void 
           <footer className="part"><Button onClick={onClose}>Close</Button>{s?.state === "ready" && s.url && <a className="button main" href={s.url} target="_blank" rel="noreferrer">Open the page</a>}</footer>
         </>
       )}
+    </Dialog>
+  );
+}
+
+/** The proof a bank asks for when somebody says that they never agreed. */
+function Agreed({ account: a, onClose }: { account: Account; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["billing", "agreements", a.id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}/agreements", { params: { path: { id: a.id } } })) });
+  const from: Record<string, string> = { link: "On the page of a link", desk: "At the desk", brought: "In the system from before" };
+  return (
+    <Dialog title="What the payer agreed to" onClose={onClose} wide>
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.agreements.length ? <p>Nothing is on record. Ask the payer to add their way to pay again, and it is kept.</p> : q.data.agreements.map((g, n) => (
+        <Section key={n} title={g.label ?? how[g.kind]}>
+          <Facts rows={[["When", g.agreed_at ? moment(g.agreed_at) : date(g.agreed_on)], ["Where", from[g.how] ?? g.how], ["Recorded by", g.how === "desk" ? g.recorded_by : null], ["Address", g.came_from], ["Browser", g.browser]]} />
+          <p>{g.words ?? "The words are with the system from before."}</p>
+        </Section>
+      ))}
+      <footer><Button onClick={onClose}>Close</Button><Button onClick={() => window.print()} disabled={!q.data?.agreements.length}>Print</Button></footer>
     </Dialog>
   );
 }

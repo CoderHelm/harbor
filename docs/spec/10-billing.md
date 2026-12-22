@@ -130,6 +130,8 @@ A run made to compare works out a month as if Harbor had billed all along, and c
 
 A provider remembers a charge's key only for some days. A charge or refund older than 20 hours is therefore only ever looked up, and never sent again.
 
+Every repeat of a charge or refund goes to the address and the merchant account the first one went to, also when the settings have changed since. A provider's regions do not know each other's keys, so the same charge at another address could take the money twice.
+
 If a provider takes another amount than it was asked for, Harbor records what was really taken and marks the payment for somebody to look at.
 
 **Who may be charged** is asked of the database, `platform.may_charge(club, person)`, when a charge is saved and again right before it is sent, also when it is a second try. Every charge goes through `payments::send`, which asks. One that may no longer be sent is recorded as `missed`, nothing is taken, and no debt is opened for it. A billing run holds such payers back and lists them.
@@ -177,6 +179,8 @@ An adapter is one file in `crates/harbor-server/src/billing/provider` that answe
 
 ## When a payment does not work
 
+What staff do about it is on [a page of its own](../payments/when-a-payment-fails.md).
+
 Every provider's code leads to one cause, and the cause to what happens. The list of codes is in `crates/harbor-core/src/paying/after.rs`. The words that come with a code decide nothing. A code that is not known is never charged again by itself, and a person looks at it.
 
 | Cause | For example | Charged again by itself | Staff can charge it | What has to happen |
@@ -194,7 +198,12 @@ Every provider's code leads to one cause, and the cause to what happens. The lis
 - **Cards.** One that was refused 6 times in 30 days is not charged again before some of these are older. The tries of runs, steps, installments and staff count together. Card networks fine more than 15.
 - **One account, several payers.** A bank account that is finished is finished for all of them, where the provider says enough to recognize it. Agreeing again counts for one payer.
 - The database checks all of this when a charge is saved, in `billing.why_not`. It is checked once more right before the charge is sent.
+- **New details.** When a bank says that an account has a new number, that is no failure. The payment counts, and Harbor asks for the account to be added again. When a card network replaces a card, the stored card takes over the new date and digits, and stays the same card with its history.
+- **On its way for long.** A payment that is still `pending` after 10 days is listed once for a person. It is not a debt, and nothing else is charged meanwhile.
+- **A run that meets trouble pauses.** When the last five charges got no answer or met a problem of the provider, or ten of the last twenty were turned down with the same code that is not about money, the run stops before the next payer and says why. Somebody looks and lets it go on.
 - **A bank return stops a refund that has not gone out.** If the refund went out after all, the payment says that the payer may have the money twice.
+- **How often debits come back** is counted for each club over 60 days, at `GET /v1/billing/return-rates`. The network for bank payments in the United States allows 0.5 percent because the payer did not agree, 3 percent because of a wrong or closed account, and 15 percent in all. Harbor warns from four fifths of a limit, and sends `billing.returns_high` once a day while it lasts.
+- **What the payer agreed to** is kept with the words they saw, their version, the time, the address and the browser, and cannot be changed. `GET /v1/billing/accounts/{id}/agreements`. A bank account is not stored without it.
 - **A card payment that could not be collected** is held for a person, because the provider can still collect it by itself for ten days. Staff say when it is over.
 
 ## When somebody owes
@@ -209,11 +218,19 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 14 | Block |
 | 21 | Hand it to a person |
 
-- Each step is taken once. Whether a step may really charge again depends on why the payment did not work.
+- Each step is taken once. Whether a step may really charge again depends on why the payment did not work:
+
+| Why it did not work | Days 3 and 7 | Days 0 and 8 say | Handed to a person |
+| --- | --- | --- | --- |
+| No money, the bank said no or was away, a problem at the provider | Charged again, what is owed by then | The bank did not accept it, and when it is tried again | On day 21 |
+| The bank wants the payer there | Nothing is charged | Pay with a link | On day 21 |
+| Closed, expired, wrong number, tried too often | Nothing is charged | Add another way to pay | On day 21 |
+| No permission, a dispute, a question from the bank, an unknown code | Nothing is charged | What the bank looks into. Never that a payment was declined | At once |
+
+- Harbor does not send the messages yet. It writes the event `debt.message_due` with the cause, for a rule on the event bus to act on, and the debt has the words to say as `to_say`. The bank's own words are shown to staff and never sent.
 - A promise to pay holds the steps back until its day has passed.
 - Paying ends the debt and lifts the block at once.
 - A debt is written off only when somebody other than the person who asked approves it.
-- Harbor does not send the messages yet. It writes the event `debt.message_due`, for a rule on the event bus to act on.
 
 ## Refunds
 
@@ -234,7 +251,7 @@ Each night Harbor asks the provider for its payouts and matches every line with 
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges` and others by the same pattern. They carry ids and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `payment.pending_long`, `payment.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
 
 ## Not here yet
 

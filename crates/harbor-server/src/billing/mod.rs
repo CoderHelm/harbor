@@ -1,6 +1,7 @@
 //! Billing: invoices, the monthly run, payments, debts and matching, all on one ledger.
 
 pub mod accounts;
+pub mod agreements;
 pub mod ahead;
 pub mod check;
 pub mod compare;
@@ -44,6 +45,7 @@ pub async fn daily(app: &App) {
             ("asking again about payments", payments::loose_ends(app, club, None).await),
             ("installments", debts::installments(app, club).await),
             ("debts", debts::daily(app, club).await),
+            ("payments that hang", failures::daily(app, club).await),
             ("payouts", matching::ask_payouts(app, club).await),
         ] {
             if let Err(e) = done {

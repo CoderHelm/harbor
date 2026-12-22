@@ -4,6 +4,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
+use harbor_core::paying::Cause;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -198,7 +199,15 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                 audit(&mut tx, &actor, "account.blocked", ("account", account), payer.person_id, None, None).await?;
                 event(&mut tx, &actor, "account.blocked", ("account", account), 1, json!({ "debt_id": case })).await?;
             }
-            "message" => event(&mut tx, &actor, "debt.message_due", ("account", account), 1, json!({ "debt_id": case, "message": message })).await?,
+            "message" => {
+                // Whoever writes the message says what happened, which is not the same for a dispute and an empty account.
+                let cause: Option<String> = sqlx::query_scalar("SELECT (billing.last_failure($1, created_at)).cause FROM billing.debt_case WHERE id = $2")
+                    .bind(account)
+                    .bind(case)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                event(&mut tx, &actor, "debt.message_due", ("account", account), 1, json!({ "debt_id": case, "message": message, "cause": cause })).await?;
+            }
             "person" => event(&mut tx, &actor, "debt.needs_a_person", ("account", account), 1, json!({ "debt_id": case })).await?,
             _ => {}
         }
@@ -286,13 +295,26 @@ pub struct Debt {
     /// A payment has no answer yet, so another one cannot be asked for.
     pub in_flight: bool,
     pub tries: i64,
-    /// Whether the steps have come to one that needs a person.
+    /// Whether the steps have come to one that needs a person, or a payment waits for one.
     pub needs_person: bool,
+    /// Why the last payment did not work, such as `no_money`, `closed` or `disputed`.
+    pub cause: Option<String>,
+    /// What the payer can be told about it.
+    #[sqlx(skip)]
+    pub to_say: Option<String>,
+    #[serde(skip)]
+    pub kind: String,
     pub next_action: Option<String>,
     pub next_on: Option<NaiveDate>,
     #[schema(value_type = Option<Object>)]
     pub write_off: Option<Value>,
     pub version: i32,
+}
+
+impl Debt {
+    fn say(&mut self) {
+        self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| c.told(self.kind == "bank").into());
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -309,7 +331,7 @@ fn rows() -> String {
            t.today - d.opened_on AS days, d.promised_on, d.promised_minor, d.promise_note, d.promises_broken, a.blocked_since, m.label AS method, coalesce(m.expires_on < t.today, false) AS method_expired,
            l.state AS last_state, l.decline_text AS last_text, l.created_at AS last_at, coalesce(l.state IN ('sent', 'unknown', 'pending'), false) AS in_flight,
            (SELECT count(*) FROM billing.payment WHERE account_id = a.id AND created_at >= d.created_at - interval '1 minute' AND how IN ('card', 'bank')) AS tries,
-           d.promises_broken > 0 OR EXISTS (SELECT 1 FROM billing.debt_step_done x JOIN billing.debt_step s ON s.id = x.step_id WHERE x.case_id = d.id AND s.action = 'person') AS needs_person,
+           billing.needs_person(d) AS needs_person, w.cause, coalesce(m.kind, 'card') AS kind,
            n.action AS next_action, greatest(d.opened_on + n.after_days, d.promised_on + 1) AS next_on,
            (SELECT jsonb_build_object('id', w.id, 'amount_minor', w.amount_minor, 'reason', w.reason, 'by', w.asked_by ->> 'name', 'by_id', w.asked_by ->> 'id')
               FROM billing.write_off w WHERE w.case_id = d.id AND w.state = 'asked') AS write_off,
@@ -318,6 +340,7 @@ fn rows() -> String {
          CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE c.time_zone)::date AS today) t
          LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL
          LEFT JOIN LATERAL (SELECT state, decline_text, created_at FROM billing.payment WHERE account_id = a.id AND how IN ('card', 'bank') AND cause <> 'history' ORDER BY id DESC LIMIT 1) l ON true
+         LEFT JOIN LATERAL billing.last_failure(a.id, d.created_at) w ON true
          LEFT JOIN LATERAL (SELECT action, after_days FROM billing.debt_step s WHERE s.club_id = d.club_id AND s.ended_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM billing.debt_step_done WHERE case_id = d.id AND step_id = s.id) ORDER BY after_days, id LIMIT 1) n ON true
          WHERE d.state = 'open'"
@@ -354,7 +377,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         rows()
     );
     let page = format!("{found} ORDER BY {order}, id LIMIT $4 OFFSET $5");
-    let debts: Vec<Debt> = sqlx::query_as(fixed(page))
+    let mut debts: Vec<Debt> = sqlx::query_as(fixed(page))
         .bind(&clubs)
         .bind(q.club_id)
         .bind(&search)
@@ -362,6 +385,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
         .bind(q.offset.unwrap_or(0).max(0))
         .fetch_all(&app.pool)
         .await?;
+    debts.iter_mut().for_each(Debt::say);
     let sums = format!("SELECT currency, sum(due_minor)::bigint, count(*) FROM ({found}) y GROUP BY currency ORDER BY currency");
     let sums: Vec<(String, i64, i64)> = sqlx::query_as(fixed(sums)).bind(&clubs).bind(q.club_id).bind(&search).fetch_all(&app.pool).await?;
     let count = sums.iter().map(|s| s.2).sum();
@@ -370,7 +394,11 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<DebtFi
 
 pub async fn of(db: &mut PgConnection, account: Uuid) -> Result<Option<Debt>> {
     let sql = format!("{} AND d.account_id = $1", rows());
-    Ok(sqlx::query_as(fixed(sql)).bind(account).fetch_optional(db).await?)
+    let mut debt: Option<Debt> = sqlx::query_as(fixed(sql)).bind(account).fetch_optional(db).await?;
+    if let Some(d) = &mut debt {
+        d.say();
+    }
+    Ok(debt)
 }
 
 /// Finds an open debt and holds its payer.

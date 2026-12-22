@@ -189,6 +189,7 @@ pub struct Failure {
 pub struct FailureFind {
     pub club_id: Option<Uuid>,
     pub account_id: Option<Uuid>,
+    pub payment_id: Option<Uuid>,
     /// Only the ones that wait for a person.
     pub held: Option<bool>,
 }
@@ -204,14 +205,93 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
            (SELECT d.created_at + interval '10 days' FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'open' AND d.provider_ref LIKE 'capture:%') AS collects_until
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
-           AND ($4::boolean IS NULL OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')) = $4)
+           AND ($5::uuid IS NULL OR p.id = $5) AND ($4::boolean IS NULL OR (f.lifted_at IS NULL AND f.next IN ('person', 'stop')) = $4)
          ORDER BY CASE WHEN f.lifted_at IS NULL THEN f.answer_by END NULLS LAST, f.updated_at DESC, f.id LIMIT 500"
     );
-    let mut rows: Vec<Failure> = sqlx::query_as(fixed(sql)).bind(clubs).bind(q.club_id).bind(q.account_id).bind(q.held).fetch_all(&app.pool).await?;
+    let mut rows: Vec<Failure> =
+        sqlx::query_as(fixed(sql)).bind(clubs).bind(q.club_id).bind(q.account_id).bind(q.held).bind(q.payment_id).fetch_all(&app.pool).await?;
     for f in &mut rows {
         f.to_say = Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into();
     }
     Ok(Json(rows))
+}
+
+/// How long a payment is usually on its way at most.
+const ON_ITS_WAY: &str = "10 days";
+
+/// Lists payments that have been on their way for far longer than usual. They stay what they are:
+/// not paid, not owed again, and not charged a second time.
+pub(crate) async fn daily(app: &App, club: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let late: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
+        "UPDATE billing.payment SET look = $3, version = version + 1 WHERE club_id = $1 AND state = 'pending' AND look IS NULL AND created_at < now() - $2::interval RETURNING id, account_id, version",
+    )
+    .bind(club)
+    .bind(ON_ITS_WAY)
+    .bind("This has been on its way for much longer than usual. Look at the provider what became of it. Until it is known, nothing else is charged.")
+    .fetch_all(&mut *tx)
+    .await?;
+    for (id, account, version) in late {
+        event(&mut tx, &harbor(), "payment.pending_long", ("payment", id), version, json!({ "account_id": account })).await?;
+    }
+    for r in rates(&mut tx, Some(&[club])).await?.iter().filter(|r| r.warning) {
+        let said: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM platform.outbox_event WHERE type = 'billing.returns_high' AND subject_id = $1 AND occurred_at > now() - interval '20 hours')",
+        )
+        .bind(club)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !said {
+            event(&mut tx, &harbor(), "billing.returns_high", ("club", club), 1, json!({})).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// How often bank debits of a club came back in the last 60 days, against what the network for
+/// bank payments in the United States allows. Shares are in millionths.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ReturnRate {
+    pub club_id: Uuid,
+    pub club: String,
+    pub debits: i64,
+    /// Came back because the payer had not agreed, or says so. The limit is 0.5 percent.
+    pub unauthorized: i64,
+    pub unauthorized_ppm: i64,
+    /// Came back because the account was closed or not found. The limit is 3 percent.
+    pub administrative: i64,
+    pub administrative_ppm: i64,
+    /// Came back for any reason. The limit is 15 percent.
+    pub returned: i64,
+    pub returned_ppm: i64,
+    /// One of them is over its limit.
+    pub over: bool,
+    /// One of them has reached four fifths of its limit.
+    pub warning: bool,
+}
+
+pub(crate) async fn rates(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Vec<ReturnRate>> {
+    Ok(sqlx::query_as(
+        r"SELECT y.*, y.unauthorized_ppm > 5000 OR y.administrative_ppm > 30000 OR y.returned_ppm > 150000 AS over,
+             y.unauthorized_ppm >= 4000 OR y.administrative_ppm >= 24000 OR y.returned_ppm >= 120000 AS warning
+           FROM (SELECT x.*, x.unauthorized * 1000000 / x.debits AS unauthorized_ppm, x.administrative * 1000000 / x.debits AS administrative_ppm, x.returned * 1000000 / x.debits AS returned_ppm
+             FROM (SELECT c.id AS club_id, c.name AS club, count(*) AS debits, count(*) FILTER (WHERE f.code ~ '\mR(05|07|10|11|29|51)\M') AS unauthorized,
+                 count(*) FILTER (WHERE f.code ~ '\mR0[234]\M') AS administrative, count(*) FILTER (WHERE f.code ~ '\mR[0-9]{2}\M') AS returned
+               FROM billing.payment p JOIN platform.club c ON c.id = p.club_id LEFT JOIN billing.payment_failure f ON f.payment_id = p.id AND f.kind IN ('declined', 'returned')
+               WHERE p.how = 'bank' AND p.state IN ('paid', 'pending', 'declined') AND p.created_at > now() - interval '60 days' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) GROUP BY c.id) x) y
+           ORDER BY warning DESC, club, club_id",
+    )
+    .bind(clubs)
+    .fetch_all(db)
+    .await?)
+}
+
+/// How often bank debits came back, for each club that takes them.
+#[utoipa::path(get, path = "/v1/billing/return-rates", operation_id = "listReturnRates", tag = "Billing", responses((status = 200, body = Vec<ReturnRate>)))]
+pub async fn return_rates(State(app): State<App>, caller: Caller) -> Result<Json<Vec<ReturnRate>>> {
+    let clubs = caller.clubs("billing.read")?;
+    Ok(Json(rates(&mut *app.pool.acquire().await?, clubs.as_deref()).await?))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

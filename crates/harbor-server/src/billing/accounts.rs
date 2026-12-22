@@ -18,7 +18,7 @@ use super::invoices::{self, Line, New, Payer, hold, limit, put, reason};
 use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What, sign_demo_notice};
-use super::settings;
+use super::{agreements, settings};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
@@ -35,6 +35,10 @@ pub struct Method {
     pub expired: bool,
     pub is_default: bool,
     pub provider: String,
+    /// The bank says that the account has new details, so the payer has to store it again.
+    pub new_details: bool,
+    /// Nothing is charged to it any more, for this reason.
+    pub finished: Option<String>,
 }
 
 /// A part of a membership that one account pays for another, or has paid for it.
@@ -129,7 +133,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
     let methods: Vec<Method> = sqlx::query_as(
-        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider
+        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
     .bind(id)
@@ -532,6 +536,9 @@ async fn setup_row(db: &mut PgConnection, id: Uuid) -> Result<StoreSetup> {
 pub struct NewMethod {
     /// `card` or `bank`.
     pub kind: String,
+    /// The version of the words the payer has read here and agreed to. A bank account needs it.
+    #[serde(default)]
+    pub agreed: Option<String>,
 }
 
 /// Ask the club's provider for a page where a card or bank account can be stored.
@@ -548,6 +555,16 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     caller.need_at("billing.write", payer.club_id)?;
     let origin = origin(&app, &headers);
     let (setup, ask) = begin_store(tx, &payer, &body.kind, |setup| format!("{origin}/billing/stored/{setup}")).await?;
+    match body.agreed.as_deref() {
+        Some(version) => {
+            let by = agreements::Given { version, how: "desk", headers: &headers, by: caller.actor() };
+            agreements::keep(tx, &payer, setup, &body.kind, by).await?;
+        }
+        None if body.kind == "bank" => {
+            return Err(Error::invalid("agreed", "Let the payer read what they agree to first. A bank asks for the proof when a debit is disputed."));
+        }
+        None => {}
+    }
     let row = setup_row(tx, setup).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &row)?;
     let mut answer = change.finish(&app, answer).await?;

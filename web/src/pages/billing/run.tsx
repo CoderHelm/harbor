@@ -54,6 +54,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   const c = r.currency;
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && <Actions run={r} named={named} />}>
+      {r.state === "paused" && r.failure && <Now problem title="Harbor paused this run"><p>{r.failure}</p></Now>}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
       {r.needs_approval && !r.approved_by && r.state === "ready" && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
       {r.state === "done" && <Check run={r} />}

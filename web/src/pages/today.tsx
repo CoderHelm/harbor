@@ -5,6 +5,7 @@ import { useClub } from "../club";
 import { count, many, money, month } from "../format";
 import { Empty, Failed, LinkButton, List, Loading, Page, Section } from "../ui";
 import { Entries } from "./activity";
+import { NobodyCharges } from "./billing/nobody";
 import { WhoCharges } from "./who-charges";
 import { attention, counting, problemOf, useOverview } from "./people";
 
@@ -28,6 +29,7 @@ export function Today() {
   const now = one ?? totals;
   return (
     <Page title={title()} about={`${count(now.active)} active and ${count(now.frozen)} frozen memberships ${one ? `at ${one.name}` : `in ${many(clubs.length, "club")}`}.`}>
+      {q.data.nobody_charges.filter((n) => !id || n.club_id === id).map((n) => <NobodyCharges key={n.club_id} of={n} />)}
       <WhoCharges alarms />
       <Attention club={club?.id ?? ""} />
       {!one && <Section title="Clubs"><Clubs clubs={clubs} /></Section>}

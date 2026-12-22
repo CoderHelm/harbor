@@ -390,3 +390,25 @@ async fn a_notice_finds_its_payer_at_every_club_of_the_merchant_account(pool: Pg
     listed.sort_unstable();
     assert_eq!(listed, [("NONE", "not_ours"), ("TWO", "several")]);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_with_two_ways_to_pay_is_told_what_all_bills_come_to(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    // The membership is paid with a card that is not the usual one.
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO billing.payment_method (id, account_id, kind, provider, token_ref, label, is_default) VALUES (gen_random_uuid(), $1, 'card', 'demo', 'tok_good_other', 'Visa ending 1111', false) RETURNING id",
+    )
+    .bind(w.accounts[0])
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE memberships.membership SET payment_method_id = $1").bind(other).execute(&w.pool).await.unwrap();
+    let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    let told = w.get(&format!("/v1/people/{person}/memberships")).await[0]["outlook"]["next_payment"]["amount_minor"].as_i64();
+    w.billed().await;
+    let took: i64 = w.number("SELECT sum(amount_minor)::bigint FROM billing.payment WHERE club_id = $1 AND state = 'paid'").await;
+    assert_eq!((told, took), (Some(PRICE), PRICE));
+    let with: Vec<Uuid> = sqlx::query_scalar("SELECT method_id FROM billing.payment").fetch_all(&w.pool).await.unwrap();
+    assert_eq!(with, [other]);
+    w.sound().await;
+}

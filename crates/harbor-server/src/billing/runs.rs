@@ -761,6 +761,38 @@ async fn close(app: &App, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Why a run paused by itself.
+const TROUBLE: &str =
+    "Several payments in a row did not work for the same reason, and it does not look like the members' fault. Look at the payment provider, then go on.";
+
+/// Pauses the run a payment is in when the trouble does not lie with the payers: the last five
+/// charges met a problem of the provider or got no answer, or half of the last twenty were turned
+/// down with one and the same code that is not a lack of money. What was charged since the run last went on counts.
+pub async fn pause_on_trouble(app: &App, payment: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let paused: Option<(Uuid, i32)> = sqlx::query_as(
+        "UPDATE billing.run r SET state = 'paused', failure = $2, updated_at = now(), version = r.version + 1
+         WHERE r.state = 'running' AND r.id = (SELECT i.run_id FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE p.id = $1)
+           AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
+           AND (SELECT count(*) FILTER (WHERE x.n <= 5 AND x.theirs) >= 5 OR max(x.alike) >= 10 FROM (
+             SELECT l.n, l.theirs, count(l.code) OVER (PARTITION BY l.code) AS alike FROM (
+               SELECT row_number() OVER (ORDER BY p.id DESC) AS n, coalesce(p.state = 'unknown' OR f.next = 'nobodys_fault', false) AS theirs, CASE WHEN p.state = 'declined' AND f.next <> 'nobodys_fault' AND f.cause <> 'no_money' THEN f.code END AS code
+               FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id LEFT JOIN billing.payment_failure f ON f.payment_id = p.id
+               WHERE i.run_id = r.id AND p.state <> 'sent' AND p.created_at >= r.updated_at ORDER BY p.id DESC LIMIT 20) l) x)
+         RETURNING r.id, r.version",
+    )
+    .bind(payment)
+    .bind(TROUBLE)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((run, version)) = paused {
+        tracing::warn!(%run, "a billing run paused because its payments met the same trouble");
+        event(&mut tx, &harbor(), "billing_run.trouble", ("billing_run", run), version, json!({})).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Ends the run a payment was in, when that was the last one waiting.
 pub async fn close_for(app: &App, payment: Uuid) -> Result<()> {
     let run: Option<Uuid> = sqlx::query_scalar(
@@ -1520,7 +1552,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     sqlx::query(
         "UPDATE billing.run SET state = $2, started_by = CASE WHEN $2 = 'running' THEN coalesce(started_by, $3) ELSE started_by END,
-           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, updated_at = now(), version = version + 1 WHERE id = $1",
+           started_at = CASE WHEN $2 = 'running' THEN coalesce(started_at, now()) ELSE started_at END, failure = CASE WHEN $2 = 'running' THEN NULL ELSE failure END, updated_at = now(), version = version + 1 WHERE id = $1",
     )
     .bind(id)
     .bind(to)
