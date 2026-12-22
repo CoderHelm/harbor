@@ -1083,8 +1083,8 @@ async fn a_member_frozen_without_a_last_day_is_named_and_holds_up_nothing(pool: 
     load(&app, &clubs(&[])).await;
     let before = billing().await;
     assert!(!before["evidence"].as_str().unwrap().contains("Frozen"), "{before}");
-    load(&app, &clubs(&[("memberships", "fay,active", "fay,frozen")])).await;
+    load(&app, &clubs(&[("memberships", "ada,active,2020-01-01,50.00", "ada,frozen,2020-01-01,50.00")])).await;
     let after = billing().await;
-    assert!(after["evidence"].as_str().unwrap().ends_with("until somebody ends the freeze: Fay Lund."), "{after}");
+    assert!(after["evidence"].as_str().unwrap().ends_with("until somebody ends the freeze: Ben Moss."), "{after}");
     assert_eq!(before["in_the_way"], after["in_the_way"]);
 }
