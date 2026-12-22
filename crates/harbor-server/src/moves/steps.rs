@@ -78,16 +78,21 @@ pub struct Refused {
     pub reason_by: Option<String>,
 }
 
-pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow) -> Result<Vec<Refused>> {
+/// Refused rows by what is wrong, without the rows of `apart`, which are answered there membership by membership.
+pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow, apart: &[payers::PayersApart]) -> Result<Vec<Refused>> {
+    let (files, lines): (Vec<&str>, Vec<i64>) = apart.iter().flat_map(|a| &a.rows).map(|r| (r.file.as_str(), r.line as i64)).unzip();
     let mut groups: Vec<Refused> = sqlx::query_as(
         "SELECT coalesce(their_file, file) AS file, column_name AS \"column\", message, count(*) AS rows, coalesce((array_agg(coalesce(their_line, line) ORDER BY line) FILTER (WHERE line IS NOT NULL))[1:10], '{}') AS lines
          -- A person who is refused takes the phone number on the same line along. That is one thing to look at, and the first problem is the cause.
          FROM (SELECT DISTINCT ON (coalesce(their_file, file), coalesce(their_line, line, -id)) * FROM platform.import_problem
-           WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1)
+           WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC, id DESC LIMIT 1)
+             AND NOT EXISTS (SELECT 1 FROM unnest($2::text[], $3::bigint[]) a(file, line) WHERE a.file = coalesce(import_problem.their_file, import_problem.file) AND a.line = coalesce(import_problem.their_line, import_problem.line))
            ORDER BY coalesce(their_file, file), coalesce(their_line, line, -id), id) p
          GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 3",
     )
     .bind(&about.source)
+    .bind(files)
+    .bind(lines)
     .fetch_all(&mut *db)
     .await?;
     let reasons = reasons(db, about, "refused").await?;
@@ -157,7 +162,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     }
     steps.push(matched);
 
-    let refused = refused_groups(db, about).await?;
+    let apart = payers::all(db, about, None).await?;
+    let nobody = apart.iter().filter(|a| a.says == "nobody" && a.reason.is_none()).count() as i64;
+    let refused = refused_groups(db, about, &apart).await?;
     let open: Vec<&Refused> = refused.iter().filter(|r| r.reason.is_none()).collect();
     let last = sqlx::query(
         "SELECT reconcile, finished_at FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1",
@@ -167,6 +174,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
     .await?;
     let mut check = match (&last, open.len()) {
         (None, _) => found(false, "Nothing was loaded yet."),
+        (_, 0) if nobody > 0 => found(false, format!("{} would be billed by nobody.", count(nobody, "membership", "memberships"))),
         (_, 0) if refused.is_empty() => found(true, "No row was refused."),
         (_, 0) => found(true, format!("{} refused, each with a reason.", count(refused.iter().map(|r| r.rows).sum(), "row was", "rows were"))),
         (_, n) => found(
@@ -178,6 +186,9 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
             ),
         ),
     };
+    if nobody > 0 && last.is_some() {
+        way(&mut check, "switch", format!("{} would be billed by nobody. Look at each under Switch.", count(nobody, "membership", "memberships")));
+    }
     for r in open.iter().take(3) {
         way(&mut check, "check", format!("{}: {} ({}).", r.file, r.message.trim_end_matches('.'), count(r.rows, "row", "rows")));
     }
@@ -312,7 +323,7 @@ pub async fn now(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<StepNow>
         }
         if let Some(why) = shares::unsettled(db, about.source.as_deref()).await? {
             way(&mut switch, "check", why);
-        } else if let Some(why) = payers::apart_now(db, about, None).await? {
+        } else if let Some(why) = payers::in_words(&apart) {
             way(&mut switch, "who_pays", why);
         }
     }
@@ -393,7 +404,8 @@ async fn current(db: &mut PgConnection, about: &MoveRow, explained: bool) -> Res
 pub async fn refused(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Refused>>> {
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "imports.run", id).await?;
-    Ok(Json(refused_groups(&mut db, &about).await?))
+    let apart = payers::all(&mut db, &about, None).await?;
+    Ok(Json(refused_groups(&mut db, &about, &apart).await?))
 }
 
 /// Every active payer of the club, and whether Harbor can charge them after the switch.

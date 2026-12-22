@@ -25397,28 +25397,37 @@
       },
       "PayersApart": {
         "type": "object",
-        "description": "A membership for which Harbor would ask others, or for another amount, than the last complete import says.",
+        "description": "A membership for which Harbor would ask others, or for another amount, than the last complete import says, or nobody.",
         "required": [
           "key",
-          "membership_id",
           "old_id",
           "plan",
           "payer",
           "says",
-          "from",
           "harbor_minor",
           "currency",
           "import",
-          "harbor"
+          "harbor",
+          "rows"
         ],
         "properties": {
+          "cause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What several refused ones have in common. Nothing when it was not refused."
+          },
           "currency": {
             "type": "string"
           },
           "from": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date",
-            "description": "The first day that is not billed yet on which the two differ. Both sides are worked out for that day."
+            "description": "The first day that is not billed yet on which the two differ. Both sides are worked out for that day. Nothing when\nit was refused and does not say."
           },
           "harbor": {
             "type": "array",
@@ -25459,8 +25468,12 @@
             "description": "Names it when somebody says that Harbor is right. It is another one as soon as either side changes."
           },
           "membership_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Nothing when it is not in Harbor."
           },
           "old_id": {
             "type": "string",
@@ -25468,7 +25481,7 @@
           },
           "payer": {
             "type": "string",
-            "description": "The membership's own payer in Harbor."
+            "description": "The membership's own payer in Harbor. Everybody the import names when it is not in Harbor."
           },
           "person_id": {
             "type": [
@@ -25494,9 +25507,23 @@
               "null"
             ]
           },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentRow"
+            },
+            "description": "Its rows that were refused."
+          },
           "says": {
             "type": "string",
-            "description": "What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by\nthe import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor\ncould not read it, and `missing` when it does not have it."
+            "description": "What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by\nthe import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor\ncould not read it, and `missing` when it does not have it. `nobody` when its rows were refused and Harbor does not\nhave it, so that nobody would be billed."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this one was refused."
           }
         }
       },
@@ -29080,6 +29107,24 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "SentRow": {
+        "type": "object",
+        "description": "A row of a file as it was sent.",
+        "required": [
+          "file",
+          "line"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

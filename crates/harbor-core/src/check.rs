@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::format::{self, Column, FILES, File, Kind};
 use crate::money;
-use crate::shares::{self, Seen, Told, Unsettled};
+use crate::shares::{self, Listed, Seen, Told, Unbilled, Unsettled};
 
 /// The files of a folder or a zip, by file name.
 pub type Folder = BTreeMap<String, Vec<u8>>;
@@ -77,6 +77,8 @@ pub struct Checked {
     pub problems: Vec<Problem>,
     /// Memberships that nobody would bill, because who pays for them does not add up.
     pub unsettled: Vec<Unsettled>,
+    /// Memberships somebody pays for that were refused, those above among them.
+    pub unbilled: Vec<Unbilled>,
     /// Memberships that others pay a part of, about which the files say nothing this time. Their parts stay.
     pub as_is: HashSet<String>,
     /// What the files say about shared bills.
@@ -178,10 +180,10 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
     if let Some(f) = files.iter().find(|f| f.spec.name == "companies") {
         shares::alike(&f.rows, &mut problems);
     }
-    let (unsettled, as_is) = shares::settle(&mut files, &seen, known, own, &mut problems);
+    let (unsettled, unbilled, as_is) = shares::settle(&mut files, &mut seen, known, own, &mut problems);
     shares::hints(&files, &seen, known, own, &mut problems);
     let shares = shares::told(&files, known, own, &mut problems);
-    Ok(Checked { source, files, problems, unsettled, as_is, shares })
+    Ok(Checked { source, files, problems, unsettled, unbilled, as_is, shares })
 }
 
 struct FileCheck<'a> {
@@ -240,7 +242,11 @@ impl FileCheck<'_> {
                 Ok(true) => {}
                 Err(e) => {
                     self.seen.unreadable |= self.spec.name == "membership_payers";
-                    self.report(Severity::Refused, e.position().map(|p| p.line()), None, None, "The file could not be read past this line.".into());
+                    let line = e.position().map(|p| p.line());
+                    if self.spec.name == "memberships" {
+                        self.seen.broken.push(Unbilled { lines: line.into_iter().collect(), ..Unbilled::default() });
+                    }
+                    self.report(Severity::Refused, line, None, None, "The file could not be read past this line.".into());
                     break;
                 }
             }
@@ -248,11 +254,12 @@ impl FileCheck<'_> {
                 continue;
             }
             out.total += 1;
+            let line = record.position().map_or(0, |p| p.line());
             if !usable {
                 self.seen.unreadable |= self.spec.name == "membership_payers";
+                self.nobody_bills(line, "", None);
                 continue;
             }
-            let line = record.position().map_or(0, |p| p.line());
             if let Some(row) = self.row(line, &headers, &places, &record, &mut seen, &mut once) {
                 out.rows.push(row);
             }
@@ -283,6 +290,7 @@ impl FileCheck<'_> {
         if record.len() != headers.len() {
             // Nobody can say which membership such a row is about.
             self.seen.unreadable |= self.spec.name == "membership_payers";
+            self.nobody_bills(line, &id, None);
             self.report(
                 Severity::Refused,
                 Some(line),
@@ -333,6 +341,13 @@ impl FileCheck<'_> {
                 None => self.seen.unreadable = true,
             }
         }
+        self.nobody_bills(line, &row.id, Some(&raw));
+        let about = raw.get("membership_id").copied().unwrap_or_default();
+        match (self.spec.name, raw.get("person_id")) {
+            ("membership_people", Some(person)) => self.seen.covered.push((about.into(), person.to_string())),
+            ("price_changes", _) => drop(self.seen.priced.insert(about.into())),
+            _ => {}
+        }
         for column in ["payer_person_id", "person_id"] {
             let payer = raw.get(column).copied().unwrap_or_default();
             let pays = ["memberships", "payment_methods", "balances"].contains(&self.spec.name);
@@ -345,6 +360,37 @@ impl FileCheck<'_> {
             self.report(Severity::Refused, Some(line), id, Some(column), format!("{column} {message}."));
         }
         None
+    }
+
+    /// Remembers a refused membership that somebody may pay for. Without values nobody can tell, and it counts as paid.
+    fn nobody_bills(&mut self, line: u64, id: &str, raw: Option<&HashMap<&'static str, &str>>) {
+        if self.spec.name != "memberships" {
+            return;
+        }
+        let get = |c: &str| raw.and_then(|r| r.get(c)).copied().unwrap_or_default();
+        let on = |c: &str| date(get(c)).ok().and_then(|d| d.parse::<NaiveDate>().ok());
+        let (starts, ends, billed) = (on("starts_on"), on("ends_on"), on("billed_through"));
+        if get("state").eq_ignore_ascii_case("ended") || ends.zip(billed).is_some_and(|(last, billed)| last <= billed) {
+            return;
+        }
+        let from = match billed.and_then(|d| d.succ_opt()) {
+            Some(next) => Some(starts.map_or(next, |s| s.max(next))),
+            None => starts,
+        };
+        let currency = get("currency").to_uppercase();
+        let price = money::parse(get("amount"), &currency).ok().filter(|n| *n == 0 || !currency.is_empty());
+        self.seen.broken.push(Unbilled {
+            id: id.into(),
+            lines: vec![line],
+            cause: None,
+            club: get("club_id").into(),
+            plan: get("plan_id").into(),
+            currency,
+            amount_minor: price,
+            payers: Some(get("payer_person_id")).filter(|p| !p.is_empty()).map(|p| Listed { file: "people".into(), key: p.into() }).into_iter().collect(),
+            covers: Vec::new(),
+            from,
+        });
     }
 
     fn is_there(&self, file: &str, id: &str) -> bool {

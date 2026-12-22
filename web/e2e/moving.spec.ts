@@ -274,6 +274,15 @@ test("the club switches once every question is answered, and nobody is charged b
     await say("An invented club, so nothing can go wrong.", "Go without it");
     await expect(without).toHaveCount(left - 1);
   }
+  const unpaid = page.getByRole("button", { name: /^Say why nobody pays/ });
+  await expect(unpaid.first()).toBeVisible();
+  await fine("nobody-bills");
+  while (await unpaid.count()) {
+    const left = await unpaid.count();
+    await unpaid.first().click();
+    await say("It was given up long ago in the old system.", "Nobody pays");
+    await expect(unpaid).toHaveCount(left - 1);
+  }
   // Nobody can pass this one over.
   await expect(page.getByText("No file says who shares a bill.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeDisabled();

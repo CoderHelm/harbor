@@ -54,7 +54,12 @@ Harbor would rather leave a membership out than charge somebody wrongly. It refu
 - how much comes next,
 - or who pays.
 
-**What we found** shows how many, with the first reasons. After loading, the full list is under **Files**. You can send the missing answers in a spreadsheet.
+**What we found** shows how many, with the first reasons. After loading, the refused rows are in two places:
+
+- **A membership that somebody pays for** is under **Switch**, one by one, with the name and the price. Your club cannot switch until each one is corrected, or somebody has said why nobody pays for it. So none is forgotten.
+- **Everything else** is under **Files**.
+
+Correct the member in your current app if you can, and Harbor picks it up at the next read. Or send the missing answers in a spreadsheet.
 
 ## My app is not in the list
 

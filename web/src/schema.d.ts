@@ -8122,14 +8122,17 @@ export interface components {
              */
             state: string;
         };
-        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says. */
+        /** @description A membership for which Harbor would ask others, or for another amount, than the last complete import says, or nobody. */
         PayersApart: {
+            /** @description What several refused ones have in common. Nothing when it was not refused. */
+            cause?: string | null;
             currency: string;
             /**
              * Format: date
-             * @description The first day that is not billed yet on which the two differ. Both sides are worked out for that day.
+             * @description The first day that is not billed yet on which the two differ. Both sides are worked out for that day. Nothing when
+             *     it was refused and does not say.
              */
-            from: string;
+            from?: string | null;
             /** @description By Harbor, from its own price. */
             harbor: components["schemas"]["WhoPays"][];
             /**
@@ -8148,11 +8151,14 @@ export interface components {
             import_minor?: number | null;
             /** @description Names it when somebody says that Harbor is right. It is another one as soon as either side changes. */
             key: string;
-            /** Format: uuid */
-            membership_id: string;
+            /**
+             * Format: uuid
+             * @description Nothing when it is not in Harbor.
+             */
+            membership_id?: string | null;
             /** @description The membership's number in the current system. */
             old_id: string;
-            /** @description The membership's own payer in Harbor. */
+            /** @description The membership's own payer in Harbor. Everybody the import names when it is not in Harbor. */
             payer: string;
             /**
              * Format: uuid
@@ -8163,12 +8169,17 @@ export interface components {
             /** @description Why Harbor is right, once somebody has said so. */
             reason?: string | null;
             reason_by?: string | null;
+            /** @description Its rows that were refused. */
+            rows: components["schemas"]["SentRow"][];
             /**
              * @description What is not the same: `payer`, `price`, `payer_and_price` or `currency`. `ended` when it costs nothing any more by
              *     the import, `unclear` when that does not say clearly who pays, `unread` when it has the membership and Harbor
-             *     could not read it, and `missing` when it does not have it.
+             *     could not read it, and `missing` when it does not have it. `nobody` when its rows were refused and Harbor does not
+             *     have it, so that nobody would be billed.
              */
             says: string;
+            /** @description Why this one was refused. */
+            why?: string | null;
         };
         /** @description A company as billing sees it. The rest of it is in `readCompany`. */
         PayingCompany: {
@@ -9290,6 +9301,12 @@ export interface components {
         SendTo: {
             name: string;
             url?: components["schemas"]["Secret"] | null;
+        };
+        /** @description A row of a file as it was sent. */
+        SentRow: {
+            file: string;
+            /** Format: int64 */
+            line: number;
         };
         Session: {
             email: string;
