@@ -16,6 +16,7 @@ pub mod error;
 pub mod events;
 pub mod export;
 pub mod files;
+pub mod hosted;
 pub mod imports;
 pub mod mapping;
 pub mod overview;

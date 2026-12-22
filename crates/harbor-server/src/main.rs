@@ -5,6 +5,8 @@ use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use harbor::app::{App, Job, Work, openapi, router};
 use harbor::files::Files;
+use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
 use harbor::{auth, db, demo, export};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
@@ -36,6 +38,10 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Run as a public demo: every visitor gets a copy of Tidewater, thrown away after three hours.
+        /// Refused when the database holds a real club.
+        #[arg(long)]
+        demo: bool,
     },
     /// Apply database changes.
     Migrate {
@@ -129,7 +135,7 @@ enum Import {
 
 async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
     let pool = db::connect(store.database_url.parse().context("DATABASE_URL is not a PostgreSQL address")?, 10).await?;
-    Ok(App { pool, files: Files::Folder(store.files.clone()), work, secure_cookie: false, sign_in: Arc::default(), may_call: Arc::default() })
+    Ok(App { pool, files: Files::Folder(store.files.clone()), work, secure_cookie: false, sign_in: Arc::default(), may_call: Arc::default(), place: None })
 }
 
 fn main() -> anyhow::Result<()> {
@@ -147,9 +153,12 @@ fn main() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen } => {
+        Command::Serve { store, listen, demo } => {
             let app = open(&store, Work::Here).await?;
             db::migrate(&app.pool).await?;
+            if demo {
+                return serve_demo(app, &listen).await;
+            }
             // A load cut off by a stop carries on where it was.
             let left: Vec<(uuid::Uuid, String)> =
                 sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
@@ -165,15 +174,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("The database is up to date.");
         }
         Command::Demo { store, write, people, mistakes } => {
-            let folder = demo::tidewater(people, mistakes, chrono::Utc::now().date_naive());
             if let Some(path) = write {
-                write_folder(&path, &folder)?;
+                write_folder(&path, &demo::tidewater(people, mistakes, chrono::Utc::now().date_naive()))?;
                 println!("Wrote the files to {}.", path.display());
                 return Ok(());
             }
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
-            load(&app, &folder, "Tidewater demo", false).await?;
+            show_done(demo::fill(&app, people, mistakes).await?)?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {
@@ -200,6 +208,33 @@ async fn run(command: Command) -> anyhow::Result<()> {
         Command::Openapi => println!("{}", serde_json::to_string_pretty(&openapi())?),
         Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
     }
+    Ok(())
+}
+
+async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
+    let limits = Limits::default();
+    keeper::keep(&app, &limits, true).await?;
+    let demo = Demo::new(app.clone(), limits.clone(), 4, 8);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if let Err(e) = keeper::keep(&app, &limits, false).await {
+                tracing::error!(error = %e, "the demo could not be kept in order");
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
+    tracing::info!("The demo is running at http://{}", listener.local_addr()?);
+    let routes = front::router(demo).layer(axum::middleware::from_fn(
+        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
+         mut request: axum::extract::Request,
+         next: axum::middleware::Next| async move {
+            request.extensions_mut().insert(Address(from.ip().to_string()));
+            next.run(request).await
+        },
+    ));
+    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, service).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
     Ok(())
 }
 
@@ -243,7 +278,10 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
 
 async fn load(app: &App, folder: &Folder, name: &str, overwrite: bool) -> anyhow::Result<()> {
     let actor = json!({ "kind": "command", "name": "Command line" });
-    let done = imports::run_folder(app, folder, name, overwrite, &actor).await?;
+    show_done(imports::run_folder(app, folder, name, overwrite, &actor).await?)
+}
+
+fn show_done(done: imports::Import) -> anyhow::Result<()> {
     if let Some(why) = done.failure {
         bail!(why);
     }

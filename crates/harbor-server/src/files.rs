@@ -12,7 +12,16 @@ pub enum Files {
         client: aws_sdk_s3::Client,
         bucket: String,
     },
+    /// The part of another store that belongs to one place, such as `imports/<place>/`.
+    Within {
+        files: Box<Files>,
+        place: String,
+    },
 }
+
+/// What a place may keep. Everything that leaves Harbor leaves as a file of another kind,
+/// such as `events/`, so nothing can leave a place.
+pub(crate) const KINDS: &[&str] = &["imports", "exports", "jobs"];
 
 /// Where a browser sends a file.
 pub enum Upload {
@@ -31,8 +40,17 @@ impl Files {
         Ok(folder.join(key))
     }
 
+    /// The key in the whole store of a file that one place knows as `key`.
+    fn within(place: &str, key: &str) -> anyhow::Result<String> {
+        match key.split_once('/') {
+            Some((kind, rest)) if KINDS.contains(&kind) => Ok(format!("{kind}/{place}/{rest}")),
+            _ => bail!("the demo keeps no files of this kind"),
+        }
+    }
+
     pub async fn put(&self, key: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
         match self {
+            Files::Within { files, place } => Box::pin(files.put(&Self::within(place, key)?, bytes)).await,
             Files::Folder(folder) => {
                 let path = Self::path(folder, key)?;
                 if let Some(parent) = path.parent() {
@@ -51,6 +69,7 @@ impl Files {
     /// The file, or nothing when it was never stored.
     pub async fn get(&self, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
         match self {
+            Files::Within { files, place } => Box::pin(files.get(&Self::within(place, key)?)).await,
             Files::Folder(folder) => match tokio::fs::read(Self::path(folder, key)?).await {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -67,6 +86,7 @@ impl Files {
 
     pub async fn remove(&self, key: &str) -> anyhow::Result<()> {
         match self {
+            Files::Within { files, place } => Box::pin(files.remove(&Self::within(place, key)?)).await,
             Files::Folder(folder) => match tokio::fs::remove_file(Self::path(folder, key)?).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("could not remove a file"),
                 _ => Ok(()),
@@ -79,8 +99,31 @@ impl Files {
         }
     }
 
+    /// Removes every file whose key starts with this.
+    pub async fn remove_under(&self, prefix: &str) -> anyhow::Result<()> {
+        match self {
+            Files::Within { .. } => bail!("only the whole store is cleared"),
+            Files::Folder(folder) => match tokio::fs::remove_dir_all(Self::path(folder, prefix)?).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("could not remove files"),
+                _ => Ok(()),
+            },
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket } => loop {
+                // What was listed is gone before the next look, so the first page is always enough.
+                let found = client.list_objects_v2().bucket(bucket).prefix(prefix).send().await.context("could not list files")?;
+                if found.contents().is_empty() {
+                    return Ok(());
+                }
+                for key in found.contents().iter().filter_map(|o| o.key()) {
+                    self.remove(key).await?;
+                }
+            },
+        }
+    }
+
     pub async fn upload(&self, key: &str, size: i64) -> anyhow::Result<Upload> {
         match self {
+            Files::Within { files, place } => Box::pin(files.upload(&Self::within(place, key)?, size)).await,
             Files::Folder(_) => {
                 let _ = (key, size);
                 Ok(Upload::Here)
@@ -97,6 +140,7 @@ impl Files {
     /// A short lived address to download from, when files are in a bucket.
     pub async fn link(&self, key: &str, name: &str) -> anyhow::Result<Option<String>> {
         match self {
+            Files::Within { files, place } => Box::pin(files.link(&Self::within(place, key)?, name)).await,
             Files::Folder(_) => {
                 let _ = (key, name);
                 Ok(None)
@@ -109,5 +153,27 @@ impl Files {
                 Ok(Some(request.uri().to_string()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_place_reaches_only_its_own_files() {
+        let whole = Files::Folder(tempfile::tempdir().unwrap().keep());
+        let of = |place: &str| Files::Within { files: Box::new(whole.clone()), place: place.into() };
+        let (a, b) = (of("a"), of("b"));
+        a.put("imports/1/0", b"mine".to_vec()).await.unwrap();
+        assert_eq!(whole.get("imports/a/1/0").await.unwrap().unwrap(), b"mine");
+        assert_eq!(b.get("imports/1/0").await.unwrap(), None);
+        for key in ["events/1", "updates/status.json", "hosted/1", "imports", ""] {
+            assert!(a.put(key, vec![]).await.is_err() && a.get(key).await.is_err(), "{key}");
+        }
+        // Not even with a key made to climb out.
+        assert!(b.get("imports/../a/1/0").await.is_err());
+        whole.remove_under("imports/a/").await.unwrap();
+        assert_eq!(a.get("imports/1/0").await.unwrap(), None);
     }
 }

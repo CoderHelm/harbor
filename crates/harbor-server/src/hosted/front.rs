@@ -1,0 +1,255 @@
+//! What stands in front of Harbor when it runs as the demo. It gives each visitor a copy of
+//! their own and hands every request to the copy its cookie opens.
+//!
+//! None of this is in the program's path on an install that is not a demo.
+
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Extension, Json, Router};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::OnceCell;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+use super::{Limits, Place, Places, Staff, ask_keeper};
+use crate::app::{App, dress, routes};
+use crate::auth::{self, SAME_SITE_HEADER};
+use crate::error::{Error, Result};
+use crate::{db, demo, web};
+
+/// How long the first request waits for a sleeping database before it says so.
+const PATIENCE: Duration = Duration::from_secs(3);
+
+/// Where a visitor calls from. Only the code in front of this may put it on a request.
+#[derive(Clone, Debug)]
+pub struct Address(pub String);
+
+pub struct Demo {
+    main: App,
+    places: Places,
+    routes: Router<App>,
+    limits: Limits,
+    sound: OnceCell<()>,
+}
+
+impl Demo {
+    pub fn new(main: App, limits: Limits, connections: u32, open: usize) -> Arc<Self> {
+        let places = Places::new(main.clone(), connections, open);
+        Arc::new(Self { main, places, routes: routes(), limits, sound: OnceCell::new() })
+    }
+
+    /// Nothing is served from a database that holds a real club.
+    async fn sound(&self) -> Result<()> {
+        self.sound.get_or_try_init(|| demo::only_invented(&self.main.pool)).await.copied()
+    }
+
+    /// The copy this caller's cookie opens.
+    async fn find(&self, headers: &HeaderMap) -> Result<Option<Place>> {
+        let Some(secret) = cookie_named(headers, self.cookie()) else { return Ok(None) };
+        self.sound().await?;
+        self.places.find(&secret).await
+    }
+
+    fn cookie(&self) -> &'static str {
+        if self.main.secure_cookie { "__Host-harbor-visit" } else { "harbor-visit" }
+    }
+
+    /// Harbor for the place a job file is for. None when its time was up.
+    pub async fn of_job(&self, key: &str) -> Result<Option<App>> {
+        self.sound().await?;
+        Ok(self.places.of_job(key).await?.map(|p| self.places.app(p)))
+    }
+}
+
+pub fn router(demo: Arc<Demo>) -> Router {
+    let calls = demo.main.may_call.clone();
+    let own = Router::new()
+        .route("/v1/demo", get(read).post(start))
+        .route("/v1/demo/staff", post(switch))
+        .route("/v1/demo/old-system.zip", get(old_system))
+        // Without a look at the database, so that asking does not wake it.
+        .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
+        .fallback(pass_on)
+        .with_state(demo);
+    dress(own, &calls)
+}
+
+fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
+    let all = headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';'));
+    all.filter_map(|c| c.trim().split_once('=')).find(|c| c.0 == name).map(|c| c.1.to_string())
+}
+
+/// Real sign-in and updates have no place here.
+fn is_off(method: &Method, path: &str) -> bool {
+    *method == Method::POST && matches!(path, "/v1/session" | "/v1/session/directory" | "/v1/updates")
+}
+
+async fn pass_on(State(demo): State<Arc<Demo>>, request: Request) -> Result<Response> {
+    let path = request.uri().path();
+    if !path.starts_with("/v1/") {
+        return Ok(web::demo_page(request.uri()));
+    }
+    if is_off(request.method(), path) {
+        return Err(Error::forbidden("This is switched off in the demo. It works in your own Harbor."));
+    }
+    let app = if matches!(path, "/v1/openapi.json" | "/v1/session/options") {
+        // The same for everyone, and read from no database.
+        demo.main.clone()
+    } else {
+        let found = demo.find(request.headers()).await?;
+        demo.places.app(found.ok_or_else(Error::signed_out)?)
+    };
+    // The answer is always one, because a router turns every failure into an answer.
+    Ok(demo.routes.clone().with_state(app).oneshot(request).await.unwrap_or_else(|never| match never {}))
+}
+
+#[derive(Serialize)]
+struct Visit {
+    ends_at: DateTime<Utc>,
+    /// Who the visitor can be. One when all staff can do the same.
+    staff: Vec<Staff>,
+}
+
+async fn read(State(demo): State<Arc<Demo>>, headers: HeaderMap) -> Result<Json<Visit>> {
+    let place = demo.find(&headers).await?.ok_or_else(Error::signed_out)?;
+    Ok(Json(Visit { ends_at: place.ends_at, staff: place.staff }))
+}
+
+fn same_site(headers: &HeaderMap) -> Result<()> {
+    if headers.contains_key(SAME_SITE_HEADER) {
+        return Ok(());
+    }
+    Err(Error::forbidden("Send the X-Harbor-Request header."))
+}
+
+/// How a visit stands: `ready`, `waking`, `making`, `full` or `enough`.
+fn standing(status: StatusCode, state: &str, next: Option<DateTime<Utc>>) -> Response {
+    (status, Json(json!({ "state": state, "next_at": next }))).into_response()
+}
+
+/// Lets a visitor in. Asked again every few seconds until it says `ready`.
+async fn start(State(demo): State<Arc<Demo>>, address: Option<Extension<Address>>, headers: HeaderMap) -> Result<Response> {
+    same_site(&headers)?;
+    let main = &demo.main;
+    match tokio::time::timeout(PATIENCE, main.pool.acquire()).await {
+        Ok(Ok(_)) => {}
+        // Asking is what wakes it.
+        Err(_) | Ok(Err(sqlx::Error::PoolTimedOut | sqlx::Error::Io(_))) => return Ok(standing(StatusCode::ACCEPTED, "waking", None)),
+        Ok(Err(sqlx::Error::Database(e))) if e.code().as_deref() == Some("57P03") => return Ok(standing(StatusCode::ACCEPTED, "waking", None)),
+        Ok(Err(e)) => return Err(e.into()),
+    }
+    demo.sound().await?;
+    if let Some(place) = demo.find(&headers).await? {
+        let who = place.staff.first().map(|s| s.id);
+        return enter(&demo, place, who, None).await;
+    }
+
+    let from = from(address.as_ref().map_or("", |a| &a.0.0));
+    let secret = auth::secret();
+    let ends_at = Utc::now() + demo.limits.lasts;
+    let mut tx = main.pool.begin().await?;
+    // One at a time, so the counts hold.
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(db::lock_key("demo visit")).execute(&mut *tx).await?;
+    let (all, theirs, next, their_next): (i64, i64, Option<DateTime<Utc>>, Option<DateTime<Utc>>) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE address_hash = $1), min(ends_at), min(ends_at) FILTER (WHERE address_hash = $1)
+         FROM platform.place WHERE state = 'taken' AND ends_at > now()",
+    )
+    .bind(&from)
+    .fetch_one(&mut *tx)
+    .await?;
+    if theirs >= demo.limits.from_one_address {
+        return Ok(standing(StatusCode::TOO_MANY_REQUESTS, "enough", their_next));
+    }
+    if all >= demo.limits.copies {
+        return Ok(standing(StatusCode::SERVICE_UNAVAILABLE, "full", next));
+    }
+    let taken: Option<(String, serde_json::Value)> = sqlx::query_as(
+        "UPDATE platform.place SET state = 'taken', token_hash = $1, address_hash = $2, ends_at = $3
+         WHERE name = (SELECT name FROM platform.place WHERE state = 'spare' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING name, staff",
+    )
+    .bind(auth::hash(&secret))
+    .bind(&from)
+    .bind(ends_at)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if let Err(e) = ask_keeper(main, &demo.limits).await {
+        // The visitor who has a copy goes in all the same. The clock asks again.
+        tracing::error!(error = %e, "nobody was asked for new copies");
+    }
+    let Some((name, staff)) = taken else { return Ok(standing(StatusCode::ACCEPTED, "making", None)) };
+    let place = Place { name, ends_at, staff: serde_json::from_value(staff)? };
+    let who = place.staff.first().map(|s| s.id);
+    enter(&demo, place, who, Some(&secret)).await
+}
+
+/// Signs the visitor in to their copy as one of its staff.
+async fn enter(demo: &Demo, place: Place, who: Option<Uuid>, secret: Option<&str>) -> Result<Response> {
+    let left = (place.ends_at - Utc::now()).num_seconds().max(0);
+    let who = who.ok_or_else(|| Error::Broken(anyhow::anyhow!("a copy of the demo has no staff")))?;
+    let signed_in = auth::start(&demo.places.app(place), who).await?;
+    let mut reply = standing(StatusCode::OK, "ready", None);
+    for cookie in signed_in.headers().get_all(header::SET_COOKIE) {
+        reply.headers_mut().append(header::SET_COOKIE, cookie.clone());
+    }
+    if let Some(secret) = secret {
+        let secure = if demo.main.secure_cookie { "; Secure" } else { "" };
+        let cookie = format!("{}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={left}{secure}", demo.cookie());
+        reply.headers_mut().append(header::SET_COOKIE, HeaderValue::from_str(&cookie).map_err(|e| Error::Broken(e.into()))?);
+    }
+    Ok(reply)
+}
+
+#[derive(Deserialize)]
+struct Be {
+    id: Uuid,
+}
+
+/// Become another of the invented staff, to see what their role allows.
+async fn switch(State(demo): State<Arc<Demo>>, headers: HeaderMap, Json(body): Json<Be>) -> Result<Response> {
+    same_site(&headers)?;
+    let place = demo.find(&headers).await?.ok_or_else(Error::signed_out)?;
+    if !place.staff.iter().any(|s| s.id == body.id) {
+        return Err(Error::not_found("member of staff"));
+    }
+    enter(&demo, place, Some(body.id), None).await
+}
+
+/// Files as another system might write them, to try a move with. Nobody in them is real.
+async fn old_system() -> Result<Response> {
+    let zip = crate::imports::zip_up(&demo::old_system(Utc::now().date_naive()))?;
+    let headers = [(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"saltmarsh-export.zip\"")];
+    Ok((headers, zip).into_response())
+}
+
+/// An address as it is kept: hashed, and for the long kind only the part one home or office shares.
+fn from(address: &str) -> String {
+    let shared = match address.parse::<IpAddr>().map(|a| a.to_canonical()) {
+        Ok(IpAddr::V6(a)) => format!("{:x?}", &a.segments()[..4]),
+        Ok(IpAddr::V4(a)) => a.to_string(),
+        Err(_) => "unknown".into(),
+    };
+    auth::hash(&format!("demo visitor {shared}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::from;
+
+    #[test]
+    fn an_address_counts_as_one_home() {
+        assert_eq!(from("2001:db8:1:2::9"), from("2001:db8:1:2:ffff::1"));
+        assert_ne!(from("2001:db8:1:2::9"), from("2001:db8:1:3::9"));
+        assert_eq!(from("::ffff:192.0.2.7"), from("192.0.2.7"));
+        assert_ne!(from("192.0.2.7"), from("192.0.2.8"));
+        assert_eq!(from("nonsense"), from(""));
+    }
+}

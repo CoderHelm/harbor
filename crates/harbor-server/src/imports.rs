@@ -26,6 +26,7 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
+use crate::hosted;
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
@@ -37,9 +38,17 @@ const MAX_PROBLEMS: usize = 10_000;
 
 /// Reads a zip into a folder. Files may sit in one folder inside it.
 pub fn unzip(bytes: &[u8], folder: &mut Folder) -> Result<()> {
+    unzip_up_to(bytes, folder, MAX_BYTES)
+}
+
+fn too_large(most: usize) -> Error {
+    Error::invalid("files", format!("The files are larger than {} MB together. Send them in more than one import.", most / 1024 / 1024))
+}
+
+fn unzip_up_to(bytes: &[u8], folder: &mut Folder, most: usize) -> Result<()> {
     let bad = |_| Error::invalid("files", "The zip could not be read. Make it again and send it once more.");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(bad)?;
-    let mut left = MAX_BYTES as u64;
+    let mut left = most as u64;
     for n in 0..zip.len() {
         let file = zip.by_index(n).map_err(bad)?;
         let path = file.name().map_err(bad)?.replace('\\', "/");
@@ -51,7 +60,7 @@ pub fn unzip(bytes: &[u8], folder: &mut Folder) -> Result<()> {
         // The size a zip claims can be a lie, so what comes out is counted.
         file.take(left + 1).read_to_end(&mut data).map_err(|_| bad(zip::result::ZipError::FileNotFound))?;
         if data.len() as u64 > left {
-            return Err(Error::invalid("files", "The files are larger than 150 MB together. Send them in more than one import."));
+            return Err(too_large(most));
         }
         left -= data.len() as u64;
         if folder.insert(name.clone(), data).is_some() {
@@ -88,17 +97,18 @@ pub fn read_own(path: &std::path::Path) -> anyhow::Result<Folder> {
 async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
     let files: Vec<(String, String)> =
         sqlx::query_as("SELECT name, object_key FROM platform.import_file WHERE batch_id = $1 ORDER BY name").bind(batch).fetch_all(&app.pool).await?;
+    let most = if app.place.is_some() { hosted::UNPACKED_BYTES } else { MAX_BYTES };
     let mut folder = Folder::new();
     for (name, key) in files {
         let bytes = app.files.get(&key).await?.ok_or_else(|| Error::conflict(format!("{name} did not arrive. Send the files again.")))?;
         if name.to_lowercase().ends_with(".zip") {
-            unzip(&bytes, &mut folder)?;
+            unzip_up_to(&bytes, &mut folder, most)?;
         } else {
             folder.insert(name, bytes);
         }
     }
-    if folder.values().map(Vec::len).sum::<usize>() > MAX_BYTES {
-        return Err(Error::invalid("files", "The files are larger than 150 MB together. Send them in more than one import."));
+    if folder.values().map(Vec::len).sum::<usize>() > most {
+        return Err(too_large(most));
     }
     Ok(folder)
 }
@@ -1145,7 +1155,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let total: i64 = body.files.iter().map(|f| f.size.max(0)).fold(0, i64::saturating_add);
     if total > MAX_BYTES as i64 {
-        return Err(Error::invalid("files", "The files are larger than 150 MB together. Send them in more than one import."));
+        return Err(too_large(MAX_BYTES));
     }
     let mut names = HashSet::new();
     for f in &body.files {
@@ -1164,6 +1174,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    if let Some(place) = &app.place {
+        place.allow_import(tx, body.files.len(), total).await?;
+    }
     let id = Uuid::now_v7();
     let actor = caller.actor();
     sqlx::query("INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, $2, 'receiving', $3, '[]')")

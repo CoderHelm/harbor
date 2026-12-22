@@ -14,7 +14,7 @@ Options: --name prod  --region us-east-1  --version v1.2.3  --email you@example.
 const STAGE = /^[a-z][a-z0-9]{0,14}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REGION = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
-const missing = (error) => /does not exist/.test(error.message);
+export const missing = (error) => /does not exist/.test(error.message);
 
 export function options(args) {
   const out = { command: "install", yes: false };
@@ -45,7 +45,7 @@ async function until(io, question, usual, fine, wrong) {
 }
 const yes = async (io, o, question, usual = "yes") => o.yes || /^y(es)?$/i.test(await io.ask(`${question} (yes/no)`, usual));
 
-async function signedIn(io) {
+export async function signedIn(io) {
   try {
     return await io.aws(["sts", "get-caller-identity"]);
   } catch (error) {
@@ -56,11 +56,11 @@ async function signedIn(io) {
   }
 }
 
-const stackOf = async (io, name, region) => (await io.aws(["cloudformation", "describe-stacks", "--stack-name", name], { region })).Stacks[0];
-const output = (stack, key) => stack.Outputs?.find((o) => o.OutputKey === key)?.OutputValue;
+export const stackOf = async (io, name, region) => (await io.aws(["cloudformation", "describe-stacks", "--stack-name", name], { region })).Stacks[0];
+export const output = (stack, key) => stack.Outputs?.find((o) => o.OutputKey === key)?.OutputValue;
 
 /** Waits for a stack to settle, saying what it is working on. */
-async function settle(io, name, region) {
+export async function settle(io, name, region) {
   let said = "";
   for (;;) {
     const stack = await stackOf(io, name, region);
@@ -71,7 +71,7 @@ async function settle(io, name, region) {
 }
 
 /** The first things that failed are the cause. What follows is the clean-up. */
-async function why(io, name, region) {
+export async function why(io, name, region) {
   const { StackEvents: events } = await io.aws(["cloudformation", "describe-stack-events", "--stack-name", name, "--max-items", "200"], { region });
   const failed = events.filter((e) => e.ResourceStatus.endsWith("_FAILED") && !/cancelled/i.test(e.ResourceStatusReason ?? "")).reverse().slice(0, 3);
   return failed.map((e) => `  ${e.LogicalResourceId}: ${e.ResourceStatusReason}`).join("\n");
@@ -81,7 +81,7 @@ async function why(io, name, region) {
  * CloudFormation takes a template this size only from a bucket. Harbor makes a private one
  * for the minutes it is needed and deletes it again.
  */
-async function withTemplate(io, { account, region, template }, use) {
+export async function withTemplate(io, { account, region, template }, use) {
   const bucket = `harbor-install-${account}-${region}-${Date.now().toString(36)}`;
   const folder = mkdtempSync(join(tmpdir(), "harbor-"));
   const file = join(folder, "harbor.json");

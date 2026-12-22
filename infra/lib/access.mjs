@@ -12,6 +12,7 @@
 import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags } from "./names.mjs";
 
 const own = (service, kind) => arn(service, `${kind}${NAME}*`);
+const ZONE = "arn:${AWS::Partition}:route53:::hostedzone/${HostedZone}";
 const tagged = { StringEquals: { "aws:ResourceTag/harbor:install": sub(NAME) } };
 
 export function access() {
@@ -52,6 +53,13 @@ export function access() {
     allow(["cognito-idp:*"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
     allow(["cognito-idp:DescribeUserPoolDomain"], "*"),
     allow(["cloudfront:*"], iam("distribution/*").replace(":iam:", ":cloudfront:"), { Condition: tagged }),
+    allow(["cloudfront:*"], iam(`function/${NAME}-*`).replace(":iam:", ":cloudfront:")),
+    // The certificate and records for the host name, and no other name in that zone.
+    allow(["acm:RequestCertificate", "acm:AddTagsToCertificate"], arn("acm", "*"), { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
+    allow(["acm:DescribeCertificate", "acm:DeleteCertificate", "acm:ListTagsForCertificate", "acm:RemoveTagsFromCertificate"], arn("acm", "certificate/*"), { Condition: tagged }),
+    allow("route53:ChangeResourceRecordSets", ZONE, { Condition: { "ForAllValues:StringLike": { "route53:ChangeResourceRecordSetsNormalizedRecordNames": [ref("Hostname"), sub("*.${Hostname}")] } } }),
+    allow(["route53:GetHostedZone", "route53:ListResourceRecordSets"], ZONE),
+    allow("route53:GetChange", "arn:${AWS::Partition}:route53:::change/*"),
     allow(["ec2:*"], "*", { Condition: tagged }),
     allow(["ec2:Describe*"], "*"),
     allow(["wafv2:*"], [arn("wafv2", `global/webacl/${NAME}/*`), arn("wafv2", "global/managedruleset/*/*")]),
