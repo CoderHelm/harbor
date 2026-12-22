@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import api, { ask, Failure, once, type Schemas } from "../../api";
 import { ago, many } from "../../format";
@@ -10,7 +10,7 @@ type Image = Schemas["ContentImageRow"];
 
 const useImages = (search: string) =>
   useInfiniteQuery({
-    queryKey: ["content-images", search], initialPageParam: undefined as string | undefined, placeholderData: (old) => old,
+    queryKey: ["content-images", search], initialPageParam: undefined as string | undefined, placeholderData: keepPreviousData,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/content/images", { params: { query: { search, after: pageParam } } })),
     getNextPageParam: (last) => last.next ?? undefined,
   });
@@ -28,7 +28,7 @@ function Send({ file, onClose, onDone }: { file: File; onClose: () => void; onDo
   useEffect(() => { const url = URL.createObjectURL(file); setSrc(url); return () => URL.revokeObjectURL(url); }, [file]);
   const send = useMutation({
     mutationFn: async () => {
-      const made = await ask(api.POST("/v1/content/images", { params: { header: once() }, body: { name: file.name, size: file.size, alt } }));
+      const made = await ask(api.POST("/v1/content/images", { headers: once(), body: { name: file.name, size: file.size, alt } }));
       const reply = await fetch(made.url, { method: "PUT", body: file, headers: made.url.startsWith("/") ? { "x-harbor-request": "1" } : {} }).catch(() => undefined);
       if (!reply?.ok) throw new Failure("The image did not arrive. Check your connection and try again.", 0);
       return ask(api.POST("/v1/content/images/{id}/finish", { params: { path: { id: made.id } } }));

@@ -25,7 +25,7 @@ export function New({ kind, start = {}, goesWith, onClose, onMade }: { kind: Kin
       const all = { ...values };
       const path = kind.fields.find((f) => f.type === "slug");
       if (path && !all[path.name]) all[path.name] = slug(String(all[kind.title_from] ?? "")).replace(/\//g, "-");
-      return ask(api.POST("/v1/content", { params: { header: once() }, body: { kind: kind.code, values: sent(all), goes_with: goesWith } }));
+      return ask(api.POST("/v1/content", { headers: once(), body: { kind: kind.code, values: sent(all), goes_with: goesWith } }));
     },
     onSuccess: (item) => {
       void client.invalidateQueries({ queryKey: ["content"] });
@@ -129,7 +129,7 @@ export function IntoRelease({ item, onClose, onDone }: { item: Item; onClose: ()
       const r = open.find((x) => x.id === to);
       return r
         ? ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, body: { add: [item.id] } }))
-        : ask(api.POST("/v1/content/releases", { params: { header: once() }, body: { name, add: [item.id] } }));
+        : ask(api.POST("/v1/content/releases", { headers: once(), body: { name, add: [item.id] } }));
     },
     onSuccess: () => { toast(`${item.title} is in the release.`); onDone(); onClose(); },
   });

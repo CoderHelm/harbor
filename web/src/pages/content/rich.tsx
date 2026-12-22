@@ -17,7 +17,7 @@ export function Rich({ blocks, fill, show = image }: { blocks: Block[] | undefin
   return <>{(blocks ?? []).map((b, n) => {
     if (b.type === "line") return <hr key={n} />;
     if (b.type === "image") return <figure key={n}><img src={show(b.image)} alt="" />{b.caption && <figcaption>{b.caption}</figcaption>}</figure>;
-    if (b.type === "list" || b.type === "numbers") {
+    if ("items" in b) {
       const items = b.items.map((i, m) => <li key={m}>{spans(i)}</li>);
       return b.type === "list" ? <ul key={n}>{items}</ul> : <ol key={n}>{items}</ol>;
     }
@@ -52,7 +52,7 @@ function draw(blocks: Block[]): DocumentFragment {
       figure.append(img);
       if (b.caption) { const c = document.createElement("figcaption"); c.textContent = b.caption; figure.append(c); }
       out.append(figure);
-    } else if (b.type === "list" || b.type === "numbers") {
+    } else if ("items" in b) {
       const list = document.createElement(b.type === "list" ? "ul" : "ol");
       for (const i of b.items) { const li = document.createElement("li"); add(li, i); list.append(li); }
       out.append(list);

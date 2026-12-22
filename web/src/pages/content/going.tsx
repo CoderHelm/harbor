@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, once, type Schemas } from "../../api";
@@ -48,7 +48,7 @@ function Named({ release, onClose, onDone }: { release?: Release; onClose: () =>
   const save = useMutation({
     mutationFn: () => release
       ? ask(api.PATCH("/v1/content/releases/{id}", { params: { path: { id: release.id }, header: { "If-Match": `"${release.version}"` } }, body: { name, starts_on: on ?? "" } }))
-      : ask(api.POST("/v1/content/releases", { params: { header: once() }, body: { name, starts_on: on ?? undefined } })),
+      : ask(api.POST("/v1/content/releases", { headers: once(), body: { name, starts_on: on ?? undefined } })),
     onSuccess: (r) => { onDone(r); onClose(); },
   });
   return (
@@ -127,7 +127,7 @@ export function OneRelease() {
       {!out && r.items.length > 0 && <Finish actions={<Button kind="blue" disabled={!r.ready} onClick={() => setOpen("publish")}>{r.starts_on ? "Set the day" : "Publish"}</Button>}>{r.ready ? `Everything is ready.${r.memberships ? ` ${keeps(r.memberships)}` : ""}` : `${many(stops.length, "thing")} to put right first.`}</Finish>}
       {open === "name" && <Named release={r} onClose={() => setOpen(undefined)} onDone={keep} />}
       {open === "publish" && (
-        <Sure title={`Publish ${r.name}`} button={r.starts_on ? `Set for ${date(r.starts_on)}` : "Publish now"} onClose={() => setOpen(undefined)} run={async () => { keep(await ask(api.POST("/v1/content/releases/{id}/publish", { params: { path: { id }, header: { "If-Match": `"${r.version}"`, ...once() } } }))); toast(r.starts_on ? `Set for ${date(r.starts_on)}.` : "Published."); }}>
+        <Sure title={`Publish ${r.name}`} button={r.starts_on ? `Set for ${date(r.starts_on)}` : "Publish now"} onClose={() => setOpen(undefined)} run={async () => { keep(await ask(api.POST("/v1/content/releases/{id}/publish", { params: { path: { id }, header: { "If-Match": `"${r.version}"` } }, headers: once() }))); toast(r.starts_on ? `Set for ${date(r.starts_on)}.` : "Published."); }}>
           {many(r.items.length, "change")} {r.items.length === 1 ? "goes" : "go"} out {r.starts_on ? `on ${date(r.starts_on)}` : "now"}, all of them or none.{r.memberships > 0 && ` ${keeps(r.memberships)}`}
         </Sure>
       )}
@@ -145,7 +145,7 @@ export function Calendar() {
   const now = today(), asked = params.get("month") ?? "";
   const first = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) ? `${asked}-01` : `${now.slice(0, 8)}01`;
   const begin = addDays(first, -weekdayOf(first)), end = addDays(addMonths(first, 1), -1);
-  const q = useQuery({ queryKey: ["content", "calendar", first], placeholderData: (old) => old, queryFn: () => ask(api.GET("/v1/content/calendar", { params: { query: { from: first, to: end } } })) });
+  const q = useQuery({ queryKey: ["content", "calendar", first], placeholderData: keepPreviousData, queryFn: () => ask(api.GET("/v1/content/calendar", { params: { query: { from: first, to: end } } })) });
   const all = (q.data ?? []).filter((c) => !club || !c.clubs.length || c.clubs.includes(club));
   const to = (by: number) => setParams({ month: addMonths(first, by).slice(0, 7) }, { replace: true });
   const days = Array.from({ length: 42 }, (_, n) => addDays(begin, n));
