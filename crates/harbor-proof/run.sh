@@ -7,6 +7,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
+story=${1:-}
 features=${PROOF_FEATURES:-stories,beside}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
@@ -16,7 +17,6 @@ stop() { docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"; }
 trap stop EXIT
 trap 'exit 130' INT TERM
 
-"$cargo" test --locked -p harbor-proof --features "$features" --no-run
 "$cargo" build --locked -p harbor-proof --bin proof-provider
 if [ -z "${PROOF_HARBOR:-}" ]; then
   "$cargo" build --locked -p harbor-server --bin harbor
@@ -45,4 +45,22 @@ done
 
 export PROOF_HARBOR PROOF_PROVIDER="$target/debug/proof-provider" PROOF_SHIFT="$work/shift" PROOF_CLOCK="$work/clock/shift"
 export PROOF_DATABASE="postgres://harbor:harbor@127.0.0.1:$port"
-"$cargo" test --locked -p harbor-proof --features "$features" --no-fail-fast -- "$@"
+
+# Each file is built and run by itself, so that one that does not compile hides no other.
+said=
+prove() {
+  part=$1
+  shift
+  echo "== $part"
+  if "$cargo" test --locked -p harbor-proof --features "$features" "$@"; then said="$said $part: passed."; else said="$said $part: FAILED."; fi
+}
+prove "the proof itself" --lib -- "$story"
+case ",$features," in
+  *,stories,*)
+    prove stories --test stories -- "$story"
+    prove readers --test readers -- "$story"
+    ;;
+esac
+case ",$features," in *,beside,*) prove beside --test beside -- "$story" ;; esac
+echo "==$said"
+case "$said" in *FAILED*) exit 1 ;; esac
