@@ -273,7 +273,10 @@ pub(super) async fn keep(db: &mut PgConnection, about: &MoveRow, turn: Uuid, day
     if billed.is_empty() || billed.iter().any(|b| !parts.iter().any(|p| p.payer == *b)) {
         return Err(Error::invalid("only", "Choose who was billed there from the ones who pay this bill."));
     }
-    for p in parts.into_iter().filter(|p| p.minor > 0 && !billed.contains(&p.payer)) {
+    for p in parts {
+        if p.minor <= 0 || billed.contains(&p.payer) {
+            continue;
+        }
         let line = |l: Line| PartLine {
             description: l.description,
             detail: l.detail,

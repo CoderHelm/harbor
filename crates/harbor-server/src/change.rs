@@ -129,6 +129,11 @@ impl Answer {
     pub fn new(status: StatusCode, version: i32, body: &impl Serialize) -> Result<Self> {
         Ok(Self { status, version: Some(version), body: serde_json::to_value(body)?, kept: without_secrets(body)? })
     }
+
+    /// For what has no version of its own to change next.
+    pub fn unversioned(status: StatusCode, body: &impl Serialize) -> Result<Self> {
+        Ok(Self { version: None, ..Self::new(status, 0, body)? })
+    }
 }
 
 impl IntoResponse for Answer {
