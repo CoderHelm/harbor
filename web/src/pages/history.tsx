@@ -9,7 +9,8 @@ import { Addresses } from "./settings/email";
 import "./activity.css";
 
 export type AuditEntry = Schemas["AuditEntry"];
-export type Find = Schemas["AuditFind"];
+type Asked = Schemas["AuditFind"];
+export type Find = { [K in keyof Asked]: Exclude<Asked[K], null> };
 
 /** The page of each thing a line can name, and what someone needs to open it. */
 const pages: Record<string, [to: (id: string) => string, needs: string]> = {
@@ -39,7 +40,7 @@ function Title({ entry: e, here }: { entry: AuditEntry; here?: string }) {
   for (const l of e.links) {
     const to = l.id !== here && address(pages, l.kind, l.id, session);
     if (!to) continue;
-    parts = parts.flatMap((p) => {
+    parts = parts.flatMap((p): ReactNode[] => {
       const at = typeof p === "string" ? p.indexOf(l.text) : -1;
       return typeof p === "string" && at >= 0 ? [p.slice(0, at), <Link key={l.id} className="link" to={to}><Addresses text={l.text} /></Link>, p.slice(at + l.text.length)] : [p];
     });

@@ -108,7 +108,7 @@ pub struct Said {
 }
 
 pub fn say(action: &str, told: &Told) -> Said {
-    let state = told.after["state"].as_str().or(told.after["change"].as_str());
+    let state = ["state", "change", "action"].iter().find_map(|k| told.after[k].as_str());
     let Some(row) = row(action, state) else {
         return Said { title: action.replace(['.', '_'], " "), details: vec![] };
     };

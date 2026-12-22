@@ -7,6 +7,7 @@ import { Button, Choose, Effect, Labelled, TextButton, Tick } from "../../ui";
 import { clubNames, full, grouped, guarded, right, sensitive, type Clubs, why } from "./rights";
 
 export type Staff = Schemas["StaffMember"];
+type Holds = { roles: Grant[]; group_roles: Grant[] };
 export type Role = Schemas["Role"];
 export type Grant = Schemas["Grant"];
 export type Club = Schemas["Club"];
@@ -97,12 +98,12 @@ export function GrantEditor({ grants, onChange, roles, clubs, session, every, ch
 }
 
 /** What someone can do after a change that they could not before, and the other way round. */
-export function changes(before: Staff, after: Staff, roles: Role[], every: string[], clubs: Club[]) {
-  const reach = (who: Staff, p: string) => {
+export function changes(before: Holds, after: Holds, roles: Role[], every: string[], clubs: Club[]) {
+  const reach = (who: Holds, p: string) => {
     const reasons = why(who, roles, p);
     return reasons.some((r) => !r.at) ? clubs.map((c) => c.id) : [...new Set(reasons.flatMap((r) => r.at ?? []))];
   };
-  const list = (from: Staff, to: Staff) => every.flatMap((p) => {
+  const list = (from: Holds, to: Holds) => every.flatMap((p) => {
     const had = reach(from, p);
     const more = reach(to, p).filter((c) => !had.includes(c));
     return more.length ? [{ permission: p, at: more.length === clubs.length ? null : more }] : [];

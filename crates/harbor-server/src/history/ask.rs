@@ -373,7 +373,7 @@ fn days(t: &mut Text, find: &mut AuditFind, today: NaiveDate) {
 fn money(word: &str, decimals: u32) -> Option<i64> {
     let number = word.trim_matches(|c: char| "$€£".contains(c)).replace(',', "");
     let value: f64 = number.parse().ok()?;
-    (value >= 0.0 && value < 1e12).then(|| (value * 10f64.powi(decimals as i32)).round() as i64)
+    (0.0..1e12).contains(&value).then(|| (value * 10f64.powi(decimals as i32)).round() as i64)
 }
 
 fn amounts(t: &mut Text, find: &mut AuditFind, decimals: u32) {

@@ -108,7 +108,7 @@ fn beyond(these: &[Grant], those: &[Grant], giving: bool) -> Vec<Grant> {
         Some(held) => match (&g.clubs, held) {
             (Some(now), Some(before)) => {
                 let more: Vec<Uuid> = now.iter().filter(|c| !before.contains(c)).copied().collect();
-                (!more.is_empty()).then(|| Grant { role_id: g.role_id, clubs: Some(more) })
+                (!more.is_empty()).then_some(Grant { role_id: g.role_id, clubs: Some(more) })
             }
             (None, Some(_)) => Some(g.clone()),
             // From every club to some of them.

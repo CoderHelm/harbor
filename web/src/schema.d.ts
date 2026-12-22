@@ -130,8 +130,79 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who did what, newest first. */
+        /**
+         * Who did what, newest first. Without `audit.read` it answers only about one person or one thing you may see,
+         *     and leaves out health, documents and access.
+         */
         get: operations["readAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The same lines as a file for a spreadsheet, up to 100,000 of them. */
+        get: operations["downloadAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ask who did something, as you would ask a person. */
+        get: operations["askAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the activity list can be filtered by. */
+        get: operations["listAuditFilters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log/gaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changes of the last 30 days that Harbor did not write down. The list is empty when all is well. */
+        get: operations["listAuditGaps"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3633,28 +3704,163 @@ export interface components {
             /** Format: int64 */
             count: number;
         };
+        AuditAnswer: {
+            /** @description The answer in words, when one line answers it. Days are written `2030-01-31`. */
+            answer?: string | null;
+            /** @description What was understood. Send the same to `/v1/audit-log` for more. */
+            find: components["schemas"]["AuditFind"];
+            /** @description Words that were not understood, and not used. */
+            missed: string[];
+            page: components["schemas"]["AuditPage"];
+            shown: components["schemas"]["AuditFilter"][];
+            /** @description Names that fit more than one. Choose, and ask again with its field. */
+            unsure: components["schemas"]["AuditUnsure"][];
+        };
+        AuditChoice: {
+            label: string;
+            /** @description What to send: words for `what`, an id for `by` and `club_id`. */
+            value: string;
+        };
+        AuditChoiceOf: {
+            /** @description `person_id`, `by`, `staff_user` or `api_key`. */
+            field: string;
+            label: string;
+            /** Format: uuid */
+            value: string;
+        };
+        AuditChoices: {
+            /** @description Staff and API keys. */
+            by: components["schemas"]["AuditChoice"][];
+            clubs: components["schemas"]["AuditChoice"][];
+            what: components["schemas"]["AuditChoice"][];
+        };
         AuditEntry: {
             action: string;
             actor: Record<string, never>;
             after?: Record<string, never> | null;
             before?: Record<string, never> | null;
+            /** @description Who did it, in words. */
+            by: string;
+            club?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /**
+             * Format: int32
+             * @description How many lines this one stands for. Ask for them with `part_of`.
+             */
+            count?: number | null;
+            details: string[];
+            /** @description The device it was done on. */
+            from?: string | null;
             /** Format: uuid */
             id: string;
+            links: components["schemas"]["AuditLink"][];
             /** Format: date-time */
             occurred_at: string;
             /** Format: uuid */
+            part_of?: string | null;
+            /** Format: uuid */
             person_id?: string | null;
+            /** @description Empty once their record was erased. */
             person_name?: string | null;
+            reason?: string | null;
             /** Format: uuid */
             subject_id: string;
-            /** @description The name of the member of staff, role, key or provider it is about. */
+            /** @description The name of what it is about, when it has one. */
             subject_name?: string | null;
             subject_type: string;
+            /** @description The time zone of the club, for showing the time. */
+            time_zone?: string | null;
+            /**
+             * Format: int32
+             * @description How often it happened within the hour, for something that was refused.
+             */
+            times?: number | null;
+            /** @description What was done, as a sentence. Days are written `2030-01-31` and amounts `135.45 USD`. */
+            title: string;
+            /**
+             * Format: uuid
+             * @description A second thing it is about, such as the class of a booking.
+             */
+            with_id?: string | null;
+        };
+        AuditFilter: {
+            /** @description `about`, `by`, `what`, `club` or `when`. */
+            field: string;
+            label: string;
+        };
+        AuditFind: {
+            /**
+             * Format: uuid
+             * @description The id of the last entry you have.
+             */
+            after?: string | null;
+            /** Format: int64 */
+            at_least_minor?: number | null;
+            /** Format: int64 */
+            at_most_minor?: number | null;
+            /**
+             * Format: uuid
+             * @description Who did it: the id of a member of staff, a key or a member.
+             */
+            by?: string | null;
+            /** Format: uuid */
+            club_id?: string | null;
+            /**
+             * Format: date
+             * @description The first day.
+             */
+            from?: string | null;
+            /** Format: int64 */
+            limit?: number | null;
+            /**
+             * Format: uuid
+             * @description The lines one line stands for.
+             */
+            part_of?: string | null;
+            /**
+             * Format: uuid
+             * @description Everything about this person.
+             */
+            person_id?: string | null;
+            /** Format: uuid */
+            subject_id?: string | null;
+            /** @description With `subject_id`: `membership`, `session`, `booking`, `staff_user`, `role`, `api_key` and so on. */
+            subject_type?: string | null;
+            /**
+             * Format: date
+             * @description The last day.
+             */
+            to?: string | null;
+            /** @description What was done, such as `membership cancel` or `access give`. All of the words have to fit. */
+            what?: string | null;
+        };
+        AuditGap: {
+            /** Format: date-time */
+            last_at: string;
+            /** @description The route that changed something and wrote nothing down. */
+            route: string;
+            /** Format: int64 */
+            times: number;
+        };
+        /** @description Something a line names, so that a page can link to it. */
+        AuditLink: {
+            /** Format: uuid */
+            id: string;
+            /** @description `person`, or a subject type such as `membership` or `staff_user`. */
+            kind: string;
+            /** @description Its name, as it stands in the title. */
+            text: string;
         };
         AuditPage: {
             entries: components["schemas"]["AuditEntry"][];
             /** Format: uuid */
             next?: string | null;
+        };
+        /** @description A name that fits more than one. */
+        AuditUnsure: {
+            choices: components["schemas"]["AuditChoiceOf"][];
+            word: string;
         };
         Away: {
             /** Format: date-time */
@@ -4693,6 +4899,7 @@ export interface components {
             /** Format: date */
             starts_on: string;
             state: string;
+            stopped?: components["schemas"]["HeldStop"] | null;
             /**
              * Format: date
              * @description Today at its club.
@@ -4720,6 +4927,17 @@ export interface components {
             /** Format: date */
             to?: string | null;
         };
+        /** @description A role someone has, and how they got it. */
+        HeldRole: {
+            /** @description Null for every club. */
+            clubs?: string[] | null;
+            /** Format: date-time */
+            given_at: string;
+            /** @description Null when it was given before this was kept. */
+            given_by?: string | null;
+            /** Format: uuid */
+            role_id: string;
+        };
         HeldShare: {
             /** Format: int32 */
             basis_points: number;
@@ -4730,6 +4948,14 @@ export interface components {
             from: string;
             /** Format: date */
             to?: string | null;
+        };
+        HeldStop: {
+            /** Format: date-time */
+            at: string;
+            by: string;
+            /** @description `cancel`, `buy_out`, `cool_off` or `freeze`. */
+            kind: string;
+            reason?: string | null;
         };
         Hold: {
             /** Format: uuid */
@@ -7933,7 +8159,7 @@ export interface components {
             /** @description What went wrong with their password account. */
             problem?: string | null;
             /** @description Roles given by name. */
-            roles: components["schemas"]["Grant"][];
+            roles: components["schemas"]["HeldRole"][];
             /** @description `active`, `invited` until the first sign in, `waiting` for a role, or `off`. */
             state: string;
             /** Format: int32 */
@@ -8700,7 +8926,24 @@ export interface operations {
     readAuditLog: {
         parameters: {
             query?: {
+                /** @description Everything about this person. */
                 person_id?: string;
+                /** @description With `subject_id`: `membership`, `session`, `booking`, `staff_user`, `role`, `api_key` and so on. */
+                subject_type?: string;
+                subject_id?: string;
+                /** @description Who did it: the id of a member of staff, a key or a member. */
+                by?: string;
+                /** @description What was done, such as `membership cancel` or `access give`. All of the words have to fit. */
+                what?: string;
+                club_id?: string;
+                /** @description The first day. */
+                from?: string;
+                /** @description The last day. */
+                to?: string;
+                at_least_minor?: number;
+                at_most_minor?: number;
+                /** @description The lines one line stands for. */
+                part_of?: string;
                 /** @description The id of the last entry you have. */
                 after?: string;
                 limit?: number;
@@ -8717,6 +8960,139 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadAuditLog: {
+        parameters: {
+            query?: {
+                /** @description Everything about this person. */
+                person_id?: string;
+                /** @description With `subject_id`: `membership`, `session`, `booking`, `staff_user`, `role`, `api_key` and so on. */
+                subject_type?: string;
+                subject_id?: string;
+                /** @description Who did it: the id of a member of staff, a key or a member. */
+                by?: string;
+                /** @description What was done, such as `membership cancel` or `access give`. All of the words have to fit. */
+                what?: string;
+                club_id?: string;
+                /** @description The first day. */
+                from?: string;
+                /** @description The last day. */
+                to?: string;
+                at_least_minor?: number;
+                at_most_minor?: number;
+                /** @description The lines one line stands for. */
+                part_of?: string;
+                /** @description The id of the last entry you have. */
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+        };
+    };
+    askAuditLog: {
+        parameters: {
+            query: {
+                /** @description Such as "who cancelled Wren Holt's membership". */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditAnswer"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listAuditFilters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditChoices"];
+                };
+            };
+        };
+    };
+    listAuditGaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditGap"][];
                 };
             };
         };
