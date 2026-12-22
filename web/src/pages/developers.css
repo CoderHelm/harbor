@@ -1,0 +1,6 @@
+.developer { max-width: 720px; }
+.developer .section > .field, .developer fieldset { margin-top: 20px; }
+.developer fieldset { border: 0; padding: 0; min-width: 0; }
+.developer legend { padding: 0; margin-bottom: 6px; color: var(--ink); font-weight: 600; }
+.developer textarea { font-variant-ligatures: none; }
+.developer > .actions { gap: 20px; }

@@ -114,6 +114,45 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/harbor.log"
 
+  packages:
+    name: Client and elements
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services: *database
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: packages
+      # The Rust job proves that openapi.json is what the program says.
+      - name: The client comes from the API description
+        working-directory: packages
+        run: npm run api && git diff --exit-code client/src/schema.d.ts
+      - name: Build, check and test
+        working-directory: packages
+        run: npm run build && npm run check && npm test && npm run size
+      - run: npm ci && npm run build
+        working-directory: examples/club-site
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked
+      - run: npx playwright install --with-deps chromium
+        working-directory: examples/club-site
+      - name: A club's own site in a browser
+        run: |
+          ./target/debug/harbor demo
+          ./target/debug/harbor serve --sample-parts > "$RUNNER_TEMP/harbor.log" 2>&1 &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:4600/v1/health
+          npm --prefix examples/club-site test
+      - name: What Harbor said
+        if: failure()
+        run: cat "$RUNNER_TEMP/harbor.log"
+
   infra:
     name: Infrastructure
     runs-on: ubuntu-latest

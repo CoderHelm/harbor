@@ -17,11 +17,12 @@ test.describe.configure({ mode: "parallel" });
 
 type Row = { id: string };
 const places: Record<string, string | ((get: (path: string) => Promise<unknown>) => Promise<string>)> = {
-  today: "/", members: "/members", plans: "/plans", "move data": "/move", activity: "/activity", updates: "/updates", "a wrong address": "/nowhere",
+  today: "/", members: "/members", plans: "/plans", "move data": "/move", activity: "/activity", updates: "/updates", developers: "/developers", "a new website": "/developers/new", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
   "signing in": "/sign-in",
+  "a website that is let in": async (get) => `/developers/${((await get("/v1/apps")) as Row[])[0]!.id}`,
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
