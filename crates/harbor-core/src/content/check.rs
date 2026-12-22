@@ -129,7 +129,7 @@ fn one(field: &Field, value: &Value, path: &str) -> Result<Option<Value>, Wrong>
                 // An empty row is kept: somebody has just added it.
                 out.push(Value::Object(fields(&field.fields, row, &format!("{path}.{n}."))?));
             }
-            Ok((!out.is_empty()).then(|| Value::Array(out)))
+            Ok((!out.is_empty()).then_some(Value::Array(out)))
         }
     }
 }

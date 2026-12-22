@@ -11,7 +11,7 @@ use sqlx::PgConnection;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, names, title, who};
+use super::{By, ItemAnswer, Kinds, Stored, by_code, covers, hold, ids_in, item, kind_of, names, stored, title, who};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
