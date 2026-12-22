@@ -7,13 +7,14 @@ mod common;
 
 use std::time::Instant;
 
-use adyen_help::{ACCOUNT, Fake, bring, files, item, moved};
+use adyen_help::{ACCOUNT, Fake, bring, files, into_folder, item, moved};
 use axum::http::StatusCode;
 use billing_help::month;
 use chrono::{Days, Months};
-use common::app;
+use common::{actor, app};
 use harbor::billing::owed::{Before, Since, billed_before, owed};
 use harbor::billing::{payments, runs};
+use harbor::imports::run_folder;
 use harbor::moving_payments::{proving, ready};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1389,6 +1390,52 @@ async fn turning_the_settings_on_after_the_switch_settles_it(pool: PgPool) {
     assert_eq!(m.notice(&[there(1, "NEW1", chrono::Utc::now())]).await, StatusCode::OK);
     assert_eq!(m.get("/v1/billing/unseen").await, json!([]));
     assert_eq!(beside(&m).await, [("Ada1 Moss".to_string(), false)]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_delivery_touches_how_somebody_pays_whom_harbor_charges(pool: PgPool) {
+    let m = moved(app(pool), files(2), 2).await;
+    let with = |from: &str, to: &str| {
+        let mut all = files(2);
+        let methods = &mut all.iter_mut().find(|f| f.0 == "payment_methods").unwrap().1;
+        assert!(methods.contains(from));
+        *methods = methods.replace(from, to);
+        all
+    };
+    let ways = async || m.texts("SELECT to_jsonb(p)::text FROM billing.payment_method p ORDER BY id").await;
+    // While the old system charges, a delivery changes what is stored.
+    let before = ways().await;
+    let done = bring(&m.app, &with("TOK1,SHOP1", "TOK8,SHOP1")).await;
+    assert_eq!(done.counts.iter().find(|c| c.file == "payment_methods").map(|c| (c.updated, c.held)), Some((1, 0)));
+    assert_ne!(ways().await, before);
+    bring(&m.app, &files(2)).await;
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+
+    let before = ways().await;
+    let first = format!("T1,P1,C1,adyen,TOK1,SHOP1,card,Visa ending 1001,1001,true,{ACCOUNT}\n");
+    let changed = with("TOK1,SHOP1,card,Visa ending 1001,1001", "TOK9,SHOP1,card,Visa ending 9009,9009");
+    let ended = {
+        let mut all = with(&first, &first.replace('\n', ",2020-01-01\n"));
+        let methods = &mut all.iter_mut().find(|f| f.0 == "payment_methods").unwrap().1;
+        *methods =
+            methods.replace("merchant_account\n", "merchant_account,ended_on\n").replace(&format!("1002,true,{ACCOUNT}\n"), &format!("1002,true,{ACCOUNT},\n"));
+        all
+    };
+    let added = with(&first, &format!("{}T9,P1,C1,adyen,TOK9,SHOP1,card,Visa ending 9009,9009,true,{ACCOUNT}\n", first.replace(",true,", ",false,")));
+    let gone = with(&first, "");
+    for (name, all, held) in [("changed", changed, 1), ("ended", ended, 1), ("added", added, 2), ("gone", gone, 0)] {
+        // Not even when whoever loads it asks to replace what is in Harbor.
+        for overwrite in [false, true] {
+            let done = run_folder(&m.app, &into_folder(&all), "old", overwrite, &actor()).await.unwrap();
+            assert_eq!(done.state, "done", "{name}: {:?}", done.failure);
+            let count = done.counts.iter().find(|c| c.file == "payment_methods").unwrap();
+            assert_eq!((count.created, count.updated, count.held), (0, 0, held), "{name}");
+            assert_eq!(ways().await, before, "{name}");
+        }
+    }
+    let waits = "SELECT source_key FROM platform.incoming_change WHERE file = 'payment_methods' AND settled_at IS NULL ORDER BY 1";
+    assert_eq!(m.texts(waits).await, ["T1", "T1", "T1", "T9"], "each waits for a person once");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
