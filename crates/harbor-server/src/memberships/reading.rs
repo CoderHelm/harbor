@@ -71,7 +71,7 @@ pub struct HeldShare {
 }
 
 #[derive(Clone, Serialize, ToSchema)]
-pub struct Entry {
+pub struct MembershipEntry {
     pub id: Uuid,
     pub membership_id: Option<Uuid>,
     /// The version to send in `If-Match` to undo it.
@@ -97,7 +97,7 @@ pub struct Entry {
 
 /// One membership, with everything about it that staff act on.
 #[derive(Serialize, ToSchema)]
-pub struct Held {
+pub struct HeldMembership {
     pub id: Uuid,
     pub version: i32,
     /// Today at its club.
@@ -130,14 +130,14 @@ pub struct Held {
     pub addons: Vec<HeldAddon>,
     pub shares: Vec<HeldShare>,
     /// What is planned, soonest first.
-    pub ahead: Vec<Entry>,
+    pub ahead: Vec<MembershipEntry>,
 }
 
-fn entries(r: &Record, names: &Names) -> Result<Vec<Entry>> {
+fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
     let built = r.built()?;
     let plan = |on: NaiveDate| built.life.term_on(on).plan.clone();
     let by = |v: &Value| v["name"].as_str().unwrap_or("Harbor").to_string();
-    let mut out: Vec<Entry> = r
+    let mut out: Vec<MembershipEntry> = r
         .changes
         .iter()
         .map(|c| {
@@ -145,7 +145,7 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<Entry>> {
             let idle = built.idle.iter().find(|i| i.0 == c.id).map(|i| i.1.clone());
             // Day after the last one is when a cancel takes effect. People think of the last day.
             let ends = matches!(c.details.0, What::Cancel { .. } | What::BuyOut { .. }) && c.effective_on > r.row.starts_on;
-            Entry {
+            MembershipEntry {
                 id: c.id,
                 membership_id: Some(r.row.id),
                 version: Some(r.row.version),
@@ -168,7 +168,7 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<Entry>> {
     if r.row.how.as_deref() == Some("joined")
         && let (Some(who), Some(at)) = (&r.row.began_by, r.row.began_at)
     {
-        out.push(Entry {
+        out.push(MembershipEntry {
             id: r.row.id,
             membership_id: Some(r.row.id),
             version: None,
@@ -187,7 +187,7 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<Entry>> {
             plan: Some(r.start.terms[0].plan.clone()),
         });
     } else {
-        out.push(Entry {
+        out.push(MembershipEntry {
             id: r.row.id,
             membership_id: Some(r.row.id),
             version: None,
@@ -210,9 +210,9 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<Entry>> {
 }
 
 /// The days that come by themselves: a freeze that ends, a last day. Shown with what people planned.
-fn by_itself(r: &Record, planned: &[Entry]) -> Result<Vec<Entry>> {
+fn by_itself(r: &Record, planned: &[MembershipEntry]) -> Result<Vec<MembershipEntry>> {
     let life = r.built()?.life;
-    let entry = |kind: &str, on: NaiveDate, title: &str, text: String| Entry {
+    let entry = |kind: &str, on: NaiveDate, title: &str, text: String| MembershipEntry {
         id: r.row.id,
         membership_id: Some(r.row.id),
         version: None,
@@ -250,7 +250,7 @@ fn by_itself(r: &Record, planned: &[Entry]) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<Held>> {
+async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembership>> {
     let names = Names::load(db, records).await?;
     let mut out = Vec::with_capacity(records.len());
     for r in records {
@@ -263,7 +263,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<Held>> {
         let approvers: Vec<Uuid> = life.prices.iter().chain(&life.extras).filter_map(|p| p.approved_by).collect();
         let approvers: std::collections::HashMap<Uuid, String> =
             sqlx::query_as("SELECT id, name FROM platform.staff_user WHERE id = ANY($1)").bind(approvers).fetch_all(&mut *db).await?.into_iter().collect();
-        let mut ahead: Vec<Entry> =
+        let mut ahead: Vec<MembershipEntry> =
             entries(r, &names)?.into_iter().filter(|e| matches!(e.state.as_str(), "scheduled" | "passed_over") && e.on >= r.today).collect();
         ahead.extend(by_itself(r, &ahead)?);
         ahead.sort_by_key(|e| e.on);
@@ -284,7 +284,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<Held>> {
             note: p.note.clone(),
             approved_by: p.approved_by.and_then(|a| approvers.get(&a).cloned()),
         };
-        out.push(Held {
+        out.push(HeldMembership {
             id: r.row.id,
             version: r.row.version,
             today: r.today,
@@ -366,8 +366,8 @@ async fn of_person(db: &mut PgConnection, person: Uuid, clubs: Option<Vec<Uuid>>
 
 /// Every membership of a person, with what is planned for each.
 #[utoipa::path(get, path = "/v1/people/{id}/memberships", operation_id = "readPersonMemberships", tag = "Memberships", params(("id" = Uuid, Path)),
-    responses((status = 200, body = [Held]), (status = 404, body = Problem)))]
-pub async fn person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<Held>>> {
+    responses((status = 200, body = [HeldMembership]), (status = 404, body = Problem)))]
+pub async fn person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Vec<HeldMembership>>> {
     let clubs = caller.clubs("memberships.read")?;
     let mut db = app.pool.acquire().await?;
     let id = people::now(&mut db, id).await?;
@@ -377,8 +377,8 @@ pub async fn person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 
 /// One membership.
 #[utoipa::path(get, path = "/v1/memberships/{id}", operation_id = "readMembership", tag = "Memberships", params(("id" = Uuid, Path)),
-    responses((status = 200, body = Held), (status = 404, body = Problem)))]
-pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Held>> {
+    responses((status = 200, body = HeldMembership), (status = 404, body = Problem)))]
+pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<HeldMembership>> {
     caller.need("memberships.read")?;
     let mut db = app.pool.acquire().await?;
     let records = store::load(&mut db, &[id], Utc::now()).await?;
@@ -390,9 +390,9 @@ pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
 #[derive(Serialize, ToSchema)]
 pub struct Timeline {
     /// What is ahead, soonest first.
-    pub ahead: Vec<Entry>,
+    pub ahead: Vec<MembershipEntry>,
     /// What was done, latest first.
-    pub past: Vec<Entry>,
+    pub past: Vec<MembershipEntry>,
 }
 
 /// Everything that was done to a person's memberships, household and record, and what is planned.
@@ -438,7 +438,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
             }
             _ => (after["title"].as_str().unwrap_or("Changed"), after["says"].as_str().unwrap_or_default().to_string()),
         };
-        past.push(Entry {
+        past.push(MembershipEntry {
             id: l.id,
             membership_id: None,
             version: None,
@@ -465,7 +465,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
 #[derive(Serialize, ToSchema)]
 pub struct Upcoming {
     #[serde(flatten)]
-    pub entry: Entry,
+    pub entry: MembershipEntry,
     pub person_id: Option<Uuid>,
     pub person: Option<String>,
     pub club: String,

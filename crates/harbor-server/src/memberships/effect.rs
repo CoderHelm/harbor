@@ -30,15 +30,15 @@ pub struct Moment {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
-pub struct Payment {
+pub struct ExpectedPayment {
     pub on: NaiveDate,
     pub amount_minor: i64,
     /// What the sum is made of, line by line. They add up to it.
-    pub parts: Vec<Part>,
+    pub parts: Vec<ExpectedPart>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
-pub struct Part {
+pub struct ExpectedPart {
     pub text: String,
     /// The days it is for. None for something owed once.
     pub from: Option<NaiveDate>,
@@ -51,7 +51,7 @@ pub struct Part {
     pub company_minor: i64,
 }
 
-fn parts(life: &Life, on: NaiveDate) -> Vec<Part> {
+fn parts(life: &Life, on: NaiveDate) -> Vec<ExpectedPart> {
     let mut out = Vec::new();
     for period in owed(life, on, on, 1) {
         for l in period.lines {
@@ -64,7 +64,7 @@ fn parts(life: &Life, on: NaiveDate) -> Vec<Part> {
             let dated = l.to < NaiveDate::MAX;
             let days = (l.to - l.from).num_days() + 1;
             let some = dated && days < l.of_days;
-            out.push(Part {
+            out.push(ExpectedPart {
                 text,
                 from: dated.then_some(l.from),
                 to: dated.then_some(l.to),
@@ -75,7 +75,7 @@ fn parts(life: &Life, on: NaiveDate) -> Vec<Part> {
             });
         }
     }
-    out.extend(life.charges.iter().filter(|c| c.on == on).map(|c| Part {
+    out.extend(life.charges.iter().filter(|c| c.on == on).map(|c| ExpectedPart {
         text: "To leave before the commitment ends".into(),
         from: None,
         to: None,
@@ -95,7 +95,7 @@ pub struct Outlook {
     pub ends_on: Option<NaiveDate>,
     pub commitment_ends_on: Option<NaiveDate>,
     /// The next time something is paid, after what was billed already.
-    pub next_payment: Option<Payment>,
+    pub next_payment: Option<ExpectedPayment>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -164,7 +164,7 @@ pub(super) fn outlook(life: &Life, today: NaiveDate, billed: Option<NaiveDate>) 
         moments,
         ends_on: life.ends_on,
         commitment_ends_on: life.commitment(),
-        next_payment: next_charge(life, from, 1).map(|(on, amount_minor)| Payment { on, amount_minor, parts: parts(life, on) }),
+        next_payment: next_charge(life, from, 1).map(|(on, amount_minor)| ExpectedPayment { on, amount_minor, parts: parts(life, on) }),
     }
 }
 

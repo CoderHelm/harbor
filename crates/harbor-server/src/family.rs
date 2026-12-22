@@ -46,7 +46,7 @@ pub struct Home {
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
-pub struct Tie {
+pub struct PersonTie {
     pub id: Uuid,
     pub version: i32,
     pub kind: String,
@@ -88,7 +88,7 @@ pub struct Employment {
 #[derive(Serialize, ToSchema)]
 pub struct Family {
     pub homes: Vec<Home>,
-    pub ties: Vec<Tie>,
+    pub ties: Vec<PersonTie>,
     pub kinds: Vec<TieKind>,
     pub blocks: Vec<crate::blocks::Block>,
     /// Other records that were made one with this.
