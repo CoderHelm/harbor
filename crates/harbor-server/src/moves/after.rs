@@ -51,6 +51,16 @@ pub(crate) async fn left(db: &mut PgConnection, about: &MoveRow) -> Result<(Vec<
             left.push(format!("The first billing day was {day}, and Harbor has billed nobody."));
         }
     }
+    let again: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id
+         WHERE c.move_id = $1 AND c.file = 'membership_changes' AND c.state = 'harbor' AND c.after ->> 'again' = 'true' AND NOT t.rehearsal",
+    )
+    .bind(about.id)
+    .fetch_one(&mut *db)
+    .await?;
+    if again > 0 {
+        left.push(format!("Changes to memberships from the last time Harbor ran this club that have to be made again: {again}."));
+    }
     let open = super::turn::unanswered(db, about).await?;
     if open > 0 {
         left.push(format!("Days nobody has billed: {open} still to answer for."));

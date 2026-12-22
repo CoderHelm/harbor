@@ -32,7 +32,24 @@ What no export shows is on the list too: a freeze or a cancellation planned for 
 
 ![The changes to type into the old system](images/back.png)
 
-For a change your old system has no place for, say **Only in Harbor**. If the old value was right after all, say **Keep theirs**. For a new member, write the number your old system gave, so that Harbor recognises them.
+For every change you can choose one of three things:
+
+| You say | What Harbor does |
+| --- | --- |
+| Nothing, it is still to type in | Harbor keeps its own value until an export shows it |
+| **Only in Harbor** | Harbor keeps it. Your old system has no place for it |
+| **Keep theirs** | Your old system is right. Harbor takes its value, and takes out what was added in Harbor |
+
+What was taken out does not come back by itself. If it was right after all, add it in your old system, and the next export brings it.
+
+For a new member or a new membership, press **Write its number there** and enter the number your old system gave. Harbor finds most of them by itself. **When it is not sure, it asks.** A membership sold on the 3rd and typed in there as the 20th could be one or two. Harbor does not load the second one, and names it under the refused rows, until you have said which it is.
+
+## Before you switch again
+
+- **No change may be open.** Harbor does not start a second switch before each one is dealt with.
+- **Extras, company shares and planned changes** marked "Only in Harbor" are not on the membership any more. After the next switch, Harbor lists them under **After** as **To make again**. Do it before the first bills go out, because nobody pays for them until then.
+- **What Harbor billed the first time stays billed.** The bills are never worked out again.
+- A fee for leaving early says whether Harbor has billed it. If nobody has, bill it in your old system.
 
 **As long as a change is open, no export writes over it.** That is how nothing is lost, also when the typing takes a week.
 

@@ -201,7 +201,7 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
         "SELECT p.id AS person_id, p.first_name || ' ' || p.last_name AS name, CASE WHEN t.id IS NULL THEN 'missing' ELSE 'unproven' END AS state, t.label,
            r.reason, r.actor ->> 'name' AS reason_by
          FROM billing.account a JOIN people.person p ON p.id = a.person_id
-         LEFT JOIN LATERAL (SELECT id, label FROM billing.payment_method WHERE account_id = a.id ORDER BY is_default DESC, id LIMIT 1) t ON true
+         LEFT JOIN LATERAL (SELECT id, label FROM billing.payment_method WHERE account_id = a.id AND ended_at IS NULL ORDER BY is_default DESC, id LIMIT 1) t ON true
          LEFT JOIN platform.move_reason r ON r.move_id = $2 AND r.about = 'payer' AND r.key = p.id::text AND r.ended_at IS NULL
          WHERE a.club_id = $1 AND EXISTS (SELECT 1 FROM memberships.membership m JOIN catalog.plan c ON c.id = m.plan_id WHERE m.account_id = a.id AND m.state <> 'ended'
            AND c.billing_cadence <> 'once' AND (SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0)
