@@ -3591,3 +3591,54 @@ async fn who_moved_whom_can_be_asked_by_club_and_by_member(pool: PgPool) {
         sqlx::query_scalar("SELECT after ->> 'reason' FROM platform.audit_log WHERE action = 'move.return_started'").fetch_one(&pool).await.unwrap();
     assert_eq!(why, "The desk is not ready");
 }
+
+/// Prints how long the pages of a move take with many members. MEMBERS says how many, and without it 100,000.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+#[ignore = "takes minutes: cargo test --release --test moves pages_of_a_large_move -- --ignored --nocapture"]
+async fn pages_of_a_large_move(pool: PgPool) {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+    let members: usize = std::env::var("MEMBERS").map_or(100_000, |n| n.parse().unwrap());
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    let mut files = clubs(&[]);
+    let through = month(0) - chrono::Days::new(1);
+    let mut more: [(&str, String); 6] = ["people", "contacts", "memberships", "membership_people", "payment_methods", "balances"].map(|f| (f, String::new()));
+    for n in 0..members {
+        let club = if n % 4 == 0 { "S" } else { "N" };
+        // One in a hundred cannot be read, so every list has rows on it.
+        let price = if n % 100 == 7 { "eighty" } else { "80.00" };
+        for (file, text) in &mut more {
+            match *file {
+                "people" => writeln!(text, "p{n},Ada,Moss {n},1980-02-03,{club}"),
+                "contacts" => writeln!(text, "c{n},p{n},email,ada{n}@example.com,true"),
+                "memberships" => writeln!(text, "a{n},solo,{club},p{n},active,2020-01-01,{price},USD,{through}"),
+                "membership_people" => writeln!(text, "ap{n},a{n},p{n}"),
+                "payment_methods" => writeln!(text, "w{n},p{n},{club},demo,tok_{n},card,true"),
+                _ if n % 20 == 0 => writeln!(text, "o{n},p{n},{club},20.00,USD,{through}"),
+                _ => Ok(()),
+            }
+            .unwrap();
+        }
+    }
+    for (file, text) in more {
+        files.get_mut(&format!("{file}.csv")).unwrap().extend(text.into_bytes());
+    }
+    for what in ["The first import", "The same again"] {
+        let begun = Instant::now();
+        load(&app, &files).await;
+        println!("{what} of {members} members: {:.1} s", begun.elapsed().as_secs_f64());
+    }
+    nobody_shares(&boss, &north).await;
+    let of = format!("/v1/moves/{north}");
+    for page in ["", "/who-pays", "/refused"] {
+        let mut took = Vec::new();
+        for _ in 0..5 {
+            let begun = Instant::now();
+            assert_eq!(boss.get(&format!("{of}{page}")).await.status, 200);
+            took.push(begun.elapsed().as_millis());
+        }
+        println!("GET /v1/moves/{{id}}{page}: {took:?} ms");
+    }
+}
