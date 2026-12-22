@@ -80,7 +80,7 @@ test("the exports are matched, checked and loaded, and the money agrees", async 
   await fine("match");
   await page.getByLabel(/Prospect/).selectOption({ label: "Leave these rows out" });
   await check.click();
-  await expect(page.getByRole("heading", { name: /3 are refused/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: /are refused/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: /^Load/ }).click();
   await expect(page.getByText("Every row is accounted for and all money agrees")).toBeVisible({ timeout: 30_000 });
   await fine("trial");

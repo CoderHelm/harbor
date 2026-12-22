@@ -424,8 +424,9 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
                 .get(key)
                 .await?
                 .ok_or_else(|| Error::conflict("What this club was at the switch cannot be read, so going back is on hold. Nothing is lost."))?;
-            let before: Snapshot = serde_json::from_slice(&before)?;
+            let mut before: Snapshot = serde_json::from_slice(&before)?;
             let now = handback::snapshot(&mut tx, &scope, &source, Some(&before)).await?;
+            handback::known_there(&mut tx, &mut before, &now).await?;
             let changes = handback::diff(&before, &now);
             handback::keep(&mut tx, work.move_id, id, &source, &changes, &now).await?;
             handback::hand_over(&mut tx, &source, &scope, &now).await?;

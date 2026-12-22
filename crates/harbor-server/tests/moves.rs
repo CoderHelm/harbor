@@ -366,7 +366,7 @@ async fn gates_hold_a_club_until_someone_with_the_right_says_why(pool: PgPool) {
     // The other club is where it was, and exports go on changing it.
     let all = boss.get("/v1/moves").await.body;
     let of = |id: &str| all.as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!((&of(&north)["state"], &of(&south)["state"], &of(&south)["next"]), (&json!("switched"), &json!("preparing"), &json!("look")), "{all}");
+    assert_eq!((&of(&north)["state"], &of(&south)["state"], &of(&south)["next"]), (&json!("switched"), &json!("preparing"), &json!("collect")), "{all}");
     let next = load(&app, &clubs(&[("contacts", "0101", "0198"), ("contacts", "0102", "0197")])).await;
     assert_eq!((sums(&next).1, sums(&next).3), (1, 1), "South changed, and North was held");
     let incoming = boss.get(&format!("/v1/moves/{north}/incoming")).await.body;

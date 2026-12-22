@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use harbor_core::moving::Facts;
 use serde::Serialize;
-use serde_json::{Map, Value};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;

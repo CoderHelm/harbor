@@ -63,12 +63,15 @@ pub async fn snapshot(db: &mut PgConnection, scope: &Scope, source: &str, before
         .bind(accounts.iter().map(|a| a.0).collect::<Vec<_>>())
         .fetch_all(&mut *db)
         .await?;
-    // What belongs to a person and to no club goes with their home club.
-    let people: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM people.person WHERE id = ANY($1) AND (home_club_id = $2 OR home_club_id IS NULL)")
-        .bind(&people)
-        .bind(club)
-        .fetch_all(&mut *db)
-        .await?;
+    // What belongs to a person and to no club goes with their home club. Somebody who changed clubs since then may have a new note too.
+    let were: Vec<Uuid> = before.and_then(|b| b.get("people")).into_iter().flat_map(|r| r.keys()).filter_map(|id| id.parse().ok()).collect();
+    let people: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people.person WHERE id = ANY($1) AND (home_club_id = $2 OR home_club_id IS NULL) OR id = ANY($3)")
+            .bind(&people)
+            .bind(club)
+            .bind(were)
+            .fetch_all(&mut *db)
+            .await?;
     let texts = |ids: &mut dyn Iterator<Item = Uuid>| ids.map(|i| i.to_string()).collect::<Vec<_>>();
     let people = texts(&mut people.iter().copied());
     let plans = texts(&mut memberships.iter().map(|m| m.1));
@@ -139,6 +142,25 @@ pub struct Change {
     pub before: Map<String, Value>,
     /// The whole row now. Empty for a row that was removed.
     pub after: Map<String, Value>,
+}
+
+/// Days the current system billed itself are no news to it, so they do not count as a change.
+pub async fn known_there(db: &mut PgConnection, before: &mut Snapshot, now: &Snapshot) -> Result<()> {
+    let Some(was) = before.get_mut("memberships") else { return Ok(()) };
+    let theirs: Vec<String> = sqlx::query_scalar(
+        "SELECT m.id::text FROM memberships.membership m WHERE m.id = ANY($1::uuid[])
+         AND EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.last_day = m.billed_through AND d.billed_by <> 'harbor')",
+    )
+    .bind(was.keys().cloned().collect::<Vec<_>>())
+    .fetch_all(db)
+    .await?;
+    for id in theirs {
+        let through = now.get("memberships").and_then(|m| m.get(&id)).and_then(|m| m.get("billed_through"));
+        if let (Some(row), Some(through)) = (was.get_mut(&id), through) {
+            row.insert("billed_through".into(), through.clone());
+        }
+    }
+    Ok(())
 }
 
 pub fn diff(before: &Snapshot, now: &Snapshot) -> Vec<Change> {

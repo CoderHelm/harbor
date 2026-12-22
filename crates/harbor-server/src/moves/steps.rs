@@ -80,8 +80,11 @@ pub struct Refused {
 
 pub(crate) async fn refused_groups(db: &mut PgConnection, about: &MoveRow) -> Result<Vec<Refused>> {
     let mut groups: Vec<Refused> = sqlx::query_as(
-        "SELECT coalesce(their_file, file) AS file, column_name AS \"column\", message, count(*) AS rows, (array_agg(coalesce(their_line, line) ORDER BY line) FILTER (WHERE line IS NOT NULL))[1:10] AS lines
-         FROM platform.import_problem WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1)
+        "SELECT coalesce(their_file, file) AS file, column_name AS \"column\", message, count(*) AS rows, coalesce((array_agg(coalesce(their_line, line) ORDER BY line) FILTER (WHERE line IS NOT NULL))[1:10], '{}') AS lines
+         -- A person who is refused takes the phone number on the same line along. That is one thing to look at, and the first problem is the cause.
+         FROM (SELECT DISTINCT ON (coalesce(their_file, file), coalesce(their_line, line, -id)) * FROM platform.import_problem
+           WHERE severity = 'refused' AND batch_id = (SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole ORDER BY finished_at DESC LIMIT 1)
+           ORDER BY coalesce(their_file, file), coalesce(their_line, line, -id), id) p
          GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 3",
     )
     .bind(&about.source)
