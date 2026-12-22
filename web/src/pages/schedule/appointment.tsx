@@ -9,7 +9,8 @@ import { clockOf, dayOf, shift } from "./plan";
 /** Time with a coach: what for, then the first two weeks of free times. */
 export function AppointmentForm({ person, onClose }: { person: { id: string; first_name: string }; onClose: () => void }) {
   const { clubs, id: first } = useOneClub();
-  const [club, setClub] = useState(first);
+  const [other, setClub] = useState<string>();
+  const club = other ?? first;
   const lists = useLists(club);
   const kinds = new Set(lists.setup?.activity_kinds.filter((k) => k.books === "time").map((k) => k.code));
   const offered = lists.activities.filter((a) => kinds.has(a.kind));
