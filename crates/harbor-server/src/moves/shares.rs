@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, csv_file, hold, joins, one};
+use super::{MoveRow, Why, csv_file, decides, hold, joins, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::{self, Invoice, Line, New};
@@ -354,6 +354,7 @@ pub async fn bill(
     Json(body): Json<BillOpenPart>,
 ) -> Result<Answer> {
     caller.need("billing.write")?;
+    decides(&caller)?;
     if !body.not_billed_elsewhere {
         return Err(Error::invalid("not_billed_elsewhere", "Make sure first that the other system has not billed it."));
     }
@@ -406,6 +407,7 @@ pub async fn bill(
     responses((status = 200, body = OpenPart), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Path<(Uuid, Uuid)>, headers: HeaderMap, Json(body): Json<Why>) -> Result<Answer> {
     caller.need("billing.write")?;
+    decides(&caller)?;
     let why = body.text()?.to_string();
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/parts/{part}/waive"));
     let tx = &mut change.tx;

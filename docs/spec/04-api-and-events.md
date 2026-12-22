@@ -40,6 +40,8 @@ The `type` of an error says when a session needs something: `signed_out`, `locke
 
 Inviting staff, roles, providers and keys take a person. A key is refused there, whatever it was given.
 
+In a move, a key delivers files and reads. Switching, going back, confirming that the other system stopped, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
+
 ## Events
 
 Every change writes one row to `outbox_event` in the same transaction. Either both exist or neither does. On AWS each event is then put on the EventBridge bus named in the outputs of the stack, where a rule can send it to a queue, a function or another account.

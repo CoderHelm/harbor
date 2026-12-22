@@ -76,7 +76,7 @@ export function Switch({ move: m }: { move: Move }) {
 
 function Gates({ move: m }: { move: Move }) {
   const [over, setOver] = useState<Gate>();
-  const pass = useDo((reason: string, key) => ask(api.PUT("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate: over!.key } }, headers: key, body: { reason } })), () => setOver(undefined));
+  const pass = useDo((reason: string, key) => sure(() => api.PUT("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate: over!.key } }, headers: key, body: { reason } })), () => setOver(undefined));
   const keep = useDo((gate: string) => ask(api.DELETE("/v1/moves/{id}/gates/{gate}/pass", { params: { path: { id: m.id, gate } } })));
   const open = m.state === "preparing";
   return (
