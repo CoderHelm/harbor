@@ -1,33 +1,64 @@
-# Events and webhooks
+---
+description: Let your own software hear about each change to members, memberships, the schedule and bills.
+also: webhooks eventbridge notify sync integration subscribe push
+---
 
-Each change to a person or to the schedule, and each finished import, leaves an event, saved in the same transaction. On AWS it is put on an EventBridge bus in your account, where your own software can pick it up.
+# Hear about changes
 
-The shape of an event and what is promised about delivery are in [API and events](spec/04-api-and-events.md#events).
+At the end your own software is told when somebody is added, books a class or freezes, a moment after it happens. On AWS, Harbor puts each change on an EventBridge bus in your account.
 
-## The events there are
+There are no webhooks yet.
 
-| `type` | When | `data` |
-| --- | --- | --- |
-| `person.created` | A person is added | Empty |
-| `person.updated` | A person is changed | `changed`: the names of the fields |
-| `person.note_added` | A note is written | `note_id` |
-| `session.*`, `booking.*`, `enrolment.*`, `cover.*` and others | The schedule changes, or somebody books, comes or gives a place back | [The list](spec/04-api-and-events.md#what-the-schedule-tells) |
-| `import.finished` | An import has loaded | `source`, `reconciled`, and how many rows were `created`, `updated`, `same`, `kept` and `refused` |
+## Listen on AWS
 
-An event never holds a name, an email or the text of a note. Ask the API for those, with your own key.
+1. Open the stack's **Outputs** and find **EventBus**. The bus has the same name as the install.
+2. Make a rule on that bus. This pattern matches new people and people who changed:
 
-## Listening on AWS
+   ```json
+   {
+     "detail-type": ["person.created", "person.updated"]
+   }
+   ```
 
-The bus is in the stack's outputs as **EventBus**, and has the same name as the install. Make a rule on it, and send what it matches to a queue, a function or another account. This pattern matches new people:
-
-```json
-{
-  "detail-type": ["person.created"]
-}
-```
+3. Send what it matches to a queue, a function or another account.
 
 On your own machine there is no bus. Events are written as files under `events/` in the files folder, one event on each line.
 
-## Webhooks
+## What you get
 
-There are none yet. How they will work is settled in [the spec](spec/04-api-and-events.md#webhooks), and they are part of the second milestone on the [roadmap](spec/08-roadmap.md).
+```json
+{
+  "id": "01a29fe8-3d80-7151-98ec-41e2a166a131",
+  "type": "person.updated",
+  "version": 1,
+  "occurred_at": "2030-04-02T14:05:11Z",
+  "subject": { "type": "person", "id": "01a29fe8-3743-7280-8c99-c5aa5d1fc051" },
+  "sequence": 4,
+  "actor": { "kind": "staff", "id": "01a29fcc-d0cf-7230-ae25-95d7a4e95bd0" },
+  "data": { "changed": ["preferred_name"] }
+}
+```
+
+An event has ids and says which fields changed. It has no name, email, address or card of a member. Ask the API for those, with [a key of your own](developers/keys-and-rules.md).
+
+`actor` is who did it: `staff`, `key` for a program, or `harbor` when it happened by itself.
+
+- **The same event can come twice.** Remember the `id` of those you have handled.
+- **The order is not promised.** Keep the highest `sequence` you have seen for each subject, and drop what is older.
+- **An import is one event**, `import.finished`, and not one for each row.
+
+## The events there are
+
+| About | Types |
+| --- | --- |
+| People | `person.created`, `person.updated`, `person.note_added`, `person.merged`, `person.blocked`, `person.unblocked` |
+| Families and companies | `household.changed`, `relationship.changed`, `company.added`, `company.changed` |
+| Memberships | `membership.joined`, `membership.change_made`, `membership.change_applied`, `membership.change_undone`, `membership.state_changed` |
+| Classes | `session.created`, `session.published`, `session.changed`, `session.cancelled` |
+| Bookings | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled`, `booking.attended`, `booking.missed` |
+| Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |
+| Cover | `cover.asked`, `cover.taken`, `cover.withdrawn` |
+| Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened` |
+| Moving in | `import.finished` |
+
+If you keep your own copy of members, listen for `person.merged` too. [API and events](spec/04-api-and-events.md#events) says what is in `data` for each, and names the rarer ones.

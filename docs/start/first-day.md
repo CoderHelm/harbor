@@ -48,6 +48,6 @@ Your administrator can give a role more. [What each role can do](../staff/roles.
 
 | What you see | What to do |
 | --- | --- |
-| A page that says you have no role yet | You are signed in, and nobody has said what you may do. Ask your administrator |
-| Someone changed this since you opened it. | A colleague was faster. Load the page again and repeat your change |
-| You lost the phone with the authenticator app | Ask an administrator to [reset your second step](../staff/second-step.md) |
+| A page that says you have no role yet | You are signed in, and nobody has said what you may do. Ask your administrator. |
+| Someone changed this since you opened it. | A colleague was faster. Load the page again and repeat your change. |
+| You lost the phone with the authenticator app | Ask an administrator to [reset your second step](../staff/second-step.md). |

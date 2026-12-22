@@ -5,7 +5,7 @@ who: Any role that can change memberships, such as Member services or Club manag
 also: price increase raise cost more yearly percent
 ---
 
-# Raise a price for everybody on a plan
+# Raise a plan's price
 
 Each member pays the new price from their next payment on or after the day you choose. Before anything is planned you read the whole list.
 
@@ -32,6 +32,6 @@ Harbor does not write to your members about it. Tell them yourself, in the time 
 
 | What it says | What to do |
 | --- | --- |
-| Choose a day that is still ahead. | An increase cannot begin today or earlier |
-| Nobody is left in this increase. | Everybody was left out. Look at the reasons in the list |
-| Their price was $129.00 when this was looked at, and is $119.00 now. | Somebody changed this member in between, so nothing happened to them. Do it by hand if it is right |
+| Choose a day that is still ahead. | An increase cannot begin today or earlier. |
+| Nobody is left in this increase. | Everybody was left out. Look at the reasons in the list. |
+| Their price was $129.00 when this was looked at, and is $119.00 now. | Somebody changed this member in between, so nothing happened to them. Do it by hand if it is right. |

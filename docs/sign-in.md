@@ -128,9 +128,9 @@ Taking payments and giving money back are two choices, off by default and marked
 
 | What you see | What to do |
 | --- | --- |
-| The provider does not accept Harbor's client ID and secret | The secret ran out or was pasted wrong. Make a new one and paste it. The provider stays on |
-| The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider |
-| Someone with this email already signs in another way | They sign in that way, and add this one under their own name |
-| After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again |
+| The provider does not accept Harbor's client ID and secret | The secret ran out or was pasted wrong. Make a new one and paste it. The provider stays on. |
+| The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider. |
+| Someone with this email already signs in another way | They sign in that way, and add this one under their own name. |
+| After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again. |
 
 Every sign in, every refusal with its reason, and every change to staff, roles, providers and keys is under **Activity**.

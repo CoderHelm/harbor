@@ -36,7 +36,7 @@ To run last season again, make the new season from it. Harbor copies the program
 
 | What it says | What to do |
 | --- | --- |
-| Sign up opens on a later day | Wait, or let the person in with a reason |
-| They are already enrolled. | Look at the list of the program |
-| This is for certain ages, and no birth date is recorded. | [Add the birth date](../using/add-or-correct.md) |
-| This program is not published yet. | Open it to people first |
+| Sign up opens on a later day | Wait, or let the person in with a reason. |
+| They are already enrolled. | Look at the list of the program. |
+| This is for certain ages, and no birth date is recorded. | [Add the birth date](../using/add-or-correct.md). |
+| This program is not published yet. | Open it to people first. |

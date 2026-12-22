@@ -25,6 +25,6 @@ The company pays its part of the price, and the member pays the rest.
 
 | What it says | What to do |
 | --- | --- |
-| Nobody here is on the list of a company that pays for this plan. | Add the person to the company's list first |
-| There is a company with this name already. | Open the one there is |
-| Line 12 has no name and no email. | Every line of a list needs one of the two |
+| Nobody here is on the list of a company that pays for this plan. | Add the person to the company's list first. |
+| There is a company with this name already. | Open the one there is. |
+| Line 12 has no name and no email. | Every line of a list needs one of the two. |

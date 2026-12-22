@@ -1,5 +1,5 @@
 ---
-menu: Families and who may do what
+menu: Families and rights
 description: Put people in one household, and say who may book, pay, sign or pick up for whom.
 order: 10
 who: Any role that can edit members
@@ -35,6 +35,6 @@ A child whose parents live apart can be in one household, with both parents allo
 
 | What it says | What to do |
 | --- | --- |
-| Under 18 with nobody recorded who can sign for them. | Add a parent or guardian under **Who may do what**, with signing ticked |
-| Someone under 18 cannot be the payer. Choose an adult. | A child can be on a membership and not pay for it. Choose a parent |
-| They have left this household already. | A colleague was faster. Load the page again |
+| Under 18 with nobody recorded who can sign for them. | Add a parent or guardian under **Who may do what**, with signing ticked. |
+| Someone under 18 cannot be the payer. Choose an adult. | A child can be on a membership and not pay for it. Choose a parent. |
+| They have left this household already. | A colleague was faster. Load the page again. |

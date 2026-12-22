@@ -1,7 +1,6 @@
 ---
 description: Show tomorrow's classes on a page of your own and let a signed in member book one.
 order: 20
-time: About fifteen minutes
 needs: Node.js 20 or newer, and a Harbor of your own
 also: website tutorial timetable widget embed integration example app booking online
 ---

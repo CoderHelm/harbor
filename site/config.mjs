@@ -55,7 +55,7 @@ export const AREAS = [
       { slug: "api", file: "docs/api.md", name: "All routes", about: "Every route by what you want to do, with an example request and its answer." },
     ] },
     { name: "Look up", pages: [
-      { slug: "events", file: "docs/events.md", name: "Events", about: "What Harbor tells your other software, and when." },
+      { slug: "events", file: "docs/events.md", name: "Hear about changes", about: "What Harbor tells your other software, and when." },
       { slug: "commands", file: "docs/commands.md", name: "Commands", about: "The harbor program and the installer, with every option." },
     ] },
   ] },

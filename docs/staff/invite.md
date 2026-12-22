@@ -30,7 +30,7 @@ If they signed in with your company's directory and are removed there, they are 
 
 | What it says | What to do |
 | --- | --- |
-| Someone with that email is already here. Give them roles in the list. | Open them under **Users** |
-| That way to sign in is for addresses at your company's domain. | Use the work email, or choose a password |
-| You cannot take away your own access. Ask another administrator. | Harbor keeps you from locking yourself out |
-| This needs a sign in from the last ten minutes. | Sign in once more, and go on where you were |
+| Someone with that email is already here. Give them roles in the list. | Open them under **Users**. |
+| That way to sign in is for addresses at your company's domain. | Use the work email, or choose a password. |
+| You cannot take away your own access. Ask another administrator. | Harbor keeps you from locking yourself out. |
+| This needs a sign in from the last ten minutes. | Sign in once more, and go on where you were. |

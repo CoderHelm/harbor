@@ -26,5 +26,5 @@ Harbor warns you in red when the two may be two people, such as when their birth
 
 | What it says | What to do |
 | --- | --- |
-| These cannot be made one yet | Both hold something that can be there only once, such as a place in one program. The page names it and leads to it |
-| Choose a second record. This is the same one. | You chose the record you started from |
+| These cannot be made one yet | Both hold something that can be there only once, such as a place in one program. The page names it and leads to it. |
+| Choose a second record. This is the same one. | You chose the record you started from. |

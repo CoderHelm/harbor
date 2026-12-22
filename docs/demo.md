@@ -1,3 +1,7 @@
+---
+also: demo sandbox trial public visitors
+---
+
 # Run a public demo
 
 A demo is a whole Harbor that anyone can walk into without an account. Each visitor gets a copy of Tidewater, an invented club with members, companies and a week of classes, in a database of their own. It is thrown away after three hours with everything they typed.

@@ -36,7 +36,7 @@ Press **Add a note** on the person's page, write it and press **Save note**. You
 
 | What it says | What to do |
 | --- | --- |
-| Someone changed this since you opened it. Load it again and repeat your change. | A colleague saved first. Harbor does not write over their work. Load the page again |
-| This seems to hold a card number. Never write one in a note. | Take the number out. Nothing was saved |
-| This is not a phone number. | Look for a missing or an extra digit |
-| This date is in the future. | Check the year of the birth date |
+| Someone changed this since you opened it. Load it again and repeat your change. | A colleague saved first. Harbor does not write over their work. Load the page again. |
+| This seems to hold a card number. Never write one in a note. | Take the number out. Nothing was saved. |
+| This is not a phone number. | Look for a missing or an extra digit. |
+| This date is in the future. | Check the year of the birth date. |

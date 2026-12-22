@@ -1,6 +1,6 @@
 import { REPO, SITE } from "../config.mjs";
 import { esc } from "../lib/html.mjs";
-import { MENU, PAGES, VERSION } from "../lib/pages.mjs";
+import { MENU, PAGES } from "../lib/pages.mjs";
 
 export const mark = `<svg class="mark" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><path d="M4 23V11a9 9 0 0 1 18 0v12" fill="none" stroke="currentColor" stroke-width="4"/><path d="M11 23v-9h4v9z" fill="currentColor"/></svg>`;
 
@@ -59,7 +59,7 @@ const facts = ({ time, who, needs }, inline) => {
 
 export function docs({ page, html, headings, inline }) {
   const near = current(page.path).sections.flatMap((s) => s.pages), n = near.indexOf(page), before = near[n - 1], after = near[n + 1];
-  const here = headings.filter((h) => h.level <= 3 && !h.quiet), version = page.meta.version ?? VERSION, twin = `${page.path.slice(0, -1)}.md`;
+  const here = headings.filter((h) => h.level <= 3 && !h.quiet), twin = `${page.path.slice(0, -1)}.md`;
   const print = page.meta.print === "true" ? `<button class="print" type="button" hidden>Print</button>` : "";
   const top = `<div class="top"><p class="where">${esc(page.section)}</p><p class="tools">${print}<button class="copy-page" type="button" data-from="${twin}" hidden>Copy as Markdown</button></p></div>`;
   const list = `<ul>${here.map((h) => `<li class="l${h.level}"><a href="#${h.id}">${esc(h.text)}</a></li>`).join("")}</ul>`;
@@ -71,7 +71,7 @@ export function docs({ page, html, headings, inline }) {
 <nav class="side" aria-label="${esc(page.area)}">${lists(current(page.path), page.path)}</nav>
 <article class="prose">${top}${html.replace(lead, (first) => first + facts(page.meta, inline) + small)}
 <nav class="turn" aria-label="Next and previous">${before ? `<a href="${before.path}"><span>Previous</span>${esc(before.name)}</a>` : "<span></span>"}${after ? `<a class="after" href="${after.path}"><span>Next</span>${esc(after.name)}</a>` : ""}</nav>
-<p class="about-page"><a href="${esc(tell)}">Something wrong or missing?</a>${page.api ? "" : `<a href="${REPO}/edit/main/${page.file}">Edit this page</a>`}<a href="${twin}">View as Markdown</a><span>Harbor ${esc(version)}${version === VERSION ? ", before its first release" : ""}</span></p></article>
+<p class="about-page"><a href="${esc(tell)}">Something wrong or missing?</a>${page.api ? "" : `<a href="${REPO}/edit/main/${page.file}">Edit this page</a>`}<a href="${twin}">View as Markdown</a>${page.meta.version ? `<span>Harbor ${esc(page.meta.version)}</span>` : ""}</p></article>
 ${here.length > 1 ? `<nav class="toc" aria-label="On this page"><h2>On this page</h2>${list}</nav>` : ""}
 </div>`;
 }
@@ -88,9 +88,9 @@ export function docsHome() {
 <section class="door"><h3>On your own</h3><p>You run Harbor in your own AWS account. It is the same program, free and open source. To try it first, run it on your own computer.</p><ul><li><a href="${at("install").path}">Host it yourself on AWS</a></li><li><a href="${at("try-it").path}">Run it on your machine</a></li></ul></section>
 </div></section>
 <section><h2>What brings you here</h2><div class="doors three">
-${door("You run a club", "See what Harbor does, what a move takes and what it costs.", [["start/look-around", "Look around in ten minutes"], ["how-a-move-goes", "Plan a move from your current system"], ["moving-in", "Bring your data in"], ["costs", "What it costs to run"], ["taking-data-out", "Take everything out again"]])}
+${door("You run a club", "See what Harbor does, what a move takes and what it costs.", [["start/look-around", "Look around an invented club"], ["how-a-move-goes", "Plan a move from your current system"], ["moving-in", "Bring your data in"], ["costs", "What it costs to run"], ["taking-data-out", "Take everything out again"]])}
 ${door("You work at the desk", "One page for each thing you do in a day.", [["start/first-day", "Your first day"], ["using/find-somebody", "Find somebody"], ["memberships/freeze", "Freeze a membership"], ["schedule/book-somebody", "Book somebody into a class"], ["schedule/find-cover", "Find cover for a coach"]])}
-${door("You build software", "Put the timetable on your website, or connect another system.", [["developers/first-call", "Your first call, in a minute"], ["developers/book-a-class", "Book a class from your website"], ["api", "Every route, with examples"], ["developers/keys-and-rules", "Keys, permissions and repeats"], ["events", "Hear about changes"]])}
+${door("You build software", "Put the timetable on your website, or connect another system.", [["developers/first-call", "Make your first call"], ["developers/book-a-class", "Book a class from your website"], ["api", "Every route, with examples"], ["developers/keys-and-rules", "Keys, permissions and repeats"], ["events", "Hear about changes"]])}
 </div></section>
 <p class="also">You look after the systems of a club? Start with <a href="${at("install").path}">installing on AWS</a>, <a href="${at("signing-in").path}">how staff sign in</a> and <a href="${at("backups").path}">backups</a>.</p>
 </div>`;

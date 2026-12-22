@@ -4,7 +4,7 @@ also: restore snapshot recover disaster lost point in time
 
 # Backups and restoring
 
-The database holds what matters. AWS backs it up all the time, and one is kept when you delete Harbor.
+You have nothing to switch on. AWS backs the database up all the time, and one copy is kept when you delete Harbor. This page says how to get it back.
 
 | Copy | Made | Kept |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ Within the 35 days, Aurora can go back to [any moment](https://docs.aws.amazon.c
 
 Install again with `RestoreFromSnapshot` set to the name of the snapshot. In the browser it is under **Database** when you create the stack. Harbor comes up with everything the snapshot held.
 
+> [!WARNING]
 > Never change `RestoreFromSnapshot` on a running install. It replaces the database.
 
 ## Going back to a moment

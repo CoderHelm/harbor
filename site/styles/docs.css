@@ -112,7 +112,7 @@ dialog.search::backdrop { background: rgb(0 0 0 / .6); }
   .menu li a, .menu .first { display: block; padding-block: 10px; font-size: 16px; color: var(--quiet); text-decoration: none; } .menu .first { min-height: 52px; padding-block: 15px; font-weight: 600; color: var(--ink); border-bottom: 1px solid var(--line); } .menu a[aria-current] { color: var(--ink); font-weight: 600; }
   .strip .find { width: auto; height: 40px; } .strip .find kbd { display: none; }
   .prose { max-width: 680px; margin-inline: auto; padding-top: 24px; } .prose h1 { font-size: 32px; line-height: 38px; } .prose h1 + p { font-size: 18px; line-height: 28px; } .prose h2 { margin-top: 44px; font-size: 23px; line-height: 30px; }
-  .front { padding-block: 40px 72px; } .front h1 { font-size: 36px; line-height: 42px; } .front header p { font-size: 18px; line-height: 28px; } .front h2 { margin-top: 56px; } .doors.two, .doors.three { grid-template-columns: minmax(0, 1fr); gap: 36px; } .find.large kbd { display: none; }
+  .front { padding-block: 40px 72px; } .front h1 { font-size: 36px; line-height: 42px; } .front header p { font-size: 18px; line-height: 28px; } .front h2 { margin-top: 56px; } .doors.two, .doors.three { grid-template-columns: minmax(0, 1fr); gap: 32px; } .door { border-top-color: var(--line); } .find.large kbd { display: none; }
 }
 @media (max-width: 640px) {
   /* A row becomes a short list: its first cell as the name, and each other cell under the name of its column. */

@@ -14,7 +14,7 @@ Aurora Serverless is billed by capacity units and by the hour. A unit is [$0.12 
 
 | `DatabaseMin` | What happens when nobody is there | The least it costs in a month |
 | --- | --- | --- |
-| `0` | It sleeps after 30 minutes. AWS charges [nothing for capacity while it sleeps](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and the next page takes about 15 seconds | Storage, and about half an hour awake each day for tidying up |
+| `0` | It sleeps after 30 minutes without work. AWS charges [nothing for capacity while it sleeps](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html), and the next page takes about 15 seconds. Harbor wakes it once an hour, to do what has become due | About half of the hours awake, at half a unit: 0.5 × $0.12 × 365 hours = **$21.90**, and storage |
 | `0.5` | It stays awake at half a unit | 0.5 × $0.12 × 730 hours = **$43.80** |
 | `1` | It stays awake at one unit | 1 × $0.12 × 730 hours = **$87.60** |
 
@@ -25,7 +25,7 @@ It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Stan
 | Part | Price | Why Harbor has it |
 | --- | --- | --- |
 | Firewall, AWS WAF | [$5 for the list and $1 for each of its 3 rules](https://aws.amazon.com/waf/pricing/), so $8, and $0.60 for each million requests. AWS changes how it charges for this in February 2027 | It limits how fast one address can ask, and stops known bad ones. Set `Firewall` to `off` to leave it out |
-| Database password, AWS Secrets Manager | [$0.40](https://aws.amazon.com/secrets-manager/pricing/) | AWS makes and keeps the administrator's password, so no person has it |
+| Two secrets, AWS Secrets Manager | [$0.40 each](https://aws.amazon.com/secrets-manager/pricing/), so $0.80 | The database password, which AWS makes and no person has, and a place for the keys of your payment provider |
 
 Alarms, logs and stored files are billed by [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) and [S3](https://aws.amazon.com/s3/pricing/) by how much there is.
 

@@ -27,10 +27,10 @@ What is owed goes on the next bill. Harbor takes no payment at this step.
 
 | What it says | What to do |
 | --- | --- |
-| Someone under 18 cannot be the payer. Choose an adult. | Choose a parent as the payer. The child is still the member |
-| Nobody has set a price for this plan yet. Enter one. | Write the price for this member |
-| No way to pay is chosen for the payer at this club. | You can go on. Ask for a card before the next payment |
-| The person is blocked from buying | The reason is in red at the top of the person's page. Ask whoever wrote it |
+| Someone under 18 cannot be the payer. Choose an adult. | Choose a parent as the payer. The child is still the member. |
+| Nobody has set a price for this plan yet. Enter one. | Write the price for this member. |
+| No way to pay is chosen for the payer at this club. | You can go on. Ask for a card before the next payment. |
+| The person is blocked from buying | The reason is in red at the top of the person's page. Ask whoever wrote it. |
 
 ## Next
 

@@ -19,5 +19,5 @@ Your colleague signs in with the password as usual and sets up a new authenticat
 
 | What it says | What to do |
 | --- | --- |
-| They sign in with a company directory, so their second step is looked after there. | Reset it in your company's directory, not in Harbor |
-| Someone else has to do this for you, after making sure it is you. | You cannot reset your own. Ask another administrator |
+| They sign in with a company directory, so their second step is looked after there. | Reset it in your company's directory, not in Harbor. |
+| Someone else has to do this for you, after making sure it is you. | You cannot reset your own. Ask another administrator. |

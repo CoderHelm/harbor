@@ -32,8 +32,8 @@ When a request is refused, nothing was changed.
 
 | `type` | Why | What to do |
 | --- | --- | --- |
-| `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what |
-| `prove_again` | A person has to have signed in within the last ten minutes | Only for programs that act for a person in a browser |
+| `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what. |
+| `prove_again` | A person has to have signed in within the last ten minutes | Only for programs that act for a person in a browser. |
 
 A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One address may send 3,000 requests in five minutes. Wait, and ask less often.
 

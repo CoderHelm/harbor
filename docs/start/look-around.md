@@ -2,7 +2,6 @@
 menu: Look around the demo
 description: A tour of Harbor in the public demo, as the invented manager of an invented club.
 order: 10
-time: About ten minutes
 needs: A browser. No account
 also: tour try demo trial example sandbox
 ---
@@ -52,9 +51,9 @@ Press the name in the bar at the top and choose another member of staff, such as
 
 | What it says | What to do |
 | --- | --- |
-| The demo is full | Every copy is in use. The page says when the next one is free |
-| Too many copies are open | Your connection has several copies open already. Use one of those |
-| Your copy has ended | Three hours have passed. Press **Start a new copy** |
+| The demo is full | Every copy is in use. The page says when the next one is free. |
+| Too many copies are open | Your connection has several copies open already. Use one of those. |
+| Your copy has ended | Three hours have passed. Press **Start a new copy**. |
 
 Users, roles, keys, sign-in and updates are only for looking at in the demo. They work in your own Harbor.
 

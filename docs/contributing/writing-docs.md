@@ -51,7 +51,6 @@ Copy [Freeze a membership](../memberships/freeze.md) and change it.
 menu: Freeze a membership
 description: Pause a membership for some weeks or months.
 order: 20
-time: About ten minutes
 who: Any role that can change memberships
 needs: The invitation your administrator sent
 also: pause hold suspend

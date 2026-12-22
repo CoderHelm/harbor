@@ -2,7 +2,6 @@
 menu: Your first call
 description: Ask the public demo for its clubs and members from a terminal, without an account or a key.
 order: 10
-time: A minute or two
 needs: A terminal with curl
 also: quickstart quick start hello world getting started curl example
 ---
@@ -80,9 +79,9 @@ Make the key under **Settings**, **API keys**, or with `harbor api-key` [on your
 
 | What comes back | What to do |
 | --- | --- |
-| `{"state":"enough", ...}` | Your address has four copies open already. `next_at` says when the next one is free |
-| `{"state":"full", ...}` | Every copy is in use. Try again at `next_at` |
-| `{"type":"signed_out", ...}` | The three hours are over, or the copy was not ready yet. Do step 1 again |
+| `{"state":"enough", ...}` | Your address has four copies open already. `next_at` says when the next one is free. |
+| `{"state":"full", ...}` | Every copy is in use. Try again at `next_at`. |
+| `{"type":"signed_out", ...}` | The three hours are over, or the copy was not ready yet. Do step 1 again. |
 
 ## Next
 

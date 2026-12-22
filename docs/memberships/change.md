@@ -39,7 +39,7 @@ To split the bill between several people, see [Share a bill](share-a-bill.md).
 
 | What it says | What to do |
 | --- | --- |
-| The new plan has a commitment of 12 months, until Dec 31, 2027. | This is not a mistake. Tell the member before you save |
-| That plan is sold in EUR, and this membership is paid in USD. | A membership keeps its currency. End this one and sell a new one |
-| Someone has to approve a membership at no cost. | Choose the colleague who approved it |
-| This membership has ended. Sell a new one instead. | [Sell a membership](sell.md) |
+| The new plan has a commitment of 12 months, until Dec 31, 2027. | This is not a mistake. Tell the member before you save. |
+| That plan is sold in EUR, and this membership is paid in USD. | A membership keeps its currency. End this one and sell a new one. |
+| Someone has to approve a membership at no cost. | Choose the colleague who approved it. |
+| This membership has ended. Sell a new one instead. | [Sell a membership](sell.md). |

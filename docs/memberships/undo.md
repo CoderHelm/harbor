@@ -5,7 +5,7 @@ who: Any role that can change memberships, such as Member services or Club manag
 also: revert take back mistake planned upcoming scheduled coming changes
 ---
 
-# Undo a change that is planned
+# Undo a planned change
 
 A change with a day ahead takes effect by itself on that day. Until then you can take it back, and nothing is left of it but a line in the history.
 
@@ -21,5 +21,5 @@ If a line says **Will not happen**, something changed since it was planned. The 
 
 | What it says | What to do |
 | --- | --- |
-| This took effect on Dec 22 and is part of the record now. Make a new change instead. | Too late to undo. For a freeze, [end it](freeze.md#end-a-freeze). For a plan, [change it back](change.md) |
-| This was undone already. | A colleague was faster |
+| This took effect on Dec 22 and is part of the record now. Make a new change instead. | Too late to undo. For a freeze, [end it](freeze.md#end-a-freeze). For a plan, [change it back](change.md). |
+| This was undone already. | A colleague was faster. |
