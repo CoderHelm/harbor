@@ -989,14 +989,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingOverview"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1059,6 +1059,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -1068,8 +1069,7 @@
                   }
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1119,14 +1119,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1149,14 +1149,14 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -1189,14 +1189,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1219,14 +1219,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -1276,14 +1276,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1306,24 +1306,24 @@
             }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Somebody changed it since you read it. Read it again"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -1367,14 +1367,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1387,24 +1387,24 @@
             }
           },
           "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Signed in, but not allowed to do this"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -1448,14 +1448,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1478,24 +1478,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -1538,14 +1538,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StoreSetup"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1568,14 +1568,14 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           }
         },
         "security": [
@@ -1597,6 +1597,7 @@
         "operationId": "listPayingCompanies",
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -1606,8 +1607,7 @@
                   }
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1671,14 +1671,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CreditAbout"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1701,24 +1701,24 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -1795,14 +1795,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DebtPage"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1856,14 +1856,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DebtNow"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1886,14 +1886,14 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           }
         },
         "security": [
@@ -1936,14 +1936,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DebtNow"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -1966,24 +1966,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2027,14 +2027,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DebtNow"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2057,24 +2057,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2107,14 +2107,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DepositRow"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2137,24 +2137,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2198,14 +2198,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DepositRow"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2228,24 +2228,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2278,14 +2278,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GiftCard"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2298,24 +2298,24 @@
             }
           },
           "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Signed in, but not allowed to do this"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2366,6 +2366,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -2375,8 +2376,7 @@
                   }
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2399,14 +2399,14 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2457,14 +2457,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "text/csv": {
                 "schema": {
                   "type": "string"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2487,14 +2487,14 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2583,14 +2583,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LedgerPage"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2603,14 +2603,14 @@
             }
           },
           "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Signed in, but not allowed to do this"
+            }
           }
         },
         "security": [
@@ -2643,14 +2643,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Matching"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2713,14 +2713,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2743,24 +2743,24 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           }
         },
         "security": [
@@ -2804,14 +2804,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayoutLine"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2834,24 +2834,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -2884,6 +2884,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -2893,8 +2894,7 @@
                   }
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -2917,14 +2917,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -2966,6 +2966,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -2975,8 +2976,7 @@
                   }
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3026,14 +3026,14 @@
         },
         "responses": {
           "202": {
+            "description": "Accepted, and still to be done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingRun"
                 }
               }
-            },
-            "description": "Accepted, and still to be done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3056,24 +3056,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -3106,14 +3106,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingRun"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3136,14 +3136,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -3193,14 +3193,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingRun"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3223,24 +3223,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Somebody changed it since you read it. Read it again"
+            }
           }
         },
         "security": [
@@ -3273,14 +3273,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RunCheck"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3303,14 +3303,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -3343,6 +3343,7 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
@@ -3352,8 +3353,7 @@
                   }
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3376,14 +3376,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -3424,14 +3424,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Comparison"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3454,24 +3454,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -3575,14 +3575,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ItemPage"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3635,14 +3635,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StoreSetup"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3665,14 +3665,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -3715,14 +3715,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StoreSetup"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3745,14 +3745,14 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           }
         },
         "security": [
@@ -3785,14 +3785,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3815,24 +3815,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -3864,14 +3864,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MembershipShares"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -3894,34 +3894,34 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -3974,14 +3974,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -4004,44 +4004,44 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Somebody changed it since you read it. Read it again"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -4085,14 +4085,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingAccount"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -4115,24 +4115,24 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -4176,14 +4176,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DebtNow"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -4196,24 +4196,24 @@
             }
           },
           "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Signed in, but not allowed to do this"
+            }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           }
         },
         "security": [
@@ -4670,14 +4670,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -4700,34 +4700,34 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -5001,14 +5001,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WaivedFee"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -5031,34 +5031,34 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -5143,14 +5143,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingSettings"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -5173,14 +5173,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -5222,14 +5222,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingSettings"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -5252,14 +5252,14 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -5309,14 +5309,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BillingSettings"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -5339,24 +5339,24 @@
             }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Somebody changed it since you read it. Read it again"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -5793,14 +5793,14 @@
         },
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayingCompany"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -5823,24 +5823,24 @@
             }
           },
           "412": {
+            "description": "Somebody changed it since you read it. Read it again",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Somebody changed it since you read it. Read it again"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -9126,14 +9126,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InvoicePage"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -9184,14 +9184,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -9214,14 +9214,14 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -9254,14 +9254,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -9284,14 +9284,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -9335,14 +9335,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -9365,14 +9365,14 @@
             }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -9416,14 +9416,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Invoice"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -9446,24 +9446,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -12314,14 +12314,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MembershipShares"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -12344,14 +12344,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -12746,14 +12746,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PaymentPage"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -12804,14 +12804,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Payment"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -12834,24 +12834,24 @@
             }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
@@ -12884,14 +12884,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Payment"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -12914,14 +12914,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -12954,14 +12954,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Payment"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -12984,14 +12984,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -13024,14 +13024,14 @@
         ],
         "responses": {
           "200": {
+            "description": "Done",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Payment"
                 }
               }
-            },
-            "description": "Done"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -13054,14 +13054,14 @@
             }
           },
           "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "There is none, or none that you may see"
+            }
           }
         },
         "security": [
@@ -13105,14 +13105,14 @@
         },
         "responses": {
           "201": {
+            "description": "Made",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Payment"
                 }
               }
-            },
-            "description": "Made"
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -13125,34 +13125,34 @@
             }
           },
           "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "Signed in, but not allowed to do this"
+            }
           },
           "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "It does not fit with how things are now"
+            }
           },
           "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            },
-            "description": "A value is not right. `field` says which one"
+            }
           }
         },
         "security": [
