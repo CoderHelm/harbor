@@ -36,6 +36,9 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Let webhooks reach private addresses, such as a program you are building on this machine.
+        #[arg(long)]
+        allow_private_webhooks: bool,
     },
     /// Apply database changes.
     Migrate {
@@ -147,7 +150,8 @@ fn main() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen } => {
+        Command::Serve { store, listen, allow_private_webhooks } => {
+            harbor::outside::ALLOW_PRIVATE.store(allow_private_webhooks, std::sync::atomic::Ordering::Relaxed);
             let app = open(&store, Work::Here).await?;
             db::migrate(&app.pool).await?;
             // A load cut off by a stop carries on where it was.
@@ -156,6 +160,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id, state) in left {
                 app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
             }
+            tokio::spawn(app.clone().keep_sending());
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             axum::serve(listener, router(app)).with_graceful_shutdown(async { tokio::signal::ctrl_c().await.unwrap_or_default() }).await?;
@@ -174,6 +179,7 @@ async fn run(command: Command) -> anyhow::Result<()> {
             let app = open(&store, Work::Caller).await?;
             db::migrate(&app.pool).await?;
             load(&app, &folder, "Tidewater demo", false).await?;
+            harbor::demo_desk::front_desk(&app).await?;
         }
         Command::SignInLink { store, email, name, url } => {
             if !email.contains('@') {

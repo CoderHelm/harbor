@@ -1,0 +1,314 @@
+//! From something that happened to everything it sets off: messages, letters and webhooks.
+//! Each step is saved before the next, so a stop anywhere carries on without doing a thing twice.
+
+use chrono::{DateTime, Duration, Utc};
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+use crate::app::App;
+use crate::documents;
+use crate::error::Result;
+use crate::messages;
+use crate::outside::{End, Outcome, Parcel, Way, sign};
+use crate::webhooks;
+
+/// Minutes to wait before each new try. After the last one it has failed.
+const WAITS: [i64; 7] = [1, 5, 30, 120, 360, 720, 1440];
+/// Something handed on this long ago with no word back is lost.
+const LOST_MINUTES: i64 = 15;
+const AT_ONCE: i64 = 40;
+
+/// An event some rule or webhook is waiting for.
+const WANTED: &str = "EXISTS (SELECT 1 FROM platform.webhook_endpoint w WHERE w.switched_off_at IS NULL AND (w.events = '{}' OR e.type = ANY(w.events)))
+  OR EXISTS (SELECT 1 FROM messages.trigger t WHERE t.ended_at IS NULL AND t.event_type = e.type) OR EXISTS (SELECT 1 FROM documents.letter_rule l WHERE l.ended_at IS NULL AND l.event_type = e.type)";
+
+/// Passes over what nobody waits for, and says whether anything is left to look at.
+pub async fn anything_wanted(app: &App) -> Result<bool> {
+    sqlx::query(crate::db::fixed(format!("UPDATE platform.outbox_event e SET routed_at = now() WHERE routed_at IS NULL AND NOT ({WANTED})")))
+        .execute(&app.pool)
+        .await?;
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform.outbox_event WHERE routed_at IS NULL)").fetch_one(&app.pool).await?)
+}
+
+#[derive(FromRow)]
+struct Happened {
+    id: Uuid,
+    #[sqlx(rename = "type")]
+    kind: String,
+    version: i32,
+    occurred_at: DateTime<Utc>,
+    subject_type: String,
+    subject_id: Uuid,
+    sequence: i32,
+    actor: Value,
+    data: Value,
+}
+
+/// Looks at every new event once.
+pub async fn route(app: &App) -> Result<()> {
+    loop {
+        let mut tx = app.pool.begin().await?;
+        let event: Option<Happened> = sqlx::query_as(
+            "SELECT id, type, version, occurred_at, subject_type, subject_id, sequence, actor, data FROM platform.outbox_event WHERE routed_at IS NULL ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(e) = event else { break };
+        // One event that cannot be handled must not hold up all that follow.
+        sqlx::query("SAVEPOINT one").execute(&mut *tx).await?;
+        if let Err(problem) = sets_off(&mut tx, app, &e).await {
+            tracing::error!(event = %e.id, kind = e.kind, error = %problem, "an event set nothing off");
+            sqlx::query("ROLLBACK TO SAVEPOINT one").execute(&mut *tx).await?;
+        }
+        sqlx::query("UPDATE platform.outbox_event SET routed_at = now() WHERE id = $1").bind(e.id).execute(&mut *tx).await?;
+        tx.commit().await?;
+    }
+    send(app).await
+}
+
+async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened) -> Result<()> {
+    let body = json!({
+        "id": e.id, "type": e.kind, "version": e.version, "occurred_at": e.occurred_at, "subject": { "type": e.subject_type, "id": e.subject_id },
+        "sequence": e.sequence, "actor": e.actor, "data": e.data,
+    });
+    webhooks::line_up(tx, e.id, &e.kind, &body).await?;
+    let id_in = |name: &str| e.data[name].as_str().and_then(|v| Uuid::try_parse(v).ok());
+    let membership = if e.subject_type == "membership" { Some(e.subject_id) } else { id_in("membership_id") };
+    let club = id_in("club_id");
+    let people: Vec<Uuid> = match (id_in("person_id"), membership) {
+        (Some(person), _) => vec![person],
+        (None, _) if e.subject_type == "person" => vec![e.subject_id],
+        // A plan can cover a family, and each of them has a page of their own.
+        (None, Some(id)) => {
+            sqlx::query_scalar("SELECT DISTINCT person_id FROM memberships.membership_person WHERE membership_id = $1").bind(id).fetch_all(&mut *tx).await?
+        }
+        _ => vec![],
+    };
+    for person in people {
+        messages::prepare(tx, e.id, &e.kind, person, membership, club).await?;
+        // A letter about a letter would never end.
+        if e.kind != "letter.filed" {
+            documents::file_letters(tx, app, e.id, &e.kind, person, membership, club).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Sends everything that is due, and arranges to be woken for what is due later.
+pub async fn send(app: &App) -> Result<()> {
+    give_up_on_the_lost(app).await?;
+    loop {
+        let mut parcels = messages_due(app).await?;
+        parcels.extend(deliveries_due(app).await?);
+        if parcels.is_empty() {
+            break;
+        }
+        // Many at once, so that one slow receiver does not hold up the others.
+        let mut going = tokio::task::JoinSet::new();
+        for (parcel, outbox) in parcels {
+            let app = app.clone();
+            going.spawn(async move { hand_over(&app, parcel, outbox).await });
+        }
+        while let Some(done) = going.join_next().await {
+            done.map_err(|e| anyhow::anyhow!("{e}"))??;
+        }
+    }
+    let next: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT min(at) FROM (SELECT CASE m.state WHEN 'waiting' THEN m.due_at ELSE m.sending_since + make_interval(mins => $1) END AS at FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+             WHERE m.state = 'sending' OR (m.state = 'waiting' AND a.switched_on)
+           UNION ALL SELECT CASE state WHEN 'waiting' THEN due_at ELSE sending_since + make_interval(mins => $1) END FROM platform.webhook_delivery WHERE state IN ('waiting', 'sending')) x",
+    )
+    .bind(LOST_MINUTES as i32)
+    .fetch_one(&app.pool)
+    .await?;
+    if let Some(at) = next {
+        app.wake(at).await?;
+    }
+    Ok(())
+}
+
+/// A message with no word back may have been read already, so it is never sent again. A webhook may
+/// come twice, and says which event it is about, so it is.
+async fn give_up_on_the_lost(app: &App) -> Result<()> {
+    sqlx::query("UPDATE messages.message SET state = 'unsure', why = 'It was handed on, and no word came back.' WHERE state = 'sending' AND sending_since < now() - make_interval(mins => $1)")
+        .bind(LOST_MINUTES as i32)
+        .execute(&app.pool)
+        .await?;
+    sqlx::query(
+        "UPDATE platform.webhook_delivery SET state = 'waiting', due_at = now() WHERE state = 'sending' AND sending_since < now() - make_interval(mins => $1)",
+    )
+    .bind(LOST_MINUTES as i32)
+    .execute(&app.pool)
+    .await?;
+    Ok(())
+}
+
+/// Takes messages that are due. Each is marked as going out before it goes.
+async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
+    #[derive(FromRow)]
+    struct Due {
+        id: Uuid,
+        person_id: Option<Uuid>,
+        channel: String,
+        address: String,
+        subject: String,
+        body: String,
+        tries: i32,
+        kind: String,
+        settings: Value,
+        purpose: Option<String>,
+    }
+    let mut tx = app.pool.begin().await?;
+    let due: Vec<Due> = sqlx::query_as(
+        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, t.purpose FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+         LEFT JOIN messages.trigger t ON t.id = m.trigger_id WHERE m.state = 'waiting' AND m.due_at <= now() AND a.switched_on ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
+    )
+    .bind(AT_ONCE)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut out = Vec::new();
+    for m in due {
+        // They may have said no while it waited.
+        if let Some(person) = m.person_id
+            && !messages::agreed(&mut tx, person, &m.channel, m.purpose.as_deref().unwrap_or("service")).await?
+        {
+            sqlx::query("UPDATE messages.message SET state = 'not_sent', why = 'They did not agree to it.' WHERE id = $1").bind(m.id).execute(&mut *tx).await?;
+            continue;
+        }
+        sqlx::query("UPDATE messages.message SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1")
+            .bind(m.id)
+            .execute(&mut *tx)
+            .await?;
+        let text = |name: &str| m.settings[name].as_str().unwrap_or_default().to_string();
+        let way = if m.kind == "webhook" {
+            let body = json!({ "id": m.id, "channel": m.channel, "to": m.address, "subject": m.subject, "text": m.body }).to_string();
+            let at = Utc::now().timestamp();
+            Way::Http { url: text("url"), headers: headers(m.id, sign(&[&text("secret")], at, &body)), body }
+        } else {
+            Way::Email { from: text("from"), to: m.address, subject: m.subject, text: m.body }
+        };
+        out.push((Parcel { id: m.id, number: m.tries + 1, is_message: true, way }, m.kind == "outbox"));
+    }
+    tx.commit().await?;
+    Ok(out)
+}
+
+fn headers(id: Uuid, signature: String) -> Vec<(String, String)> {
+    vec![("Content-Type".into(), "application/json".into()), ("Harbor-Id".into(), id.to_string()), ("Harbor-Signature".into(), signature)]
+}
+
+async fn deliveries_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
+    #[derive(FromRow)]
+    struct Due {
+        id: Uuid,
+        event_id: Uuid,
+        body: String,
+        tries: i32,
+        url: String,
+        secret: String,
+        old_secret: Option<String>,
+    }
+    let mut tx = app.pool.begin().await?;
+    let due: Vec<Due> = sqlx::query_as(
+        "SELECT d.id, d.event_id, d.body, d.tries, e.url, e.secret, CASE WHEN e.old_secret_until > now() THEN e.old_secret END AS old_secret
+         FROM platform.webhook_delivery d JOIN platform.webhook_endpoint e ON e.id = d.endpoint_id WHERE d.state = 'waiting' AND d.due_at <= now() ORDER BY d.due_at, d.id LIMIT $1 FOR UPDATE OF d SKIP LOCKED",
+    )
+    .bind(AT_ONCE)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut out = Vec::new();
+    for d in due {
+        sqlx::query("UPDATE platform.webhook_delivery SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1")
+            .bind(d.id)
+            .execute(&mut *tx)
+            .await?;
+        let secrets: Vec<&str> = [Some(d.secret.as_str()), d.old_secret.as_deref()].into_iter().flatten().collect();
+        let signature = sign(&secrets, Utc::now().timestamp(), &d.body);
+        let way = Way::Http { url: d.url, headers: headers(d.event_id, signature), body: d.body };
+        out.push((Parcel { id: d.id, number: d.tries + 1, is_message: false, way }, false));
+    }
+    tx.commit().await?;
+    Ok(out)
+}
+
+/// Sends a parcel from here, or leaves it for the function that can call out.
+async fn hand_over(app: &App, parcel: Parcel, outbox: bool) -> Result<()> {
+    if outbox {
+        let started = std::time::Instant::now();
+        app.files.put(&format!("outbox/{}.json", parcel.id), serde_json::to_vec_pretty(&parcel.way)?).await?;
+        return finish(app, &parcel.outcome(End::Taken, None, None, None, started)).await;
+    }
+    if app.calls_out() {
+        return finish(app, &parcel.send().await).await;
+    }
+    app.files.put(&format!("outgoing/{}-{}.json", parcel.id, parcel.number), serde_json::to_vec(&parcel)?).await?;
+    Ok(())
+}
+
+/// Reads what the function outside wrote about a parcel.
+pub async fn take_word(app: &App, word: Uuid) -> Result<()> {
+    let key = format!("sent/{word}.json");
+    // No file means this was read before.
+    if let Some(bytes) = app.files.get(&key).await? {
+        finish(app, &serde_json::from_slice(&bytes)?).await?;
+        app.files.remove(&key).await?;
+    }
+    Ok(())
+}
+
+/// Writes down how a try ended. A late word about an earlier try changes nothing.
+pub async fn finish(app: &App, o: &Outcome) -> Result<()> {
+    let wait = usize::try_from(o.number - 1).ok().and_then(|n| WAITS.get(n));
+    let next = wait.map(|m| Utc::now() + Duration::minutes(*m));
+    if o.is_message {
+        let (state, due) = match (o.end, next) {
+            (End::Taken, _) => ("sent", None),
+            (End::Unsure, _) => ("unsure", None),
+            (End::Later, Some(at)) => ("waiting", Some(at)),
+            _ => ("failed", None),
+        };
+        // Once it is sent, the link in it is no longer kept here.
+        sqlx::query(
+            "UPDATE messages.message SET state = $3, why = $4, reference = $5, due_at = coalesce($6, due_at), sent_at = CASE WHEN $3 = 'sent' THEN now() END,
+               body = CASE WHEN $3 = 'waiting' THEN body ELSE regexp_replace(body, '/sign#\\S+', '/sign', 'g') END WHERE id = $1 AND tries = $2 AND state IN ('sending', 'unsure')",
+        )
+        .bind(o.id)
+        .bind(o.number)
+        .bind(state)
+        .bind(&o.problem)
+        .bind(&o.reference)
+        .bind(due)
+        .execute(&app.pool)
+        .await?;
+        return Ok(());
+    }
+    let (state, due) = match (o.end, next) {
+        (End::Taken, _) => ("delivered", None),
+        // Even a refusal is tried again: a receiver is often mended within the day.
+        (_, Some(at)) => ("waiting", Some(at)),
+        _ => ("failed", None),
+    };
+    let mut tx = app.pool.begin().await?;
+    let done = sqlx::query(
+        "UPDATE platform.webhook_delivery SET state = $3, due_at = coalesce($4, due_at), finished_at = CASE WHEN $3 <> 'waiting' THEN now() END WHERE id = $1 AND tries = $2 AND state = 'sending'",
+    )
+    .bind(o.id)
+    .bind(o.number)
+    .bind(state)
+    .bind(due)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() > 0 {
+        sqlx::query("INSERT INTO platform.webhook_try (delivery_id, number, status, problem, took_ms) VALUES ($1, $2, $3, $4, $5)")
+            .bind(o.id)
+            .bind(o.number)
+            .bind(o.status)
+            .bind(&o.problem)
+            .bind(o.took_ms)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}

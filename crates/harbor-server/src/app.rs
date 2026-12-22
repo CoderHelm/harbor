@@ -1,3 +1,4 @@
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -5,6 +6,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, header};
 use axum::routing::get;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tower_http::compression::CompressionLayer;
@@ -17,6 +19,7 @@ use uuid::Uuid;
 use crate::auth::{self, SignInOptions};
 use crate::error::Result;
 use crate::files::Files;
+use crate::{access, desk, documents, machines, messages, routing, sales, signing, stock, webhooks};
 use crate::{events, export, imports, mapping, overview, people, plans, updates, web};
 
 #[derive(Clone)]
@@ -48,31 +51,81 @@ pub enum Job {
     Load(Uuid),
     Export(Uuid),
     Tidy,
+    /// Looks at what happened, for messages, letters and webhooks.
+    Route,
+    /// Sends what is due.
+    Send,
+    /// Reads what became of something sent.
+    Word(Uuid),
 }
 
 impl App {
     /// Hands saved events on. A failure is only logged: the next change, or the daily tidy, sends them.
     pub async fn publish(&self) {
-        if let Err(e) = events::publish(&self.pool, &self.files).await {
-            tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet");
+        match events::publish(&self.pool, &self.files).await {
+            Ok(0) => {}
+            Ok(_) => {
+                if let Err(e) = self.route().await {
+                    tracing::error!(error = %e, "events have not set anything off yet");
+                }
+            }
+            Err(e) => tracing::error!(error = %format!("{e:#}"), "events were saved but not handed on yet"),
         }
     }
 
-    pub async fn start(&self, job: Job) -> Result<()> {
-        match self.work {
-            Work::Caller => {}
-            Work::Here => {
-                let app = self.clone();
-                tokio::spawn(async move {
-                    // No deadline here, so the job is always finished in one go.
-                    if let Err(e) = app.run(job, None).await {
-                        tracing::error!(error = %e, "a job failed");
-                    }
-                });
-            }
-            Work::Queue => self.queue(job).await?,
+    async fn route(&self) -> Result<()> {
+        if self.work != Work::Caller && routing::anything_wanted(self).await? {
+            self.start(Job::Route).await?;
         }
         Ok(())
+    }
+
+    /// Whether this program may call other addresses itself.
+    pub fn calls_out(&self) -> bool {
+        self.work != Work::Queue
+    }
+
+    /// Asks to be woken when the next thing is due, so that the database can sleep until then.
+    pub async fn wake(&self, at: DateTime<Utc>) -> Result<()> {
+        if self.work == Work::Queue {
+            let key = format!("outgoing/wake-{}.json", at.format("%Y%m%d%H%M"));
+            if self.files.get(&key).await?.is_none() {
+                self.files.put(&key, serde_json::to_vec(&at)?).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps a program that runs by itself at it: what is due is sent within seconds.
+    pub async fn keep_sending(self) {
+        let mut every = tokio::time::interval(Duration::from_secs(10));
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            every.tick().await;
+            if let Err(e) = routing::route(&self).await {
+                tracing::error!(error = %e, "something could not be sent");
+            }
+        }
+    }
+
+    /// Boxed, because a job can start another.
+    pub fn start(&self, job: Job) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
+        Box::pin(async move {
+            match self.work {
+                Work::Caller => {}
+                Work::Here => {
+                    let app = self.clone();
+                    tokio::spawn(async move {
+                        // No deadline here, so the job is always finished in one go.
+                        if let Err(e) = app.run(job, None).await {
+                            tracing::error!(error = %e, "a job failed");
+                        }
+                    });
+                }
+                Work::Queue => self.queue(job).await?,
+            }
+            Ok(())
+        })
     }
 
     async fn queue(&self, job: Job) -> Result<()> {
@@ -91,7 +144,13 @@ impl App {
                 }
             }
             Job::Export(id) => export::run(self, id).await?,
-            Job::Tidy => tidy(self).await?,
+            Job::Tidy => {
+                tidy(self).await?;
+                routing::route(self).await?;
+            }
+            Job::Route => routing::route(self).await?,
+            Job::Send => routing::send(self).await?,
+            Job::Word(id) => routing::take_word(self, id).await?,
         }
         self.publish().await;
         Ok(())
@@ -167,6 +226,84 @@ fn api() -> OpenApiRouter<App> {
         .routes(routes!(export::download))
         .routes(routes!(overview::audit_log))
         .routes(routes!(updates::read, updates::start))
+        .merge(front_desk())
+}
+
+/// The front desk and what stands behind it.
+fn front_desk() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(desk::scan))
+        .routes(routes!(desk::find))
+        .routes(routes!(desk::read_card))
+        .routes(routes!(desk::entries, desk::record_entry))
+        .routes(routes!(desk::undo_entry))
+        .routes(routes!(desk::guests, desk::add_guest))
+        .routes(routes!(desk::cancel_guest))
+        .routes(routes!(desk::note_done))
+        .routes(routes!(desk::photo, desk::set_photo))
+        .routes(routes!(access::entry_code))
+        .routes(routes!(access::cards, access::add_card))
+        .routes(routes!(access::end_card))
+        .routes(routes!(access::read_rule, access::save_rule))
+        .routes(routes!(access::plan_access))
+        .routes(routes!(access::save_plan_access))
+        .routes(routes!(access::points, access::add_point))
+        .routes(routes!(access::close_point))
+        .routes(routes!(machines::list, machines::add))
+        .routes(routes!(machines::code))
+        .routes(routes!(machines::switch_off))
+        .routes(routes!(machines::pair))
+        .routes(routes!(machines::check))
+        .routes(routes!(machines::entries))
+        .routes(routes!(machines::allow_list))
+        .routes(routes!(machines::report))
+        .routes(routes!(stock::list, stock::add))
+        .routes(routes!(stock::update))
+        .routes(routes!(stock::retire))
+        .routes(routes!(stock::movements, stock::add_movement))
+        .routes(routes!(sales::methods, sales::choose_methods))
+        .routes(routes!(sales::sell, sales::list))
+        .routes(routes!(sales::take_back))
+        .routes(routes!(sales::take_payment))
+        .routes(routes!(sales::read))
+        .routes(routes!(sales::drawers, sales::open_one))
+        .routes(routes!(sales::count))
+        .routes(routes!(documents::templates, documents::add_template))
+        .routes(routes!(documents::template))
+        .routes(routes!(documents::save_draft))
+        .routes(routes!(documents::publish_effect, documents::publish))
+        .routes(routes!(documents::retire_template))
+        .routes(routes!(documents::requirements, documents::add_requirement))
+        .routes(routes!(documents::end_requirement))
+        .routes(routes!(documents::unsigned))
+        .routes(routes!(documents::papers))
+        .routes(routes!(documents::file))
+        .routes(routes!(documents::health_answers))
+        .routes(routes!(documents::attach))
+        .routes(routes!(documents::attachment))
+        .routes(routes!(documents::detach))
+        .routes(routes!(documents::letter_rules, documents::add_letter_rule))
+        .routes(routes!(documents::end_letter_rule))
+        .routes(routes!(documents::event_types))
+        .routes(routes!(signing::make_link))
+        .routes(routes!(signing::open, signing::sign))
+        .routes(routes!(signing::copy))
+        .routes(routes!(messages::adapters, messages::add_adapter))
+        .routes(routes!(messages::change_adapter))
+        .routes(routes!(messages::triggers, messages::add_trigger))
+        .routes(routes!(messages::end_trigger))
+        .routes(routes!(messages::read_quiet, messages::save_quiet))
+        .routes(routes!(messages::consents, messages::add_consent))
+        .routes(routes!(messages::list))
+        .routes(routes!(messages::preview))
+        .routes(routes!(messages::test))
+        .routes(routes!(webhooks::list, webhooks::add))
+        .routes(routes!(webhooks::read, webhooks::change))
+        .routes(routes!(webhooks::new_secret))
+        .routes(routes!(webhooks::test))
+        .routes(routes!(webhooks::deliveries))
+        .routes(routes!(webhooks::delivery))
+        .routes(routes!(webhooks::resend))
 }
 
 pub fn openapi() -> utoipa::openapi::OpenApi {

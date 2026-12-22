@@ -5,6 +5,7 @@ pub fn version() -> String {
     std::env::var("HARBOR_VERSION").unwrap_or_else(|_| format!("v{}", env!("CARGO_PKG_VERSION")))
 }
 
+pub mod access;
 pub mod app;
 pub mod auth;
 #[cfg(feature = "aws")]
@@ -12,14 +13,27 @@ pub mod aws;
 pub mod change;
 pub mod db;
 pub mod demo;
+pub mod demo_desk;
+pub mod desk;
+pub mod documents;
 pub mod error;
 pub mod events;
 pub mod export;
 pub mod files;
 pub mod imports;
+pub mod machines;
 pub mod mapping;
+pub mod messages;
+pub mod outside;
 pub mod overview;
+pub mod pdf;
 pub mod people;
 pub mod plans;
+pub mod routing;
+pub mod sales;
+pub mod signing;
+pub mod stock;
+pub mod tender;
 pub mod updates;
 pub mod web;
+pub mod webhooks;

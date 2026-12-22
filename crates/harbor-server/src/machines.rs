@@ -1,0 +1,421 @@
+//! Desk computers, doors and gates: paired once, held to one club, and switched off when lost.
+
+use axum::Json;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, Duration, Utc};
+use harbor_core::access::{
+    self as rules, AllowList, Decision, Device, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, SignedList, Taken,
+};
+use ring::signature::KeyPair;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::access::{Club, Found, MaybeClub, facts, may_enter, rule, signing, who};
+use crate::app::App;
+use crate::auth::{self, Caller};
+use crate::change::{Answer, audit, begun, event};
+use crate::error::{Error, Problem, Result};
+
+/// A machine that has not been heard from for this long is not connected.
+const QUIET_MINUTES: i64 = 5;
+
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct Machine {
+    pub id: Uuid,
+    pub club_id: Uuid,
+    pub club: String,
+    pub point_id: Uuid,
+    pub point: String,
+    pub name: String,
+    /// `desk`, `door` or `gate`.
+    pub kind: String,
+    pub kind_name: String,
+    pub program_version: Option<String>,
+    pub platform: Option<String>,
+    #[sqlx(json)]
+    pub devices: Vec<Device>,
+    pub paired_at: Option<DateTime<Utc>>,
+    pub last_seen_at: Option<DateTime<Utc>>,
+    /// `waiting` to be paired, `connected`, `quiet` or `off`.
+    #[sqlx(default)]
+    pub state: String,
+    pub switched_off_at: Option<DateTime<Utc>>,
+    pub switched_off_why: Option<String>,
+    /// A pairing code is out and still works.
+    pub pair_until: Option<DateTime<Utc>>,
+}
+const MACHINE: &str = "SELECT m.id, m.club_id, c.name AS club, m.point_id, p.name AS point, m.name, m.kind, k.name AS kind_name, m.program_version, m.platform, m.devices, m.paired_at,
+    m.last_seen_at, m.switched_off_at, m.switched_off_why, CASE WHEN m.pair_expires_at > now() THEN m.pair_expires_at END AS pair_until
+  FROM access.machine m JOIN platform.club c ON c.id = m.club_id JOIN access.point p ON p.id = m.point_id JOIN access.machine_kind k ON k.code = m.kind";
+
+impl Machine {
+    fn with_state(mut self) -> Self {
+        let heard = self.last_seen_at.is_some_and(|t| Utc::now() - t < Duration::minutes(QUIET_MINUTES));
+        self.state = match (self.switched_off_at, self.paired_at) {
+            (Some(_), _) => "off",
+            (_, None) => "waiting",
+            _ if heard => "connected",
+            _ => "quiet",
+        }
+        .into();
+        self
+    }
+}
+
+async fn machine(db: &mut PgConnection, id: Uuid) -> Result<Machine> {
+    let row: Option<Machine> = sqlx::query_as(crate::db::fixed(format!("{MACHINE} WHERE m.id = $1"))).bind(id).fetch_optional(db).await?;
+    Ok(row.ok_or_else(|| Error::not_found("machine"))?.with_state())
+}
+
+/// Every desk computer, door and gate. Those switched off come last.
+#[utoipa::path(get, path = "/v1/access/machines", operation_id = "listMachines", tag = "Access", params(MaybeClub), responses((status = 200, body = Vec<Machine>)))]
+pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MaybeClub>) -> Result<Json<Vec<Machine>>> {
+    let clubs = caller.clubs("access.manage")?;
+    let rows: Vec<Machine> = sqlx::query_as(crate::db::fixed(format!(
+        "{MACHINE} WHERE ($1::uuid IS NULL OR m.club_id = $1) AND ($2::uuid[] IS NULL OR m.club_id = ANY($2)) ORDER BY m.switched_off_at DESC NULLS FIRST, c.name, p.name, m.id"
+    )))
+    .bind(q.club_id)
+    .bind(clubs)
+    .fetch_all(&app.pool)
+    .await?;
+    Ok(Json(rows.into_iter().map(Machine::with_state).collect()))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewMachine {
+    pub point_id: Uuid,
+    pub name: String,
+    /// `desk`, `door` or `gate`.
+    pub kind: String,
+}
+
+/// The code to type into a machine, once.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct PairCode {
+    pub machine_id: Uuid,
+    pub code: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Letters and digits nobody confuses when reading them out. 32 of them, so every byte picks evenly.
+fn pair_code() -> String {
+    const PLAIN: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let bytes: [u8; 12] = rand::random();
+    let pick: String = bytes.iter().map(|b| PLAIN[usize::from(b % 32)] as char).collect();
+    format!("{}-{}-{}", &pick[..4], &pick[4..8], &pick[8..])
+}
+
+async fn new_code(tx: &mut PgConnection, id: Uuid) -> Result<PairCode> {
+    let (code, expires_at) = (pair_code(), Utc::now() + Duration::minutes(15));
+    sqlx::query("UPDATE access.machine SET pair_hash = $2, pair_expires_at = $3, version = version + 1 WHERE id = $1")
+        .bind(id)
+        .bind(auth::hash(&code))
+        .bind(expires_at)
+        .execute(tx)
+        .await?;
+    Ok(PairCode { machine_id: id, code, expires_at })
+}
+
+/// Add a machine. The answer has a code that pairs it once, within 15 minutes.
+#[utoipa::path(post, path = "/v1/access/machines", operation_id = "addMachine", tag = "Access", request_body = NewMachine,
+    responses((status = 201, body = PairCode), (status = 422, body = Problem)))]
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewMachine>) -> Result<Answer> {
+    caller.need("access.manage")?;
+    if body.name.trim().is_empty() {
+        return Err(Error::invalid("name", "Give it a name staff will know."));
+    }
+    let mut change = begun!(&app, &caller, &headers, &body, "POST /v1/access/machines");
+    let tx = &mut change.tx;
+    let point: Option<(Uuid,)> =
+        sqlx::query_as("SELECT club_id FROM access.point WHERE id = $1 AND closed_at IS NULL FOR UPDATE").bind(body.point_id).fetch_optional(&mut **tx).await?;
+    let (club,) = point.ok_or_else(|| Error::invalid("point_id", "Choose the desk or door it stands at."))?;
+    caller.need_at("access.manage", club)?;
+    let kind: Option<(String,)> = sqlx::query_as("SELECT code FROM access.machine_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
+    kind.ok_or_else(|| Error::invalid("kind", "That is not a kind of machine."))?;
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO access.machine (id, club_id, point_id, name, kind) VALUES ($1, $2, $3, $4, $5)")
+        .bind(id)
+        .bind(club)
+        .bind(body.point_id)
+        .bind(body.name.trim())
+        .bind(&body.kind)
+        .execute(&mut **tx)
+        .await?;
+    let code = new_code(tx, id).await?;
+    let actor = caller.actor();
+    audit(tx, &actor, "machine.added", ("machine", id), None, None, Some(json!({ "name": body.name.trim(), "kind": body.kind }))).await?;
+    event(tx, &actor, "machine.added", ("machine", id), 1, json!({ "club_id": club })).await?;
+    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }).await
+}
+
+/// A new code for a machine, for the first time or for a new computer in its place. The old computer keeps working until the new one is paired.
+#[utoipa::path(post, path = "/v1/access/machines/{id}/code", operation_id = "makePairCode", tag = "Access", params(("id" = Uuid, Path)),
+    responses((status = 201, body = PairCode), (status = 409, body = Problem)))]
+pub async fn code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.need("access.manage")?;
+    let mut change = begun!(&app, &caller, &headers, &json!({}), &format!("POST /v1/access/machines/{id}/code"));
+    let tx = &mut change.tx;
+    let had = machine(tx, id).await?;
+    caller.need_at("access.manage", had.club_id)?;
+    if had.switched_off_at.is_some() {
+        return Err(Error::conflict("This machine is switched off. Add a new one."));
+    }
+    let code = new_code(tx, id).await?;
+    let actor = caller.actor();
+    audit(tx, &actor, "machine.code_made", ("machine", id), None, None, None).await?;
+    event(tx, &actor, "machine.code_made", ("machine", id), 2, json!({ "club_id": had.club_id })).await?;
+    change.finish(&app, Answer { status: StatusCode::CREATED, version: None, body: serde_json::to_value(&code)? }).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SwitchOff {
+    /// Such as "Stolen" or "Replaced".
+    pub reason: String,
+}
+
+/// Switch a machine off for good. Its key stops working at once.
+#[utoipa::path(post, path = "/v1/access/machines/{id}/switch-off", operation_id = "switchOffMachine", tag = "Access", params(("id" = Uuid, Path)), request_body = SwitchOff,
+    responses((status = 200, body = Machine), (status = 409, body = Problem)))]
+pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SwitchOff>) -> Result<Answer> {
+    caller.need("access.manage")?;
+    let why = body.reason.trim();
+    if why.is_empty() {
+        return Err(Error::invalid("reason", "Say why, such as lost."));
+    }
+    let mut change = begun!(&app, &caller, &headers, &body, &format!("POST /v1/access/machines/{id}/switch-off"));
+    let tx = &mut change.tx;
+    let had = machine(tx, id).await?;
+    caller.need_at("access.manage", had.club_id)?;
+    let done = sqlx::query(
+        "UPDATE access.machine SET switched_off_at = now(), switched_off_why = $2, key_hash = NULL, pair_hash = NULL, pair_expires_at = NULL, version = version + 1
+         WHERE id = $1 AND switched_off_at IS NULL",
+    )
+    .bind(id)
+    .bind(why)
+    .execute(&mut **tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(Error::conflict("This machine is off already."));
+    }
+    let actor = caller.actor();
+    audit(tx, &actor, "machine.switched_off", ("machine", id), None, None, Some(json!({ "reason": why }))).await?;
+    event(tx, &actor, "machine.switched_off", ("machine", id), 1_000_000, json!({ "club_id": had.club_id })).await?;
+    let now = machine(tx, id).await?;
+    change.finish(&app, Answer { status: StatusCode::OK, version: None, body: serde_json::to_value(&now)? }).await
+}
+
+/// A paired machine that is calling with its own key.
+pub struct AtMachine {
+    id: Uuid,
+    name: String,
+    club: Club,
+    point: Uuid,
+}
+
+impl FromRequestParts<App> for AtMachine {
+    type Rejection = Error;
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(Error::signed_out)?;
+        let row: Option<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(
+            "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id",
+        )
+        .bind(auth::hash(key))
+        .fetch_optional(&app.pool)
+        .await?;
+        let (id, name, club, point) = row.ok_or_else(Error::signed_out)?;
+        let club = Club::read(&mut *app.pool.acquire().await?, club).await?;
+        Ok(Self { id, name, club, point })
+    }
+}
+
+/// The code a machine is paired with, sent in a header so that it is in no log.
+pub struct Code(String);
+
+impl FromRequestParts<App> for Code {
+    type Rejection = Error;
+    async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self> {
+        let code = parts.headers.get("x-harbor-pair").and_then(|v| v.to_str().ok()).ok_or_else(Error::signed_out)?;
+        let plain: String = code.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase();
+        if plain.len() != 12 {
+            return Err(Error::signed_out());
+        }
+        Ok(Self(auth::hash(&format!("{}-{}-{}", &plain[..4], &plain[4..8], &plain[8..]))))
+    }
+}
+
+/// Pair a machine with the code from the back office. The code works once.
+#[utoipa::path(post, path = "/v1/machine/pair", operation_id = "pairMachine", tag = "Machines", params(("X-Harbor-Pair" = String, Header)),
+    responses((status = 200, body = Paired), (status = 401, body = Problem)))]
+pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
+    let key = format!("hbm_{}", auth::secret());
+    let mut tx = app.pool.begin().await?;
+    let row: Option<(Uuid, String, Uuid, i64)> = sqlx::query_as(
+        "UPDATE access.machine SET key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
+         WHERE pair_hash = $1 AND pair_expires_at > now() AND switched_off_at IS NULL RETURNING id, name, club_id, last_sequence",
+    )
+    .bind(&code.0)
+    .bind(auth::hash(&key))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (id, name, club, sequence) = row.ok_or_else(|| {
+        Error::Told(Box::new(Problem {
+            kind: "code_used".into(),
+            status: 401,
+            detail: "This code was used already or has run out. Make a new one in Harbor.".into(),
+            field: None,
+        }))
+    })?;
+    let club = Club::read(&mut tx, club).await?;
+    let public_key = hex::encode(signing(&mut tx).await?.pair.public_key().as_ref());
+    let actor = json!({ "kind": "machine", "id": id, "name": name });
+    audit(&mut tx, &actor, "machine.paired", ("machine", id), None, None, None).await?;
+    event(&mut tx, &actor, "machine.paired", ("machine", id), 3, json!({ "club_id": club.id })).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(Json(Paired { machine_id: id, name, club_id: club.id, club: club.name, key, public_key, sequence }))
+}
+
+/// Ask whether to open for what was scanned. Nothing is written down: the machine sends the entry after.
+#[utoipa::path(post, path = "/v1/machine/check", operation_id = "machineCheck", tag = "Machines", params(("X-Harbor-Machine" = String, Header)), request_body = MachineCheck,
+    responses((status = 200, body = MachineAnswer), (status = 401, body = Problem)))]
+pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<MachineCheck>) -> Result<Json<MachineAnswer>> {
+    let (mut db, now) = (app.pool.acquire().await?, Utc::now());
+    if body.text.len() > 400 {
+        return Err(Error::invalid("text", "Scan again."));
+    }
+    Ok(Json(match who(&mut db, &body.text, at.club.id, now).await? {
+        Some(Found::Person(person, _)) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
+        Some(Found::No(person_id, decision)) => MachineAnswer { person_id, decision },
+        Some(Found::Guest(_)) => MachineAnswer { person_id: None, decision: Decision::no("guest", "Guests come in at the desk.") },
+        None => MachineAnswer { person_id: None, decision: Decision::no("unknown", "Nothing here has that code.") },
+    }))
+}
+
+/// Send what happened at a machine, in the order it happened. What was taken before is not taken twice.
+#[utoipa::path(post, path = "/v1/machine/entries", operation_id = "sendMachineEntries", tag = "Machines", params(("X-Harbor-Machine" = String, Header)), request_body = Vec<MachineEntry>,
+    responses((status = 200, body = Taken), (status = 401, body = Problem), (status = 409, body = Problem)))]
+pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec<MachineEntry>>) -> Result<Json<Taken>> {
+    if body.len() > 500 {
+        return Err(Error::invalid("entries", "Send at most 500 at a time."));
+    }
+    let mut tx = app.pool.begin().await?;
+    // The lock makes two copies of one batch wait for each other.
+    let (mut last,): (i64,) = sqlx::query_as("SELECT last_sequence FROM access.machine WHERE id = $1 FOR UPDATE").bind(at.id).fetch_one(&mut *tx).await?;
+    let actor = json!({ "kind": "machine", "id": at.id, "name": at.name });
+    for e in body {
+        if e.sequence <= last {
+            continue;
+        }
+        if e.sequence != last + 1 {
+            return Err(Error::conflict(format!("Entry {} is missing. Send from there.", last + 1)));
+        }
+        let how = if e.how == "code" { "code" } else { "card" };
+        sqlx::query(
+            "INSERT INTO access.entry (id, club_id, point_id, machine_id, sequence, person_id, let_in, how, reason, words, offline, actor, happened_at)
+             VALUES ($1, $2, $3, $4, $5, (SELECT id FROM people.person WHERE id = $6), $7, $8, $9, $10, $11, $12, least($13, now()))",
+        )
+        .bind(e.id)
+        .bind(at.club.id)
+        .bind(at.point)
+        .bind(at.id)
+        .bind(e.sequence)
+        .bind(e.person_id)
+        .bind(e.let_in)
+        .bind(how)
+        .bind(e.reason.chars().take(50).collect::<String>())
+        .bind(e.words.chars().take(300).collect::<String>())
+        .bind(e.offline)
+        .bind(&actor)
+        .bind(e.happened_at)
+        .execute(&mut *tx)
+        .await?;
+        let kind = if e.let_in { "entry.let_in" } else { "entry.refused" };
+        event(&mut tx, &actor, kind, ("entry", e.id), 1, json!({ "club_id": at.club.id, "person_id": e.person_id, "reason": e.reason })).await?;
+        last = e.sequence;
+    }
+    sqlx::query("UPDATE access.machine SET last_sequence = $2 WHERE id = $1").bind(at.id).bind(last).execute(&mut *tx).await?;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(Json(Taken { sequence: last }))
+}
+
+/// Everyone this club's doors may open for without asking, signed. It holds no names and no card numbers.
+#[utoipa::path(get, path = "/v1/machine/allow-list", operation_id = "readAllowList", tag = "Machines", params(("X-Harbor-Machine" = String, Header)),
+    responses((status = 200, body = SignedList), (status = 401, body = Problem)))]
+pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<SignedList>> {
+    let mut db = app.pool.acquire().await?;
+    let now = Utc::now();
+    let people: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT mp.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+         WHERE m.state <> 'ended' AND (m.club_id = $1 OR m.plan_id IN (SELECT plan_id FROM access.plan_access WHERE every_club))",
+    )
+    .bind(at.club.id)
+    .fetch_all(&mut *db)
+    .await?;
+    let facts = facts(&mut db, &at.club, &people, now).await?;
+    let cards: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT person_id, value FROM access.entry_credential WHERE ended_at IS NULL AND person_id = ANY($1)
+         UNION SELECT r.person_id, r.value FROM people.person_external_ref r WHERE r.person_id = ANY($1) AND r.system IN (SELECT system FROM access.card_system)
+           AND NOT EXISTS (SELECT 1 FROM access.entry_credential c WHERE lower(c.value) = lower(r.value))",
+    )
+    .bind(&people)
+    .fetch_all(&mut *db)
+    .await?;
+    let salt = auth::secret();
+    let mut prints: std::collections::HashMap<Uuid, Vec<String>> = Default::default();
+    for (person, value) in cards {
+        prints.entry(person).or_default().push(rules::card_print(&salt, &value));
+    }
+    // Someone who must first speak to the desk is left off. So a door without its link sends them there.
+    let mut listed: Vec<Listed> = facts
+        .into_iter()
+        .filter(|(_, f)| !f.closed && f.owes.is_none() && f.unsigned.is_empty())
+        .map(|(id, f)| Listed { id, cards: prints.remove(&id).unwrap_or_default(), holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect() })
+        .filter(|l| !l.holds.is_empty())
+        .collect();
+    listed.sort_by_key(|l| l.id);
+    let rule = rule(&mut db, at.club.id).await?;
+    let list = AllowList {
+        club: at.club.id,
+        time_zone: at.club.time_zone,
+        issued_at: now,
+        good_until: now + Duration::hours(rule.allow_list_hours.into()),
+        code_seconds: rule.code_seconds.into(),
+        salt,
+        people: listed,
+    };
+    Ok(Json(rules::sign_list(&signing(&mut db).await?.pair, &list)?))
+}
+
+/// Say how a machine and its scanners and doors are doing.
+#[utoipa::path(post, path = "/v1/machine/report", operation_id = "sendMachineReport", tag = "Machines", params(("X-Harbor-Machine" = String, Header)), request_body = MachineReport,
+    responses((status = 204), (status = 401, body = Problem)))]
+pub async fn report(State(app): State<App>, at: AtMachine, Json(body): Json<MachineReport>) -> Result<StatusCode> {
+    if body.devices.len() > 50 || body.program_version.len() > 100 || body.platform.len() > 200 {
+        return Err(Error::invalid("devices", "This is more than one machine has."));
+    }
+    let now = serde_json::to_value(&body.devices)?;
+    let mut tx = app.pool.begin().await?;
+    let had: (Value,) = sqlx::query_as("SELECT devices FROM access.machine WHERE id = $1 FOR UPDATE").bind(at.id).fetch_one(&mut *tx).await?;
+    sqlx::query("UPDATE access.machine SET program_version = $2, platform = $3, devices = $4 WHERE id = $1")
+        .bind(at.id)
+        .bind(&body.program_version)
+        .bind(&body.platform)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    // Only a change is news, such as a door that stopped answering.
+    if had.0 != now {
+        let actor = json!({ "kind": "machine", "id": at.id, "name": at.name });
+        let broken: Vec<&str> = body.devices.iter().filter(|d| !d.working).map(|d| d.name.as_str()).collect();
+        event(&mut tx, &actor, "machine.devices_changed", ("machine", at.id), 4, json!({ "club_id": at.club.id, "not_working": broken })).await?;
+    }
+    tx.commit().await?;
+    app.publish().await;
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -25,6 +25,14 @@ A key names what it may do. Staff roles use the same names.
 | `imports.run` | Checking and running imports |
 | `export.read` | Taking all data out |
 | `audit.read` | Reading the audit log |
+| `desk.use` | Checking people in, selling, counting the drawer and the stock |
+| `access.manage` | Entry rules, cards, desks, doors and machines |
+| `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
+| `health.read` | Reading answers about health on a signed form |
+| `messages.send` | Sending messages, and choosing what is sent and when |
+| `webhooks.manage` | Webhook addresses, their secrets and their deliveries |
+
+A machine beside a desk or a door has its own key. It can open only `/v1/machine`, for its own club, until it is switched off.
 
 ## Events
 
@@ -51,4 +59,8 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 
 ### Webhooks
 
-Planned. Each delivery is a `POST` of the event, signed with HMAC SHA-256 over the time and the body. An answer in the 200s within ten seconds counts as delivered. Anything else is tried again with growing gaps for about a day, and staff can send any delivery again.
+Each delivery is a `POST` of the event as JSON. An answer in the 200s within ten seconds counts as delivered. Anything else is tried again after 1, 5 and 30 minutes and 2, 6, 12 and 24 hours, and then given up. Staff can see every try and send any delivery again.
+
+The header `Harbor-Signature` looks like `t=1893456000,v1=5257a8...`. To check it, take HMAC SHA-256 of the time, a dot and the exact body with your secret, compare it with each `v1` and refuse a time more than five minutes from now. After a secret is changed, both the old and the new one sign for 24 hours, so there are two `v1`.
+
+Addresses must use https and be on the public internet. Harbor checks the address again each time it connects and does not follow redirects, so a name cannot be pointed at a private network later. On your own machine, `harbor serve --allow-private-webhooks` turns that off.

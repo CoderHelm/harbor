@@ -24,6 +24,7 @@ use crate::auth::Verified;
 use crate::db;
 use crate::error::Error;
 use crate::files::Files;
+use crate::outside::{End, Outcome, Parcel, Way};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
 const PASS_LASTS: Duration = Duration::from_secs(600);
@@ -40,6 +41,7 @@ pub async fn run() -> anyhow::Result<()> {
         "worker" => worker().await,
         "migrate" => migrate().await,
         "relay" => relay().await,
+        "courier" => courier().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
     };
     ended.map_err(|e| anyhow::anyhow!("{e}"))
@@ -210,6 +212,94 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
     .await
+}
+
+/// SQS keeps a message out of sight for at most 12 hours. A longer wait is that, more than once.
+const LONGEST_REST: i64 = 11 * 3600;
+
+/// Sends messages and webhooks, and wakes the worker when something is due. Runs outside the
+/// database's network and cannot reach the database, so it writes down how each one ended.
+async fn courier() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let (s3, bucket) = (aws_sdk_s3::Client::new(&config), var("HARBOR_BUCKET")?);
+    let files = Files::Bucket { client: s3.clone(), bucket: bucket.clone() };
+    let (ses, sqs, queue) = (aws_sdk_sesv2::Client::new(&config), aws_sdk_sqs::Client::new(&config), var("HARBOR_QUEUE")?);
+    let (s3, bucket, files, ses, sqs, queue) = (&s3, &bucket, &files, &ses, &sqs, &queue);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        // The queue hands over one at a time.
+        for key in keys(&event.payload)? {
+            let Some(file) = files.get(&key).await? else { continue };
+            if key.starts_with("outgoing/wake-") {
+                let at: chrono::DateTime<chrono::Utc> = serde_json::from_slice(&file)?;
+                let left = (at - chrono::Utc::now()).num_seconds();
+                if left > 0 {
+                    let record = &event.payload["Records"][0];
+                    let handle = record["receiptHandle"].as_str().context("a message has no receipt")?;
+                    sqs.change_message_visibility()
+                        .queue_url(queue)
+                        .receipt_handle(handle)
+                        .visibility_timeout(left.clamp(1, LONGEST_REST) as i32)
+                        .send()
+                        .await?;
+                    return Ok(json!({ "batchItemFailures": [{ "itemIdentifier": record["messageId"] }] }));
+                }
+                files.put(&format!("jobs/{}.json", uuid::Uuid::now_v7()), serde_json::to_vec(&Job::Send)?).await?;
+                files.remove(&key).await?;
+                continue;
+            }
+            let parcel: Parcel = serde_json::from_slice(&file)?;
+            // The queue may hand the same file over twice. The first to write this mark sends it.
+            let mark = format!("sent/{}-{}.mark", parcel.id, parcel.number);
+            if let Err(e) = s3.put_object().bucket(bucket).key(&mark).if_none_match("*").body(Vec::new().into()).send().await {
+                if e.raw_response().is_some_and(|r| r.status().as_u16() == 412) {
+                    files.remove(&key).await?;
+                    continue;
+                }
+                return Err(anyhow::Error::from(e).into());
+            }
+            let outcome = match &parcel.way {
+                Way::Email { .. } => email(ses, &parcel).await,
+                Way::Http { .. } => parcel.send().await,
+            };
+            let word = uuid::Uuid::now_v7();
+            files.put(&format!("sent/{word}.json"), serde_json::to_vec(&outcome)?).await?;
+            files.put(&format!("jobs/{word}.json"), serde_json::to_vec(&Job::Word(word))?).await?;
+            files.remove(&key).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({ "batchItemFailures": [] }))
+    }))
+    .await
+}
+
+async fn email(ses: &aws_sdk_sesv2::Client, parcel: &Parcel) -> Outcome {
+    use aws_sdk_sesv2::types::{Body, Content, Destination, EmailContent, Message};
+    let started = Instant::now();
+    let Way::Email { from, to, subject, text } = &parcel.way else { return parcel.outcome(End::Never, None, None, None, started) };
+    let content = |t: &str| Content::builder().data(t).charset("UTF-8").build();
+    let message = (|| {
+        let body = Body::builder().text(content(text)?).build();
+        Ok::<_, aws_sdk_sesv2::error::BuildError>(EmailContent::builder().simple(Message::builder().subject(content(subject)?).body(body).build()).build())
+    })();
+    let message = match message {
+        Ok(message) => message,
+        Err(e) => return parcel.outcome(End::Never, None, Some(e.to_string()), None, started),
+    };
+    let sent = ses.send_email().from_email_address(from).destination(Destination::builder().to_addresses(to).build()).content(message).send().await;
+    match sent {
+        Ok(answer) => parcel.outcome(End::Taken, None, None, answer.message_id().map(Into::into), started),
+        Err(e) => {
+            let status = e.raw_response().map(|r| i32::from(r.status().as_u16()));
+            let said = e.as_service_error().map(|s| s.to_string());
+            let end = match (&e, status) {
+                // Too many at once, or SES is unwell and said so. It was not sent.
+                (_, Some(429 | 503)) => End::Later,
+                (_, Some(400..=499)) => End::Never,
+                (aws_sdk_sesv2::error::SdkError::ConstructionFailure(_), _) => End::Never,
+                _ => End::Unsure,
+            };
+            parcel.outcome(end, status, Some(said.unwrap_or_else(|| "Amazon SES could not be reached.".into())), None, started)
+        }
+    }
 }
 
 #[cfg(test)]

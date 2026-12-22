@@ -84,3 +84,14 @@ test("only the sign-in route takes a token, and the gateway checks it", () => {
 test("a version that is not a release is refused", () => {
   assert.throws(() => build({ version: "latest", program: "x" }), /not a version/);
 });
+
+test("only the courier sends email, and signed copies cannot be deleted by any function that serves people", () => {
+  const actions = (id) => statements(t.Resources[`${id}Role`]).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat().map((a) => [a, text(s.Resource)]));
+  for (const [id] of of("AWS::Lambda::Function")) assert.equal(actions(id).some(([a]) => a.startsWith("ses:")), id === "Courier", id);
+  for (const id of ["Api", "Worker", "Courier"]) {
+    for (const [a, where] of actions(id)) if (a === "s3:DeleteObject") assert.ok(!/documents\/(\*|signed)/.test(where), id);
+  }
+  // Whatever a role is given, the boundary allows too, or it would fail only once it is used.
+  const most = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat());
+  for (const a of ["ses:SendEmail", "sqs:ChangeMessageVisibility"]) assert.ok(most.includes(a), a);
+});

@@ -5,3 +5,9 @@ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA platform, people, catalog, 
 GRANT DELETE ON platform.request_key, platform.sign_in_link, platform.staff_session, platform.outbox_event, platform.import_problem TO harbor_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO harbor_app;
 REVOKE UPDATE ON billing.ledger_entry, platform.audit_log FROM harbor_app;
+-- the front desk, access, documents and messages
+GRANT USAGE ON SCHEMA access, desk, documents, messages TO harbor_app;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA access, desk, documents, messages TO harbor_app;
+GRANT DELETE ON access.plan_access, desk.club_pay_method, desk.item_barcode TO harbor_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA desk TO harbor_app;
+REVOKE UPDATE ON access.entry, access.entry_undone, desk.sale, desk.sale_line, desk.sale_payment, desk.stock_movement, documents.document, documents.answer, messages.consent, platform.webhook_try FROM harbor_app;

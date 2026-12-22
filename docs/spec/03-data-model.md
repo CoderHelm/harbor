@@ -27,7 +27,8 @@ Tables marked **built** exist today. The others are the agreed shape for work on
 | `login_identity`, `login_invite` | A member's login, and an invitation to take over a profile | |
 | `company`, `company_agreement`, `company_member` | A company, what it agreed to pay, who it covers | |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
-| `consent`, `block` | A yes or no to contact, and a stop on entering, booking, buying or signing in | |
+| `person_photo` | The photo the front desk sees | built |
+| `block` | A stop on entering, booking, buying or signing in | |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 
@@ -41,7 +42,6 @@ Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
 | `entitlement_kind`, `product_entitlement` | What a purchase lets a person do | |
 | `policy` | A freeze, cancellation, unpaid balance or booking rule | |
 | `accounting_map` | The account and tax category for a product at a club | |
-| `document_template`, `form`, `document_requirement`, `message_trigger` | Paperwork and messages | |
 
 When versioned products arrive, each existing plan becomes version one of a product and memberships keep pointing at it.
 
@@ -67,7 +67,7 @@ When versioned products arrive, each existing plan becomes version one of a prod
 | `billing_run`, `billing_run_item` | A monthly run, and one membership in it | |
 | `order`, `order_line`, `gift_card`, `installment_plan`, `installment` | Sales and ways of paying over time | |
 | `debt_case`, `debt_step` | An unpaid balance and each step taken | |
-| `tax_rate`, `terminal`, `drawer_count`, `bank_deposit`, `stock_item`, `stock_movement` | The front desk and finance | |
+| `tax_rate`, `terminal`, `bank_deposit` | Finance | |
 
 ### Bookings
 
@@ -75,9 +75,41 @@ When versioned products arrive, each existing plan becomes version one of a prod
 
 A weekly pattern (`session_series`) makes dated sessions. A course, a camp or a league season is an `offering` that people enroll in. A room held for upkeep is a `resource_hold`, so nobody needs to invent a fake class to block a room.
 
-### Access and documents
+### Access
 
-`desk`, `door`, `machine`, `entry_credential`, `entry`, `allow_list_version`, `file`, `document`, `signature`, `form_answer`, `message_log`. None are built yet.
+| Table | One row is | |
+| --- | --- | --- |
+| `club_rule`, `plan_access` | What a club chose about coming in, and where and when a plan opens the door | built |
+| `signing_key` | The key that signs entry codes and allow lists | built |
+| `card_system`, `entry_credential` | Where cards come from, and one person's card or barcode | built |
+| `point`, `machine_kind`, `machine` | A desk or a door, and a computer beside it with its own key | built |
+| `entry`, `entry_undone`, `guest_pass` | Someone came or was turned away, that this was a mistake, and a guest of a member | built |
+
+### Desk
+
+| Table | One row is | |
+| --- | --- | --- |
+| `item`, `item_barcode`, `item_club` | Something sold at a desk, its barcodes, and its price and count at a club | built |
+| `stock_movement` | Why a count changed: a sale, a return, a delivery, a recount, a transfer, an adjustment or a write off | built |
+| `sale`, `sale_line`, `sale_payment` | A sale or a return, what was in it and how it was paid | built |
+| `club_pay_method`, `drawer` | How a club lets people pay, and a cash drawer from opening to its count | built |
+
+### Documents
+
+| Table | One row is | |
+| --- | --- | --- |
+| `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published | built |
+| `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
+| `sign_link`, `link_item` | A link that lets one person sign, once, and what it covers | built |
+| `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
+
+### Messages
+
+| Table | One row is | |
+| --- | --- | --- |
+| `adapter`, `trigger`, `club_rule` | How messages leave, which event sends which text, and a club's quiet hours | built |
+| `consent` | A yes or no from one person for one channel | built |
+| `message` | One message to one person, and what became of it | built |
 
 ### Platform
 
@@ -90,7 +122,8 @@ A weekly pattern (`session_series`) makes dated sessions. A course, a camp or a 
 | `outbox_event` | An event, saved with its change | built |
 | `request_key` | A change request already seen, with its answer | built |
 | `import_batch`, `import_file`, `import_record`, `import_problem` | A load, its files, what each row became, and each refused row | built |
-| `legal_entity`, `role`, `role_grant`, `setting`, `webhook_subscription`, `webhook_delivery` | The rest of running an organization | |
+| `webhook_endpoint`, `webhook_delivery`, `webhook_try` | An address that is told about events, one event for it, and each time it was sent | built |
+| `legal_entity`, `role`, `role_grant`, `setting` | The rest of running an organization | |
 
 ## What the database itself refuses
 
@@ -103,5 +136,8 @@ These hold even if the program has a bug.
 - A person related to themselves.
 - A price override or a free membership without a reason.
 - The same row from the same old system loaded as two records.
+- Changing or deleting a signed copy, an entry, a stock movement or a published template.
+- A return of more than was sold.
+- The same entry from a machine, or the same message for one event and person, twice.
 
 Append only and balanced ledgers are held by two small triggers. They are the only triggers in the schema: a role with fewer grants would do part of the same job, but only for clubs that set one up.

@@ -17,6 +17,11 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
+- **Entry codes** change every 30 seconds and are signed. A door holds only the public half of the key, so a stolen machine cannot make a code.
+- **Machines** have their own key for one club. The allow list they keep for when the link is down holds card fingerprints and no names, is signed, and runs out within a day unless the club says otherwise.
+- **Signed copies** keep the exact text, its fingerprint and that of the file, with who signed, when and from where. The database refuses to change one, and the file is checked against its fingerprint each time it is opened.
+- **Answers about health** need their own permission, and each opening of them is in the audit log.
+- **Webhooks** refuse private network addresses, both when saved and at each connection.
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.
 - Traffic is expected to arrive over TLS. Harbor marks its cookie secure unless it is told it runs on a developer's machine.
 - Responses set a strict content security policy. The back office loads nothing from another site.

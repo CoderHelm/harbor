@@ -4,10 +4,11 @@
  *   browser > CloudFront (and WAF) > API Gateway > api function > Aurora PostgreSQL
  *   api function > file in the bucket > queue > worker function > Aurora PostgreSQL
  *   any change   > file in the bucket > queue > relay function  > event bus
+ *   a message    > file in the bucket > queue > courier function > email or a webhook
  *
  * The api, worker and migrate functions sit in a network whose only way out is the
- * bucket. The relay, helper and updater functions sit outside it and cannot reach
- * the database.
+ * bucket. The relay, courier, helper and updater functions sit outside it and
+ * cannot reach the database.
  */
 import { allow, arn, assumedBy, att, bucketName, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
@@ -48,18 +49,18 @@ export function template({ version, files, source, helper, updater }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", 9), expire("exports", "exports/", 2), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15),
+      expire("uploads", "imports/", 9), expire("exports", "exports/", 2), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
       { Id: "old-events", Prefix: "events/", Status: "Enabled", Transitions: [{ StorageClass: "STANDARD_IA", TransitionInDays: 60 }] },
       { Id: "unfinished", Status: "Enabled", AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 } },
     ] },
     // An upload needs a signed address that only a signed in person is given. This only lets a page use one.
     CorsConfiguration: { CorsRules: [{ AllowedMethods: ["PUT"], AllowedOrigins: ["https://*"], AllowedHeaders: ["content-type"], MaxAge: 3000 }] },
     NotificationConfiguration: {
-      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["updates/requests/", "UpdateRequests"]].map(([prefix, queue]) => ({
+      QueueConfigurations: [["jobs/", "Jobs"], ["events/", "Events"], ["outgoing/", "Outgoing"], ["updates/requests/", "UpdateRequests"]].map(([prefix, queue]) => ({
         Event: "s3:ObjectCreated:*", Queue: att(queue), Filter: { S3Key: { Rules: [{ Name: "prefix", Value: prefix }] } },
       })),
     },
-  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["JobsPolicy", "EventsPolicy", "OutgoingPolicy", "UpdateRequestsPolicy"], DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
   add("FilesPolicy", "AWS::S3::BucketPolicy", tlsOnly("files"), { DependsOn: "Files", DeletionPolicy: "Retain", UpdateReplacePolicy: "Retain" });
 
   // ------------------------------------------------------------------- queues
@@ -84,6 +85,8 @@ export function template({ version, files, source, helper, updater }) {
   };
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
+  // A wake file rests here until something is due, so it is received a few times on the way.
+  queue("Outgoing", "outgoing", 180, 10);
   queue("UpdateRequests", "update-requests", 960, 2);
   add("Alerts", "AWS::SNS::Topic", { TopicName: sub(`${NAME}-alerts`), Subscription: [{ Protocol: "email", Endpoint: ref("AdminEmail") }], Tags: tags });
   add("Bus", "AWS::Events::EventBus", { Name: sub(NAME), Tags: tags });
@@ -199,11 +202,22 @@ export function template({ version, files, source, helper, updater }) {
         '"sign_out_url":"https://${SignInDomain}.auth.${AWS::Region}.amazoncognito.com/logout"', '"client_id":"${SignInClient}"}'].join(",")),
     }),
     Timeout: 29, MemorySize: 1024, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], [s3("files", "/imports/*"), s3("files", "/exports/*")]), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*")])],
+    statements: [connect("harbor_app"), canTellMissing, allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", s3("files", "/documents/photos/*")), allow("s3:GetObject", s3("files", "/updates/status.json")), allow("s3:PutObject", [s3("files", "/jobs/*"), s3("files", "/events/*"), s3("files", "/updates/requests/*")])],
   });
   fn("Worker", "worker", {
     ...rust("worker", database("harbor_app")), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration",
-    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", s3("files", "/events/*"))],
+    statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "jobs"].map((p) => s3("files", `/${p}/*`))), allow("s3:PutObject", s3("files", "/events/*")),
+      // It files letters, and takes back one that was filed already. A signed copy is never deleted.
+      allow("s3:PutObject", s3("files", "/documents/*")), allow("s3:DeleteObject", s3("files", "/documents/letters/*")),
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*"))],
+  });
+  fn("Courier", "courier", {
+    ...rust("courier", { HARBOR_QUEUE: ref("Outgoing") }), Timeout: 30, MemorySize: 256, DependsOn: "Release",
+    statements: [
+      inQueue("Outgoing"), allow("sqs:ChangeMessageVisibility", att("Outgoing")), canTellMissing,
+      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/outgoing/*")), allow("s3:PutObject", [s3("files", "/sent/*"), s3("files", "/jobs/*")]),
+      allow("ses:SendEmail", arn("ses", "identity/*")),
+    ],
   });
   fn("Relay", "relay", {
     ...rust("relay", { HARBOR_BUS: ref("Bus") }), Timeout: 60, MemorySize: 256, DependsOn: "Release",
@@ -224,9 +238,10 @@ export function template({ version, files, source, helper, updater }) {
       allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
     ],
   });
-  const feed = (id, target, from, size, most) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) });
+  const feed = (id, target, from, size, most, rest = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...rest, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) });
   feed("WorkerFeed", "Worker", "Jobs", 1, 5);
   feed("RelayFeed", "Relay", "Events", 10, 10);
+  feed("CourierFeed", "Courier", "Outgoing", 1, 10, { FunctionResponseTypes: ["ReportBatchItemFailures"] });
   feed("UpdaterFeed", "Updater", "UpdateRequests", 1, 2);
   const clock = (id, name, target, schedule) => {
     add(id, "AWS::Events::Rule", { Name: sub(`${NAME}-${name}`), ScheduleExpression: schedule, Targets: [{ Id: "it", Arn: att(target) }] });

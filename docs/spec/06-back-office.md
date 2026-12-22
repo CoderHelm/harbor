@@ -32,10 +32,16 @@ A club can set its name and accent color in settings. Contrast is checked when i
 | Plans | What is sold and how many hold it | built |
 | Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Activity | The audit log in words | built |
-| Front desk | Scan, see, sell, let in | |
+| Front desk | Scan, see, let in or turn away, sell, count the drawer | built |
+| Stock | What is sold, counts, deliveries and what is running low | built |
+| Access | Entry rules, desks, doors, machines and the entry log | built |
+| Documents | Who still has to sign, templates and what must be signed | built |
+| Signing | What a member or a parent signs, on their own phone or at the desk | built |
+| Messages | What was sent, which event sends what, and quiet hours | built |
+| Webhooks | Addresses, their deliveries and each try | built |
 | Schedule | Build and publish timetables, cover, rosters | |
 | Billing | Runs, failures, unpaid balances, matching | |
-| Settings | Clubs, staff, roles, keys, webhooks | |
+| Settings | Clubs, staff, roles, keys | |
 
 ## The bar for a screen
 

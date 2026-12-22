@@ -162,3 +162,23 @@ pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&
     .await?;
     Ok(())
 }
+
+/// Begins a change, or answers with what the same request was told before.
+macro_rules! begun {
+    ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
+        match $crate::change::begin($app, $caller, $headers, $body, $route).await? {
+            $crate::change::Begin::New(change) => change,
+            $crate::change::Begin::Repeat(answer) => return Ok(answer),
+        }
+    };
+}
+pub(crate) use begun;
+
+/// Turns a refusal by one of the database's own rules into words.
+pub fn refused(constraint: &str, detail: &str) -> impl FnOnce(sqlx::Error) -> Error {
+    let (constraint, detail) = (constraint.to_string(), detail.to_string());
+    move |e| match e.as_database_error().and_then(|d| d.constraint()) {
+        Some(c) if c == constraint => Error::conflict(detail),
+        _ => e.into(),
+    }
+}
