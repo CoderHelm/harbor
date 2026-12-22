@@ -57,7 +57,7 @@ pub const STEPS: &[Step] = &[
         "trial",
         "Trial load",
         "Whoever runs the move",
-        "Load everything. Nobody is billed and no door listens to it, because the club has not switched.",
+        "Load everything. Nobody is billed, because the club has not switched.",
         "Harbor counted every row and added up the money on both sides, and they agree.",
     ),
     step(

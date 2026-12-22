@@ -75,8 +75,11 @@ async fn lines(db: &mut PgConnection, move_id: Uuid, rehearsal: bool) -> Result<
     let sql = crate::db::fixed(format!("{LINES} AND move_id = $1 AND rehearsal = $2 ORDER BY day, starts_at, id"));
     let mut lines: Vec<SheetLine> = sqlx::query_as(sql).bind(move_id).bind(rehearsal).fetch_all(&mut *db).await?;
     // A rehearsal thaws the club again, so what it did is read from its turn.
-    let (frozen, last, agrees, switched, back): (Option<DateTime<Utc>>, Option<DateTime<Utc>>, bool, Option<DateTime<Utc>>, Option<DateTime<Utc>>) = sqlx::query_as(
-        "SELECT coalesce(m.frozen_at, t.switched_at), b.finished_at, coalesce((b.reconcile ->> 'agrees')::boolean, false), t.switched_at, t.returned_at FROM platform.move m
+    type Seen = Option<DateTime<Utc>>;
+    let (frozen, last, agrees, switched, back, follows): (Seen, Seen, bool, Seen, Seen, Seen) = sqlx::query_as(
+        "SELECT coalesce(m.frozen_at, t.switched_at), b.finished_at, coalesce((b.reconcile ->> 'agrees')::boolean, false), t.switched_at, t.returned_at,
+           (SELECT min(d.finished_at) FROM platform.import_batch d WHERE d.source = m.source AND d.feed_id IS NOT NULL AND d.state = 'done' AND d.finished_at > t.returned_at)
+         FROM platform.move m
          LEFT JOIN platform.import_batch b ON b.id = m.last_import_id
          LEFT JOIN LATERAL (SELECT switched_at, CASE WHEN state = 'back' THEN returned_at END AS returned_at FROM platform.move_turn
            WHERE move_id = m.id AND what = 'club' AND rehearsal = $2 AND (rehearsal OR state IN ('switched', 'closed')) ORDER BY started_at DESC LIMIT 1) t ON true WHERE m.id = $1",
@@ -95,6 +98,7 @@ async fn lines(db: &mut PgConnection, move_id: Uuid, rehearsal: bool) -> Result<
                 Measured::Reconcile => last.filter(|_| agrees),
                 Measured::Switch => switched,
                 Measured::Back => back,
+                Measured::Follows => follows,
                 Measured::ByHand => None,
             };
             l.done_by = l.done_at.map(|_| "Harbor".into());

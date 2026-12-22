@@ -4,7 +4,7 @@ You run your club on another system today and want to run it on Harbor. This gui
 
 You do not need to be technical. You need someone who knows your present reports, someone from finance, and a front desk that is willing to look closely.
 
-> **Honest first.** Harbor is new. Every step here has been run many times with invented clubs, and never yet with a real one. Move one small club first. Where something is not built yet, the page says so.
+> **Honest first.** Harbor is new, and no real club has moved with it yet. Move one small club first, and check more than this guide asks for. Where something is not built yet, the page says so.
 
 ## The whole move on one page
 

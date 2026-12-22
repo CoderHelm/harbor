@@ -76,6 +76,8 @@ fn a_run_sheet_goes_forward_in_time() {
         assert!(lines.windows(2).all(|w| at(w[0]) + w[0].minutes <= at(w[1])), "rehearsal {rehearsal}");
         assert_eq!(lines.iter().any(|l| l.measured == Measured::Back), rehearsal);
         assert!(lines.iter().any(|l| l.measured == Measured::Switch));
+        let off = lines.iter().any(|l| l.detail.contains("Turn its next billing run off"));
+        assert_eq!((off, lines.last().unwrap().key), if rehearsal { (false, "billing_on") } else { (true, "evening") });
     }
 }
 
@@ -100,8 +102,11 @@ fn the_guide_says_what_the_program_says() {
     let all: Vec<_> = ASKS.iter().map(|a| a.key).collect();
     assert!(asks.contains(letter("(your club)", "(your name)", &all).trim_end()), "the letter on the page is not the one Harbor writes");
     let sheet = page("run-sheet.md");
-    for l in SHEET {
-        assert!(sheet.contains(l.title), "{} is not on the printed run sheet", l.title);
+    let (switch, rehearsal) = sheet.split_once("## The rehearsal").unwrap();
+    for (part, rehearsed) in [(switch, false), (rehearsal, true)] {
+        for l in SHEET.iter().filter(|l| l.rehearsal.is_none_or(|r| r == rehearsed)) {
+            assert!(part.contains(&format!("**{}.** {}", l.title, l.detail)), "{} is not on the printed run sheet", l.title);
+        }
     }
 }
 

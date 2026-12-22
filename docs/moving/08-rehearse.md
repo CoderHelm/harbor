@@ -17,15 +17,17 @@
 1. Open the move, then **Switch**, then **The rehearsal**. Print the sheet.
 2. Start at the first line, with a clock. Write down when each one really ended.
 3. Stop the regular updates for this club, and send the last export, as on the day.
-4. Press **Rehearse**. Harbor does everything it will do on the day. No door opens, no member is told and nobody can be charged.
+4. Press **Rehearse**. Harbor does everything it will do on the day. It tells no member and can charge nobody. Harbor does not run doors yet, so the doors go on as they are.
 5. At the desk, change one phone number. Write down which.
 6. Press **Go back**, and say "rehearsal" as the reason.
 7. Open the list of changes. The phone number has to be on it. Type it into your present system, or change it back.
-8. Talk for ten minutes. What took too long? Who was missing?
+8. Going back starts the regular updates again by itself. Look under **Files** that the next one comes in. If yours bring only what changed, send a whole export now: changes that arrived while the updates were stopped were left out.
+9. Look at the next billing run in your present system. It has to be on.
+10. Talk for ten minutes. What took too long? Who was missing?
 
 ![The run sheet, with times and names](images/sheet.png)
 
-**Do not turn your present system's billing off for a rehearsal**, unless a billing run falls into those three hours.
+**Leave your present system's billing on.** It bills your members this month, and not Harbor. Choose hours without a billing run. If somebody turned it off all the same, turn it on again before you go home, and look at the next run there.
 
 ## How to check
 
