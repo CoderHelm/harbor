@@ -97,7 +97,7 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     .fetch_optional(&mut **tx)
     .await?;
     let terminal = terminal.ok_or_else(|| Error::conflict("This reader has been added already."))?;
-    audit(tx, &caller.actor(), "terminal.added", ("terminal", terminal.id), None, None, Some(json!({ "name": name }))).await?;
+    audit(tx, &caller.actor(), "terminal.added", ("terminal", terminal.id), None, None, Some(json!({ "name": name, "club_id": id }))).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &terminal)?;
     change.finish(&app, answer).await
 }
@@ -107,12 +107,14 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
     caller.need_any(&["settings.manage"])?;
     let mut tx = app.pool.begin().await?;
-    let club: Option<Uuid> = sqlx::query_scalar("UPDATE billing.terminal SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING club_id")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    caller.need_of("settings.manage", club.ok_or_else(|| Error::not_found("card reader"))?, "card reader")?;
-    audit(&mut tx, &caller.actor(), "terminal.removed", ("terminal", id), None, None, None).await?;
+    let ended: Option<(Uuid, String)> =
+        sqlx::query_as("UPDATE billing.terminal SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING club_id, name")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (club, name) = ended.ok_or_else(|| Error::not_found("card reader"))?;
+    caller.need_of("settings.manage", club, "card reader")?;
+    audit(&mut tx, &caller.actor(), "terminal.removed", ("terminal", id), None, None, Some(json!({ "name": name, "club_id": club }))).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -196,8 +198,8 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         scheduled: false,
     };
     let ask = question(tx, &account, "desk_charge", payment, What::DeskCharge(AtDesk { device, charge })).await?;
-    audit(tx, &actor, "payment.asked", ("payment", payment), payer.person_id, None, Some(json!({ "amount_minor": body.amount_minor, "terminal_id": id })))
-        .await?;
+    let about = json!({ "amount_minor": body.amount_minor, "currency": payer.currency, "with_id": id });
+    audit(tx, &actor, "payment.asked", ("payment", payment), payer.person_id, None, Some(about)).await?;
     let shown = payments::one(tx, payment).await?;
     let answer = Answer::new(StatusCode::CREATED, shown.row.version, &shown)?;
     let answer = change.finish(&app, answer).await?;
@@ -227,7 +229,16 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         scheduled: false,
     };
     let ask = question(&mut tx, &account, "cancel", id, What::Cancel(charge)).await?;
-    audit(&mut tx, &caller.actor(), "payment.cancel_asked", ("payment", id), payer.person_id, None, None).await?;
+    audit(
+        &mut tx,
+        &caller.actor(),
+        "payment.cancel_asked",
+        ("payment", id),
+        payer.person_id,
+        None,
+        Some(json!({ "amount_minor": pay.amount_minor, "currency": pay.currency })),
+    )
+    .await?;
     tx.commit().await?;
     send(&app, ask).await?;
     Ok(Json(payments::one(&mut *app.pool.acquire().await?, id).await?))

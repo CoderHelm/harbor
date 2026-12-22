@@ -66,6 +66,7 @@ Every change writes one row to `outbox_event` in the same transaction. Either bo
 - Delivery is at least once. A reader ignores an `id` it has handled.
 - Order is not promised. A reader keeps the highest `sequence` it has applied for a subject and drops anything older.
 - An event carries ids and the names of fields that changed. It carries no name, email, address or card detail. A reader that needs more asks the API with its own key.
+- The kind of `actor` is `provider` when a payment provider reported what happened, and `harbor` when Harbor did it by itself. Both have a name and no id.
 - A version of an event only gains optional fields.
 - An import writes one `import.finished` event, and not one per row. A reader that needs the rows asks for an export or reads the API.
 

@@ -323,7 +323,16 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
                 ));
             }
             sqlx::query("UPDATE billing.payment_method SET proof = 'no_payer', proved_at = now(), proof_found = NULL WHERE id IN (SELECT method_id FROM billing.proof_item WHERE run_id = $1 AND finding = 'no_payer')").bind(run).execute(&mut **tx).await?;
-            audit(tx, &actor, "proving.started", ("club", id), None, None, Some(json!({ "methods": items, "next_run": next_run }))).await?;
+            audit(
+                tx,
+                &actor,
+                "proving.started",
+                ("club", id),
+                None,
+                None,
+                Some(json!({ "count": items, "next_run": next_run, "part_of": run, "with_id": run })),
+            )
+            .await?;
             Some(run)
         }
         ("stop", Some((run, state))) if state == "running" => {
@@ -331,6 +340,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
                 .bind(run)
                 .execute(&mut **tx)
                 .await?;
+            audit(tx, &actor, "proving.stopped", ("club", id), None, None, Some(json!({ "with_id": run }))).await?;
             None
         }
         ("carry_on", Some((run, state))) if state == "stopped" => {
@@ -338,6 +348,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
                 .bind(run)
                 .execute(&mut **tx)
                 .await?;
+            audit(tx, &actor, "proving.carried_on", ("club", id), None, None, Some(json!({ "with_id": run }))).await?;
             Some(run)
         }
         ("stop" | "carry_on", _) => return Err(Error::conflict("Nothing is being looked up that this could be done with.")),
@@ -477,8 +488,8 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         .fetch_optional(&mut **tx)
         .await?;
     let today = settings::club(tx, id).await?.today;
-    let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(
-        "SELECT m.id, m.proof, m.proof_found FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.ended_at IS NULL AND m.proof IN ('other_reference', 'several')
+    let rows: Vec<(Uuid, Uuid, Option<Uuid>, Value)> = sqlx::query_as(
+        "SELECT m.id, m.account_id, a.person_id, m.proof_found FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND m.ended_at IS NULL AND m.proof IN ('other_reference', 'several')
            AND (cardinality($2::uuid[]) = 0 AND m.proof = 'other_reference' OR m.id = ANY($2)) ORDER BY m.id FOR UPDATE OF m",
     )
     .bind(id)
@@ -490,7 +501,7 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     let actor = caller.actor();
     let mut out = Fixed { fixed: 0, left: Vec::new() };
-    for (method, _, found) in rows {
+    for (method, account, person, found) in rows {
         let wanted = body.fixes.iter().find(|f| f.method_id == method).and_then(|f| f.token_ref.as_deref());
         let mut held: Vec<Listed> = serde_json::from_value(found["methods"].clone()).unwrap_or_default();
         held.extend(serde_json::from_value::<Option<Listed>>(found["fits"].clone()).ok().flatten());
@@ -522,7 +533,7 @@ pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
             continue;
         }
         out.fixed += 1;
-        audit(tx, &actor, "payment_method.reference_fixed", ("payment_method", method), None, None, Some(json!({ "label": one.label }))).await?;
+        audit(tx, &actor, "payment_method.reference_fixed", ("account", account), person, None, Some(json!({ "label": one.label, "with_id": method }))).await?;
     }
     let answer = Answer::unversioned(StatusCode::OK, &out)?;
     change.finish(&app, answer).await

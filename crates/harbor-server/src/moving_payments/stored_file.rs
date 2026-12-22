@@ -136,7 +136,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     out.not_in_file = sqlx::query_scalar(fixed(sql)).bind(id).bind(&seen).fetch_all(&mut *tx).await?;
     if q.save {
         let actor = caller.actor();
-        audit(&mut tx, &actor, "stored_file.read", ("club", id), None, None, Some(json!({ "rows": out.rows, "stored": out.stored, "provider": provider })))
+        audit(&mut tx, &actor, "stored_file.read", ("club", id), None, None, Some(json!({ "rows": out.rows, "count": out.stored, "provider": provider })))
             .await?;
         event(&mut tx, &actor, "stored_file.read", ("club", id), 1, json!({ "stored": out.stored })).await?;
         tx.commit().await?;

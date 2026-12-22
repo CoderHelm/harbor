@@ -31,6 +31,11 @@ pub const ONLY_PRETEND: &str = "The demo takes no real money, so only the preten
 pub const PROVIDERS: &[(&str, &str, Fields)] =
     &[("adyen", "Adyen", &[("merchant_account", "Merchant account")]), (PRETEND, "Demo, with no real money", &[]), ("stripe", "Stripe", &[])];
 
+/// What people call a provider.
+pub fn name(id: &str) -> &str {
+    if id == PRETEND { "The pretend provider" } else { PROVIDERS.iter().find(|p| p.0 == id).map_or(id, |p| p.1) }
+}
+
 /// A question for a provider. `reference` is always Harbor's own id for the thing, and is
 /// also the key that makes the provider do it once however often it is asked.
 #[derive(Clone, Serialize, Deserialize)]

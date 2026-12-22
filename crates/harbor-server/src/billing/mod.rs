@@ -33,6 +33,13 @@ pub fn harbor() -> Value {
     json!({ "kind": "harbor", "name": "Harbor" })
 }
 
+/// Who did it when the payment provider reported it.
+pub(crate) async fn provider_said(db: &mut sqlx::PgConnection, provider_account: Option<uuid::Uuid>) -> crate::error::Result<Value> {
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT provider FROM billing.provider_account WHERE id = $1").bind(provider_account).fetch_optional(db).await?;
+    Ok(id.map_or_else(harbor, |id| json!({ "kind": "provider", "name": provider::name(&id) })))
+}
+
 /// What is done every day: loose ends, debts, installments and payouts. One club's trouble does not hold up another's.
 pub async fn daily(app: &App) {
     let clubs: Vec<uuid::Uuid> = match sqlx::query_scalar("SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id").fetch_all(&app.pool).await {

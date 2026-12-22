@@ -91,6 +91,17 @@ async fn credit_that_was_spent_is_owed_again_when_the_money_goes_back_too(pool: 
     assert_eq!(stand(&w).await, (4_000, 0));
     assert!(w.get(&format!("/v1/payments/{payment}")).await["look"].as_str().unwrap().contains("owe it again"));
     w.sound().await;
+
+    let lines: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT action, actor ->> 'kind', (after ->> 'amount_minor')::bigint, after ->> 'currency' FROM platform.audit_log
+         WHERE subject_id = $1 AND action IN ('payment.paid', 'payment.refunded') ORDER BY occurred_at, id",
+    )
+    .bind(payment)
+    .fetch_all(&w.pool)
+    .await
+    .unwrap();
+    let said = |action: &str, who: &str| (action.to_string(), who.to_string(), 10_000, "USD".to_string());
+    assert_eq!(lines, [said("payment.paid", "provider"), said("payment.refunded", "staff")], "the provider is never a person, and a person is named");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

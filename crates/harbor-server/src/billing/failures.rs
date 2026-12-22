@@ -108,11 +108,11 @@ pub(crate) async fn note(tx: &mut PgConnection, pay: &Pay, heard: Heard<'_>) -> 
 
 /// Ends the use of a way to pay, for every payer with the same bank account.
 pub(crate) async fn finish(tx: &mut PgConnection, method: Uuid, cause: Cause) -> Result<()> {
-    let ended: Vec<(Uuid, Uuid)> = sqlx::query_as(
+    let ended: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
         "UPDATE billing.payment_method m SET finished = CASE WHEN m.finished = 'stop' THEN 'stop' ELSE $2 END, finished_cause = CASE WHEN m.finished = 'stop' THEN m.finished_cause ELSE $3 END,
            version = version + 1, updated_at = now()
          WHERE (m.id = $1 OR m.same_account = (SELECT same_account FROM billing.payment_method WHERE id = $1)) AND m.finished IS DISTINCT FROM 'stop' AND m.finished_cause IS DISTINCT FROM $3
-         RETURNING m.id, m.account_id",
+         RETURNING m.id, m.account_id, (SELECT person_id FROM billing.account WHERE id = m.account_id)",
     )
     .bind(method)
     .bind(next(cause))
@@ -120,9 +120,8 @@ pub(crate) async fn finish(tx: &mut PgConnection, method: Uuid, cause: Cause) ->
     .fetch_all(&mut *tx)
     .await?;
     let actor = harbor();
-    for (method, account) in ended {
-        audit(tx, &actor, "payment_method.finished", ("account", account), None, None, Some(json!({ "payment_method_id": method, "cause": cause.name() })))
-            .await?;
+    for (method, account, person) in ended {
+        audit(tx, &actor, "payment_method.finished", ("account", account), person, None, Some(json!({ "with_id": method, "cause": cause.name() }))).await?;
         event(tx, &actor, "payment_method.finished", ("account", account), 1, json!({ "payment_method_id": method, "cause": cause.name() })).await?;
     }
     Ok(())
@@ -405,13 +404,14 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                     "The provider can still collect this within 10 days. Wait until then, or confirm that the provider says it will not try again.",
                 ));
             }
-            let taken = payments::TakenBack { provider_ref: &provider_ref, amount, state: "lost", reason: None, code: "capture_failed" };
+            let by = caller.actor();
+            let taken = payments::TakenBack { provider_ref: &provider_ref, amount, state: "lost", reason: None, code: "capture_failed", by: Some(&by) };
             payments::dispute_said(tx, &payer, &pay, taken).await?;
         }
         _ => return Err(Error::invalid("action", "Choose allow or not_collected.")),
     }
-    audit(tx, &caller.actor(), "payment_failure.decided", ("payment", id), payer.person_id, None, Some(json!({ "action": body.action, "reason": said })))
-        .await?;
+    let about = json!({ "action": body.action, "reason": said, "amount_minor": pay.amount_minor, "currency": pay.currency });
+    audit(tx, &caller.actor(), "payment_failure.decided", ("payment", id), payer.person_id, None, Some(about)).await?;
     event(tx, &caller.actor(), "payment_failure.decided", ("payment", id), pay.version + 1, json!({ "account_id": payer.id, "action": body.action })).await?;
     let payment = payments::one(tx, id).await?;
     let answer = Answer::new(StatusCode::OK, payment.row.version, &payment)?;
