@@ -26,6 +26,7 @@ use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 use crate::files::Upload;
+use crate::hosted;
 
 /// The most a folder may hold, unpacked.
 pub const MAX_BYTES: usize = 150 * 1024 * 1024;
@@ -37,9 +38,17 @@ const MAX_PROBLEMS: usize = 10_000;
 
 /// Reads a zip into a folder. Files may sit in one folder inside it.
 pub fn unzip(bytes: &[u8], folder: &mut Folder) -> Result<()> {
+    unzip_up_to(bytes, folder, MAX_BYTES)
+}
+
+fn too_large(most: usize) -> Error {
+    Error::invalid("files", format!("The files are larger than {} MB together. Send them in more than one import.", most / 1024 / 1024))
+}
+
+fn unzip_up_to(bytes: &[u8], folder: &mut Folder, most: usize) -> Result<()> {
     let bad = |_| Error::invalid("files", "The zip could not be read. Make it again and send it once more.");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(bad)?;
-    let mut left = MAX_BYTES as u64;
+    let mut left = most as u64;
     for n in 0..zip.len() {
         let file = zip.by_index(n).map_err(bad)?;
         let path = file.name().map_err(bad)?.replace('\\', "/");
@@ -51,7 +60,7 @@ pub fn unzip(bytes: &[u8], folder: &mut Folder) -> Result<()> {
         // The size a zip claims can be a lie, so what comes out is counted.
         file.take(left + 1).read_to_end(&mut data).map_err(|_| bad(zip::result::ZipError::FileNotFound))?;
         if data.len() as u64 > left {
-            return Err(Error::invalid("files", "The files are larger than 150 MB together. Send them in more than one import."));
+            return Err(too_large(most));
         }
         left -= data.len() as u64;
         if folder.insert(name.clone(), data).is_some() {
@@ -78,27 +87,31 @@ pub fn read_folder(path: &std::path::Path) -> anyhow::Result<Folder> {
 }
 
 /// A folder in Harbor's own format, made with the mapping.json beside the files when they are not.
-pub fn read_own(path: &std::path::Path) -> anyhow::Result<Folder> {
+/// With it comes what is worth knowing about rows that are not in it as they were.
+pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)> {
     let folder = read_folder(path)?;
-    let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok(folder) };
+    let Some(recipe) = folder.get(bring::RECIPE_FILE).filter(|_| !folder.contains_key(format::MANIFEST)) else { return Ok((folder, Vec::new())) };
     let recipe = serde_json::from_slice(recipe).with_context(|| format!("{} could not be read", bring::RECIPE_FILE))?;
-    Ok(bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive()).folder)
+    let made = bring::convert(&bring::read(&folder)?, &recipe, Utc::now().date_naive());
+    let told = made.left.iter().chain(&made.differing).map(|((file, line), why)| format!("{file} line {line}: warning: {why}")).collect();
+    Ok((made.folder, told))
 }
 
 async fn stored_folder(app: &App, batch: Uuid) -> Result<Folder> {
     let files: Vec<(String, String)> =
         sqlx::query_as("SELECT name, object_key FROM platform.import_file WHERE batch_id = $1 ORDER BY name").bind(batch).fetch_all(&app.pool).await?;
+    let most = if app.place.is_some() { hosted::UNPACKED_BYTES } else { MAX_BYTES };
     let mut folder = Folder::new();
     for (name, key) in files {
         let bytes = app.files.get(&key).await?.ok_or_else(|| Error::conflict(format!("{name} did not arrive. Send the files again.")))?;
         if name.to_lowercase().ends_with(".zip") {
-            unzip(&bytes, &mut folder)?;
+            unzip_up_to(&bytes, &mut folder, most)?;
         } else {
             folder.insert(name, bytes);
         }
     }
-    if folder.values().map(Vec::len).sum::<usize>() > MAX_BYTES {
-        return Err(Error::invalid("files", "The files are larger than 150 MB together. Send them in more than one import."));
+    if folder.values().map(Vec::len).sum::<usize>() > most {
+        return Err(too_large(most));
     }
     Ok(folder)
 }
@@ -664,7 +677,8 @@ enum Found {
 #[derive(Default)]
 struct Origin {
     places: HashMap<(String, u64), (String, u64)>,
-    left: Vec<((String, u64), String)>,
+    /// Rows left out or not kept, with the reason.
+    told: Vec<((String, u64), String)>,
 }
 
 impl Origin {
@@ -704,7 +718,9 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
             })
         });
         match made.await.map_err(|e| Error::Broken(e.into()))?.map_err(told)? {
-            Ok(Converted { folder: own, places, left }) => (folder, origin) = (own, Origin { places, left }),
+            Ok(Converted { folder: own, places, left, differing }) => {
+                (folder, origin) = (own, Origin { places, told: [left, differing].concat() });
+            }
             Err(sketches) => return Ok(Found::Theirs(sketches)),
         }
     }
@@ -733,9 +749,9 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
         .take(MAX_PROBLEMS)
         .map(|p| Ok(origin.mark(serde_json::to_value(p)?)))
         .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
-    let left = origin.left.iter().take(MAX_PROBLEMS - problems.len());
+    let told = origin.told.iter().take(MAX_PROBLEMS - problems.len());
     problems.extend(
-        left.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
+        told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
     );
     save_problems(&mut tx, batch, &problems).await?;
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
@@ -1192,7 +1208,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     }
     let total: i64 = body.files.iter().map(|f| f.size.max(0)).fold(0, i64::saturating_add);
     if total > MAX_BYTES as i64 {
-        return Err(Error::invalid("files", "The files are larger than 150 MB together. Send them in more than one import."));
+        return Err(too_large(MAX_BYTES));
     }
     let mut names = HashSet::new();
     for f in &body.files {
@@ -1211,6 +1227,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
+    if let Some(place) = &app.place {
+        place.allow_import(tx, body.files.len(), total).await?;
+    }
     let id = Uuid::now_v7();
     let actor = caller.actor();
     sqlx::query("INSERT INTO platform.import_batch (id, name, state, started_by, counts) VALUES ($1, $2, 'receiving', $3, '[]')")

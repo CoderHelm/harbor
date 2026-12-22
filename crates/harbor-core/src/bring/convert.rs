@@ -19,6 +19,8 @@ pub struct Converted {
     pub places: HashMap<(String, u64), Place>,
     /// Rows a person chose to leave behind, with the reason.
     pub left: Vec<(Place, String)>,
+    /// Rows that say something else about a person than the first one, which is the one kept.
+    pub differing: Vec<(Place, String)>,
 }
 
 struct Line {
@@ -48,6 +50,7 @@ struct Making<'a> {
     /// People by email.
     emails: HashMap<String, Vec<String>>,
     left: Vec<(Place, String)>,
+    differing: Vec<(Place, String)>,
 }
 
 /// One of their rows, read through the recipe.
@@ -95,7 +98,16 @@ impl Their<'_> {
 }
 
 pub fn convert(tables: &[Table], recipe: &Recipe, today: NaiveDate) -> Converted {
-    let mut m = Making { recipe, today, out: HashMap::new(), clubs: HashMap::new(), plans: HashMap::new(), emails: HashMap::new(), left: Vec::new() };
+    let mut m = Making {
+        recipe,
+        today,
+        out: HashMap::new(),
+        clubs: HashMap::new(),
+        plans: HashMap::new(),
+        emails: HashMap::new(),
+        left: Vec::new(),
+        differing: Vec::new(),
+    };
     // What others point at comes first.
     for subject in [Subject::Clubs, Subject::Plans, Subject::People, Subject::Memberships, Subject::Balances, Subject::Notes] {
         for t in recipe.tables.iter().filter(|t| t.subject == subject) {
@@ -137,7 +149,6 @@ impl Making<'_> {
             // For these, only some values have to agree: a member listed once for each pass is one member.
             let telling: Option<&[&str]> = match file {
                 "people" => Some(&["first_name", "last_name", "birth_date"]),
-                "memberships" => Some(&["plan_id", "club_id", "state", "starts_on", "amount"]),
                 _ => None,
             };
             let differs = |c: &(&str, &str)| {
@@ -156,6 +167,28 @@ impl Making<'_> {
             sheet.ids.insert(id, sheet.lines.len());
         }
         sheet.lines.push(Line { cells: cells.iter().map(|(c, v)| (*c, (*v).to_string())).collect(), place });
+    }
+
+    fn lines(&self, file: &str) -> usize {
+        self.out.get(file).map_or(0, |s| s.lines.len())
+    }
+
+    /// Says what a further row of somebody says that the first one does not.
+    fn differs_from_first(&mut self, person: &str, said: [(&str, &str, &str); 3], place: &Place) {
+        let line = |file: &str, id: &str| self.out.get(file).and_then(|s| Some(&s.lines[*s.ids.get(id)?].cells));
+        let Some(first) = line("people", person) else { return };
+        let shown =
+            |column: &str, v: &str| if column == "home_club_id" { line("clubs", v).map_or(v, |c| c["name"].as_str()).to_string() } else { v.to_string() };
+        let other: Vec<String> = said
+            .iter()
+            .filter(|(_, column, v)| !v.is_empty() && !first[*column].eq_ignore_ascii_case(v))
+            .map(|(name, column, v)| format!("the {name} {} and not {}", shown(column, v), shown(column, &first[*column])))
+            .collect();
+        if !other.is_empty() {
+            let name = format!("{} {}", first["first_name"], first["last_name"]);
+            let why = format!("{} is on an earlier row too, and that one is kept. This row has {}.", name.trim(), other.join(", "));
+            self.differing.push((place.clone(), why));
+        }
     }
 
     fn choice(&mut self, r: &Their, name: &'static str) -> Option<String> {
@@ -272,6 +305,7 @@ impl Making<'_> {
         let place = r.place();
         let club = if r.get("club").is_empty() && self.recipe.defaults.club.is_empty() { String::new() } else { self.club(r.get("club")).0 };
         let joined = r.date("joined_on");
+        let people = self.lines("people");
         self.add(
             "people",
             &[
@@ -288,6 +322,11 @@ impl Making<'_> {
             Some(place.clone()),
             sure,
         );
+        if self.lines("people") == people {
+            // A row that names no club says nothing about it, whatever the usual one is.
+            let club = if r.get("club").is_empty() { "" } else { club.as_str() };
+            self.differs_from_first(&id, [("home club", "home_club_id", club), ("status", "status", &status), ("joining day", "joined_on", &joined)], &place);
+        }
         if id.is_empty() {
             return;
         }
@@ -403,11 +442,12 @@ impl Making<'_> {
             .into();
         }
         let id = if r.get("membership_id").is_empty() { slug(&format!("{person} {plan} {starts}")) } else { r.get("membership_id").to_string() };
-        let payer = if r.get("payer_id").is_empty() { person } else { r.get("payer_id") };
         let (commitment, billed, price) = (r.date("commitment_ends_on"), r.date("billed_through"), r.money("price"));
         let place = r.place();
         // The first person listed on a shared membership holds it.
         let holder = !self.out.get("memberships").is_some_and(|m| m.ids.contains_key(&id));
+        // Whoever holds it pays, unless a row names somebody else.
+        let payer = if r.get("payer_id").is_empty() && holder { person } else { r.get("payer_id") };
         self.add(
             "memberships",
             &[
@@ -527,7 +567,7 @@ impl Making<'_> {
             }
             folder.insert(format!("{}.csv", spec.name), csv.into_inner().unwrap_or_default());
         }
-        Converted { folder, places, left: self.left }
+        Converted { folder, places, left: self.left, differing: self.differing }
     }
 }
 

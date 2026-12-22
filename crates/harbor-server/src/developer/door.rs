@@ -16,11 +16,7 @@ use super::limits::{self, Slot};
 use crate::app::App;
 use crate::auth;
 use crate::error::{Error, Problem, Result};
-
-/// Where a request comes from, as the front door saw it. Put on a request only by the code
-/// that knows. It is never read from a header here.
-#[derive(Clone)]
-pub struct Address(pub String);
+use crate::hosted::front::Address;
 
 fn address(parts: &Parts) -> String {
     let known = parts.extensions.get::<Address>().map(|a| a.0.clone());
