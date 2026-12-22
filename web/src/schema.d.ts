@@ -3019,8 +3019,9 @@ export interface components {
             person_id?: string | null;
             plan: string;
             /**
-             * @description `not_billed`, `not_paid`, `unknown` when the provider never said what became of a charge, `paid_too_much`, or `cost_changed`
-             *     when something changed after the days were billed. The amount is then what is still owed, or below zero what is to be given back.
+             * @description `not_billed`, `no_price` when nothing says what it costs, `not_paid`, `unknown` when the provider never said what became of a
+             *     charge, `paid_too_much`, or `cost_changed` when something changed after the days were billed. The amount is then what is still
+             *     owed, or below zero what is to be given back.
              */
             reason: string;
         };
